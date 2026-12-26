@@ -212,6 +212,11 @@ namespace GrouvyaDesktop.Models
         public string Name { get; set; } = "";
         public string FullPath { get; set; } = "";
         public string TargetPath { get; set; } = "";
+        /// <summary>Arguments of the item's shortcut (19.8.3 — previously
+        /// dropped when a .lnk was resolved, which broke Squirrel-style
+        /// apps pinned from the desktop: their Update.exe needs its
+        /// --processStart argument).</summary>
+        public string Arguments { get; set; } = "";
         public string Extension { get; set; } = "";
         public string Category { get; set; } = "Apps & Shortcuts";
         public long SizeBytes { get; set; }

@@ -289,6 +289,25 @@ namespace GrouvyaDesktop
             // Top Bar / Dock reserved strips even when they ignore the work area.
             WorkAreaGuardService.Start();
 
+            // 19.8.3: when the guard sees a MAXIMIZED window overlapping a
+            // strip, the window itself must not be touched (touching it is
+            // what caused the maximize flicker loop) — the fix is to
+            // re-assert the AppBar positions so future maximizes land in
+            // the work area. The guard raises this (throttled); re-assert
+            // both bars on the UI thread.
+            Win32ShellService.AppBarReassertRequested += () =>
+            {
+                Dispatcher.BeginInvoke(() =>
+                {
+                    try
+                    {
+                        _topBar?.ReassertAppBar();
+                        _dock?.ApplyDockAppBar();
+                    }
+                    catch { }
+                });
+            };
+
             // Shell Compatibility layer: in shell-replacement mode explorer
             // never runs, so Smart DE itself starts the Windows experience
             // hosts (Settings / Store-app activation, WiFi flyouts), keeps

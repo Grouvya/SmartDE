@@ -92,6 +92,58 @@ namespace GrouvyaDesktop.Services
             return items;
         }
 
+        /// <summary>
+        /// 19.8.3: maps an exe path under a WindowsApps package folder back
+        /// to the app's AppUserModelID, using the AppsFolder enumeration
+        /// cache. The package folder name has the form
+        /// &lt;Name&gt;_&lt;Version&gt;_&lt;Arch&gt;_&lt;ResourceId&gt;_&lt;PublisherId&gt;;
+        /// the Package Family Name is &lt;Name&gt;_&lt;PublisherId&gt; (first and
+        /// LAST segments — the ResourceId segment may itself be empty,
+        /// producing a double underscore, which is why only the first and
+        /// last segments are used). The family name is matched against the
+        /// part of each cached AUMID before the '!'. When several apps of
+        /// one family exist, the one whose AppId is "App" (the near-universal
+        /// default) wins. Returns false when nothing matches.
+        /// </summary>
+        public static bool TryFindAumidForWindowsAppsPath(string exePath, out string aumid)
+        {
+            aumid = "";
+            try
+            {
+                if (string.IsNullOrWhiteSpace(exePath)) return false;
+                string normalized = exePath.Trim().Trim('"');
+                int marker = normalized.IndexOf("\\WindowsApps\\", StringComparison.OrdinalIgnoreCase);
+                if (marker < 0) return false;
+                string rest = normalized.Substring(marker + "\\WindowsApps\\".Length);
+                int slash = rest.IndexOf('\\');
+                string folderName = slash >= 0 ? rest.Substring(0, slash) : rest;
+                var segments = folderName.Split('_');
+                if (segments.Length < 2) return false;
+                string familyName = segments[0] + "_" + segments[^1];
+
+                string? fallback = null;
+                foreach (var app in GetStoreApps())
+                {
+                    string target = app.TargetPath ?? "";
+                    if (!target.StartsWith("shell:AppsFolder\\", StringComparison.OrdinalIgnoreCase)) continue;
+                    string candidate = target.Substring("shell:AppsFolder\\".Length);
+                    int bang = candidate.IndexOf('!');
+                    if (bang <= 0) continue;
+                    if (!candidate.Substring(0, bang).Equals(familyName, StringComparison.OrdinalIgnoreCase)) continue;
+                    string appId = candidate.Substring(bang + 1);
+                    if (appId.Equals("App", StringComparison.OrdinalIgnoreCase))
+                    {
+                        aumid = candidate;
+                        return true;
+                    }
+                    fallback ??= candidate;
+                }
+                if (fallback != null) { aumid = fallback; return true; }
+            }
+            catch { }
+            return false;
+        }
+
         private static List<AppEntry> EnumerateAppsFolder()
         {
             var apps = new List<AppEntry>();

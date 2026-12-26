@@ -44,17 +44,24 @@ namespace GrouvyaDesktop.Services
     /// falls back to the pre-19.8.2 behaviour (geometric fullscreen =
     /// exempt) so a broken API can never make it fight a real game.
     ///
-    /// A window that keeps re-maximizing over the strips gets at most two
-    /// restore→maximize cycles; after that it is restored and clamped
-    /// into the work area ("pinned down") so the guard and the app can
-    /// never fight forever. Every clamp is logged to app.log with a
-    /// "WorkAreaGuard:" prefix (window title + process) so a false
-    /// positive is diagnosable later.
+    /// 19.8.3 — the maximize flicker loop fix: the 19.8.2 guard
+    /// restore→maximized overlapping MAXIMIZED windows (and SetWindowPos'd
+    /// them in the resize-clamp path). Both de-maximize the window; the
+    /// app re-maximizes; the guard fires again — an endless visible
+    /// maximize→restore→maximize loop. Now a maximized window is NEVER
+    /// moved or resized by the guard: if one overlaps, the guard logs it
+    /// once per window and asks the shell to re-assert the AppBar
+    /// positions (ABM_SETPOS via Win32ShellService.AppBarReassertRequested)
+    /// so FUTURE maximizes land in the work area. Floating-window clamps
+    /// are rate-limited per window (≥ 2 s between clamps; 3 clamps within
+    /// 10 s → the window is left alone for the rest of the session), so
+    /// the guard cannot fight a floating app either. Every action is
+    /// logged to app.log with a "WorkAreaGuard:" prefix (window title +
+    /// process) so a false positive is diagnosable later.
     ///
-    /// Enforcement itself: a maximized window is restored and re-maximized
-    /// (or clamped, see above); a floating window is moved — and shrunk
-    /// when it is taller than the free strip. All the long-standing
-    /// exclusions stand: our own windows, popups/owned windows, cloaked
+    /// Enforcement itself: a floating window is moved — and shrunk when
+    /// it is taller than the free strip. All the long-standing exclusions
+    /// stand: our own windows, popups/owned windows, cloaked
     /// (virtual-desktop) windows, other monitors, and anything mid-drag.
     /// </summary>
     public static class WorkAreaGuardService
@@ -95,8 +102,25 @@ namespace GrouvyaDesktop.Services
         private static readonly object _pendingLock = new();
         private static DispatcherTimer? _drainTimer;
 
-        // restore→maximize attempts per window (anti-fight bookkeeping).
-        private static readonly Dictionary<IntPtr, int> _remaxAttempts = new();
+        // 19.8.3 anti-loop bookkeeping. The 19.8.2 guard fought apps in a
+        // visible maximize flicker loop: it restore→maximized MAXIMIZED
+        // windows, SetWindowPos on a maximized window de-maximizes it, the
+        // app re-maximized, the guard clamped again. Now:
+        //   • maximized windows are NEVER moved/resized (see Enforce) —
+        //     the guard only re-asserts the AppBar positions so future
+        //     maximizes land in the work area;
+        //   • floating-window clamps are rate-limited per window: at most
+        //     one clamp per window per 2 s (cooldown), and after 3 clamps
+        //     of the same window within 10 s the window is left alone for
+        //     the rest of the session (strike rule);
+        //   • a maximized-overlap is logged once per window, not per event.
+        private static readonly HashSet<IntPtr> _loggedMaximizedOverlap = new();
+        private static readonly Dictionary<IntPtr, List<DateTime>> _clampTimes = new();
+        private static readonly Dictionary<IntPtr, DateTime> _lastClampUtc = new();
+        private static readonly HashSet<IntPtr> _sessionBanned = new();
+        private static DateTime _lastAppBarReassertUtc = DateTime.MinValue;
+        private static readonly TimeSpan ClampCooldown = TimeSpan.FromSeconds(2);
+        private static readonly TimeSpan AppBarReassertThrottle = TimeSpan.FromSeconds(3);
 
         public static void Start()
         {
@@ -145,7 +169,10 @@ namespace GrouvyaDesktop.Services
                 _drainTimer?.Stop();
                 _drainTimer = null;
                 lock (_pendingLock) _pendingWindows.Clear();
-                _remaxAttempts.Clear();
+                _loggedMaximizedOverlap.Clear();
+                _clampTimes.Clear();
+                _lastClampUtc.Clear();
+                _sessionBanned.Clear();
             }
             catch { }
         }
@@ -255,7 +282,41 @@ namespace GrouvyaDesktop.Services
                 bool borderless = !hasCaption;
                 bool overlapsTop = r.Top < usableTop && r.Bottom > mi.rcMonitor.Top;
                 bool overlapsBottom = r.Bottom > usableBottom && r.Top < mi.rcMonitor.Bottom;
-                if (!overlapsTop && !overlapsBottom) { _remaxAttempts.Remove(hwnd); return; }
+                if (!overlapsTop && !overlapsBottom)
+                {
+                    // Healthy again: forget the one-time log so a FUTURE
+                    // overlap of this window is logged once more.
+                    _loggedMaximizedOverlap.Remove(hwnd);
+                    return;
+                }
+
+                // -------------------------------------------------------
+                // 19.8.3 — MAXIMIZED WINDOWS ARE NEVER TOUCHED.
+                //
+                // The 19.8.2 guard restore→maximized (or SetWindowPos'd)
+                // maximized windows that overlapped a strip. Both actions
+                // de-maximize the window; the app promptly re-maximizes;
+                // the guard clamped again — an endless, very visible
+                // maximize→restore→maximize flicker loop with a glitchy
+                // screen, exactly what Nia reported. The anti-fight
+                // pin-down never got a chance because each cycle also
+                // fired fresh move/size events.
+                //
+                // A maximized window's rectangle is owned by the window
+                // manager + the app's own maximize logic, computed from
+                // the system work area. If it overlaps, the WORK AREA is
+                // wrong (AppBar registration lost/stale), not the window.
+                // So: log once per window, ask the shell to re-assert the
+                // Top Bar / Dock AppBar positions (ABM_SETPOS) so future
+                // maximizes land correctly, and leave the window alone.
+                // -------------------------------------------------------
+                if (IsZoomed(hwnd))
+                {
+                    if (_loggedMaximizedOverlap.Add(hwnd))
+                        LogClamp(hwnd, pid, "maximized window overlaps a reserved strip — left alone (19.8.3); AppBar positions re-asserted");
+                    RequestAppBarReassertThrottled();
+                    return;
+                }
 
                 // TRUE fullscreen (games, fullscreen video) keeps the whole
                 // screen. 19.8.2: geometry alone no longer proves it — the
@@ -264,18 +325,7 @@ namespace GrouvyaDesktop.Services
                 // D3D-fullscreen / presentation session. Borderless-
                 // windowed apps that merely cover the monitor fail one of
                 // those checks and get clamped below.
-                if (coversMonitor && borderless && IsTrueFullscreen(hwnd))
-                {
-                    _remaxAttempts.Remove(hwnd);
-                    return;
-                }
-
-                bool maximized = IsZoomed(hwnd);
-                // The resize-clamp (SetWindowPos with an explicit smaller
-                // rect) applies to windows that ignore the work area:
-                // full-monitor windows even on move events, and anything
-                // reached via the sweep / show / foreground paths.
-                bool resizeClamp = allowResizeClamp || coversMonitor;
+                if (coversMonitor && borderless && IsTrueFullscreen(hwnd)) return;
 
                 int newX = Math.Max(r.Left, mi.rcMonitor.Left);
                 int newY = Math.Max(r.Top, usableTop);
@@ -285,51 +335,31 @@ namespace GrouvyaDesktop.Services
                 if (r.Bottom > usableBottom) newH = usableBottom - newY;
                 if (newY + newH > usableBottom) newH = usableBottom - newY;
 
-                if (maximized && !resizeClamp)
-                {
-                    // Classic path (move/resize events): the app honours
-                    // the work area when asked properly — restore +
-                    // re-maximize and Windows places it under the Top Bar.
-                    LogClamp(hwnd, pid, "restore+remaximize");
-                    ShowWindow(hwnd, SW_RESTORE);
-                    Thread.Sleep(30);
-                    ShowWindow(hwnd, SW_MAXIMIZE);
-                    return;
-                }
-
-                if (maximized && resizeClamp)
-                {
-                    _remaxAttempts.TryGetValue(hwnd, out int attempts);
-                    if (attempts >= 2)
-                    {
-                        // The app keeps re-maximizing over the strips:
-                        // pin it down — restore and clamp it into the work
-                        // area as a normal window instead of cycling.
-                        LogClamp(hwnd, pid, "pin-down (restore+clamp after repeated re-maximize)");
-                        ShowWindow(hwnd, SW_RESTORE);
-                        Thread.Sleep(30);
-                        if (GetWindowRect(hwnd, out RECT rr))
-                            SetWindowPos(hwnd, IntPtr.Zero,
-                                Math.Max(rr.Left, mi.rcMonitor.Left), Math.Max(rr.Top, usableTop),
-                                Math.Min(rr.Width, mi.rcMonitor.Width),
-                                Math.Min(rr.Height, usableBottom - usableTop),
-                                SWP_NOZORDER | SWP_NOACTIVATE);
-                        return;
-                    }
-                    _remaxAttempts[hwnd] = attempts + 1;
-                    LogClamp(hwnd, pid, "restore+remaximize (work-area-ignoring)");
-                    ShowWindow(hwnd, SW_RESTORE);
-                    Thread.Sleep(30);
-                    ShowWindow(hwnd, SW_MAXIMIZE);
-                    // If the app re-maximized into the work area this time,
-                    // the next check finds no overlap and clears the count.
-                    return;
-                }
-
                 // Floating window overlapping a reserved strip: move (and
-                // shrink when taller than the free strip) it back inside.
+                // shrink when taller than the free strip) it back inside —
+                // rate-limited so the guard can never fight an app that
+                // keeps moving itself back (cooldown + strike rule).
                 if (newX != r.Left || newY != r.Top || newW != r.Width || newH != r.Height)
                 {
+                    if (_sessionBanned.Contains(hwnd)) return;
+                    DateTime now = DateTime.UtcNow;
+                    if (_lastClampUtc.TryGetValue(hwnd, out var last) && now - last < ClampCooldown) return;
+
+                    if (!_clampTimes.TryGetValue(hwnd, out var times))
+                    {
+                        times = new List<DateTime>();
+                        _clampTimes[hwnd] = times;
+                    }
+                    times.RemoveAll(t => now - t > TimeSpan.FromSeconds(10));
+                    times.Add(now);
+                    _lastClampUtc[hwnd] = now;
+                    if (times.Count >= 3)
+                    {
+                        _sessionBanned.Add(hwnd);
+                        LogClamp(hwnd, pid, "clamped 3× within 10 s — leaving this window alone for the rest of the session (strike rule)");
+                        return;
+                    }
+
                     LogClamp(hwnd, pid, "move/clamp into work area");
                     SetWindowPos(hwnd, IntPtr.Zero, newX, newY, newW, newH,
                         SWP_NOZORDER | SWP_NOACTIVATE);
@@ -355,12 +385,29 @@ namespace GrouvyaDesktop.Services
             catch { return true; }
         }
 
+        /// <summary>Asks the shell (via Win32ShellService) to re-assert the
+        /// Top Bar / Dock AppBar positions — the correct response to a
+        /// maximized window landing outside the work area. Throttled to
+        /// one request per few seconds: a burst of overlapping maximized
+        /// windows needs one re-assert, not fifty.</summary>
+        private static void RequestAppBarReassertThrottled()
+        {
+            try
+            {
+                DateTime now = DateTime.UtcNow;
+                if (now - _lastAppBarReassertUtc < AppBarReassertThrottle) return;
+                _lastAppBarReassertUtc = now;
+                Win32ShellService.RequestAppBarReassert();
+            }
+            catch { }
+        }
+
         /// <summary>Reserved strip at the top of the primary monitor, in
         /// physical pixels: the Top Bar's CURRENT height — the shared value
-        /// the bar publishes (base height × 2 while the two-row overflow
-        /// layout is active) — converted with the primary DPI scale. Falls
-        /// back to the config/width formula before the bar first
-        /// publishes.</summary>
+        /// the bar publishes (since 19.8.3 always base height × 2, the bar
+        /// is permanently two rows) — converted with the primary DPI
+        /// scale. Falls back to the same two-row formula before the bar
+        /// first publishes.</summary>
         private static int TopReservedPx(MONITORINFO mi)
         {
             try
@@ -371,11 +418,11 @@ namespace GrouvyaDesktop.Services
                 {
                     double widthDip = mi.rcMonitor.Width / scale;
                     bool compact = ConfigService.Current.CompactTopBar || widthDip < 1440;
-                    dip = compact ? 34 : 40;
+                    dip = (compact ? 34 : 40) * 2; // always two rows (19.8.3)
                 }
                 return (int)Math.Round(dip * scale);
             }
-            catch { return 40; }
+            catch { return 80; }
         }
 
         /// <summary>Reserved strip at the bottom: the Dock (82 DIP) unless

@@ -130,10 +130,23 @@ namespace GrouvyaDesktop.Views
             double scaleX = source?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
             double scaleY = source?.CompositionTarget?.TransformToDevice.M22 ?? 1.0;
 
+            // 19.8.3: the desktop layer starts BELOW the Top Bar — the
+            // offset used to be a hard-coded 42 DIP (a single-row bar +
+            // 2), so with the always-two-rows bar (80 DIP) the first row
+            // of icons rendered UNDER the bar. The offset now comes from
+            // the shared EffectiveTopBarHeightDip (the bar's published
+            // height, two-row default before it publishes) + a 2 DIP
+            // margin. Because the window itself starts below the bar, ALL
+            // canvas content inherits the offset: the left icon flow, the
+            // smart stacks AND the right-side drive column (all use the
+            // same canvas origin). Saved icon positions are relative to
+            // this window, so they keep their layout — everything simply
+            // sits one bar-height lower than in 19.8.2.
+            double topOffset = Win32ShellService.EffectiveTopBarHeightDip + 2;
             Left = bounds.Left / scaleX;
-            Top = (bounds.Top / scaleY) + 42;
+            Top = (bounds.Top / scaleY) + topOffset;
             Width = bounds.Width / scaleX;
-            Height = Math.Max(200, (bounds.Height / scaleY) - 48);
+            Height = Math.Max(200, (bounds.Height / scaleY) - topOffset - 6);
         }
 
         private void SendToBottom()
@@ -691,7 +704,7 @@ namespace GrouvyaDesktop.Views
                 }
 
                 var miPin = new MenuItem { Header = "Pin to Dock" };
-                miPin.Click += (_, _) => PinToDockRequested?.Invoke(item.Name, item.TargetPath, "");
+                miPin.Click += (_, _) => PinToDockRequested?.Invoke(item.Name, item.TargetPath, item.Arguments);
                 menu.Items.Add(miPin);
 
                 if (!isShellItem)

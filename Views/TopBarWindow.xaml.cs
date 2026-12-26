@@ -46,24 +46,9 @@ namespace GrouvyaDesktop.Views
         private int _statusTickCount = 0;
         private Point _trayDragStart;
 
-        // Two-row overflow state (19.8.2): the movable capsules in move
-        // priority order, and each capsule's home index in RightPanel.
-        private bool _twoRowMode;
-        private bool _evaluatingOverflow;
-        private Border[] _overflowCapsules = Array.Empty<Border>();
-        private readonly Dictionary<Border, int> _capsuleHomeIndex = new();
-
         public TopBarWindow()
         {
             InitializeComponent();
-            // Two-row overflow bookkeeping: which capsules may move to the
-            // overflow row (Tray first, then Tools, Media, Monitors,
-            // Status) and where each one lives in RightPanel when home, so
-            // row 2 keeps the original visual order and a restore is exact.
-            _overflowCapsules = new[] { TrayCapsule, ToolsCapsule, MediaPill, MonitorsCapsule, SystemCapsule };
-            foreach (var capsule in new[] { MediaPill, MonitorsCapsule, TrayCapsule, ToolsCapsule, SystemCapsule })
-                _capsuleHomeIndex[capsule] = RightPanel.Children.IndexOf(capsule);
-            SizeChanged += (_, _) => EvaluateTopBarOverflow();
             Closing += (_, e) => { if (!App.IsShuttingDown) e.Cancel = true; };
             SourceInitialized += (_, _) =>
             {
@@ -85,7 +70,6 @@ namespace GrouvyaDesktop.Views
                 Left = bounds.Left / scaleX;
                 Top = bounds.Top / scaleY;
                 Width = bounds.Width / scaleX;
-                EvaluateTopBarOverflow();
             };
 
             LoadUserInfo();
@@ -102,7 +86,7 @@ namespace GrouvyaDesktop.Views
             UpdateClock();
 
             _statusTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) };
-            _statusTimer.Tick += (_, _) => { UpdateLiveStatus(); EvaluateTopBarOverflow(); };
+            _statusTimer.Tick += (_, _) => { UpdateLiveStatus(); };
             _statusTimer.Start();
             UpdateLiveStatus();
 
@@ -218,7 +202,6 @@ namespace GrouvyaDesktop.Views
                 };
                 TopBarQuickPanel.Children.Add(btn);
             }
-            EvaluateTopBarOverflow();
         }
 
         public void ApplyCompactMode()
@@ -228,27 +211,39 @@ namespace GrouvyaDesktop.Views
             // (base height × row count), otherwise maximized windows leave a
             // gap (or slide under the bar).
             SyncBarHeight();
-            EvaluateTopBarOverflow();
         }
 
         // ---------------------------------------------------------------
-        // Two-row overflow (19.8.2)
+        // Permanent two-row layout (19.8.3)
         //
-        // Why capsules used to overlap: the left and right groups sit in
-        // Auto-width Grid columns as horizontal StackPanels, and a
-        // StackPanel never shrinks — when their combined desired width
-        // exceeded the bar (many tray icons, long clock/user text, 125–150%
-        // DPI scaling, smaller resolutions), WPF kept both groups at full
-        // desired size and they painted over each other; nothing measured,
-        // clipped or overflowed. Now the fit is measured honestly: when
-        // row 0 doesn't fit, the bar grows to twice its height and the
-        // lower-priority capsules (Tray first, then Tools, Media,
-        // Monitors, Status) move to a second row; when everything fits
-        // again (icons removed, resolution up), the bar shrinks back. The
-        // AppBar reservation and the WorkAreaGuardService top strip always
-        // use CurrentBarHeightDip(), so maximized windows sit below the
-        // bar in both modes. ClipToBounds on BarRoot is the last-resort
-        // guarantee that nothing can paint outside the bar.
+        // History: in 19.8.2 the left/right capsule groups were horizontal
+        // StackPanels inside Auto-width Grid columns. A StackPanel never
+        // shrinks, so when the combined desired width exceeded the bar,
+        // WPF painted the groups OVER each other — and the dynamic
+        // one-row/two-row evaluation that was added to work around it
+        // kept changing the bar height (and with it the work area),
+        // which fed the maximize flicker loop.
+        //
+        // Now, per Nia's instruction, the bar is ALWAYS two rows at a
+        // fixed height (base height x 2) that never changes after start,
+        // and the layout makes overlap impossible BY CONSTRUCTION:
+        //   * Each row is a real Grid (RowOneGrid / RowTwoGrid in the
+        //     XAML) with ONE capsule per cell. Grid cells tile — they
+        //     cannot overlap each other, ever.
+        //   * Every capsule carries ClipToBounds (CapsuleBorderStyle
+        //     setter + the row grids themselves), so a capsule's content
+        //     can shrink or scroll but can never paint into a
+        //     neighbouring cell.
+        //   * The flexible cell (Tray, row 2) is star-sized; its internal
+        //     ScrollViewer absorbs any excess icons by scrolling.
+        //   * Fixed cells are Auto-sized with hard content caps (text
+        //     MaxWidth + CharacterEllipsis on stats/user/weather text),
+        //     so every capsule has a bounded width.
+        // Distribution (balanced across both rows): row 1 = menu /
+        // workspaces (left) + Media + Monitors + Clock & Weather + User
+        // (right); row 2 = Tray (star) + Tools (incl. quick apps) +
+        // Status. There is no overflow evaluation, no moving capsules,
+        // no hysteresis and no height toggling anymore.
         // ---------------------------------------------------------------
 
         private bool IsCompactBar() =>
@@ -256,17 +251,20 @@ namespace GrouvyaDesktop.Views
 
         private int BaseBarHeightDip() => IsCompactBar() ? 34 : 40;
 
-        private int CurrentBarHeightDip() => BaseBarHeightDip() * (_twoRowMode ? 2 : 1);
+        /// <summary>The bar's height: ALWAYS two rows (19.8.3). Constant
+        /// for the whole session (modulo the compact-mode base height).</summary>
+        private int CurrentBarHeightDip() => BaseBarHeightDip() * 2;
 
-        /// <summary>Applies the current bar height everywhere it matters:
-        /// the window itself, the two grid rows, the shared height the
-        /// window guard enforces, and the AppBar work-area reservation.</summary>
+        /// <summary>Applies the (constant) two-row bar height everywhere
+        /// it matters: the window itself, the two grid rows, the shared
+        /// height the window guard and the desktop layout read, and the
+        /// AppBar work-area reservation.</summary>
         private void SyncBarHeight(bool fullRegister = false)
         {
             int heightDip = CurrentBarHeightDip();
             Height = heightDip;
             MainRow.Height = new GridLength(BaseBarHeightDip());
-            OverflowRow.Height = new GridLength(_twoRowMode ? BaseBarHeightDip() : 0);
+            SecondRow.Height = new GridLength(BaseBarHeightDip());
             Win32ShellService.CurrentTopBarHeightDip = heightDip;
             if (fullRegister)
                 Win32ShellService.RegisterAppBar(this, Win32ShellService.ABE_TOP, heightDip);
@@ -274,91 +272,12 @@ namespace GrouvyaDesktop.Views
                 Win32ShellService.UpdateAppBarPosition(this, Win32ShellService.ABE_TOP, heightDip);
         }
 
-        private static Size MeasureDesired(FrameworkElement element)
-        {
-            element.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            return element.DesiredSize;
-        }
-
-        private void RestoreAllCapsules()
-        {
-            if (OverflowPanel.Children.Count == 0) return;
-            var moved = OverflowPanel.Children.OfType<Border>().ToList();
-            OverflowPanel.Children.Clear();
-            foreach (var capsule in moved.OrderBy(c => _capsuleHomeIndex.TryGetValue(c, out var i) ? i : int.MaxValue))
-            {
-                int idx = _capsuleHomeIndex.TryGetValue(capsule, out var home) ? home : RightPanel.Children.Count;
-                if (idx >= RightPanel.Children.Count) RightPanel.Children.Add(capsule);
-                else RightPanel.Children.Insert(idx, capsule);
-            }
-        }
-
-        private void MoveCapsuleToOverflow(Border capsule)
-        {
-            RightPanel.Children.Remove(capsule);
-            int myHome = _capsuleHomeIndex.TryGetValue(capsule, out var h) ? h : int.MaxValue;
-            int pos = 0;
-            while (pos < OverflowPanel.Children.Count &&
-                   OverflowPanel.Children[pos] is Border other &&
-                   (_capsuleHomeIndex.TryGetValue(other, out var oh) ? oh : int.MaxValue) < myHome)
-                pos++;
-            OverflowPanel.Children.Insert(pos, capsule);
-        }
-
-        /// <summary>Measures whether row 0 fits and grows/shrinks the bar
-        /// between one and two rows accordingly. Re-evaluated on size
-        /// changes (resolution/DPI), tray icon rebuilds, quick-app changes,
-        /// compact-mode changes and every status-timer tick (clock/stats
-        /// text widths drift). A 24 DIP hysteresis band keeps the bar from
-        /// flapping when the content sits exactly at the fit edge. The
-        /// decision is a pure function of content + available width (+ the
-        /// hysteresis band), so repeated evaluations are stable.</summary>
-        public void EvaluateTopBarOverflow()
-        {
-            if (_evaluatingOverflow || !IsLoaded || ActualWidth <= 0) return;
-            if (_overflowCapsules.Length == 0) return;
-            _evaluatingOverflow = true;
-            try
-            {
-                bool wasTwoRow = _twoRowMode;
-                RestoreAllCapsules();
-                // Measure with the Tray at its full single-row width so the
-                // fit decision is honest; the narrower Tray is only a
-                // last-resort shrink inside row 2 (below).
-                TrayScroll.MaxWidth = 240;
-
-                // BarRoot margins (6+6) + padding (8+8) = 28; the centre
-                // column must keep at least 16 DIP of breathing room.
-                double available = ActualWidth - 28;
-                const double centreGap = 16;
-                double leftW = MeasureDesired(LeftPanel).Width;
-                double rightW = MeasureDesired(RightPanel).Width;
-                double threshold = available - (wasTwoRow ? 24 : 0);
-
-                int moveIdx = 0;
-                while (leftW + centreGap + rightW > threshold && moveIdx < _overflowCapsules.Length)
-                {
-                    var capsule = _overflowCapsules[moveIdx++];
-                    if (capsule.Parent != RightPanel) continue;
-                    MoveCapsuleToOverflow(capsule);
-                    rightW = MeasureDesired(RightPanel).Width;
-                }
-
-                bool nowTwoRow = OverflowPanel.Children.Count > 0;
-                OverflowPanel.Visibility = nowTwoRow ? Visibility.Visible : Visibility.Collapsed;
-                if (nowTwoRow && MeasureDesired(OverflowPanel).Width > available)
-                {
-                    // Even row 2 is full: the Tray gives up width first —
-                    // its icons scroll with the mouse wheel.
-                    TrayScroll.MaxWidth = 120;
-                }
-
-                _twoRowMode = nowTwoRow;
-                if (nowTwoRow != wasTwoRow) SyncBarHeight();
-            }
-            catch { }
-            finally { _evaluatingOverflow = false; }
-        }
+        /// <summary>Re-asserts the Top Bar's AppBar reservation at the
+        /// current (constant) height. Called by App.xaml.cs when the
+        /// window guard reports a maximized window outside the work area
+        /// (19.8.3) — the window itself is never moved; the reservation
+        /// is what future maximizes read.</summary>
+        public void ReassertAppBar() => SyncBarHeight();
 
         private void CheckHotCorners()
         {
@@ -961,7 +880,6 @@ namespace GrouvyaDesktop.Views
                     };
                     TrayIconsPanel.Children.Add(tile);
                 }
-                EvaluateTopBarOverflow();
             }
             catch { }
             finally
@@ -2681,9 +2599,27 @@ namespace GrouvyaDesktop.Views
 
             bool panelAlive = true;
             string? expandedSsid = null;
+            string? radioHint = null;
             IntPtr wlan = IntPtr.Zero;
             Guid iface = Guid.Empty;
-            bool hasWlan = WifiService.TryOpen(out wlan, out iface);
+            bool hasWlan = WifiService.TryOpenEx(out wlan, out iface, out uint wlanOpenError);
+            if (hasWlan) WifiService.RegisterNotifications(wlan);
+
+            // 19.8.3: the REAL connect outcome (association success /
+            // failure + the WLAN reason text) arrives asynchronously via
+            // the notification subscription — show it instead of the old
+            // silent "Connecting…" + hopeful re-render.
+            Action<string, bool, uint, string> onConnectionResult = (label, ok, reason, reasonText) =>
+            {
+                _ = Dispatcher.BeginInvoke(() =>
+                {
+                    if (!panelAlive) return;
+                    if (ok) NotificationService.AddToast("Wi-Fi", $"Connected to {label}", "The connection is up.");
+                    else NotificationService.AddToast("Wi-Fi", $"Couldn't connect to {label}", reasonText);
+                    RefreshWifiSoon();
+                });
+            };
+            WifiService.ConnectionCompleted += onConnectionResult;
 
             string NicDetailsText()
             {
@@ -2722,8 +2658,19 @@ namespace GrouvyaDesktop.Views
                 listPanel.Children.Clear();
                 if (!hasWlan)
                 {
-                    statusText.Text = "No Wi-Fi adapter found";
-                    subText.Text = "This PC has no wireless interface Windows can see. Ethernet and network tools are below.";
+                    if (wlanOpenError == WifiService.ErrorServiceNotActive)
+                    {
+                        // ERROR_SERVICE_NOT_ACTIVE from WlanOpenHandle:
+                        // WlanSvc is stopped — very different from "no
+                        // adapter", and the old text sent users nowhere.
+                        statusText.Text = "Wi-Fi service is not running";
+                        subText.Text = "The Windows WLAN AutoConfig service (WlanSvc) is stopped, so no Wi-Fi feature can work. Start it in the Services app (services.msc) or set it to Automatic, then reopen this panel.";
+                    }
+                    else
+                    {
+                        statusText.Text = "No Wi-Fi adapter found";
+                        subText.Text = "This PC has no wireless interface Windows can see. Ethernet and network tools are below.";
+                    }
                     AddNicDetails();
                     return;
                 }
@@ -2748,7 +2695,18 @@ namespace GrouvyaDesktop.Views
                 var radioBtn = MakeActionButton(radioOn == true ? "On — tap to turn off" : "Off — tap to turn on", () =>
                 {
                     bool target = radioOn != true;
-                    WifiService.SetRadio(wlan, iface, target);
+                    var (radioOk, radioErr) = WifiService.SetRadio(wlan, iface, target);
+                    if (!radioOk)
+                    {
+                        // Never fail silently again (the toggle used to
+                        // ignore the result entirely): say what happened
+                        // and offer the Windows Settings fallback below.
+                        radioHint = radioErr == WifiService.ErrorAccessDenied
+                            ? "Windows refused the radio change (access denied). The radio may be controlled by a hardware switch, a driver or group policy — use Windows Wi-Fi Settings instead:"
+                            : $"The radio change failed (Windows error {radioErr}). Try Windows Wi-Fi Settings:";
+                        NotificationService.AddToast("Wi-Fi", "Radio change failed", radioHint);
+                    }
+                    else radioHint = null;
                     _ = System.Threading.Tasks.Task.Run(async () =>
                     {
                         await System.Threading.Tasks.Task.Delay(900);
@@ -2758,6 +2716,23 @@ namespace GrouvyaDesktop.Views
                 Grid.SetColumn(radioBtn, 1);
                 radioRow.Children.Add(radioBtn);
                 listPanel.Children.Add(radioRow);
+
+                if (radioHint != null)
+                {
+                    listPanel.Children.Add(new TextBlock
+                    {
+                        Text = radioHint,
+                        Foreground = ThemeEngine.TextSecondaryBrush,
+                        FontSize = 11.5,
+                        TextWrapping = TextWrapping.Wrap,
+                        Margin = new Thickness(2, 0, 0, 4)
+                    });
+                    listPanel.Children.Add(MakeActionButton("Open Windows Wi-Fi Settings", () =>
+                    {
+                        Win32ShellService.OpenWindowsSettings("ms-settings:network-wifi");
+                        _activeFlyout?.CloseSafe();
+                    }));
+                }
 
                 if (radioOn == false)
                 {
@@ -2940,6 +2915,7 @@ namespace GrouvyaDesktop.Views
                 _activeFlyout.Closed += (_, _) =>
                 {
                     panelAlive = false;
+                    WifiService.ConnectionCompleted -= onConnectionResult;
                     WifiService.Close(wlan);
                 };
             }

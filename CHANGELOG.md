@@ -1,5 +1,49 @@
 # Smart DE — Changelog
 
+## What's new in 19.8.3
+
+A fix release from real-world testing of 19.8.2:
+
+- **No more maximize flicker loop** — maximizing an app could set off a glitchy
+  maximize → restore → maximize loop: the window guard was "fixing" maximized
+  windows by moving them, which de-maximized them, so the app maximized again,
+  forever. The guard now **never touches a maximized window**. If a maximized
+  window lands outside the work area, Smart DE re-asserts its bar reservations
+  so the *next* maximize lands correctly, and leaves the window alone.
+- **Windows Settings opens again in shell mode** — Settings pages were launched
+  as `ms-settings:` links through the shell, which is exactly the plumbing that
+  is missing when Smart DE replaces Explorer. Settings is now activated
+  directly (the way Windows itself opens it, page included), with fallbacks —
+  from the Start Menu, the Wi-Fi/Bluetooth panels, the battery icon, the
+  desktop right-click menu, everywhere.
+- **Wi-Fi toggle and connect actually work** — the panel was calling the
+  Windows Wi-Fi API with wrong command codes, so the radio switch silently did
+  nothing (and the failure was ignored). Fixed, and the panel now reports real
+  errors instead of failing quietly. Connecting also builds the Wi-Fi profile
+  from the network's real security type and now waits for the actual result:
+  you get a "Connected" or "Couldn't connect — <reason>" message instead of
+  silence. If Windows refuses the radio switch, the panel offers the Windows
+  Wi-Fi Settings page as a fallback.
+- **More apps launch, including plain installed programs** — shortcuts are now
+  resolved *with their arguments* everywhere (apps installed per-user, like
+  Discord/Spotify-style launchers that need their start argument, silently did
+  nothing before); programs start in their own folder (some apps need that);
+  programs that live inside a Windows Store package folder are activated
+  properly instead of being executed directly; and `%ENVVAR%` paths are
+  expanded. Remaining launch failures are logged with the exact error code.
+- **Top Bar is always two rows now** — no more dynamic growing/shrinking. The
+  capsules are distributed across both rows (row 1: menu/workspaces, media,
+  monitors, clock & weather, user; row 2: tray, tools + quick apps, status)
+  and each row is a real grid with one capsule per cell, so icons **cannot**
+  overlap each other anymore — a cell can shrink or scroll, never spill into
+  its neighbour.
+- **Desktop icons start below the Top Bar** — the icon layer (app icons,
+  stacks and the drive icons on the right) now offsets by the full two-row
+  bar height, so the first row of icons is never hidden under the bar.
+  Desktop widgets got the same offset.
+
+---
+
 ## What's new in 19.8.2
 
 A fix release from real-world use:

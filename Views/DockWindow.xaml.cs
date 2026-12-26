@@ -1249,7 +1249,7 @@ namespace GrouvyaDesktop.Views
             if (e.Data.GetDataPresent("GrouvyaDesktopIcon") &&
                 e.Data.GetData("GrouvyaDesktopIcon") is DesktopIconItem deskItem)
             {
-                PinApp(deskItem.Name, deskItem.TargetPath);
+                PinApp(deskItem.Name, deskItem.TargetPath, deskItem.Arguments);
             }
             else if (e.Data.GetDataPresent("GrouvyaMenuApp") &&
                      e.Data.GetData("GrouvyaMenuApp") is AppEntry appItem)

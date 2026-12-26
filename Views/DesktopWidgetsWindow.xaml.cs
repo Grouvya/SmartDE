@@ -91,7 +91,9 @@ namespace GrouvyaDesktop.Views
             double sx = src?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
             double sy = src?.CompositionTarget?.TransformToDevice.M22 ?? 1.0;
             Left = (bounds.Right / sx) - Width - 120;
-            Top = (bounds.Top / sy) + 56;
+            // 19.8.3: widgets are desktop-anchored too — offset by the
+            // (always two-row) Top Bar height + margin, like the icons.
+            Top = (bounds.Top / sy) + Win32ShellService.EffectiveTopBarHeightDip + 16;
         }
 
         private void SendToBottom()

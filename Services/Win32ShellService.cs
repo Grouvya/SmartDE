@@ -187,13 +187,43 @@ namespace GrouvyaDesktop.Services
         private const uint SEE_MASK_NOASYNC = 0x00000100;
         private const uint SEE_MASK_FLAG_NO_UI = 0x00000400;
 
-        /// <summary>The Top Bar's CURRENT reserved height in DIPs — the base
-        /// height (34 compact / 40 normal) × the row count (the bar grows to
-        /// two rows when its content overflows). TopBarWindow keeps this in
-        /// sync on every AppBar (re)registration; WorkAreaGuardService reads
-        /// it so its enforced top strip always matches the real reservation,
-        /// including while the bar is doubled.</summary>
+        /// <summary>The Top Bar's CURRENT reserved height in DIPs. Since
+        /// 19.8.3 the bar is ALWAYS two rows, so this is the base height
+        /// (34 compact / 40 normal) × 2. TopBarWindow keeps this in sync on
+        /// every AppBar (re)registration; WorkAreaGuardService and the
+        /// desktop icon layout read it so their top offsets always match
+        /// the real reservation.</summary>
         public static int CurrentTopBarHeightDip { get; set; }
+
+        /// <summary>The effective Top Bar height in DIPs: the value the bar
+        /// published, or — before the bar first publishes (startup ordering)
+        /// — the always-two-rows default computed from the config, so early
+        /// consumers (desktop icons, the window guard) still offset by the
+        /// full two-row height.</summary>
+        public static int EffectiveTopBarHeightDip
+        {
+            get
+            {
+                if (CurrentTopBarHeightDip > 0) return CurrentTopBarHeightDip;
+                try { return (ConfigService.Current.CompactTopBar ? 34 : 40) * 2; }
+                catch { return 80; }
+            }
+        }
+
+        /// <summary>Raised (throttled by the caller) when something detects
+        /// that maximized windows are landing outside the work area — the
+        /// correct response is to re-assert the Top Bar / Dock AppBar
+        /// positions (ABM_SETPOS) so FUTURE maximizes land correctly, never
+        /// to move the maximized window itself (19.8.3: moving a maximized
+        /// window de-maximizes it, the app re-maximizes, and the two fight
+        /// in a visible flicker loop). App.xaml.cs subscribes and dispatches
+        /// to the bar windows on the UI thread.</summary>
+        public static event Action? AppBarReassertRequested;
+
+        public static void RequestAppBarReassert()
+        {
+            try { AppBarReassertRequested?.Invoke(); } catch { }
+        }
 
         private const uint ABM_NEW = 0x00000000;
         private const uint ABM_REMOVE = 0x00000001;
@@ -883,7 +913,15 @@ namespace GrouvyaDesktop.Services
 
         /// <summary>
         /// The one launch path used by the Start Menu, desktop icons, the Dock,
-        /// the Run dialog, the Command Palette and every ms-settings: deep link.
+        /// the Run dialog, the Command Palette and every other surface.
+        ///
+        /// 19.8.3 routing, in order: .lnk targets are resolved first (with
+        /// their arguments — never dropped); ms-settings: URIs go to the
+        /// dedicated Settings activation route (LaunchSettingsPage);
+        /// packaged targets and exes under a WindowsApps folder go to
+        /// PackagedAppActivator; everything else goes through
+        /// ShellExecuteEx below, with the target's own folder as the
+        /// working directory.
         ///
         /// Packaged (Microsoft Store) apps — targets of the form
         /// "shell:AppsFolder\&lt;AppUserModelID&gt;" — are activated through
@@ -910,6 +948,55 @@ namespace GrouvyaDesktop.Services
                 LogLaunchFailure("(empty)", arguments, new ArgumentException("Launch target was empty."));
                 return;
             }
+            target = target.Trim();
+
+            // 19.8.3 — resolve .lnk shortcuts OURSELVES before anything
+            // else. Surfaces hand us both raw .lnk paths (desktop icons)
+            // and pre-resolved targets (Start Menu); resolving here, once,
+            // guarantees for every surface that:
+            //   • the shortcut's ARGUMENTS are never dropped (the classic
+            //     Squirrel case: Discord/Spotify-style shortcuts point at
+            //     Update.exe with "--processStart <app>.exe" — launch the
+            //     exe without those arguments and nothing happens),
+            //   • a shortcut whose target is a shell: parsing name or a
+            //     WindowsApps stub lands on the packaged route below
+            //     instead of the shell route that produced the raw
+            //     "Class not registered" dialog.
+            // Admin launches keep the native path (ShellExecuteEx "runas"
+            // on the .lnk itself handles its arguments).
+            if (!asAdmin && target.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    var (resolved, lnkArgs) = IconHelper.ResolveShortcut(target);
+                    if (!string.IsNullOrWhiteSpace(resolved) &&
+                        !resolved.Equals(target, StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (string.IsNullOrEmpty(arguments)) arguments = lnkArgs;
+                        target = resolved;
+                    }
+                }
+                catch { }
+            }
+
+            // %ENVVAR% expansion for file-path targets (ShellExecute does
+            // not reliably expand them; per-user installs love %LOCALAPPDATA%).
+            if (target.Contains('%'))
+            {
+                try { target = Environment.ExpandEnvironmentVariables(target); } catch { }
+            }
+
+            // 19.8.3 — Windows Settings NEVER goes through ShellExecute
+            // anymore: ms-settings: URI activation is shell plumbing and
+            // fails without explorer as the shell (the 19.8.1 compat layer
+            // did not cure it on real hardware). Dedicated route below.
+            if (!asAdmin && target.StartsWith("ms-settings:", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!LaunchSettingsPage(target))
+                    ShowLaunchFailureToast(displayName ?? "Windows Settings", target);
+                return;
+            }
+
             // A Store app target with an empty AppUserModelID can never start.
             if (target.StartsWith("shell:AppsFolder\\", StringComparison.OrdinalIgnoreCase) &&
                 target.Length <= "shell:AppsFolder\\".Length)
@@ -928,6 +1015,25 @@ namespace GrouvyaDesktop.Services
                 if (result.Success) return;
                 LogLaunchFailure(target, arguments, new COMException(
                     $"Packaged app activation failed (HRESULT 0x{result.HResult:X8}).", result.HResult));
+                ShowLaunchFailureToast(displayName, target);
+                return;
+            }
+
+            // 19.8.3 — an exe that lives under a WindowsApps package folder
+            // is a packaged stub: executing it directly fails (access
+            // denied / class not registered), it must be ACTIVATED. Derive
+            // the package family name from the folder name
+            // (<Name>_<Version>_<Arch>_<ResourceId>_<PublisherId> →
+            // <Name>_<PublisherId>) and look the AUMID up in the AppsFolder
+            // enumeration cache. If no AUMID matches, fall through to the
+            // generic path (which will fail logged, not silently).
+            if (!asAdmin && IsWindowsAppsExePath(target) &&
+                StoreAppService.TryFindAumidForWindowsAppsPath(target, out string windowsAppsAumid))
+            {
+                var result = PackagedAppActivator.Activate(windowsAppsAumid, arguments);
+                if (result.Success) return;
+                LogLaunchFailure(target, arguments, new COMException(
+                    $"Packaged app activation via WindowsApps path failed (HRESULT 0x{result.HResult:X8}).", result.HResult));
                 ShowLaunchFailureToast(displayName, target);
                 return;
             }
@@ -974,6 +1080,99 @@ namespace GrouvyaDesktop.Services
         private static bool IsPackagedOrSettingsTarget(string target) =>
             target.StartsWith("shell:AppsFolder\\", StringComparison.OrdinalIgnoreCase) ||
             target.StartsWith("ms-settings:", StringComparison.OrdinalIgnoreCase);
+
+        private static bool IsWindowsAppsExePath(string target) =>
+            target.Contains("\\WindowsApps\\", StringComparison.OrdinalIgnoreCase) &&
+            target.EndsWith(".exe", StringComparison.OrdinalIgnoreCase);
+
+        // ---------------------------------------------------------------
+        // Windows Settings — dedicated activation route (19.8.3)
+        //
+        // Root cause of "Settings still doesn't open in shell mode":
+        // every Settings button/tile/menu entry launched an
+        // "ms-settings:…" URI through the generic ShellExecute path. URI
+        // activation for the Settings app is shell plumbing — the URI is
+        // resolved and the app activated by components explorer.exe
+        // hosts — so without explorer as the shell the launch failed
+        // (silently or with a shell error), exactly like the AppsFolder
+        // parsing-name route did for Store apps in 19.8.2. The Shell
+        // Compatibility layer (19.8.1) only retried that same broken
+        // route behind the experience hosts.
+        //
+        // The fix: activate the Settings app DIRECTLY through
+        // IApplicationActivationManager with its AUMID, passing the full
+        // "ms-settings:<page>" URI as the activation arguments — that
+        // arguments parameter is exactly how Windows itself tells
+        // Settings which page to open. Fallback chain: activation fails →
+        // ensure the experience hosts + Explorer companion are up →
+        // retry activation once → explorer.exe with the URI argument via
+        // CreateProcess. Every step's HRESULT is logged. No ShellExecute
+        // on an ms-settings: URI happens anywhere after this change.
+        // ---------------------------------------------------------------
+
+        /// <summary>The Settings app's AppUserModelID.</summary>
+        public const string SettingsAppAumid =
+            "windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel";
+
+        /// <summary>Opens Windows Settings on the given page. Accepts a
+        /// full "ms-settings:…" URI, a bare page ("network-wifi") or ""
+        /// (Settings home). Returns true when Settings was started (by any
+        /// step of the fallback chain); never throws, never shows a system
+        /// dialog.</summary>
+        public static bool LaunchSettingsPage(string pageOrUri)
+        {
+            string uri = NormalizeSettingsUri(pageOrUri);
+            try
+            {
+                var first = PackagedAppActivator.Activate(SettingsAppAumid, uri);
+                if (first.Success) return true;
+                LogLaunchFailure(uri, "", new COMException(
+                    $"Settings activation failed (HRESULT 0x{first.HResult:X8}).", first.HResult));
+
+                // Bring the shell plumbing up, then retry activation once.
+                try
+                {
+                    ShellCompatService.EnsureExperienceHostsRunning();
+                    ShellCompatService.StartExplorerCompanionIfNeeded();
+                }
+                catch { }
+                var second = PackagedAppActivator.Activate(SettingsAppAumid, uri);
+                if (second.Success)
+                {
+                    LogLaunchFailure(uri, "", new InvalidOperationException(
+                        "Settings opened on the retry after ensuring experience hosts / Explorer companion."));
+                    return true;
+                }
+                LogLaunchFailure(uri, "", new COMException(
+                    $"Settings activation retry failed (HRESULT 0x{second.HResult:X8}).", second.HResult));
+
+                // Last resort: explorer.exe with the URI as its argument,
+                // started via CreateProcess (UseShellExecute = false) so
+                // this attempt cannot raise a shell error dialog either.
+                try
+                {
+                    string explorer = Path.Combine(
+                        Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+                    Process.Start(new ProcessStartInfo(explorer, $"\"{uri}\"")
+                    {
+                        UseShellExecute = false
+                    });
+                    return true;
+                }
+                catch (Exception ex) { LogLaunchFailure($"explorer.exe \"{uri}\"", "", ex); }
+            }
+            catch (Exception ex) { LogLaunchFailure(uri, "", ex); }
+            return false;
+        }
+
+        private static string NormalizeSettingsUri(string pageOrUri)
+        {
+            string s = (pageOrUri ?? "").Trim();
+            if (s.Length == 0) return "ms-settings:";
+            if (s.StartsWith("ms-settings:", StringComparison.OrdinalIgnoreCase)) return s;
+            if (s.StartsWith("ms-settings", StringComparison.OrdinalIgnoreCase)) return "ms-settings:";
+            return "ms-settings:" + s.TrimStart(':');
+        }
 
         /// <summary>One launch attempt via ShellExecuteEx (no shell error
         /// UI), plus the Explorer fallback for non-AppsFolder shell:
@@ -1027,7 +1226,11 @@ namespace GrouvyaDesktop.Services
                     lpVerb = asAdmin ? "runas" : null,
                     lpFile = target,
                     lpParameters = string.IsNullOrEmpty(arguments) ? null : arguments,
-                    lpDirectory = null,
+                    // 19.8.3: run file targets from their own folder —
+                    // apps that resolve DLLs/config relative to the
+                    // working directory failed to start when it was
+                    // left null (they inherited Smart DE's folder).
+                    lpDirectory = GetWorkingDirectoryFor(target),
                     nShow = SW_SHOWNORMAL
                 };
                 bool ok = ShellExecuteEx(ref sei);
@@ -1107,8 +1310,35 @@ namespace GrouvyaDesktop.Services
             catch { }
         }
 
+        /// <summary>The working directory for a file target: the folder
+        /// the file lives in. Null for URIs, shell: names and bare exe
+        /// names (PATH-resolved — inherit as before).</summary>
+        private static string? GetWorkingDirectoryFor(string target)
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(target)) return null;
+                if (target.StartsWith("shell:", StringComparison.OrdinalIgnoreCase) ||
+                    target.Contains("://") ||
+                    target.StartsWith("ms-", StringComparison.OrdinalIgnoreCase))
+                    return null;
+                string path = target.Trim().Trim('"');
+                if (!File.Exists(path)) return null;
+                string? dir = Path.GetDirectoryName(Path.GetFullPath(path));
+                return string.IsNullOrEmpty(dir) ? null : dir;
+            }
+            catch { return null; }
+        }
+
         public static void OpenUserFolder() => Launch("explorer.exe", Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
-        public static void OpenWindowsSettings(string uri = "ms-settings:") => Launch(uri);
+
+        /// <summary>Opens a Windows Settings page through the dedicated
+        /// activation route (19.8.3) — never ShellExecute on the URI.</summary>
+        public static void OpenWindowsSettings(string uri = "ms-settings:")
+        {
+            if (!LaunchSettingsPage(uri))
+                ShowLaunchFailureToast("Windows Settings", uri);
+        }
         public static void OpenControlPanel() => Launch("control.exe");
         public static void OpenAdminTools() => Launch("explorer.exe", "shell:::{D20EA4E1-3957-11d2-A40B-0C5020524153}");
         public static void OpenGodMode() => Launch("explorer.exe", "shell:::{ED7BA470-8E54-465E-825C-99712043E01C}");

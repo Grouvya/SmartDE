@@ -226,9 +226,16 @@ namespace GrouvyaDesktop.Services
                         bool isDir = Directory.Exists(entry);
                         string displayName = isDir ? fileName : Path.GetFileNameWithoutExtension(entry);
                         string target = entry;
+                        string lnkArgs = "";
                         if (!isDir && entry.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
                         {
-                            target = IconHelper.ResolveShortcut(entry).TargetPath;
+                            // 19.8.3: keep the shortcut's ARGUMENTS too —
+                            // they used to be dropped here, so an app
+                            // pinned from the desktop lost them (Squirrel
+                            // Update.exe --processStart case).
+                            var resolved = IconHelper.ResolveShortcut(entry);
+                            target = resolved.TargetPath;
+                            lnkArgs = resolved.Arguments;
                         }
 
                         long size = 0;
@@ -258,6 +265,7 @@ namespace GrouvyaDesktop.Services
                             Name = displayName,
                             FullPath = entry,
                             TargetPath = target,
+                            Arguments = lnkArgs,
                             Extension = string.IsNullOrEmpty(ext) ? "File" : ext,
                             Category = InferDesktopCategory(displayName, target, entry, isDir, ext),
                             SizeBytes = size,
