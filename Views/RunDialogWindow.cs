@@ -1,0 +1,254 @@
+using System;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using GrouvyaDesktop.Services;
+using Microsoft.Win32;
+
+namespace GrouvyaDesktop.Views
+{
+    /// <summary>
+    /// A classic Run dialog (the Win+R box Windows ships), which Smart DE did not
+    /// have: type a program, folder, document, settings URI (ms-settings:…) or URL
+    /// and it is opened through the shell. Remembers the last 15 commands in
+    /// ConfigService (DesktopConfig.RunHistory). Code-only window, styled like
+    /// CommandPaletteWindow.
+    /// </summary>
+    public class RunDialogWindow : Window
+    {
+        private readonly ComboBox _combo;
+        private readonly Border _root;
+        private readonly TextBlock _lblTitle;
+        private readonly TextBlock _lblHint;
+        private readonly TextBlock _lblOpen;
+        private readonly Button _btnBrowse;
+        private readonly Button _btnOk;
+        private readonly Button _btnCancel;
+
+        public RunDialogWindow()
+        {
+            Title = "Run";
+            Width = 470;
+            Height = 232;
+            WindowStyle = WindowStyle.None;
+            AllowsTransparency = true;
+            Background = Brushes.Transparent;
+            WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            ShowInTaskbar = false;
+            Topmost = true;
+
+            _root = new Border
+            {
+                CornerRadius = new CornerRadius(16),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(16),
+                Margin = new Thickness(8),
+                Effect = new System.Windows.Media.Effects.DropShadowEffect
+                {
+                    Color = Colors.Black,
+                    BlurRadius = 24,
+                    ShadowDepth = 6,
+                    Opacity = 0.48
+                }
+            };
+
+            var panel = new StackPanel();
+
+            _lblTitle = new TextBlock { Text = "Run", FontSize = 15, FontWeight = FontWeights.SemiBold };
+            panel.Children.Add(_lblTitle);
+
+            _lblHint = new TextBlock
+            {
+                Text = "Type the name of a program, folder, document, settings page (e.g. ms-settings:) or web address, and Smart DE will open it.",
+                FontSize = 11.5,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 4, 0, 12)
+            };
+            panel.Children.Add(_lblHint);
+
+            _lblOpen = new TextBlock { Text = "Open:", FontSize = 11.5, Margin = new Thickness(0, 0, 0, 4) };
+            panel.Children.Add(_lblOpen);
+
+            var inputRow = new Grid();
+            inputRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            inputRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            _combo = new ComboBox
+            {
+                IsEditable = true,
+                IsTextSearchEnabled = false,
+                FontSize = 12.5,
+                Padding = new Thickness(6, 3, 6, 3)
+            };
+            _combo.PreviewKeyDown += OnComboKeyDown;
+            inputRow.Children.Add(_combo);
+
+            _btnBrowse = new Button
+            {
+                Content = "Browse...",
+                Padding = new Thickness(10, 4, 10, 4),
+                Margin = new Thickness(8, 0, 0, 0),
+                BorderThickness = new Thickness(1),
+                Cursor = Cursors.Hand
+            };
+            _btnBrowse.Click += BtnBrowse_Click;
+            Grid.SetColumn(_btnBrowse, 1);
+            inputRow.Children.Add(_btnBrowse);
+            panel.Children.Add(inputRow);
+
+            var btnRow = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                Margin = new Thickness(0, 14, 0, 0)
+            };
+            _btnCancel = new Button
+            {
+                Content = "Cancel",
+                Padding = new Thickness(14, 5, 14, 5),
+                Margin = new Thickness(0, 0, 8, 0),
+                BorderThickness = new Thickness(1),
+                Cursor = Cursors.Hand
+            };
+            _btnCancel.Click += (_, _) => Hide();
+            btnRow.Children.Add(_btnCancel);
+
+            _btnOk = new Button
+            {
+                Content = "OK",
+                Padding = new Thickness(18, 5, 18, 5),
+                BorderThickness = new Thickness(1),
+                Cursor = Cursors.Hand,
+                IsDefault = true
+            };
+            _btnOk.Click += (_, _) => Execute();
+            btnRow.Children.Add(_btnOk);
+            panel.Children.Add(btnRow);
+
+            _root.Child = panel;
+            Content = _root;
+
+            SourceInitialized += (_, _) =>
+            {
+                Win32ShellService.PinToAllWorkspaces(this);
+                ThemeEngine.ApplyGlassBackdrop(this, rounded: true);
+            };
+            Deactivated += (_, _) => { if (IsVisible) Hide(); };
+            Closing += (_, e) => { if (!App.IsShuttingDown) { e.Cancel = true; Hide(); } };
+            ThemeEngine.ThemeChanged += () => Dispatcher.BeginInvoke(ApplyTheme);
+            ApplyTheme();
+        }
+
+        public void OpenDialog()
+        {
+            ApplyTheme();
+            _combo.Items.Clear();
+            foreach (var h in ConfigService.Current.RunHistory)
+                _combo.Items.Add(h);
+            _combo.Text = "";
+            Show();
+            UiAnimationHelper.AnimatePopIn(this, 140);
+            Activate();
+            _combo.Focus();
+        }
+
+        private void ApplyTheme()
+        {
+            _root.Background = ThemeEngine.BlendedBgBrush;
+            _root.BorderBrush = ThemeEngine.BorderBrush;
+            _lblTitle.Foreground = ThemeEngine.TextBrush;
+            _lblHint.Foreground = ThemeEngine.TextSecondaryBrush;
+            _lblOpen.Foreground = ThemeEngine.TextBrush;
+            _combo.Background = ThemeEngine.SurfaceBrush;
+            _combo.Foreground = ThemeEngine.TextBrush;
+            _combo.BorderBrush = ThemeEngine.BorderBrush;
+            _btnBrowse.Background = ThemeEngine.SurfaceBrush;
+            _btnBrowse.Foreground = ThemeEngine.TextBrush;
+            _btnBrowse.BorderBrush = ThemeEngine.BorderBrush;
+            _btnCancel.Background = ThemeEngine.SurfaceBrush;
+            _btnCancel.Foreground = ThemeEngine.TextBrush;
+            _btnCancel.BorderBrush = ThemeEngine.BorderBrush;
+            _btnOk.Background = ThemeEngine.AccentBrush;
+            _btnOk.Foreground = ThemeEngine.ContrastOnAccentBrush;
+            _btnOk.BorderBrush = ThemeEngine.AccentBrush;
+        }
+
+        private void OnComboKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Enter)
+            {
+                Execute();
+                e.Handled = true;
+            }
+            else if (e.Key == Key.Escape)
+            {
+                Hide();
+                e.Handled = true;
+            }
+        }
+
+        private void BtnBrowse_Click(object sender, RoutedEventArgs e)
+        {
+            var dlg = new OpenFileDialog
+            {
+                Title = "Browse",
+                Filter = "Programs (*.exe;*.com;*.bat;*.cmd)|*.exe;*.com;*.bat;*.cmd|All Files (*.*)|*.*"
+            };
+            if (dlg.ShowDialog() == true)
+            {
+                _combo.Text = dlg.FileName.Contains(' ') ? $"\"{dlg.FileName}\"" : dlg.FileName;
+                _combo.Focus();
+            }
+        }
+
+        private void Execute()
+        {
+            string input = (_combo.Text ?? "").Trim();
+            if (string.IsNullOrEmpty(input)) return;
+
+            string file;
+            string args;
+            if (input.StartsWith("\""))
+            {
+                int close = input.IndexOf('"', 1);
+                if (close > 1)
+                {
+                    file = input.Substring(1, close - 1);
+                    args = input.Substring(close + 1).Trim();
+                }
+                else
+                {
+                    file = input.Trim('"');
+                    args = "";
+                }
+            }
+            else
+            {
+                int sp = input.IndexOf(' ');
+                if (sp > 0)
+                {
+                    file = input.Substring(0, sp);
+                    args = input.Substring(sp + 1).Trim();
+                }
+                else
+                {
+                    file = input;
+                    args = "";
+                }
+            }
+
+            file = Environment.ExpandEnvironmentVariables(file);
+
+            var hist = ConfigService.Current.RunHistory;
+            hist.RemoveAll(h => h.Equals(input, StringComparison.OrdinalIgnoreCase));
+            hist.Insert(0, input);
+            while (hist.Count > 15) hist.RemoveAt(hist.Count - 1);
+            ConfigService.Save();
+
+            Hide();
+            Win32ShellService.Launch(file, args);
+        }
+    }
+}

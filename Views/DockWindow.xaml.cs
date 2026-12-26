@@ -50,7 +50,11 @@ namespace GrouvyaDesktop.Views
             {
                 Win32ShellService.PinToAllWorkspaces(this);
                 PositionDockToBottom();
+                ApplyDockAppBar();
                 ThemeEngine.ApplyGlassBackdrop(this, rounded: false);
+                var hwndSrc = System.Windows.Interop.HwndSource.FromHwnd(
+                    new System.Windows.Interop.WindowInteropHelper(this).Handle);
+                hwndSrc?.AddHook(DockWndProc);
             };
             Loaded += (_, _) => PositionDockToBottom();
 
@@ -85,8 +89,69 @@ namespace GrouvyaDesktop.Views
             Top = (_screenBounds.Bottom / _scaleY) - Height;
         }
 
+        /// <summary>
+        /// Reserves screen space for the dock the same way the Windows taskbar does,
+        /// so maximized windows stop at the dock instead of sliding underneath it:
+        /// auto-hide OFF → a regular bottom AppBar reserving the dock's full height;
+        /// auto-hide ON → an auto-hide AppBar, where Windows keeps only a ~2px
+        /// sliver and the dock slides over maximized windows when revealed.
+        /// If the bottom edge's auto-hide slot is already taken (e.g. by an
+        /// auto-hidden Windows taskbar), registration fails silently and the dock
+        /// keeps floating over windows exactly as it did before.
+        /// </summary>
+        public void ApplyDockAppBar()
+        {
+            Win32ShellService.UnregisterAppBar(this);
+            Win32ShellService.UnregisterAutoHideAppBar(this, Win32ShellService.ABE_BOTTOM);
+            if (ConfigService.Current.AutoHideDock)
+            {
+                Win32ShellService.RegisterAutoHideAppBar(this, Win32ShellService.ABE_BOTTOM);
+            }
+            else
+            {
+                Win32ShellService.RegisterAppBar(this, Win32ShellService.ABE_BOTTOM, 82);
+            }
+        }
+
+        public void ApplyDockPreferences()
+        {
+            ApplyDockAppBar();
+            if (!ConfigService.Current.AutoHideDock && !_isDockShown)
+                SlideDock(show: true);
+            RenderIcons();
+        }
+
+        private DateTime _lastDockAppBarAssertUtc = DateTime.MinValue;
+
+        private IntPtr DockWndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            if (msg == Win32ShellService.AppBarCallbackMessage &&
+                wParam.ToInt32() == Win32ShellService.ABN_POSCHANGED)
+            {
+                // The AppBar layout changed elsewhere: re-assert the Dock's
+                // reservation (debounced against echoes of our own SETPOS).
+                if ((DateTime.UtcNow - _lastDockAppBarAssertUtc).TotalMilliseconds > 600)
+                {
+                    _lastDockAppBarAssertUtc = DateTime.UtcNow;
+                    ApplyDockAppBar();
+                }
+            }
+            else if (msg == Win32ShellService.TaskbarCreatedMessageId)
+            {
+                // Explorer (re)started: AppBar registrations were lost — redo them.
+                _lastDockAppBarAssertUtc = DateTime.UtcNow;
+                ApplyDockAppBar();
+            }
+            return IntPtr.Zero;
+        }
+
         private void UpdateAutoHide()
         {
+            if (!ConfigService.Current.AutoHideDock)
+            {
+                if (!_isDockShown) SlideDock(show: true);
+                return;
+            }
             if (!GetCursorPos(out var pt)) return;
             var bounds = _screenBounds;
 
@@ -357,9 +422,17 @@ namespace GrouvyaDesktop.Views
                 header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
+                string ramHint = "";
+                try
+                {
+                    using var pr = System.Diagnostics.Process.GetProcessById((int)w.ProcessId);
+                    ramHint = $" • {pr.WorkingSet64 / (1024 * 1024)} MB";
+                }
+                catch { }
+
                 var titleTb = new TextBlock
                 {
-                    Text = string.IsNullOrWhiteSpace(w.Title) ? item.Name : w.Title,
+                    Text = (string.IsNullOrWhiteSpace(w.Title) ? item.Name : w.Title) + ramHint,
                     FontSize = 11,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = ThemeEngine.TextBrush,
@@ -525,10 +598,11 @@ namespace GrouvyaDesktop.Views
 
         private Border CreateDockButton(DockItemViewModel item, int index)
         {
+            int sz = Math.Clamp(ConfigService.Current.DockIconSize, 38, 64);
             var container = new Border
             {
-                Width = 50,
-                Height = 52,
+                Width = sz,
+                Height = sz + 2,
                 Margin = new Thickness(3, 0, 3, 0),
                 CornerRadius = new CornerRadius(12),
                 Background = item.IsActive ? ThemeEngine.SurfaceHoverBrush : Brushes.Transparent,
@@ -544,11 +618,12 @@ namespace GrouvyaDesktop.Views
             stack.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             stack.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
+            int imgSz = Math.Max(22, sz - 18);
             var img = new Image
             {
                 Source = item.Icon,
-                Width = 32,
-                Height = 32,
+                Width = imgSz,
+                Height = imgSz,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
                 RenderTransformOrigin = new Point(0.5, 0.5),
@@ -657,7 +732,7 @@ namespace GrouvyaDesktop.Views
             // Hover neighbor magnification animation & live DWM thumbnail preview
             container.MouseEnter += (_, _) =>
             {
-                if (!item.IsActive) container.Background = ThemeEngine.SurfaceBrush;
+                if (!item.IsActive) container.Background = ThemeEngine.SurfaceHoverBrush;
                 ApplyDockMagnification(index);
                 _previewHideTimer?.Stop();
                 if (item.Windows.Count > 0)
@@ -690,9 +765,16 @@ namespace GrouvyaDesktop.Views
             container.MouseLeftButtonUp += (_, _) => HandleDockItemClick(item, container);
             container.MouseRightButtonUp += (_, _) => ShowDockContextMenu(item, container);
 
-            // Drop files onto Dock app icon to open them with that app
+            // Drop files onto Dock app icon OR reorder pinned Dock icons
             container.DragOver += (_, e) =>
             {
+                if (item.IsPinned && e.Data.GetDataPresent("GrouvyaDockItem"))
+                {
+                    e.Effects = DragDropEffects.Move;
+                    container.Background = ThemeEngine.AccentBrush;
+                    e.Handled = true;
+                    return;
+                }
                 if (!Directory.Exists(item.ExecutablePath) &&
                     (e.Data.GetDataPresent(DataFormats.FileDrop) || e.Data.GetDataPresent("GrouvyaDesktopIcon")))
                 {
@@ -708,7 +790,30 @@ namespace GrouvyaDesktop.Views
             container.Drop += (_, e) =>
             {
                 container.Background = item.IsActive ? ThemeEngine.SurfaceHoverBrush : Brushes.Transparent;
+                if (item.IsPinned && e.Data.GetDataPresent("GrouvyaDockItem") &&
+                    e.Data.GetData("GrouvyaDockItem") is DockItemViewModel dragged && dragged.IsPinned)
+                {
+                    var pins = ConfigService.Current.PinnedApps;
+                    int fromIdx = pins.FindIndex(p => p.ExecutablePath.Equals(dragged.ExecutablePath, StringComparison.OrdinalIgnoreCase));
+                    int toIdx = pins.FindIndex(p => p.ExecutablePath.Equals(item.ExecutablePath, StringComparison.OrdinalIgnoreCase));
+                    if (fromIdx >= 0 && toIdx >= 0 && fromIdx != toIdx)
+                    {
+                        var moved = pins[fromIdx];
+                        pins.RemoveAt(fromIdx);
+                        pins.Insert(toIdx, moved);
+                        ConfigService.Save();
+                        RefreshDock(force: true);
+                    }
+                    e.Handled = true;
+                    return;
+                }
+
                 if (Directory.Exists(item.ExecutablePath)) return;
+
+                // Packaged (Store) apps are activated by AUMID and cannot
+                // receive a dropped file as a command-line argument — ignore
+                // file drops on them instead of attempting a broken launch.
+                if (item.ExecutablePath.StartsWith("shell:", StringComparison.OrdinalIgnoreCase)) return;
 
                 if (e.Data.GetDataPresent(DataFormats.FileDrop) &&
                     e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0)
@@ -1108,6 +1213,17 @@ namespace GrouvyaDesktop.Views
                     foreach (var w in item.Windows) Win32ShellService.CloseWindow(w.Hwnd);
                 };
                 menu.Items.Add(miClose);
+
+                var miKill = new MenuItem { Header = "Force Kill Process" };
+                miKill.Click += (_, _) =>
+                {
+                    foreach (var pid in item.Windows.Select(w => w.ProcessId).Distinct())
+                    {
+                        try { System.Diagnostics.Process.GetProcessById((int)pid).Kill(entireProcessTree: true); } catch { }
+                    }
+                    _ = Dispatcher.BeginInvoke(() => RefreshDock(force: true), DispatcherPriority.Background);
+                };
+                menu.Items.Add(miKill);
             }
 
             anchor.ContextMenu = menu;

@@ -1,0 +1,210 @@
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using GrouvyaDesktop.Models;
+
+namespace GrouvyaDesktop.Services
+{
+    /// <summary>
+    /// Enumerates installed Microsoft Store / packaged (UWP/MSIX) apps by reading the
+    /// shell AppsFolder (shell:AppsFolder) through Shell.Application COM — the same
+    /// dynamic-COM style the rest of the codebase uses (WScript.Shell, Shell.Application).
+    /// Each app is launched through its AppsFolder parsing name:
+    /// shell:AppsFolder\&lt;AppUserModelID&gt; (ShellExecute / explorer handles it).
+    /// Icons come from IShellItemImageFactory on that same parsing name.
+    /// </summary>
+    public static class StoreAppService
+    {
+        private static List<AppEntry>? _cachedApps;
+
+        [ComImport]
+        [Guid("BCC18B79-BA16-442F-80C4-8A59C30C463B")]
+        [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IShellItemImageFactory
+        {
+            [PreserveSig]
+            int GetImage(SIZE size, int flags, out IntPtr phbm);
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct SIZE
+        {
+            public int cx;
+            public int cy;
+        }
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        private static extern int SHCreateItemFromParsingName(string pszPath, IntPtr pbc, ref Guid riid, out IShellItemImageFactory ppv);
+
+        [DllImport("gdi32.dll")]
+        private static extern bool DeleteObject(IntPtr hObject);
+
+        private const int SIIGBF_BIGGERSIZEOK = 0x00000001;
+
+        public static List<AppEntry> GetStoreApps(bool forceRefresh = false)
+        {
+            if (_cachedApps != null && !forceRefresh) return _cachedApps;
+
+            // Shell.Application COM wants an STA thread; app discovery is also called
+            // from background (MTA) threads, so always enumerate on a dedicated STA thread.
+            List<AppEntry> result = new();
+            try
+            {
+                var thread = new Thread(() =>
+                {
+                    try { result = EnumerateAppsFolder(); }
+                    catch { }
+                });
+                thread.SetApartmentState(ApartmentState.STA);
+                thread.IsBackground = true;
+                thread.Start();
+                if (!thread.Join(TimeSpan.FromSeconds(30)))
+                    return _cachedApps ?? new List<AppEntry>();
+            }
+            catch { }
+
+            _cachedApps = result;
+            return _cachedApps;
+        }
+
+        public static List<DesktopIconItem> GetStoreDesktopItems()
+        {
+            var items = new List<DesktopIconItem>();
+            foreach (var app in GetStoreApps())
+            {
+                items.Add(new DesktopIconItem
+                {
+                    Name = app.Name,
+                    FullPath = app.TargetPath,
+                    TargetPath = app.TargetPath,
+                    Extension = "Store App",
+                    Category = "Microsoft Store",
+                    IsDirectory = false,
+                    IsDriveOrShare = false,
+                    Icon = app.Icon
+                });
+            }
+            return items;
+        }
+
+        private static List<AppEntry> EnumerateAppsFolder()
+        {
+            var apps = new List<AppEntry>();
+            var seenAumids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            Type? shellType = Type.GetTypeFromProgID("Shell.Application");
+            if (shellType == null) return apps;
+            dynamic? shell = Activator.CreateInstance(shellType);
+            if (shell == null) return apps;
+
+            try
+            {
+                dynamic? folder = shell.NameSpace("shell:AppsFolder");
+                if (folder == null) return apps;
+                try
+                {
+                    dynamic items = folder.Items();
+                    int count = 0;
+                    try { count = (int)items.Count; } catch { }
+                    for (int i = 0; i < count; i++)
+                    {
+                        dynamic? item = null;
+                        try
+                        {
+                            item = items.Item(i);
+                            if (item == null) continue;
+
+                            string name = (item.Name ?? "").ToString().Trim();
+                            string aumid = (item.Path ?? "").ToString().Trim();
+                            if (string.IsNullOrWhiteSpace(name) || !IsPackagedAppId(aumid)) continue;
+                            if (!seenAumids.Add(aumid)) continue;
+
+                            string target = "shell:AppsFolder\\" + aumid;
+                            apps.Add(new AppEntry
+                            {
+                                Name = name,
+                                TargetPath = target,
+                                Arguments = "",
+                                Category = AppDiscoveryService.InferCategoryByName(name),
+                                Icon = GetAppsFolderIcon(aumid),
+                                IsSystemItem = false
+                            });
+                        }
+                        catch { }
+                        finally
+                        {
+                            if (item != null)
+                            {
+                                try { Marshal.FinalReleaseComObject(item); } catch { }
+                            }
+                        }
+                    }
+                }
+                finally
+                {
+                    try { Marshal.FinalReleaseComObject(folder); } catch { }
+                }
+            }
+            finally
+            {
+                Marshal.FinalReleaseComObject(shell);
+            }
+
+            return apps;
+        }
+
+        /// <summary>
+        /// An AppsFolder item is a packaged (Store/MSIX) app when its Path is an
+        /// AppUserModelID: "PackageFamilyName!AppId", where the family name always
+        /// carries the "_publisherhash" suffix. Win32 entries in AppsFolder use file
+        /// paths, GUIDs or "Microsoft.AutoGenerated.{…}" ids instead — excluded here.
+        /// </summary>
+        private static bool IsPackagedAppId(string aumid)
+        {
+            if (string.IsNullOrWhiteSpace(aumid)) return false;
+            int bang = aumid.IndexOf('!');
+            if (bang <= 0 || bang == aumid.Length - 1) return false;
+            if (aumid.IndexOf('\\') >= 0 || aumid.IndexOf('/') >= 0 || aumid.IndexOf(':') >= 0) return false;
+            string family = aumid.Substring(0, bang);
+            if (family.StartsWith("Microsoft.AutoGenerated.", StringComparison.OrdinalIgnoreCase)) return false;
+            return family.Contains('_');
+        }
+
+        private static ImageSource? GetAppsFolderIcon(string aumid)
+        {
+            IntPtr hbm = IntPtr.Zero;
+            IShellItemImageFactory? factory = null;
+            try
+            {
+                Guid iid = new("BCC18B79-BA16-442F-80C4-8A59C30C463B");
+                int hrCreate = SHCreateItemFromParsingName("shell:AppsFolder\\" + aumid, IntPtr.Zero, ref iid, out factory);
+                if (hrCreate != 0 || factory == null) return null;
+
+                int hr = factory.GetImage(new SIZE { cx = 48, cy = 48 }, SIIGBF_BIGGERSIZEOK, out hbm);
+                if (hr != 0 || hbm == IntPtr.Zero) return null;
+
+                var src = Imaging.CreateBitmapSourceFromHBitmap(
+                    hbm, IntPtr.Zero, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+                src.Freeze();
+                return src;
+            }
+            catch
+            {
+                return null;
+            }
+            finally
+            {
+                if (factory != null)
+                {
+                    try { Marshal.ReleaseComObject(factory); } catch { }
+                }
+                if (hbm != IntPtr.Zero) DeleteObject(hbm);
+            }
+        }
+    }
+}

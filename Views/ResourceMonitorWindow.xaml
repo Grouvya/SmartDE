@@ -143,6 +143,7 @@
                 </Grid.RowDefinitions>
                 <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,8">
                     <Button x:Name="BtnScanStorage" Click="BtnScanStorage_Click" Content="Scan User Folders" Padding="10,5" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand"/>
+                    <Button x:Name="BtnScanLargeFiles" Click="BtnScanLargeFiles_Click" Content="Large Files (&gt;100MB)" Padding="10,5" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand"/>
                     <Button x:Name="BtnCleanTemp" Click="BtnCleanTemp_Click" Content="Clean Temp Files" Padding="10,5" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand"/>
                     <Button x:Name="BtnEmptyRecycle" Click="BtnEmptyRecycle_Click" Content="Empty Recycle Bin" Padding="10,5" BorderThickness="1" Cursor="Hand"/>
                 </StackPanel>
@@ -153,10 +154,14 @@
             </Grid>
 
             <!-- Footer -->
-            <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
-                <Button x:Name="BtnTaskMgr" Click="BtnTaskMgr_Click" Content="Open Task Manager" Padding="12,6" Margin="0,0,8,0" BorderThickness="1" Cursor="Hand"/>
-                <Button x:Name="BtnResMon" Click="BtnResMon_Click" Content="Windows Resource Monitor" Padding="12,6" BorderThickness="1" Cursor="Hand"/>
-            </StackPanel>
+            <Grid Grid.Row="3" Margin="0,12,0,0">
+                <TextBlock x:Name="TxtSysUptime" Text="Uptime: 0h 0m" FontSize="11" VerticalAlignment="Center" HorizontalAlignment="Left"/>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button x:Name="BtnCopySpecs" Click="BtnCopySpecs_Click" Content="Copy Specs" Padding="10,6" Margin="0,0,8,0" BorderThickness="1" Cursor="Hand"/>
+                    <Button x:Name="BtnTaskMgr" Click="BtnTaskMgr_Click" Content="Open Task Manager" Padding="12,6" Margin="0,0,8,0" BorderThickness="1" Cursor="Hand"/>
+                    <Button x:Name="BtnResMon" Click="BtnResMon_Click" Content="Windows Resource Monitor" Padding="12,6" BorderThickness="1" Cursor="Hand"/>
+                </StackPanel>
+            </Grid>
         </Grid>
     </Border>
 </Window>

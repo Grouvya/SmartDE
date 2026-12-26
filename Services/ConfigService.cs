@@ -91,10 +91,12 @@ namespace GrouvyaDesktop.Services
             cfg.DeviceVolumes ??= new();
             cfg.WorkspaceIconPositions ??= new();
             cfg.RecentApps ??= new();
+            cfg.RunHistory ??= new();
             cfg.TopBarQuickApps ??= new();
             cfg.ScheduledTasks ??= new();
             cfg.LastSessionApps ??= new();
             cfg.TextSnippets ??= new() { [";date"] = "{date}", [";uuid"] = "{uuid}", [";sig"] = "Best regards, {user}" };
+            cfg.FavoriteApps ??= new();
             return cfg;
         }
 

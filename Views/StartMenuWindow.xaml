@@ -14,7 +14,7 @@
     <WindowChrome.WindowChrome>
         <WindowChrome CaptionHeight="0" ResizeBorderThickness="6" GlassFrameThickness="0" UseAeroCaptionButtons="False"/>
     </WindowChrome.WindowChrome>
-    <Border x:Name="MenuRoot" CornerRadius="18" BorderThickness="1" Padding="18" Margin="8">
+    <Border x:Name="MenuRoot" CornerRadius="{StaticResource CardCornerRadius}" BorderThickness="1" Padding="{StaticResource SpacePad16}" Margin="8">
         <Border.Effect>
             <DropShadowEffect Color="Black" BlurRadius="22" ShadowDepth="5" Opacity="0.45"/>
         </Border.Effect>
@@ -131,6 +131,7 @@
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                         <Button x:Name="BtnPowerLock" Click="BtnPowerLock_Click" Content="Lock" Padding="10,5" Margin="3,0" BorderThickness="1" Cursor="Hand"/>
                         <Button x:Name="BtnPowerSleep" Click="BtnPowerSleep_Click" Content="Sleep" Padding="10,5" Margin="3,0" BorderThickness="1" Cursor="Hand"/>
+                        <Button x:Name="BtnPowerSignOut" Click="BtnPowerSignOut_Click" Content="Sign Out" Padding="10,5" Margin="3,0" BorderThickness="1" Cursor="Hand"/>
                         <Button x:Name="BtnPowerRestart" Click="BtnPowerRestart_Click" Content="Restart" Padding="10,5" Margin="3,0" BorderThickness="1" Cursor="Hand"/>
                         <Button x:Name="BtnPowerShutdown" Click="BtnPowerShutdown_Click" Content="Shut Down" Padding="10,5" Margin="3,0" BorderThickness="1" Cursor="Hand"/>
                     </StackPanel>

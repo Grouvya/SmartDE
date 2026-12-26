@@ -41,6 +41,7 @@ namespace GrouvyaDesktop.Views
 
             int noteIdx = Math.Clamp(ConfigService.Current.ActiveStickyNoteIndex, 0, 2);
             TxtStickyNote.Text = ConfigService.Current.StickyNotes[noteIdx];
+            TxtStickyNote.FontSize = Math.Clamp(ConfigService.Current.StickyNoteFontSize, 9, 24);
             _loading = false;
 
             BuildNoteColorDots();
@@ -69,6 +70,7 @@ namespace GrouvyaDesktop.Views
             var (cpu, ram) = SystemMonitorService.CaptureLite();
             TxtWidgetStats.Text = $"CPU {cpu:F0}%  RAM {ram:F0}%";
             TxtMediaTrack.Text = MediaService.GetNowPlayingLabel();
+            RenderReminders();
             try
             {
                 var utc = DateTime.UtcNow;
@@ -139,7 +141,7 @@ namespace GrouvyaDesktop.Views
                 tb.BorderBrush = ThemeEngine.BorderBrush;
             }
 
-            foreach (var b in new[] { BtnTimerToggle, BtnTimerReset, BtnAddCustomWidget, BtnWidgetCollapse })
+            foreach (var b in new[] { BtnTimerToggle, BtnTimerReset, BtnAddCustomWidget, BtnWidgetCollapse, BtnNoteFontDec, BtnNoteFontInc, BtnNoteCopy })
             {
                 b.Background = ThemeEngine.SurfaceBrush;
                 b.Foreground = fg;
@@ -161,6 +163,27 @@ namespace GrouvyaDesktop.Views
             if (ConfigService.Current.StickyNotes.Count > noteIdx)
                 ConfigService.Current.StickyNotes[noteIdx] = TxtStickyNote.Text;
             ConfigService.Save();
+        }
+
+        private void BtnNoteFontDec_Click(object sender, RoutedEventArgs e)
+        {
+            ConfigService.Current.StickyNoteFontSize = Math.Clamp(ConfigService.Current.StickyNoteFontSize - 1, 9, 24);
+            TxtStickyNote.FontSize = ConfigService.Current.StickyNoteFontSize;
+            ConfigService.Save();
+        }
+
+        private void BtnNoteFontInc_Click(object sender, RoutedEventArgs e)
+        {
+            ConfigService.Current.StickyNoteFontSize = Math.Clamp(ConfigService.Current.StickyNoteFontSize + 1, 9, 24);
+            TxtStickyNote.FontSize = ConfigService.Current.StickyNoteFontSize;
+            ConfigService.Save();
+        }
+
+        private void BtnNoteCopy_Click(object sender, RoutedEventArgs e)
+        {
+            if (string.IsNullOrWhiteSpace(TxtStickyNote.Text)) return;
+            ClipboardService.CopyToClipboard(TxtStickyNote.Text);
+            NotificationService.AddToast("Sticky Note", "Note Copied", "Copied to clipboard.");
         }
 
         private void BtnNoteTab_Click(object sender, RoutedEventArgs e)
@@ -295,6 +318,26 @@ namespace GrouvyaDesktop.Views
             if (string.IsNullOrEmpty(_miniCalcCopyVal)) return;
             ClipboardService.CopyToClipboard(_miniCalcCopyVal);
             NotificationService.AddToast("Calculator", "Result Copied", _miniCalcCopyVal);
+        }
+
+        private void RenderReminders()
+        {
+            RemindersPanel.Children.Clear();
+            var upcoming = ConfigService.Current.Reminders.Where(r => !r.Done).Take(3).ToList();
+            RemindersSection.Visibility = upcoming.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            foreach (var r in upcoming)
+            {
+                var captured = r;
+                var row = new Grid { Margin = new Thickness(0, 1, 0, 1) };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                row.Children.Add(new TextBlock { Text = $"🔔 {captured.Title} ({captured.Date})", FontSize = 11, Foreground = ThemeEngine.TextBrush, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
+                var done = new Button { Content = "✓", FontSize = 10, Padding = new Thickness(5, 1, 5, 1), Background = ThemeEngine.SurfaceBrush, Foreground = ThemeEngine.AccentBrush, BorderBrush = ThemeEngine.BorderBrush, BorderThickness = new Thickness(1), Cursor = Cursors.Hand };
+                done.Click += (_, _) => { captured.Done = true; ConfigService.Save(); RenderReminders(); };
+                Grid.SetColumn(done, 1);
+                row.Children.Add(done);
+                RemindersPanel.Children.Add(row);
+            }
         }
 
         private void BtnWPrev_Click(object sender, RoutedEventArgs e) => MediaService.PrevTrack();

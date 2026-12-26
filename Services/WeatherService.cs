@@ -29,6 +29,11 @@ namespace GrouvyaDesktop.Services
         private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(5) };
         public static WeatherSnapshot Current { get; private set; } = new();
 
+        public static double ConvertTemp(double tempC)
+            => ConfigService.Current.WeatherUseFahrenheit ? (tempC * 9.0 / 5.0) + 32.0 : tempC;
+
+        public static string UnitSuffix => ConfigService.Current.WeatherUseFahrenheit ? "°F" : "°C";
+
         public static async Task<WeatherSnapshot> RefreshAsync()
         {
             try
@@ -37,22 +42,46 @@ namespace GrouvyaDesktop.Services
                 double lon = -0.1278;
                 string city = "Local";
 
-                try
+                string customCity = ConfigService.Current.WeatherCity?.Trim() ?? "";
+                bool geocoded = false;
+                if (!string.IsNullOrEmpty(customCity))
                 {
-                    string geoJson = await Http.GetStringAsync("https://ipwho.is/");
-                    using var geoDoc = JsonDocument.Parse(geoJson);
-                    if (geoDoc.RootElement.TryGetProperty("latitude", out var latEl) &&
-                        geoDoc.RootElement.TryGetProperty("longitude", out var lonEl))
+                    try
                     {
-                        lat = latEl.GetDouble();
-                        lon = lonEl.GetDouble();
+                        string gUrl = $"https://geocoding-api.open-meteo.com/v1/search?name={Uri.EscapeDataString(customCity)}&count=1";
+                        string gJson = await Http.GetStringAsync(gUrl);
+                        using var gDoc = JsonDocument.Parse(gJson);
+                        if (gDoc.RootElement.TryGetProperty("results", out var res) && res.GetArrayLength() > 0)
+                        {
+                            var first = res[0];
+                            lat = first.GetProperty("latitude").GetDouble();
+                            lon = first.GetProperty("longitude").GetDouble();
+                            city = first.TryGetProperty("name", out var n) ? (n.GetString() ?? customCity) : customCity;
+                            geocoded = true;
+                        }
                     }
-                    if (geoDoc.RootElement.TryGetProperty("city", out var cityEl))
-                    {
-                        city = cityEl.GetString() ?? "Local";
-                    }
+                    catch { }
                 }
-                catch { }
+
+                if (!geocoded)
+                {
+                    try
+                    {
+                        string geoJson = await Http.GetStringAsync("https://ipwho.is/");
+                        using var geoDoc = JsonDocument.Parse(geoJson);
+                        if (geoDoc.RootElement.TryGetProperty("latitude", out var latEl) &&
+                            geoDoc.RootElement.TryGetProperty("longitude", out var lonEl))
+                        {
+                            lat = latEl.GetDouble();
+                            lon = lonEl.GetDouble();
+                        }
+                        if (geoDoc.RootElement.TryGetProperty("city", out var cityEl))
+                        {
+                            city = cityEl.GetString() ?? "Local";
+                        }
+                    }
+                    catch { }
+                }
 
                 string url = $"https://api.open-meteo.com/v1/forecast?latitude={lat.ToString(System.Globalization.CultureInfo.InvariantCulture)}&longitude={lon.ToString(System.Globalization.CultureInfo.InvariantCulture)}&current=temperature_2m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=5";
                 string json = await Http.GetStringAsync(url);

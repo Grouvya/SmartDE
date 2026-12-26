@@ -16,16 +16,14 @@
         <WindowChrome CaptionHeight="0" ResizeBorderThickness="6" GlassFrameThickness="0" UseAeroCaptionButtons="False"/>
     </WindowChrome.WindowChrome>
     <Window.Resources>
-        <Style x:Key="SettingsSectionCard" TargetType="Border">
+        <!-- Section cards share the panel card tokens (CardBorderStyle:
+             SectionCardCornerRadius 12 + SpacePad12) via the token style. -->
+        <Style x:Key="SettingsSectionCard" TargetType="Border" BasedOn="{StaticResource CardBorderStyle}">
             <Setter Property="Background" Value="{DynamicResource ThemeSurfaceBrush}"/>
-            <Setter Property="BorderBrush" Value="{DynamicResource ThemeBorderBrush}"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="12"/>
-            <Setter Property="Padding" Value="12"/>
             <Setter Property="Margin" Value="0,0,0,10"/>
         </Style>
     </Window.Resources>
-    <Border x:Name="RootBorder" CornerRadius="16" BorderThickness="1" Padding="18" Margin="8">
+    <Border x:Name="RootBorder" CornerRadius="{StaticResource CardCornerRadius}" BorderThickness="1" Padding="{StaticResource SpacePad16}" Margin="8">
         <Border.Effect>
             <DropShadowEffect Color="Black" BlurRadius="24" ShadowDepth="6" Opacity="0.48"/>
         </Border.Effect>
@@ -248,10 +246,18 @@
                                     <StackPanel>
                                         <CheckBox x:Name="ChkShowDesktopIcons" Content="Show Interactive Desktop Icons" FontSize="13"
                                                   Checked="ChkShowDesktopIcons_Changed" Unchecked="ChkShowDesktopIcons_Changed" Margin="0,0,0,8"/>
+                                        <CheckBox x:Name="ChkShowStoreApps" Content="Show Microsoft Store Apps in Start Menu &amp; on Desktop" FontSize="13"
+                                                  Checked="ChkShowStoreApps_Changed" Unchecked="ChkShowStoreApps_Changed" Margin="0,0,0,8"/>
                                         <CheckBox x:Name="ChkSmartDesktopStacks" Content="Group Desktop Icons into Smart Category Stacks" FontSize="13"
                                                   Checked="ChkSmartDesktopStacks_Changed" Unchecked="ChkSmartDesktopStacks_Changed" Margin="0,0,0,8"/>
                                         <CheckBox x:Name="ChkDesktopWidgets" Content="Show Desktop Sticky Note &amp; Focus Timer Widget" FontSize="13"
-                                                  Checked="ChkDesktopWidgets_Changed" Unchecked="ChkDesktopWidgets_Changed"/>
+                                                  Checked="ChkDesktopWidgets_Changed" Unchecked="ChkDesktopWidgets_Changed" Margin="0,0,0,8"/>
+                                        <CheckBox x:Name="ChkAutoHideDock" Content="Auto-Hide Bottom Dock (Reveal at Bottom Edge)" FontSize="13"
+                                                  Checked="ChkDockPrefs_Changed" Unchecked="ChkDockPrefs_Changed" Margin="0,0,0,8"/>
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="Dock Icon Size:" FontSize="12.5" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                            <ComboBox x:Name="CmbDockSize" Width="140" Padding="6,3" SelectionChanged="CmbDockSize_Changed"/>
+                                        </StackPanel>
                                     </StackPanel>
                                 </Border>
 
@@ -370,6 +376,26 @@
                                         </UniformGrid>
                                         <CheckBox x:Name="ChkMinimizeOthersOnFocus" Content="Minimize background windows when Focus Mode starts" FontSize="12" Margin="0,6,0,0"
                                                   Checked="ChkTopBarStats_Changed" Unchecked="ChkTopBarStats_Changed"/>
+                                        <CheckBox x:Name="ChkCompactTopBar" Content="Compact TopBar Mode (slimmer 34px bar for smaller screens)" FontSize="12" Margin="0,4,0,0"
+                                                  Checked="ChkTopBarStats_Changed" Unchecked="ChkTopBarStats_Changed"/>
+                                    </StackPanel>
+                                </Border>
+
+                                <Border Style="{StaticResource SettingsSectionCard}">
+                                    <StackPanel>
+                                        <TextBlock x:Name="LblWinService" Text="Windows Service (Boot Watchdog)" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                                        <TextBlock x:Name="TxtServiceStatus" Text="Service status: Not installed" FontSize="12" Margin="0,0,0,4"/>
+                                        <TextBlock x:Name="TxtServiceHint" FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,8"
+                                                   Text="The watchdog service starts with Windows, launches the Smart DE UI when you sign in, and restarts it if it crashes. The UI itself never runs inside the service. While the service is in charge, Smart DE is the shell: the Windows taskbar stays hidden and 'Restore Windows Taskbar &amp; Exit' is disabled. Installing, starting, stopping or removing the service needs administrator approval (UAC). The service is never installed automatically — only when you click Install."/>
+                                        <CheckBox x:Name="ChkServiceKeepRunning" Content="Service keeps Smart DE running (restart the UI if it crashes)" FontSize="12.5"
+                                                  Checked="ChkServiceKeepRunning_Changed" Unchecked="ChkServiceKeepRunning_Changed" Margin="0,0,0,8"/>
+                                        <WrapPanel>
+                                            <Button x:Name="BtnServiceInstall" Click="BtnServiceInstall_Click" Content="Install Service" Padding="10,5" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand"/>
+                                            <Button x:Name="BtnServiceUninstall" Click="BtnServiceUninstall_Click" Content="Uninstall" Padding="10,5" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand"/>
+                                            <Button x:Name="BtnServiceStart" Click="BtnServiceStart_Click" Content="Start" Padding="10,5" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand"/>
+                                            <Button x:Name="BtnServiceStop" Click="BtnServiceStop_Click" Content="Stop" Padding="10,5" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand"/>
+                                            <Button x:Name="BtnServiceRefresh" Click="BtnServiceRefresh_Click" Content="Refresh Status" Padding="10,5" BorderThickness="1" Cursor="Hand"/>
+                                        </WrapPanel>
                                     </StackPanel>
                                 </Border>
 
@@ -402,6 +428,7 @@
                                             <Button x:Name="BtnViewLog" Click="BtnViewLog_Click" Content="View App Log" Padding="10,8" Margin="3" BorderThickness="1" Cursor="Hand"/>
                                             <Button x:Name="BtnResetDesktopLayout" Click="BtnResetDesktopLayout_Click" Content="Reset Desktop Positions" Padding="10,8" Margin="3" BorderThickness="1" Cursor="Hand"/>
                                             <Button x:Name="BtnEmojiFolderIcon" Click="BtnEmojiFolderIcon_Click" Content="Emoji Folder Icon..." Padding="10,8" Margin="3" BorderThickness="1" Cursor="Hand"/>
+                                            <Button x:Name="BtnRestartSmartDe" Click="BtnRestartSmartDe_Click" Content="Restart Smart DE" Padding="10,8" Margin="3" BorderThickness="1" Cursor="Hand"/>
                                         </UniformGrid>
                                     </StackPanel>
                                 </Border>
@@ -485,6 +512,10 @@
                                             <StackPanel Margin="0,0,6,4">
                                                 <TextBlock x:Name="LblHkTop" Text="Toggle Always on Top" FontSize="11"/>
                                                 <TextBox x:Name="TxtHkTop" Padding="6,4" IsReadOnly="True" PreviewKeyDown="HotkeyBox_PreviewKeyDown"/>
+                                            </StackPanel>
+                                            <StackPanel Margin="0,0,0,4">
+                                                <TextBlock x:Name="LblHkRun" Text="Run Dialog" FontSize="11"/>
+                                                <TextBox x:Name="TxtHkRun" Padding="6,4" IsReadOnly="True" PreviewKeyDown="HotkeyBox_PreviewKeyDown"/>
                                             </StackPanel>
                                         </UniformGrid>
                                         <Button x:Name="BtnApplyHotkeys" Click="BtnApplyHotkeys_Click" Content="Apply Global Hotkeys" HorizontalAlignment="Left" Padding="10,5" BorderThickness="1" Cursor="Hand"/>

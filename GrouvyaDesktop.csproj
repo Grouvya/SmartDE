@@ -8,14 +8,15 @@
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <StartupObject>GrouvyaDesktop.Program</StartupObject>
     <AssemblyName>GrouvyaDesktop</AssemblyName>
     <RootNamespace>GrouvyaDesktop</RootNamespace>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <Product>Smart DE</Product>
     <Title>Smart DE</Title>
-    <Version>19.3.0</Version>
-    <AssemblyVersion>19.3.0.0</AssemblyVersion>
-    <FileVersion>19.3.0.0</FileVersion>
+    <Version>19.8.0</Version>
+    <AssemblyVersion>19.8.0.0</AssemblyVersion>
+    <FileVersion>19.8.0.0</FileVersion>
   </PropertyGroup>
 
   <ItemGroup>
@@ -26,6 +27,13 @@
   <ItemGroup>
     <EmbeddedResource Include="Assets\app.png" />
     <EmbeddedResource Include="Assets\settings.png" />
+  </ItemGroup>
+
+  <!-- Custom entry point (Program.Main) dispatches the service modes
+       before WPF starts, so App.xaml is a Page, not the ApplicationDefinition. -->
+  <ItemGroup>
+    <ApplicationDefinition Remove="App.xaml" />
+    <Page Include="App.xaml" />
   </ItemGroup>
 
 </Project>

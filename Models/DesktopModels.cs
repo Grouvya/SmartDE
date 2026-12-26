@@ -34,7 +34,10 @@ namespace GrouvyaDesktop.Models
         public bool EnableSnapAssist { get; set; } = true;
         public bool EnableWindowAnimations { get; set; } = true;
         public bool StartWithWindows { get; set; } = false;
+        public bool ServiceKeepRunning { get; set; } = true; // watchdog service restarts the UI after a crash (not after a deliberate Exit)
         public bool ShowDesktopIcons { get; set; } = true;
+        public bool ShowStoreApps { get; set; } = true;
+        public List<string> RunHistory { get; set; } = new();
         public bool ShowDesktopWidgets { get; set; } = false;
         public string StickyNoteText { get; set; } = "Welcome to Smart DE!\n• Drag icons between Desktop, Menu & Dock\n• Alt+Space: Search   Ctrl+`: Terminal   Alt+Q: Quick Settings";
         public Dictionary<int, string> WorkspaceNames { get; set; } = new()
@@ -108,6 +111,13 @@ namespace GrouvyaDesktop.Models
             [";uuid"] = "{uuid}",
             [";sig"] = "Best regards, {user}"
         };
+        public List<string> FavoriteApps { get; set; } = new();
+        public bool CompactTopBar { get; set; } = false;
+        public int DockIconSize { get; set; } = 50;
+        public bool AutoHideDock { get; set; } = true;
+        public bool WeatherUseFahrenheit { get; set; } = false;
+        public string WeatherCity { get; set; } = "";
+        public double StickyNoteFontSize { get; set; } = 12.5;
     }
 
     public class ScheduledTaskItem
@@ -318,6 +328,7 @@ namespace GrouvyaDesktop.Models
         public string ColorPicker { get; set; } = "Ctrl+Shift+C";
         public string AlwaysOnTop { get; set; } = "Ctrl+Shift+T";
         public string AutoTile { get; set; } = "Alt+T";
+        public string RunDialog { get; set; } = "Win+R";
     }
 
     public class CustomWidgetConfig

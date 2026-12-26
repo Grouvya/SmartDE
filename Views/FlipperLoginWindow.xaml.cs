@@ -37,13 +37,13 @@ namespace GrouvyaDesktop.Views
         {
             RefreshStatus();
             Show();
-            UiAnimationHelper.AnimatePopIn(this, 160);
+            UiAnimationHelper.AnimateFlyoutIn(this);
             Activate();
         }
 
         public void ApplyTheme()
         {
-            RootBorder.Background = ThemeEngine.BlendedBgBrush;
+            RootBorder.Background = ThemeEngine.PanelBgBrush;
             RootBorder.BorderBrush = ThemeEngine.BorderBrush;
             StatusCard.Background = ThemeEngine.SurfaceBrush;
             StatusCard.BorderBrush = ThemeEngine.BorderBrush;
@@ -58,15 +58,12 @@ namespace GrouvyaDesktop.Views
             TxtCredStatus.Foreground = fgSec;
             ChkLockOnUnplug.Foreground = fg;
 
-            foreach (var b in new[] { BtnClose, BtnScanUsb, BtnLockNow })
-            {
-                b.Background = ThemeEngine.SurfaceBrush;
-                b.Foreground = fg;
-                b.BorderBrush = ThemeEngine.BorderBrush;
-            }
-            BtnLaunchFull.Background = ThemeEngine.AccentBrush;
-            BtnLaunchFull.Foreground = ThemeEngine.ContrastOnAccentBrush;
-            BtnLaunchFull.BorderBrush = ThemeEngine.AccentBrush;
+            // BtnScanUsb / BtnLockNow / BtnLaunchFull use the shared
+            // SecondaryButtonStyle / PrimaryButtonStyle (App.xaml) and follow
+            // the theme accent via DynamicResource — no per-button colours here.
+            BtnClose.Background = ThemeEngine.SurfaceBrush;
+            BtnClose.Foreground = fg;
+            BtnClose.BorderBrush = ThemeEngine.BorderBrush;
         }
 
         private void RefreshStatus()

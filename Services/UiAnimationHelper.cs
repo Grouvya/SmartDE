@@ -8,8 +8,46 @@ namespace GrouvyaDesktop.Services
 {
     public static class UiAnimationHelper
     {
+        /// <summary>
+        /// The one shared flyout animation (UI polish pass): fade in + slight
+        /// 8 px slide, 140 ms, CubicEase EaseOut — no scale pop. Used by the
+        /// Start menu, QuickFlyout panels (quick settings, WiFi/Bluetooth,
+        /// capsules), the Flipper panel and every AnimateFadeIn caller, so all
+        /// panels move the same way. Hide stays instant on purpose: flyouts
+        /// close on deactivation, and animating the close would leave them
+        /// visible-but-unfocused for a beat.
+        /// </summary>
+        public static void AnimateFlyoutIn(Window window, double durationMs = 140)
+        {
+            try
+            {
+                if (!ConfigService.Current.EnableWindowAnimations)
+                {
+                    window.Opacity = 1;
+                    return;
+                }
+
+                window.Opacity = 0;
+                var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+                var dur = TimeSpan.FromMilliseconds(durationMs);
+                window.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, dur) { EasingFunction = ease });
+
+                if (window.Content is FrameworkElement fe)
+                {
+                    var trans = new TranslateTransform(0, 8);
+                    fe.RenderTransform = trans;
+                    fe.RenderTransformOrigin = new Point(0.5, 0);
+                    trans.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(8, 0, dur) { EasingFunction = ease });
+                }
+            }
+            catch
+            {
+                window.Opacity = 1;
+            }
+        }
+
         public static void AnimateFadeIn(Window window, double durationMs = 140)
-            => AnimatePopIn(window, durationMs, slideY: 10, startScale: 0.96);
+            => AnimateFlyoutIn(window, durationMs);
 
         public static void AnimatePopIn(Window window, double durationMs = 160, double slideY = 12, double startScale = 0.95)
         {

@@ -10,6 +10,28 @@ namespace GrouvyaDesktop
     public partial class App : Application
     {
         public static bool IsShuttingDown { get; private set; } = false;
+
+        /// <summary>True when this UI instance was launched by the Smart DE
+        /// watchdog Windows service (it passes --from-service). A service-launched
+        /// UI hides the Windows taskbar while running; on a deliberate Exit it
+        /// leaves a marker so the watchdog does not relaunch — and it does NOT
+        /// restore the taskbar (while the service is in charge, Smart DE is the
+        /// shell; the exit-and-restore function is disabled).</summary>
+        public static bool LaunchedByService { get; private set; } = false;
+
+        /// <summary>
+        /// True while the watchdog Windows service is in charge of Smart DE:
+        /// either this instance was launched by the service, or the service is
+        /// installed and currently running. In service mode the Windows taskbar
+        /// stays hidden and "Exit &amp; Restore Windows Taskbar" is disabled;
+        /// stopping/uninstalling the service (Settings → Windows Service)
+        /// returns Smart DE to normal mode, where exit restores the taskbar.
+        /// </summary>
+        public static bool IsServiceModeActive()
+        {
+            try { return LaunchedByService || ServiceManager.GetState() == SmartDeServiceState.Running; }
+            catch { return LaunchedByService; }
+        }
         private static System.Threading.Mutex? _singleInstanceMutex;
 
         private TopBarWindow? _topBar;
@@ -28,6 +50,8 @@ namespace GrouvyaDesktop
         private EmojiFolderIconWindow? _emojiFolderIcon;
         private FlipperLoginWindow? _flipperLogin;
         private BatchRenameWindow? _batchRename;
+        private CommandPaletteWindow? _commandPalette;
+        private RunDialogWindow? _runDialog;
         private WebWallpaperWindow? _webWallpaper;
         private readonly System.Collections.Generic.List<SecondaryBarWindow> _secondaryBars = new();
         private readonly System.Collections.Generic.List<SecondaryDockWindow> _secondaryDocks = new();
@@ -57,6 +81,7 @@ namespace GrouvyaDesktop
             }
             bool isReplace = Array.Exists(e.Args, a => a.Equals("--replace", StringComparison.OrdinalIgnoreCase));
             bool openTerminal = Array.Exists(e.Args, a => a.Equals("--open-terminal", StringComparison.OrdinalIgnoreCase));
+            LaunchedByService = Array.Exists(e.Args, a => a.Equals("--from-service", StringComparison.OrdinalIgnoreCase));
 
             if (isReplace)
             {
@@ -115,7 +140,10 @@ namespace GrouvyaDesktop
                 ConfigService.Current.BackgroundImagePath,
                 ConfigService.Current.BackgroundImageBlendPercent);
 
-            if (ConfigService.Current.ReplaceWindowsTaskbar || ConfigService.Current.RunAsWindowsShellService)
+            // Service mode: when the watchdog service launched this UI, Smart DE
+            // acts as the shell, so the Windows taskbar is hidden with the same
+            // mechanism as the other shell modes (restored again on Exit).
+            if (ConfigService.Current.ReplaceWindowsTaskbar || ConfigService.Current.RunAsWindowsShellService || LaunchedByService)
             {
                 Win32ShellService.SetWindowsTaskbarVisible(false);
             }
@@ -137,6 +165,27 @@ namespace GrouvyaDesktop
             _emojiFolderIcon = new EmojiFolderIconWindow();
             _flipperLogin = new FlipperLoginWindow();
             _batchRename = new BatchRenameWindow();
+            _runDialog = new RunDialogWindow();
+            _commandPalette = new CommandPaletteWindow();
+            _commandPalette.RegisterCommand("Run Command...", "System", () => _runDialog.OpenDialog());
+            _commandPalette.RegisterCommand("Open Settings", "System", () => { _settings.Show(); _settings.Activate(); });
+            _commandPalette.RegisterCommand("Open Dropdown Terminal", "Tools", () => _terminal.ToggleDropdown());
+            _commandPalette.RegisterCommand("Open Emoji Folder Icon", "Tools", () => _emojiFolderIcon.OpenForFolder());
+            _commandPalette.RegisterCommand("Open Batch File Renamer", "Tools", () => _batchRename.OpenWindow());
+            _commandPalette.RegisterCommand("Open Flipper Login", "Security", () => _flipperLogin.OpenWindow());
+            _commandPalette.RegisterCommand("Open Resource Monitor", "System", () => _resourceMonitor.OpenNearTopRight());
+            _commandPalette.RegisterCommand("Open Window Switcher", "Windows", () => _switcher.OpenSwitcher());
+            _commandPalette.RegisterCommand("Toggle Auto-Tiling", "Windows", () => AutoTilingService.Toggle());
+            _commandPalette.RegisterCommand("Restore All Ghost Windows", "Windows", () => Win32ShellService.RestoreAllGhostWindows());
+            _commandPalette.RegisterCommand("Pop Out Mini Media Player", "Media", () => new MiniMediaPlayerWindow().Show());
+            _commandPalette.RegisterCommand("Ambient Noise: Brown", "Focus", () => AmbientSoundService.Play("Brown"));
+            _commandPalette.RegisterCommand("Ambient Noise: Rain", "Focus", () => AmbientSoundService.Play("Rain"));
+            _commandPalette.RegisterCommand("Ambient Noise: Stop", "Focus", () => AmbientSoundService.Stop());
+            _commandPalette.RegisterCommand("Switch Theme: Dark", "Theme", () => ThemeEngine.SetTheme("Dark"));
+            _commandPalette.RegisterCommand("Switch Theme: Light", "Theme", () => ThemeEngine.SetTheme("Light"));
+            _commandPalette.RegisterCommand("Switch Theme: Shattered Glass", "Theme", () => ThemeEngine.SetTheme("Shattered Glass"));
+            _commandPalette.RegisterCommand("Switch Theme: Pastel Dream", "Theme", () => ThemeEngine.SetTheme("Pastel Dream"));
+            _commandPalette.RegisterCommand("Lock Screen", "Power", () => Win32ShellService.LockScreen());
 
             MainWindow = _topBar;
 
@@ -172,12 +221,15 @@ namespace GrouvyaDesktop
             _startMenu.QuickLookRequested += path => _quickLook.PreviewPath(path);
             _startMenu.EmojiFolderIconRequested += () => _emojiFolderIcon.OpenForFolder();
             _startMenu.BatchRenameRequested += () => _batchRename.OpenWindow();
+            _startMenu.CommandPaletteRequested += () => _commandPalette.OpenPalette();
+            _startMenu.RunDialogRequested += () => _runDialog.OpenDialog();
 
             _desktop.PinToDockRequested += (name, target, args) => _dock.PinApp(name, target, args);
             _desktop.ThemesSettingsRequested += () => { _settings.Show(); _settings.Activate(); };
             _desktop.QuickLookRequested += path => _quickLook.PreviewPath(path);
             _desktop.EmojiFolderIconRequested += path => _emojiFolderIcon.OpenForFolder(path);
             _desktop.DesktopWallpaperChanged += ApplyAllDesktopWallpaper;
+            _desktop.RunDialogRequested += () => _runDialog.OpenDialog();
 
             _emojiFolderIcon.FolderIconApplied += () => _desktop.RefreshIcons();
             _settings.EmojiFolderIconRequested += () => _emojiFolderIcon.OpenForFolder();
@@ -218,6 +270,25 @@ namespace GrouvyaDesktop
                 }
             }
 
+            // Display / DPI changes invalidate AppBar geometry (the bars keep
+            // the size they registered with): re-assert both reservations.
+            Microsoft.Win32.SystemEvents.DisplaySettingsChanged += (_, _) =>
+            {
+                Dispatcher.BeginInvoke(() =>
+                {
+                    try
+                    {
+                        _topBar?.ApplyCompactMode(); // re-asserts the TopBar AppBar at the current size
+                        _dock?.ApplyDockAppBar();    // re-registers the Dock AppBar for the new display layout
+                    }
+                    catch { }
+                });
+            };
+
+            // Enforcement layer: keep other programs' windows out of the
+            // Top Bar / Dock reserved strips even when they ignore the work area.
+            WorkAreaGuardService.Start();
+
             // Global Hotkeys, Window Rules, Window Styling, Auto-Tiling & Drag-to-Edge Snap Assist
             SnapAssistService.Start();
             WindowRulesService.Start();
@@ -227,6 +298,7 @@ namespace GrouvyaDesktop
             HotkeyService.StartSearchHotkey += () => _startMenu.OpenMenu(focusSearch: true);
             HotkeyService.TerminalHotkey += () => _terminal.ToggleDropdown();
             HotkeyService.WindowSwitcherHotkey += () => _switcher.OpenSwitcher();
+            HotkeyService.RunDialogHotkey += () => _runDialog.OpenDialog();
             HotkeyService.ColorPickerHotkey += () => _colorPicker.BeginPick();
             HotkeyService.AlwaysOnTopHotkey += () => WindowRulesService.ToggleActiveAlwaysOnTop();
             HotkeyService.AutoTileHotkey += () => AutoTilingService.Toggle();
@@ -279,6 +351,28 @@ namespace GrouvyaDesktop
         protected override void OnExit(ExitEventArgs e)
         {
             IsShuttingDown = true;
+            if (LaunchedByService)
+            {
+                // Deliberate Exit of a service-launched UI: leave the exit
+                // marker so the watchdog service treats this as "user chose
+                // Exit" and does NOT relaunch the UI (it only restarts the UI
+                // after a crash / non-zero exit, and only resumes watching at
+                // the next logon/unlock). The Windows taskbar is deliberately
+                // NOT restored here — in service mode Smart DE is the shell,
+                // so there is no exit-to-Windows-taskbar (the restore-exit
+                // actions are disabled in this mode; CleanupShell below also
+                // skips its taskbar restore while service mode is active).
+                try
+                {
+                    string dir = Path.Combine(
+                        Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "GrouvyaDesktop");
+                    Directory.CreateDirectory(dir);
+                    int sessionId = System.Diagnostics.Process.GetCurrentProcess().SessionId;
+                    File.WriteAllText(Path.Combine(dir, $"ui-exit-{sessionId}.flag"),
+                        DateTime.UtcNow.Ticks.ToString());
+                }
+                catch { }
+            }
             CleanupShell();
             base.OnExit(e);
             Environment.Exit(0);
@@ -350,14 +444,25 @@ namespace GrouvyaDesktop
                 }
 
                 SnapAssistService.Stop();
+                WorkAreaGuardService.Stop();
                 HotkeyService.UnregisterAll();
+                // (taskbar restore happens at the end of CleanupShell,
+                //  skipped while service mode is active)
                 if (_topBar != null) Win32ShellService.UnregisterAppBar(_topBar);
-                if (_dock != null) Win32ShellService.UnregisterAppBar(_dock);
+                if (_dock != null)
+                {
+                    Win32ShellService.UnregisterAppBar(_dock);
+                    Win32ShellService.UnregisterAutoHideAppBar(_dock, Win32ShellService.ABE_BOTTOM);
+                }
                 if (!ConfigService.Current.RunAsWindowsShellService)
                     WindowStylingService.ResetAllWindowsToDefault();
             }
             catch { }
-            Win32ShellService.EnsureTaskbarRestored();
+            // Normal mode: exiting Smart DE restores the Windows taskbar.
+            // Service mode: the taskbar stays hidden — while the watchdog
+            // service is in charge there is no exit-to-Windows-taskbar.
+            if (!IsServiceModeActive())
+                Win32ShellService.EnsureTaskbarRestored();
         }
     }
 }

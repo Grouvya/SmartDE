@@ -11,6 +11,7 @@ namespace GrouvyaDesktop.Services
     public static class AppDiscoveryService
     {
         private static List<AppEntry>? _cachedApps;
+        private static bool _cacheIncludesStoreApps;
 
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
         private struct NETRESOURCE
@@ -36,7 +37,9 @@ namespace GrouvyaDesktop.Services
 
         public static List<AppEntry> GetAllApps(bool forceRefresh = false)
         {
-            if (_cachedApps != null && !forceRefresh) return _cachedApps;
+            bool wantStoreApps = ConfigService.Current.ShowStoreApps;
+            if (_cachedApps != null && !forceRefresh && _cacheIncludesStoreApps == wantStoreApps)
+                return _cachedApps;
 
             var apps = new List<AppEntry>();
             var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -90,12 +93,37 @@ namespace GrouvyaDesktop.Services
                 catch { }
             }
 
+            // Microsoft Store / packaged apps (shell AppsFolder), merged with the
+            // Win32 list and deduplicated by display name like everything else.
+            if (wantStoreApps)
+            {
+                try
+                {
+                    foreach (var storeApp in StoreAppService.GetStoreApps())
+                    {
+                        if (!seenNames.Add(storeApp.Name)) continue;
+                        apps.Add(storeApp);
+                    }
+                }
+                catch { }
+            }
+
+            _cacheIncludesStoreApps = wantStoreApps;
             _cachedApps = apps
                 .OrderByDescending(a => a.IsSystemItem)
                 .ThenBy(a => a.Name, StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
             return _cachedApps;
+        }
+
+        internal static string InferCategoryByName(string name) => InferCategory(name, "", "");
+
+        public static List<DesktopIconItem> GetStoreAppDesktopItems()
+        {
+            if (!ConfigService.Current.ShowStoreApps) return new List<DesktopIconItem>();
+            try { return StoreAppService.GetStoreDesktopItems(); }
+            catch { return new List<DesktopIconItem>(); }
         }
 
         private static string InferCategory(string name, string lnkPath, string rootDir)

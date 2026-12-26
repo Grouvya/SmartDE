@@ -131,10 +131,30 @@ namespace GrouvyaDesktop.Services
         private const uint SWP_NOZORDER = 0x0004;
         private const uint SWP_SHOWWINDOW = 0x0040;
 
+        /// <summary>The callback message both bars register with ABM_NEW. Windows
+        /// sends it with wParam = an ABN_* notification (ABN_POSCHANGED when the
+        /// AppBar layout changed and positions must be re-asserted).</summary>
+        public const int AppBarCallbackMessage = 0x0400 + 42;
+        public const int ABN_STATECHANGE = 0;
+        public const int ABN_POSCHANGED = 1;
+        public const int ABN_FULLSCREENAPP = 2;
+
+        private static int _taskbarCreatedMsgId;
+        /// <summary>The registered "TaskbarCreated" broadcast message id. Explorer
+        /// sends it after it (re)starts — all AppBar registrations are lost at
+        /// that point and must be redone.</summary>
+        public static int TaskbarCreatedMessageId =>
+            _taskbarCreatedMsgId != 0 ? _taskbarCreatedMsgId
+                : (_taskbarCreatedMsgId = RegisterWindowMessage("TaskbarCreated"));
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int RegisterWindowMessage(string lpString);
+
         private const uint ABM_NEW = 0x00000000;
         private const uint ABM_REMOVE = 0x00000001;
         private const uint ABM_QUERYPOS = 0x00000002;
         private const uint ABM_SETPOS = 0x00000003;
+        private const uint ABM_SETAUTOHIDEBAR = 0x00000008;
         public const uint ABE_TOP = 1;
         public const uint ABE_BOTTOM = 3;
 
@@ -294,6 +314,111 @@ namespace GrouvyaDesktop.Services
                     hWnd = hwnd
                 };
                 SHAppBarMessage(ABM_REMOVE, ref abd);
+            }
+            catch { }
+        }
+
+        /// <summary>
+        /// Re-asserts the reserved space of an already-registered AppBar
+        /// (ABM_QUERYPOS + ABM_SETPOS, no ABM_NEW) and repositions the window to
+        /// match. Used when a bar's thickness changes at runtime (e.g. the TopBar's
+        /// compact mode) so the work area follows the bar's real height.
+        /// No-ops before the window handle exists.
+        /// </summary>
+        public static void UpdateAppBarPosition(Window window, uint edge, int thicknessDip)
+        {
+            try
+            {
+                IntPtr hwnd = new WindowInteropHelper(window).Handle;
+                if (hwnd == IntPtr.Zero) return;
+
+                var screen = System.Windows.Forms.Screen.PrimaryScreen;
+                if (screen == null) return;
+
+                var source = PresentationSource.FromVisual(window);
+                double scaleX = source?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
+                double scaleY = source?.CompositionTarget?.TransformToDevice.M22 ?? 1.0;
+
+                int thicknessPx = (int)Math.Round(thicknessDip * scaleY);
+                var bounds = screen.Bounds;
+
+                var abd = new APPBARDATA
+                {
+                    cbSize = Marshal.SizeOf<APPBARDATA>(),
+                    hWnd = hwnd,
+                    uCallbackMessage = 0x0400 + 42,
+                    uEdge = edge,
+                    rc = new RECT
+                    {
+                        Left = bounds.Left,
+                        Right = bounds.Right,
+                        Top = edge == ABE_TOP ? bounds.Top : bounds.Bottom - thicknessPx,
+                        Bottom = edge == ABE_TOP ? bounds.Top + thicknessPx : bounds.Bottom
+                    }
+                };
+
+                SHAppBarMessage(ABM_QUERYPOS, ref abd);
+
+                if (edge == ABE_TOP)
+                {
+                    abd.rc.Top = bounds.Top;
+                    abd.rc.Bottom = bounds.Top + thicknessPx;
+                }
+                else if (edge == ABE_BOTTOM)
+                {
+                    abd.rc.Bottom = bounds.Bottom;
+                    abd.rc.Top = bounds.Bottom - thicknessPx;
+                }
+
+                SHAppBarMessage(ABM_SETPOS, ref abd);
+
+                window.Left = abd.rc.Left / scaleX;
+                window.Top = abd.rc.Top / scaleY;
+                window.Width = (abd.rc.Right - abd.rc.Left) / scaleX;
+                window.Height = (abd.rc.Bottom - abd.rc.Top) / scaleY;
+            }
+            catch { }
+        }
+
+        /// <summary>
+        /// Registers the window as an auto-hide AppBar on the given edge: Windows
+        /// then reserves only a ~2px sliver of work area and the bar slides over
+        /// maximized windows — exactly how an auto-hidden Windows taskbar behaves.
+        /// Returns false when another auto-hide AppBar already owns that edge
+        /// (for example an auto-hidden Windows taskbar on the same edge).
+        /// </summary>
+        public static bool RegisterAutoHideAppBar(Window window, uint edge)
+        {
+            try
+            {
+                IntPtr hwnd = new WindowInteropHelper(window).Handle;
+                if (hwnd == IntPtr.Zero) return false;
+                var abd = new APPBARDATA
+                {
+                    cbSize = Marshal.SizeOf<APPBARDATA>(),
+                    hWnd = hwnd,
+                    uEdge = edge,
+                    lParam = 1 // TRUE
+                };
+                return SHAppBarMessage(ABM_SETAUTOHIDEBAR, ref abd) != 0;
+            }
+            catch { return false; }
+        }
+
+        public static void UnregisterAutoHideAppBar(Window window, uint edge)
+        {
+            try
+            {
+                IntPtr hwnd = new WindowInteropHelper(window).Handle;
+                if (hwnd == IntPtr.Zero) return;
+                var abd = new APPBARDATA
+                {
+                    cbSize = Marshal.SizeOf<APPBARDATA>(),
+                    hWnd = hwnd,
+                    uEdge = edge,
+                    lParam = 0 // FALSE
+                };
+                SHAppBarMessage(ABM_SETAUTOHIDEBAR, ref abd);
             }
             catch { }
         }
@@ -711,8 +836,32 @@ namespace GrouvyaDesktop.Services
             }
         }
 
+        /// <summary>
+        /// The one launch path used by the Start Menu, desktop icons, the Dock,
+        /// the Run dialog and every ms-settings: deep link. ShellExecute handles
+        /// plain exe paths, protocol URIs (ms-settings:, https:) and shell
+        /// parsing names — including "shell:AppsFolder\&lt;AppUserModelID&gt;",
+        /// which is THE supported way to start a packaged (Microsoft Store)
+        /// app: packaged apps have no reliably launchable exe path (the
+        /// WindowsApps folder is ACL-locked), they must be activated through
+        /// their AUMID. Process.Start returns immediately, so launching never
+        /// blocks the UI. Failures are caught and written to app.log instead of
+        /// failing silently; for shell: targets an Explorer fallback is tried.
+        /// </summary>
         public static void Launch(string target, string arguments = "", bool asAdmin = false)
         {
+            if (string.IsNullOrWhiteSpace(target))
+            {
+                LogLaunchFailure("(empty)", arguments, new ArgumentException("Launch target was empty."));
+                return;
+            }
+            // A Store app target with an empty AppUserModelID can never start.
+            if (target.StartsWith("shell:AppsFolder\\", StringComparison.OrdinalIgnoreCase) &&
+                target.Length <= "shell:AppsFolder\\".Length)
+            {
+                LogLaunchFailure(target, arguments, new ArgumentException("Store app target has an empty AppUserModelID."));
+                return;
+            }
             try
             {
                 var psi = new ProcessStartInfo
@@ -723,6 +872,35 @@ namespace GrouvyaDesktop.Services
                 };
                 if (asAdmin) psi.Verb = "runas";
                 Process.Start(psi);
+            }
+            catch (Exception ex)
+            {
+                LogLaunchFailure(target, arguments, ex);
+                if (!asAdmin && target.StartsWith("shell:", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Fallback for packaged apps / shell shortcuts: Explorer
+                    // activates the same parsing name.
+                    try
+                    {
+                        Process.Start(new ProcessStartInfo("explorer.exe", $"\"{target}\"")
+                        {
+                            UseShellExecute = true
+                        });
+                    }
+                    catch (Exception ex2) { LogLaunchFailure($"explorer.exe \"{target}\"", "", ex2); }
+                }
+            }
+        }
+
+        private static void LogLaunchFailure(string target, string arguments, Exception ex)
+        {
+            try
+            {
+                string dir = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GrouvyaDesktop");
+                Directory.CreateDirectory(dir);
+                File.AppendAllText(Path.Combine(dir, "app.log"),
+                    $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] Launch failed: '{target}' args='{arguments}': {ex.Message}{Environment.NewLine}");
             }
             catch { }
         }

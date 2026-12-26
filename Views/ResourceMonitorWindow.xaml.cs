@@ -99,7 +99,7 @@ namespace GrouvyaDesktop.Views
             ProgRam.Foreground = ThemeEngine.WarningBrush;
 
             foreach (var btn in new[] { BtnClose, BtnTaskMgr, BtnResMon,
-                BtnRefreshPorts, BtnRefreshStartup, BtnOpenStartupFolder, BtnScanStorage, BtnCleanTemp, BtnEmptyRecycle })
+                BtnRefreshPorts, BtnRefreshStartup, BtnOpenStartupFolder, BtnScanStorage, BtnScanLargeFiles, BtnCleanTemp, BtnEmptyRecycle, BtnCopySpecs })
             {
                 btn.Background = surf;
                 btn.Foreground = fg;
@@ -107,6 +107,9 @@ namespace GrouvyaDesktop.Views
             }
             UpdateTabButtons(PanelStats.Visibility == Visibility.Visible ? 0 : PanelPorts.Visibility == Visibility.Visible ? 1 : PanelStartup.Visibility == Visibility.Visible ? 2 : 3);
             TxtCleanupStatus.Foreground = fgSec;
+            TxtSysUptime.Foreground = fgSec;
+            var up = TimeSpan.FromMilliseconds(Environment.TickCount64);
+            TxtSysUptime.Text = $"Uptime: {(int)up.TotalHours}h {up.Minutes}m  •  {Environment.ProcessorCount} CPUs";
             TxtPortFilter.Background = surf;
             TxtPortFilter.Foreground = fg;
             TxtPortFilter.BorderBrush = border;
@@ -210,6 +213,35 @@ namespace GrouvyaDesktop.Views
                 card.Cursor = Cursors.Hand;
                 CleanupListPanel.Children.Add(card);
             }
+        }
+
+        private async void BtnScanLargeFiles_Click(object sender, RoutedEventArgs e)
+        {
+            TxtCleanupStatus.Text = "Scanning for files larger than 100 MB...";
+            CleanupListPanel.Children.Clear();
+            var files = await System.Threading.Tasks.Task.Run(() => StorageCleanupService.GetLargestUserFiles(15, 100L * 1024 * 1024));
+            TxtCleanupStatus.Text = $"Found {files.Count} large file(s) (>100 MB):";
+            foreach (var f in files)
+            {
+                string pathCopy = f.FullPath;
+                var card = new Border { Background = ThemeEngine.SurfaceBrush, BorderBrush = ThemeEngine.BorderBrush, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(8, 6, 8, 6), Margin = new Thickness(0, 0, 0, 5) };
+                var g = new Grid();
+                g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                g.Children.Add(new TextBlock { Text = f.Name, Foreground = ThemeEngine.TextBrush, FontSize = 11.5, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, ToolTip = pathCopy });
+                var sz = new TextBlock { Text = StorageCleanupService.FormatBytes(f.SizeBytes), Foreground = ThemeEngine.AccentBrush, FontSize = 11.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 8, 0) };
+                Grid.SetColumn(sz, 1);
+                var openBtn = new Button { Content = "Reveal", Padding = new Thickness(8, 3, 8, 3), Background = ThemeEngine.BgBrush, Foreground = ThemeEngine.TextBrush, BorderBrush = ThemeEngine.BorderBrush, BorderThickness = new Thickness(1), Cursor = Cursors.Hand };
+                openBtn.Click += (_, _) => Win32ShellService.Launch("explorer.exe", $"/select,\"{pathCopy}\"");
+                Grid.SetColumn(openBtn, 2);
+                g.Children.Add(sz);
+                g.Children.Add(openBtn);
+                card.Child = g;
+                CleanupListPanel.Children.Add(card);
+            }
+            if (files.Count == 0)
+                CleanupListPanel.Children.Add(new TextBlock { Text = "No files >100 MB found in Downloads/Videos/Desktop/Documents.", Foreground = ThemeEngine.TextSecondaryBrush, Margin = new Thickness(4) });
         }
 
         private async void BtnCleanTemp_Click(object sender, RoutedEventArgs e)
@@ -468,6 +500,15 @@ namespace GrouvyaDesktop.Views
         }
 
         private void BtnClose_Click(object sender, RoutedEventArgs e) => Hide();
+        private void BtnCopySpecs_Click(object sender, RoutedEventArgs e)
+        {
+            var up = TimeSpan.FromMilliseconds(Environment.TickCount64);
+            var scr = System.Windows.Forms.Screen.PrimaryScreen?.Bounds ?? new System.Drawing.Rectangle(0, 0, 1920, 1080);
+            string specs = $"OS: {Environment.OSVersion} | CPUs: {Environment.ProcessorCount} | Display: {scr.Width}x{scr.Height} | Uptime: {(int)up.TotalHours}h {up.Minutes}m";
+            ClipboardService.CopyToClipboard(specs);
+            NotificationService.AddToast("System Info", "System Specs Copied", specs);
+        }
+
         private void BtnTaskMgr_Click(object sender, RoutedEventArgs e) => Win32ShellService.OpenTaskManager();
         private void BtnResMon_Click(object sender, RoutedEventArgs e) => Win32ShellService.Launch("resmon.exe");
     }

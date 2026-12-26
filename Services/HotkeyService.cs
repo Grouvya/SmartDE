@@ -28,6 +28,7 @@ namespace GrouvyaDesktop.Services
         private const int ID_COLOR_PICKER = 9006;
         private const int ID_ALWAYS_ON_TOP = 9007;
         private const int ID_AUTO_TILE = 9008;
+        private const int ID_RUN_DIALOG = 9009;
 
         public static event Action? StartSearchHotkey;
         public static event Action? TerminalHotkey;
@@ -37,6 +38,7 @@ namespace GrouvyaDesktop.Services
         public static event Action? ColorPickerHotkey;
         public static event Action? AlwaysOnTopHotkey;
         public static event Action? AutoTileHotkey;
+        public static event Action? RunDialogHotkey;
 
         private static IntPtr _hwnd;
 
@@ -73,6 +75,7 @@ namespace GrouvyaDesktop.Services
             TryReg(ID_COLOR_PICKER, hk.ColorPicker, MOD_CONTROL | MOD_SHIFT, 0x43);
             TryReg(ID_ALWAYS_ON_TOP, hk.AlwaysOnTop, MOD_CONTROL | MOD_SHIFT, 0x54);
             TryReg(ID_AUTO_TILE, hk.AutoTile, MOD_ALT, 0x54);
+            TryReg(ID_RUN_DIALOG, hk.RunDialog, MOD_WIN, 0x52 /* VK_R */);
         }
 
         private static void TryReg(int id, string combo, uint fallbackMods, uint fallbackVk)
@@ -123,7 +126,7 @@ namespace GrouvyaDesktop.Services
             if (_hwnd == IntPtr.Zero) return;
             try
             {
-                for (int id = ID_START_SEARCH; id <= ID_AUTO_TILE; id++)
+                for (int id = ID_START_SEARCH; id <= ID_RUN_DIALOG; id++)
                     UnregisterHotKey(_hwnd, id);
             }
             catch { }
@@ -142,6 +145,7 @@ namespace GrouvyaDesktop.Services
                 else if (id == ID_COLOR_PICKER) { ColorPickerHotkey?.Invoke(); handled = true; }
                 else if (id == ID_ALWAYS_ON_TOP) { AlwaysOnTopHotkey?.Invoke(); handled = true; }
                 else if (id == ID_AUTO_TILE) { AutoTileHotkey?.Invoke(); handled = true; }
+                else if (id == ID_RUN_DIALOG) { RunDialogHotkey?.Invoke(); handled = true; }
             }
             return IntPtr.Zero;
         }

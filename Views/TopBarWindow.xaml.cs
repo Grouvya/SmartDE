@@ -28,6 +28,8 @@ namespace GrouvyaDesktop.Views
         public event Action? FlipperLoginRequested;
 
         private NightLightOverlayWindow? _nightLight;
+        private FocusDimmerOverlayWindow? _focusDimmer;
+        private VolumeOsdWindow? _volumeOsd;
         private readonly DispatcherTimer _hotCornerTimer;
         private DateTime _lastHotCornerUtc = DateTime.MinValue;
 
@@ -50,7 +52,8 @@ namespace GrouvyaDesktop.Views
             SourceInitialized += (_, _) =>
             {
                 Win32ShellService.PinToAllWorkspaces(this);
-                Win32ShellService.RegisterAppBar(this, Win32ShellService.ABE_TOP, 40);
+                Win32ShellService.RegisterAppBar(this, Win32ShellService.ABE_TOP,
+                    ConfigService.Current.CompactTopBar ? 34 : 40);
                 ThemeEngine.ApplyGlassBackdrop(this, rounded: true);
                 ClipboardService.Attach(this);
                 var hwndSrc = System.Windows.Interop.HwndSource.FromHwnd(new System.Windows.Interop.WindowInteropHelper(this).Handle);
@@ -113,6 +116,54 @@ namespace GrouvyaDesktop.Views
             _hotCornerTimer.Tick += (_, _) => CheckHotCorners();
             _hotCornerTimer.Start();
             RenderTopBarQuickApps();
+
+            foreach (var hb in new[] { BtnUsb, BtnLang, BtnBluetooth, BtnNetwork, BtnVolume, BtnScreenshot, BtnColorPicker, BtnClipboard, BtnDropShelf, BtnScratchpad, BtnFlipperLogin, BtnEmojiPicker, BtnQuickSettings, BtnNotifications })
+            {
+                var capturedBtn = hb;
+                capturedBtn.MouseEnter += (_, _) => capturedBtn.Background = ThemeEngine.SurfaceHoverBrush;
+                capturedBtn.MouseLeave += (_, _) => capturedBtn.Background = Brushes.Transparent;
+            }
+        }
+
+        private void WorkspacePill_PreviewMouseWheel(object sender, System.Windows.Input.MouseWheelEventArgs e)
+        {
+            if (e.Delta > 0) BtnWsNext_Click(sender, new RoutedEventArgs());
+            else if (e.Delta < 0) BtnWsPrev_Click(sender, new RoutedEventArgs());
+            e.Handled = true;
+        }
+
+        private void BtnClock_RightClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
+        {
+            string stamp = DateTime.Now.ToString("yyyy-MM-dd HH:mm");
+            ClipboardService.CopyToClipboard(stamp);
+            NotificationService.AddToast("Clock", "Timestamp Copied", stamp);
+            e.Handled = true;
+        }
+
+        private void BtnVolume_PreviewMouseWheel(object sender, System.Windows.Input.MouseWheelEventArgs e)
+        {
+            var (vol, muted) = AudioService.GetMasterVolume();
+            int next = Math.Clamp(vol + (e.Delta > 0 ? 4 : -4), 0, 100);
+            if (muted && e.Delta > 0) { AudioService.SetMute(false); muted = false; }
+            AudioService.SetMasterVolume(next);
+            TxtVolPct.Text = muted ? "Mute" : $"{next}%";
+            _volumeOsd ??= new VolumeOsdWindow();
+            _volumeOsd.ShowVolume(next, muted);
+            e.Handled = true;
+        }
+
+        private void BtnVolume_MouseDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
+        {
+            if (e.ChangedButton == System.Windows.Input.MouseButton.Middle)
+            {
+                var (vol, muted) = AudioService.GetMasterVolume();
+                bool nextMute = !muted;
+                AudioService.SetMute(nextMute);
+                TxtVolPct.Text = nextMute ? "Mute" : $"{vol}%";
+                _volumeOsd ??= new VolumeOsdWindow();
+                _volumeOsd.ShowVolume(vol, nextMute);
+                e.Handled = true;
+            }
         }
 
         public void RenderTopBarQuickApps()
@@ -152,6 +203,16 @@ namespace GrouvyaDesktop.Views
             }
         }
 
+        public void ApplyCompactMode()
+        {
+            bool compact = ConfigService.Current.CompactTopBar || (ActualWidth > 0 && ActualWidth < 1440);
+            Height = compact ? 34 : 40;
+            // Keep the AppBar reservation in sync with the bar's real height,
+            // otherwise maximized windows leave a gap (or slide under the bar).
+            Win32ShellService.UpdateAppBarPosition(this, Win32ShellService.ABE_TOP, compact ? 34 : 40);
+            TxtMediaNowPlaying.MaxWidth = compact ? 70 : 105;
+        }
+
         private void CheckHotCorners()
         {
             if (!ConfigService.Current.EnableHotCorners) return;
@@ -185,10 +246,12 @@ namespace GrouvyaDesktop.Views
             var snap = await WeatherService.RefreshAsync();
             if (snap.IsLoaded)
             {
-                TxtWeather.Text = $"{snap.IconGlyph} {snap.TempC:F0}°C";
-                BtnWeather.ToolTip = $"{snap.Location}: {snap.Condition} ({snap.TempC:F1}°C)";
+                TxtWeather.Text = $"{snap.IconGlyph} {WeatherService.ConvertTemp(snap.TempC):F0}{WeatherService.UnitSuffix}";
+                BtnWeather.ToolTip = $"{snap.Location}: {snap.Condition} ({WeatherService.ConvertTemp(snap.TempC):F1}{WeatherService.UnitSuffix})";
             }
         }
+
+        private DateTime _lastAppBarAssertUtc = DateTime.MinValue;
 
         private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
@@ -200,6 +263,27 @@ namespace GrouvyaDesktop.Views
                     UpdateDeviceCountBadgeAsync();
                     DevicesChanged?.Invoke();
                 });
+            }
+            else if (msg == Win32ShellService.AppBarCallbackMessage &&
+                     wParam.ToInt32() == Win32ShellService.ABN_POSCHANGED)
+            {
+                // Another AppBar appeared/moved or the system adjusted the bar
+                // layout: re-assert our reserved strip (debounced — our own
+                // ABM_SETPOS can echo back as another POSCHANGED).
+                if ((DateTime.UtcNow - _lastAppBarAssertUtc).TotalMilliseconds > 600)
+                {
+                    _lastAppBarAssertUtc = DateTime.UtcNow;
+                    bool compact = ConfigService.Current.CompactTopBar || (ActualWidth > 0 && ActualWidth < 1440);
+                    Win32ShellService.UpdateAppBarPosition(this, Win32ShellService.ABE_TOP, compact ? 34 : 40);
+                }
+            }
+            else if (msg == Win32ShellService.TaskbarCreatedMessageId)
+            {
+                // Explorer (re)started: every AppBar registration is gone.
+                // Register from scratch (full ABM_NEW + SETPOS).
+                _lastAppBarAssertUtc = DateTime.UtcNow;
+                Win32ShellService.RegisterAppBar(this, Win32ShellService.ABE_TOP,
+                    ConfigService.Current.CompactTopBar ? 34 : 40);
             }
             return IntPtr.Zero;
         }
@@ -263,7 +347,7 @@ namespace GrouvyaDesktop.Views
 
             foreach (var btn in new[] { BtnStart, BtnSearch, BtnWsPrev, BtnWsLabel, BtnWsNext, BtnWsNew, BtnWsTile,
                 BtnWindowStacker, BtnCloseActiveApp, BtnTerminal, BtnClock, BtnWeather, BtnMediaInfo, BtnMediaPrev, BtnMediaPlay, BtnMediaNext,
-                BtnTray, BtnUsb, BtnLang, BtnBluetooth, BtnNetwork, BtnVolume, BtnScreenshot, BtnColorPicker, BtnClipboard, BtnDropShelf, BtnScratchpad, BtnFlipperLogin, BtnQuickSettings, BtnFocusMode, BtnNotifications })
+                BtnTray, BtnUsb, BtnLang, BtnBluetooth, BtnNetwork, BtnVolume, BtnScreenshot, BtnColorPicker, BtnClipboard, BtnDropShelf, BtnScratchpad, BtnFlipperLogin, BtnEmojiPicker, BtnQuickSettings, BtnFocusMode, BtnNotifications })
             {
                 btn.Background = Brushes.Transparent;
                 btn.Foreground = fg;
@@ -272,6 +356,7 @@ namespace GrouvyaDesktop.Views
 
             MediaPill.Background = surf;
             MediaPill.BorderBrush = border;
+            ApplyCompactMode();
             ActiveAppPill.Background = surf;
             ActiveAppPill.BorderBrush = border;
             WorkspacePill.Background = surf;
@@ -354,6 +439,33 @@ namespace GrouvyaDesktop.Views
                 catch { }
             }
             return parts.Count > 0 ? string.Join("  ", parts) : "Stats";
+        }
+
+        private void BtnBattery_Click(object sender, RoutedEventArgs e)
+            => Win32ShellService.Launch("ms-settings:batterysaver");
+
+        /// <summary>Status-capsule battery indicator (UI polish pass): hidden on
+        /// desktops without a battery, otherwise percent + level glyph.</summary>
+        private void UpdateBatteryIndicator()
+        {
+            try
+            {
+                var ps = System.Windows.Forms.SystemInformation.PowerStatus;
+                if (ps.BatteryChargeStatus == System.Windows.Forms.BatteryChargeStatus.NoSystemBattery)
+                {
+                    BtnBattery.Visibility = Visibility.Collapsed;
+                    return;
+                }
+                BtnBattery.Visibility = Visibility.Visible;
+                int pct = (int)Math.Round(ps.BatteryLifePercent * 100);
+                bool charging = ps.PowerLineStatus == System.Windows.Forms.PowerLineStatus.Online;
+                TxtBattery.Text = $"{pct}%";
+                TxtBatteryGlyph.Text = charging
+                    ? "\uE85B"
+                    : ((char)(0xE850 + Math.Clamp(pct / 10, 0, 9))).ToString();
+                BtnBattery.ToolTip = charging ? $"Battery {pct}% (Charging)" : $"Battery {pct}%";
+            }
+            catch { }
         }
 
         private DateTime _lastLowBatteryAlertUtc = DateTime.MinValue;
@@ -469,6 +581,7 @@ namespace GrouvyaDesktop.Views
                     }
                 }
                 TxtVolPct.Text = snap.volInfo.IsMuted ? "Mute" : $"{snap.volInfo.Percent}%";
+                UpdateBatteryIndicator();
 
                 var cur = snap.langs.FirstOrDefault(l => l.IsCurrent) ?? snap.langs.FirstOrDefault();
                 if (cur != null) TxtLang.Text = cur.ShortCode;
@@ -522,10 +635,18 @@ namespace GrouvyaDesktop.Views
                         ImgMediaApp.Visibility = Visibility.Collapsed;
                     }
                     BtnMediaInfo.Visibility = Visibility.Visible;
+                    MediaPill.Effect = new System.Windows.Media.Effects.DropShadowEffect
+                    {
+                        Color = ThemeEngine.AccentBrush.Color,
+                        BlurRadius = 10,
+                        ShadowDepth = 0,
+                        Opacity = 0.45
+                    };
                 }
                 else
                 {
                     BtnMediaInfo.Visibility = Visibility.Collapsed;
+                    MediaPill.Effect = null;
                 }
 
                 if (_statusTickCount == 1 || _statusTickCount % 3 == 0)
@@ -576,7 +697,9 @@ namespace GrouvyaDesktop.Views
                         CornerRadius = new CornerRadius(7),
                         Padding = new Thickness(3),
                         Margin = new Thickness(1, 0, 1, 0),
-                        Background = Brushes.Transparent,
+                        // UI polish: every tray tile rests on the same subtle chip
+                        // so colour and line icons read as one family.
+                        Background = ThemeEngine.ChipBrush,
                         Cursor = System.Windows.Input.Cursors.Hand,
                         ToolTip = $"{item.Tooltip}\n(Drag to reorder • Drag to ^ or off bar to hide)",
                         AllowDrop = true,
@@ -602,8 +725,8 @@ namespace GrouvyaDesktop.Views
                     }
 
                     bool didDrag = false;
-                    tile.MouseEnter += (_, _) => tile.Background = ThemeEngine.SurfaceBrush;
-                    tile.MouseLeave += (_, _) => tile.Background = Brushes.Transparent;
+                    tile.MouseEnter += (_, _) => tile.Background = ThemeEngine.SurfaceHoverBrush;
+                    tile.MouseLeave += (_, _) => tile.Background = ThemeEngine.ChipBrush;
                     tile.MouseLeftButtonDown += (_, e) =>
                     {
                         didDrag = false;
@@ -641,10 +764,10 @@ namespace GrouvyaDesktop.Views
                             e.Handled = true;
                         }
                     };
-                    tile.DragLeave += (_, _) => tile.Background = Brushes.Transparent;
+                    tile.DragLeave += (_, _) => tile.Background = ThemeEngine.ChipBrush;
                     tile.Drop += (_, e) =>
                     {
-                        tile.Background = Brushes.Transparent;
+                        tile.Background = ThemeEngine.ChipBrush;
                         if (e.Data.GetDataPresent("GrouvyaTrayIcon") &&
                             e.Data.GetData("GrouvyaTrayIcon") is TrayAppItem dragged &&
                             !dragged.ExecutablePath.Equals(item.ExecutablePath, StringComparison.OrdinalIgnoreCase))
@@ -1099,6 +1222,12 @@ namespace GrouvyaDesktop.Views
             controls.Children.Add(MakeActionButton("⏭ Next", () => MediaService.NextTrack()));
             stack.Children.Add(controls);
 
+            stack.Children.Add(MakeActionButton("Pop Out Mini Player", () =>
+            {
+                _activeFlyout?.CloseSafe();
+                new MiniMediaPlayerWindow().Show();
+            }));
+
             if (info.Hwnd != IntPtr.Zero)
             {
                 stack.Children.Add(MakeActionButton("Focus Media App", () =>
@@ -1346,7 +1475,7 @@ namespace GrouvyaDesktop.Views
             {
                 stack.Children.Add(new TextBlock
                 {
-                    Text = $"{snap.IconGlyph}  {snap.TempC:F1}°C  •  {snap.Condition}",
+                    Text = $"{snap.IconGlyph}  {WeatherService.ConvertTemp(snap.TempC):F1}{WeatherService.UnitSuffix}  •  {snap.Condition}",
                     FontSize = 18,
                     FontWeight = FontWeights.Bold,
                     Foreground = ThemeEngine.AccentBrush,
@@ -1367,14 +1496,43 @@ namespace GrouvyaDesktop.Views
                     };
                     var sp = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
                     sp.Children.Add(new TextBlock { Text = day.DateLabel, Foreground = ThemeEngine.TextSecondaryBrush, FontSize = 10.5, HorizontalAlignment = HorizontalAlignment.Center });
-                    sp.Children.Add(new TextBlock { Text = $"{day.MaxTempC:F0}°", Foreground = ThemeEngine.AccentBrush, FontWeight = FontWeights.Bold, FontSize = 14, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 4, 0, 2) });
-                    sp.Children.Add(new TextBlock { Text = $"{day.MinTempC:F0}°", Foreground = ThemeEngine.TextSecondaryBrush, FontSize = 10.5, HorizontalAlignment = HorizontalAlignment.Center });
+                    sp.Children.Add(new TextBlock { Text = $"{WeatherService.ConvertTemp(day.MaxTempC):F0}°", Foreground = ThemeEngine.AccentBrush, FontWeight = FontWeights.Bold, FontSize = 14, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 4, 0, 2) });
+                    sp.Children.Add(new TextBlock { Text = $"{WeatherService.ConvertTemp(day.MinTempC):F0}°", Foreground = ThemeEngine.TextSecondaryBrush, FontSize = 10.5, HorizontalAlignment = HorizontalAlignment.Center });
                     sp.Children.Add(new TextBlock { Text = day.Condition, Foreground = ThemeEngine.TextBrush, FontSize = 9.5, TextTrimming = TextTrimming.CharacterEllipsis, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 4, 0, 0) });
                     card.Child = sp;
                     forecastStrip.Children.Add(card);
                 }
                 stack.Children.Add(forecastStrip);
             }
+
+            var cityRow = new Grid { Margin = new Thickness(0, 0, 0, 6) };
+            cityRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            cityRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            cityRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var cityTb = new TextBox { Text = ConfigService.Current.WeatherCity, Background = ThemeEngine.SurfaceBrush, Foreground = ThemeEngine.TextBrush, BorderBrush = ThemeEngine.BorderBrush, Padding = new Thickness(6, 4, 6, 4), Margin = new Thickness(0, 0, 4, 0), ToolTip = "Custom City (leave blank for Auto)" };
+            var unitBtn = MakeActionButton(ConfigService.Current.WeatherUseFahrenheit ? "°F" : "°C", async () =>
+            {
+                ConfigService.Current.WeatherUseFahrenheit = !ConfigService.Current.WeatherUseFahrenheit;
+                ConfigService.Save();
+                await RefreshWeatherAsync();
+                _activeFlyout?.CloseSafe();
+            });
+            unitBtn.Padding = new Thickness(8, 4, 8, 4);
+            unitBtn.Margin = new Thickness(0, 0, 4, 0);
+            var setCityBtn = MakeActionButton("Set", async () =>
+            {
+                ConfigService.Current.WeatherCity = cityTb.Text.Trim();
+                ConfigService.Save();
+                await RefreshWeatherAsync();
+                _activeFlyout?.CloseSafe();
+            });
+            setCityBtn.Padding = new Thickness(8, 4, 8, 4);
+            Grid.SetColumn(unitBtn, 1);
+            Grid.SetColumn(setCityBtn, 2);
+            cityRow.Children.Add(cityTb);
+            cityRow.Children.Add(unitBtn);
+            cityRow.Children.Add(setCityBtn);
+            stack.Children.Add(cityRow);
 
             stack.Children.Add(MakeActionButton("Refresh Forecast", async () =>
             {
@@ -2190,62 +2348,421 @@ namespace GrouvyaDesktop.Views
 
         private void BtnBluetooth_Click(object sender, RoutedEventArgs e)
         {
-            var stack = new StackPanel();
-            stack.Children.Add(MakeFlyoutHeader("Bluetooth"));
-            bool present = SystemMonitorService.IsBluetoothPresent();
-            stack.Children.Add(new TextBlock
+            var root = new StackPanel();
+            root.Children.Add(MakeFlyoutHeader("Bluetooth"));
+
+            var statusText = new TextBlock
             {
-                Text = present ? "Bluetooth adapter detected" : "Manage Bluetooth devices in Windows Settings",
+                Foreground = ThemeEngine.TextBrush,
+                FontWeight = FontWeights.SemiBold,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 2, 0, 2)
+            };
+            var subText = new TextBlock
+            {
                 Foreground = ThemeEngine.TextSecondaryBrush,
-                Margin = new Thickness(0, 4, 0, 10)
+                FontSize = 11.5,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 0, 8)
+            };
+            root.Children.Add(statusText);
+            root.Children.Add(subText);
+
+            var listPanel = new StackPanel();
+            root.Children.Add(new ScrollViewer
+            {
+                Content = listPanel,
+                MaxHeight = 290,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto
             });
-            stack.Children.Add(MakeActionButton("Open Bluetooth & Devices", () =>
+
+            bool panelAlive = true;
+            var nearby = new List<BluetoothDeviceInfo>();
+            bool scanning = false;
+
+            void Render()
+            {
+                if (!panelAlive) return;
+                listPanel.Children.Clear();
+
+                bool hasRadio = BluetoothService.TryGetRadioInfo(out string radioName);
+                statusText.Text = hasRadio ? $"Radio: {radioName}" : "No Bluetooth radio detected";
+                subText.Text = hasRadio
+                    ? "Paired devices are managed here. The classic Bluetooth API can't switch the radio on/off or complete pairing — use the Windows Settings button below for those."
+                    : "Turn Bluetooth on in Windows Settings, then reopen this panel.";
+
+                var known = hasRadio ? BluetoothService.GetKnownDevices() : new List<BluetoothDeviceInfo>();
+                if (known.Count > 0)
+                {
+                    listPanel.Children.Add(new TextBlock
+                    {
+                        Text = "Paired / known devices",
+                        FontSize = 11,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = ThemeEngine.TextSecondaryBrush,
+                        Margin = new Thickness(2, 2, 0, 4)
+                    });
+                }
+                foreach (var dev in known)
+                {
+                    var captured = dev;
+                    var rowGrid = new Grid { Margin = new Thickness(2, 3, 2, 3) };
+                    rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    var nameStack = new StackPanel();
+                    nameStack.Children.Add(new TextBlock
+                    {
+                        Text = captured.Name,
+                        FontWeight = FontWeights.SemiBold,
+                        TextTrimming = TextTrimming.CharacterEllipsis,
+                        Foreground = ThemeEngine.TextBrush
+                    });
+                    nameStack.Children.Add(new TextBlock
+                    {
+                        Text = (captured.Connected ? "Connected" : (captured.Authenticated ? "Paired" : "Remembered")) + "  •  " + captured.AddressText,
+                        FontSize = 10.5,
+                        Foreground = ThemeEngine.TextSecondaryBrush
+                    });
+                    rowGrid.Children.Add(nameStack);
+                    var removeBtn = MakeMiniIconButton("\uE74D", $"Remove (unpair) {captured.Name}", () =>
+                    {
+                        if (BluetoothService.RemoveDevice(captured.Address))
+                            NotificationService.AddToast("Bluetooth", "Device removed", captured.Name);
+                        else
+                            NotificationService.AddToast("Bluetooth", "Remove failed", captured.Name);
+                        Render();
+                    });
+                    Grid.SetColumn(removeBtn, 1);
+                    rowGrid.Children.Add(removeBtn);
+                    listPanel.Children.Add(rowGrid);
+                }
+                if (known.Count == 0 && hasRadio)
+                {
+                    listPanel.Children.Add(new TextBlock
+                    {
+                        Text = "No paired devices found.",
+                        Foreground = ThemeEngine.TextSecondaryBrush,
+                        FontSize = 11.5,
+                        Margin = new Thickness(2, 0, 0, 4)
+                    });
+                }
+
+                if (nearby.Count > 0)
+                {
+                    listPanel.Children.Add(new TextBlock
+                    {
+                        Text = "Nearby devices (tap to pair in Windows Settings)",
+                        FontSize = 11,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = ThemeEngine.TextSecondaryBrush,
+                        Margin = new Thickness(2, 8, 0, 4)
+                    });
+                    foreach (var dev in nearby)
+                    {
+                        var captured = dev;
+                        var btn = MakeActionButton($"\uE702  {captured.Name}  •  {captured.AddressText}", () =>
+                        {
+                            Win32ShellService.OpenWindowsSettings("ms-settings:bluetooth");
+                            _activeFlyout?.CloseSafe();
+                        });
+                        listPanel.Children.Add(btn);
+                    }
+                }
+
+                var scanBtn = MakeActionButton(scanning ? "Scanning… (about 5 seconds)" : "Scan for nearby devices", () =>
+                {
+                    if (scanning) return;
+                    scanning = true;
+                    Render();
+                    _ = System.Threading.Tasks.Task.Run(() =>
+                    {
+                        var found = BluetoothService.ScanNearby();
+                        Dispatcher.BeginInvoke(() =>
+                        {
+                            scanning = false;
+                            nearby = found;
+                            Render();
+                        });
+                    });
+                });
+                scanBtn.IsEnabled = hasRadio && !scanning;
+                listPanel.Children.Add(scanBtn);
+            }
+
+            Render();
+
+            root.Children.Add(MakeActionButton("Open Bluetooth Settings (pairing & radio)", () =>
             {
                 Win32ShellService.OpenWindowsSettings("ms-settings:bluetooth");
                 _activeFlyout?.CloseSafe();
             }));
-            ShowFlyout(stack, 290, 90);
+
+            ShowFlyout(root, 330, 90);
+            if (_activeFlyout != null)
+                _activeFlyout.Closed += (_, _) => { panelAlive = false; };
         }
 
         private void BtnNetwork_Click(object sender, RoutedEventArgs e)
         {
-            var stack = new StackPanel();
-            stack.Children.Add(MakeFlyoutHeader("Wi-Fi & Network Diagnostics"));
-            var net = SystemMonitorService.GetNetworkSummary();
-            string status = net.IsWifiConnected ? $"Wi-Fi Connected: {net.SsidOrAdapter}"
-                : (net.HasEthernet ? $"Ethernet Connected: {net.SsidOrAdapter}" : "Disconnected");
-            stack.Children.Add(new TextBlock
+            var root = new StackPanel();
+            root.Children.Add(MakeFlyoutHeader("Wi-Fi"));
+
+            var statusText = new TextBlock
             {
-                Text = status,
                 Foreground = ThemeEngine.TextBrush,
                 FontWeight = FontWeights.SemiBold,
-                Margin = new Thickness(0, 4, 0, 6)
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 2, 0, 2)
+            };
+            var subText = new TextBlock
+            {
+                Foreground = ThemeEngine.TextSecondaryBrush,
+                FontSize = 11.5,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 0, 8)
+            };
+            root.Children.Add(statusText);
+            root.Children.Add(subText);
+
+            var listPanel = new StackPanel();
+            root.Children.Add(new ScrollViewer
+            {
+                Content = listPanel,
+                MaxHeight = 290,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto
             });
 
-            try
+            bool panelAlive = true;
+            string? expandedSsid = null;
+            IntPtr wlan = IntPtr.Zero;
+            Guid iface = Guid.Empty;
+            bool hasWlan = WifiService.TryOpen(out wlan, out iface);
+
+            string NicDetailsText()
             {
-                var nic = System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()
-                    .FirstOrDefault(n => n.OperationalStatus == System.Net.NetworkInformation.OperationalStatus.Up &&
-                                         n.NetworkInterfaceType != System.Net.NetworkInformation.NetworkInterfaceType.Loopback);
-                if (nic != null)
+                try
                 {
+                    var nic = System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()
+                        .FirstOrDefault(n => n.OperationalStatus == System.Net.NetworkInformation.OperationalStatus.Up &&
+                                             n.NetworkInterfaceType != System.Net.NetworkInformation.NetworkInterfaceType.Loopback);
+                    if (nic == null) return "";
                     var ipProps = nic.GetIPProperties();
                     string ipv4 = ipProps.UnicastAddresses.FirstOrDefault(a => a.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)?.Address.ToString() ?? "—";
                     string gw = ipProps.GatewayAddresses.FirstOrDefault(g => g.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)?.Address.ToString() ?? "—";
                     string dns = ipProps.DnsAddresses.FirstOrDefault(d => d.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)?.ToString() ?? "—";
                     var stats = nic.GetIPv4Statistics();
-                    stack.Children.Add(new TextBlock
+                    return $"IP: {ipv4}  •  GW: {gw}\nDNS: {dns}  •  Rx: {stats.BytesReceived / (1024 * 1024):N0} MB  Tx: {stats.BytesSent / (1024 * 1024):N0} MB";
+                }
+                catch { return ""; }
+            }
+
+            void AddNicDetails()
+            {
+                string details = NicDetailsText();
+                if (details.Length == 0) return;
+                listPanel.Children.Add(new TextBlock
+                {
+                    Text = details,
+                    FontSize = 11,
+                    Foreground = ThemeEngine.TextSecondaryBrush,
+                    Margin = new Thickness(2, 8, 0, 0)
+                });
+            }
+
+            void Render()
+            {
+                if (!panelAlive) return;
+                listPanel.Children.Clear();
+                if (!hasWlan)
+                {
+                    statusText.Text = "No Wi-Fi adapter found";
+                    subText.Text = "This PC has no wireless interface Windows can see. Ethernet and network tools are below.";
+                    AddNicDetails();
+                    return;
+                }
+
+                bool? radioOn = WifiService.GetRadioOn(wlan, iface);
+                var current = WifiService.GetCurrentConnection(wlan, iface);
+                statusText.Text = current != null ? $"Connected to {current.Ssid}" : "Not connected";
+                subText.Text = current != null
+                    ? $"Signal {current.SignalQuality}%  •  Profile: {current.ProfileName}"
+                    : "Pick a network below to connect.";
+
+                // Radio on/off row
+                var radioRow = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+                radioRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                radioRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                radioRow.Children.Add(new TextBlock
+                {
+                    Text = "Wi-Fi radio",
+                    Foreground = ThemeEngine.TextBrush,
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+                var radioBtn = MakeActionButton(radioOn == true ? "On — tap to turn off" : "Off — tap to turn on", () =>
+                {
+                    bool target = radioOn != true;
+                    WifiService.SetRadio(wlan, iface, target);
+                    _ = System.Threading.Tasks.Task.Run(async () =>
                     {
-                        Text = $"IP: {ipv4}  •  GW: {gw}\nDNS: {dns}  •  Rx: {stats.BytesReceived / (1024 * 1024):N0} MB  Tx: {stats.BytesSent / (1024 * 1024):N0} MB",
-                        FontSize = 11,
+                        await System.Threading.Tasks.Task.Delay(900);
+                        _ = Dispatcher.BeginInvoke(() => Render());
+                    });
+                });
+                Grid.SetColumn(radioBtn, 1);
+                radioRow.Children.Add(radioBtn);
+                listPanel.Children.Add(radioRow);
+
+                if (radioOn == false)
+                {
+                    listPanel.Children.Add(new TextBlock
+                    {
+                        Text = "The Wi-Fi radio is off. Turn it on to see networks.",
                         Foreground = ThemeEngine.TextSecondaryBrush,
-                        Margin = new Thickness(0, 0, 0, 10)
+                        FontSize = 11.5,
+                        TextWrapping = TextWrapping.Wrap
+                    });
+                    return;
+                }
+
+                var networks = WifiService.GetAvailableNetworks(wlan, iface);
+                if (networks.Count == 0)
+                {
+                    listPanel.Children.Add(new TextBlock
+                    {
+                        Text = "Scanning… no networks seen yet. This list refreshes in a few seconds.",
+                        Foreground = ThemeEngine.TextSecondaryBrush,
+                        FontSize = 11.5,
+                        TextWrapping = TextWrapping.Wrap
                     });
                 }
-            }
-            catch { }
 
-            stack.Children.Add(MakeActionButton("Flush DNS Cache", () =>
+                foreach (var net in networks)
+                {
+                    var captured = net;
+                    var rowBtn = new Button
+                    {
+                        HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                        Padding = new Thickness(10, 7, 10, 7),
+                        Margin = new Thickness(2),
+                        Background = captured.IsConnected ? ThemeEngine.AccentBrush : ThemeEngine.SurfaceBrush,
+                        Foreground = captured.IsConnected ? ThemeEngine.ContrastOnAccentBrush : ThemeEngine.TextBrush,
+                        BorderBrush = captured.IsConnected ? ThemeEngine.AccentBrush : ThemeEngine.BorderBrush,
+                        BorderThickness = new Thickness(1),
+                        Cursor = System.Windows.Input.Cursors.Hand
+                    };
+                    var rowGrid = new Grid();
+                    rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    var nameStack = new StackPanel();
+                    nameStack.Children.Add(new TextBlock
+                    {
+                        Text = captured.Ssid,
+                        FontWeight = FontWeights.SemiBold,
+                        TextTrimming = TextTrimming.CharacterEllipsis
+                    });
+                    nameStack.Children.Add(new TextBlock
+                    {
+                        Text = captured.IsConnected ? "Connected" : (captured.HasProfile ? "Saved" : captured.AuthLabel),
+                        FontSize = 10.5,
+                        Opacity = 0.8
+                    });
+                    rowGrid.Children.Add(nameStack);
+                    var sig = new TextBlock
+                    {
+                        Text = (captured.SecurityEnabled ? "\U0001F512 " : "") + captured.SignalQuality + "%",
+                        VerticalAlignment = VerticalAlignment.Center,
+                        FontSize = 11.5
+                    };
+                    Grid.SetColumn(sig, 1);
+                    rowGrid.Children.Add(sig);
+                    rowBtn.Content = rowGrid;
+                    rowBtn.Click += (_, _) =>
+                    {
+                        if (captured.IsConnected || (captured.SecurityEnabled && !captured.HasProfile))
+                        {
+                            expandedSsid = expandedSsid == captured.Ssid ? null : captured.Ssid;
+                            Render();
+                        }
+                        else
+                        {
+                            var (ok, err) = WifiService.Connect(wlan, iface, captured, null);
+                            if (!ok) NotificationService.AddToast("Wi-Fi", "Connect failed", err);
+                            else NotificationService.AddToast("Wi-Fi", "Connecting…", captured.Ssid);
+                            RefreshWifiSoon();
+                        }
+                    };
+                    listPanel.Children.Add(rowBtn);
+
+                    if (expandedSsid == captured.Ssid)
+                    {
+                        if (captured.IsConnected)
+                        {
+                            var ops = new UniformGrid { Columns = 2, Margin = new Thickness(2, 2, 2, 4) };
+                            ops.Children.Add(MakeActionButton("Disconnect", () =>
+                            {
+                                WifiService.Disconnect(wlan, iface);
+                                expandedSsid = null;
+                                RefreshWifiSoon();
+                            }));
+                            ops.Children.Add(MakeActionButton("Forget", () =>
+                            {
+                                WifiService.Forget(wlan, iface, captured);
+                                expandedSsid = null;
+                                RefreshWifiSoon();
+                            }));
+                            listPanel.Children.Add(ops);
+                        }
+                        else if (captured.SecurityEnabled && !captured.HasProfile)
+                        {
+                            var pwd = new PasswordBox
+                            {
+                                Margin = new Thickness(2, 4, 2, 4),
+                                Padding = new Thickness(8, 5, 8, 5),
+                                Background = ThemeEngine.SurfaceBrush,
+                                Foreground = ThemeEngine.TextBrush,
+                                BorderBrush = ThemeEngine.BorderBrush
+                            };
+                            listPanel.Children.Add(pwd);
+                            var connectBtn = MakeActionButton($"Connect to {captured.Ssid}", () =>
+                            {
+                                var (ok, err) = WifiService.Connect(wlan, iface, captured, pwd.Password);
+                                if (!ok) NotificationService.AddToast("Wi-Fi", "Connect failed", err);
+                                else NotificationService.AddToast("Wi-Fi", "Connecting…", captured.Ssid);
+                                expandedSsid = null;
+                                RefreshWifiSoon();
+                            });
+                            listPanel.Children.Add(connectBtn);
+                            pwd.Focus();
+                        }
+                    }
+                }
+
+                AddNicDetails();
+            }
+
+            void RefreshWifiSoon()
+            {
+                _ = System.Threading.Tasks.Task.Run(async () =>
+                {
+                    await System.Threading.Tasks.Task.Delay(2200);
+                    _ = Dispatcher.BeginInvoke(() => Render());
+                });
+            }
+
+            Render();
+
+            if (hasWlan)
+            {
+                WifiService.Scan(wlan, iface);
+                _ = System.Threading.Tasks.Task.Run(async () =>
+                {
+                    await System.Threading.Tasks.Task.Delay(3600);
+                    _ = Dispatcher.BeginInvoke(() => Render());
+                });
+            }
+
+            var footer = new UniformGrid { Columns = 2, Margin = new Thickness(0, 8, 0, 0) };
+            footer.Children.Add(MakeActionButton("Flush DNS", () =>
             {
                 try
                 {
@@ -2257,19 +2774,28 @@ namespace GrouvyaDesktop.Views
                     NotificationService.AddToast("Network", "DNS Cache Flushed", "Resolver cache cleared.");
                 }
                 catch { }
-                _activeFlyout?.CloseSafe();
             }));
-            stack.Children.Add(MakeActionButton("Open Wi-Fi Settings", () =>
+            footer.Children.Add(MakeActionButton("Wi-Fi Settings", () =>
             {
                 Win32ShellService.OpenWindowsSettings("ms-settings:network-wifi");
                 _activeFlyout?.CloseSafe();
             }));
-            stack.Children.Add(MakeActionButton("Open Network & Internet", () =>
+            root.Children.Add(footer);
+            root.Children.Add(MakeActionButton("Network & Internet Settings", () =>
             {
                 Win32ShellService.OpenWindowsSettings("ms-settings:network");
                 _activeFlyout?.CloseSafe();
             }));
-            ShowFlyout(stack, 315, 60);
+
+            ShowFlyout(root, 340, 60);
+            if (_activeFlyout != null)
+            {
+                _activeFlyout.Closed += (_, _) =>
+                {
+                    panelAlive = false;
+                    WifiService.Close(wlan);
+                };
+            }
         }
 
         private void BtnVolume_Click(object sender, RoutedEventArgs e)
@@ -2517,16 +3043,14 @@ namespace GrouvyaDesktop.Views
                     var net = SystemMonitorService.GetNetworkSummary();
                     var wifiTile = MakeQuickTile("\uE701", net.IsWifiConnected ? "Wi-Fi" : "Available", net.IsWifiConnected, () =>
                     {
-                        QuickSettingsService.OpenWifiSettings();
-                        _activeFlyout?.CloseSafe();
+                        BtnNetwork_Click(this, new RoutedEventArgs());
                     });
 
                     bool btPresent = SystemMonitorService.IsBluetoothPresent();
                     string btLabel = QuickSettingsService.GetBluetoothLabel();
                     var btTile = MakeQuickTile("\uE702", btLabel, btPresent || btLabel != "Bluetooth", () =>
                     {
-                        QuickSettingsService.OpenBluetoothSettings();
-                        _activeFlyout?.CloseSafe();
+                        BtnBluetooth_Click(this, new RoutedEventArgs());
                     });
 
                     bool flightOn = QuickSettingsService.IsFlightModeEnabled();
@@ -2813,6 +3337,58 @@ namespace GrouvyaDesktop.Views
                 _activeFlyout?.CloseSafe();
             };
             powerTop.Children.Add(gameBtn);
+
+            bool dimOn = _focusDimmer != null && _focusDimmer.IsVisible;
+            var dimBtn = new Button
+            {
+                Content = dimOn ? "💡 Dimmer: ON" : "💡 Dimmer",
+                FontSize = 10.5,
+                FontWeight = FontWeights.SemiBold,
+                Padding = new Thickness(8, 3, 8, 3),
+                Margin = new Thickness(0, 0, 4, 2),
+                BorderThickness = new Thickness(1),
+                Background = dimOn ? ThemeEngine.AccentBrush : ThemeEngine.BgBrush,
+                Foreground = dimOn ? ThemeEngine.ContrastOnAccentBrush : ThemeEngine.TextBrush,
+                BorderBrush = dimOn ? ThemeEngine.AccentBrush : ThemeEngine.BorderBrush,
+                Cursor = System.Windows.Input.Cursors.Hand,
+                ToolTip = "Dim desktop background behind active window"
+            };
+            dimBtn.Click += (_, _) =>
+            {
+                if (_focusDimmer != null && _focusDimmer.IsVisible)
+                    _focusDimmer.Hide();
+                else
+                {
+                    _focusDimmer ??= new FocusDimmerOverlayWindow();
+                    _focusDimmer.Show();
+                }
+                _activeFlyout?.CloseSafe();
+            };
+            powerTop.Children.Add(dimBtn);
+
+            bool awakeOn = PowerPlanService.IsKeepAwakeActive;
+            var awakeBtn = new Button
+            {
+                Content = awakeOn ? "☕ Awake: ON" : "☕ Keep Awake",
+                FontSize = 10.5,
+                FontWeight = FontWeights.SemiBold,
+                Padding = new Thickness(8, 3, 8, 3),
+                Margin = new Thickness(0, 0, 4, 2),
+                BorderThickness = new Thickness(1),
+                Background = awakeOn ? ThemeEngine.AccentBrush : ThemeEngine.BgBrush,
+                Foreground = awakeOn ? ThemeEngine.ContrastOnAccentBrush : ThemeEngine.TextBrush,
+                BorderBrush = awakeOn ? ThemeEngine.AccentBrush : ThemeEngine.BorderBrush,
+                Cursor = System.Windows.Input.Cursors.Hand,
+                ToolTip = "Prevent Windows sleep & screen turn-off (Caffeine Mode)"
+            };
+            awakeBtn.Click += (_, _) =>
+            {
+                bool nowOn = PowerPlanService.ToggleKeepAwake();
+                NotificationService.AddToast("Keep Awake", nowOn ? "Caffeine Enabled" : "Caffeine Disabled",
+                    nowOn ? "Display & system sleep prevented." : "Normal power sleep restored.");
+                _activeFlyout?.CloseSafe();
+            };
+            powerTop.Children.Add(awakeBtn);
 
             foreach (var plan in PowerPlanService.GetPowerPlans().Take(3))
             {
@@ -3306,6 +3882,56 @@ namespace GrouvyaDesktop.Views
 
         private void BtnFlipperLogin_Click(object sender, RoutedEventArgs e) => FlipperLoginRequested?.Invoke();
 
+        private void BtnEmojiPicker_Click(object sender, RoutedEventArgs e)
+        {
+            var stack = new StackPanel();
+            stack.Children.Add(MakeFlyoutHeader("Quick Emoji Picker"));
+            var search = new TextBox
+            {
+                Background = ThemeEngine.SurfaceBrush,
+                Foreground = ThemeEngine.TextBrush,
+                BorderBrush = ThemeEngine.BorderBrush,
+                Padding = new Thickness(8, 5, 8, 5),
+                Margin = new Thickness(0, 0, 0, 8),
+                ToolTip = "Search emojis (e.g. star, music, heart, work)"
+            };
+            stack.Children.Add(search);
+
+            var wrap = new WrapPanel { Orientation = Orientation.Horizontal };
+            void Populate(string q)
+            {
+                wrap.Children.Clear();
+                foreach (var em in EmojiFolderIconService.Search(q).Take(72))
+                {
+                    string captured = em;
+                    var b = new Button
+                    {
+                        Content = captured,
+                        FontFamily = new FontFamily("Segoe UI Emoji"),
+                        FontSize = 19,
+                        Width = 36,
+                        Height = 36,
+                        Margin = new Thickness(2),
+                        Background = ThemeEngine.SurfaceBrush,
+                        BorderBrush = ThemeEngine.BorderBrush,
+                        BorderThickness = new Thickness(1),
+                        Cursor = System.Windows.Input.Cursors.Hand
+                    };
+                    b.Click += (_, _) =>
+                    {
+                        ClipboardService.CopyToClipboard(captured);
+                        NotificationService.AddToast("Emoji Copied", captured, "Ready to paste (Ctrl+V).");
+                        _activeFlyout?.CloseSafe();
+                    };
+                    wrap.Children.Add(b);
+                }
+            }
+            search.TextChanged += (_, _) => Populate(search.Text);
+            Populate("");
+            stack.Children.Add(new ScrollViewer { MaxHeight = 220, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = wrap });
+            ShowFlyout(stack, 330, 50);
+        }
+
         private void BtnScreenshot_Click(object sender, RoutedEventArgs e) => ScreenshotRequested?.Invoke();
 
         private void BtnColorPicker_Click(object sender, RoutedEventArgs e) => ColorPickerRequested?.Invoke();
@@ -3489,12 +4115,12 @@ namespace GrouvyaDesktop.Views
                 _activeFlyout?.CloseSafe();
                 PowerOverlayRequested?.Invoke();
             }));
-            if (ConfigService.Current.RunAsWindowsShellService)
+            if (ConfigService.Current.RunAsWindowsShellService || App.IsServiceModeActive())
             {
-                var disabledBtn = MakeActionButton("Restore Taskbar Disabled (Shell Service Mode)", () => { });
+                var disabledBtn = MakeActionButton("Restore Taskbar Disabled (Service Mode)", () => { });
                 disabledBtn.IsEnabled = false;
                 disabledBtn.Opacity = 0.5;
-                disabledBtn.ToolTip = "Standard Windows taskbar restore is disabled in Shell Service Mode. Use Rollback in Settings.";
+                disabledBtn.ToolTip = "Exit & Restore Windows Taskbar is disabled while Smart DE runs as a service / shell — Smart DE is the shell, so there is no exit to the Windows taskbar. Stop or uninstall the watchdog service in Settings (or use Rollback for Shell Service Mode) to re-enable it.";
                 stack.Children.Add(disabledBtn);
             }
             else

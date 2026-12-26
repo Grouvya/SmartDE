@@ -19,6 +19,8 @@ namespace GrouvyaDesktop.Views
         public event Action<string>? QuickLookRequested;
         public event Action? EmojiFolderIconRequested;
         public event Action? BatchRenameRequested;
+        public event Action? CommandPaletteRequested;
+        public event Action? RunDialogRequested;
 
         private List<AppEntry> _allApps = new();
         private List<AppEntry> _filtered = new();
@@ -102,6 +104,26 @@ namespace GrouvyaDesktop.Views
                     Icon = ColorfulIconHelper.GetIcon("clipboard")
                 });
             }
+            if (!_allApps.Any(a => a.TargetPath == "smartde://command-palette"))
+            {
+                _allApps.Insert(0, new AppEntry
+                {
+                    Name = "Command Palette",
+                    TargetPath = "smartde://command-palette",
+                    Category = "Utilities & Tools",
+                    Icon = ColorfulIconHelper.GetIcon("search")
+                });
+            }
+            if (!_allApps.Any(a => a.TargetPath == "smartde://run-dialog"))
+            {
+                _allApps.Insert(1, new AppEntry
+                {
+                    Name = "Run...",
+                    TargetPath = "smartde://run-dialog",
+                    Category = "System & Admin",
+                    Icon = ColorfulIconHelper.GetIcon("terminal")
+                });
+            }
             _selectedCategory = "All";
             TxtSearch.Text = "";
             FilterApps("");
@@ -116,14 +138,14 @@ namespace GrouvyaDesktop.Views
             Top = (wa.Top / scaleY) + 46;
 
             Show();
-            UiAnimationHelper.AnimateFadeIn(this, 130);
+            UiAnimationHelper.AnimateFlyoutIn(this);
             Activate();
             if (focusSearch) TxtSearch.Focus();
         }
 
         public void ApplyTheme()
         {
-            MenuRoot.Background = ThemeEngine.BlendedBgBrush;
+            MenuRoot.Background = ThemeEngine.PanelBgBrush;
             MenuRoot.BorderBrush = ThemeEngine.BorderBrush;
             SearchBoxBorder.Background = ThemeEngine.SurfaceBrush;
             SearchBoxBorder.BorderBrush = ThemeEngine.BorderBrush;
@@ -145,7 +167,7 @@ namespace GrouvyaDesktop.Views
             FooterAvatarBorder.BorderBrush = border;
 
             foreach (var b in new[] { BtnSysUser, BtnSysSettings, BtnSysControl, BtnSysAdminTools, BtnSysGodMode, BtnSysStats, BtnSysThemes,
-                BtnPowerLock, BtnPowerSleep, BtnPowerRestart, BtnPowerShutdown })
+                BtnPowerLock, BtnPowerSleep, BtnPowerSignOut, BtnPowerRestart, BtnPowerShutdown })
             {
                 b.Background = surf;
                 b.Foreground = fg;
@@ -193,6 +215,18 @@ namespace GrouvyaDesktop.Views
                     {
                         Hide();
                         BatchRenameRequested?.Invoke();
+                        return;
+                    }
+                    if (_filtered[0].TargetPath == "smartde://command-palette")
+                    {
+                        Hide();
+                        CommandPaletteRequested?.Invoke();
+                        return;
+                    }
+                    if (_filtered[0].TargetPath == "smartde://run-dialog")
+                    {
+                        Hide();
+                        RunDialogRequested?.Invoke();
                         return;
                     }
                     RecordRecentApp(_filtered[0].TargetPath);
@@ -328,6 +362,27 @@ namespace GrouvyaDesktop.Views
 
             if (_selectedCategory.Equals("All", StringComparison.OrdinalIgnoreCase) && string.IsNullOrWhiteSpace(TxtSearch.Text))
             {
+                var favs = ConfigService.Current.FavoriteApps
+                    .Select(p => _allApps.FirstOrDefault(a => a.TargetPath.Equals(p, StringComparison.OrdinalIgnoreCase)))
+                    .Where(a => a != null)
+                    .Cast<AppEntry>()
+                    .Take(12)
+                    .ToList();
+                if (favs.Count > 0)
+                {
+                    AppsCategoriesPanel.Children.Add(new TextBlock
+                    {
+                        Text = "★ Favorites",
+                        FontSize = 12,
+                        FontWeight = FontWeights.Bold,
+                        Foreground = ThemeEngine.AccentBrush,
+                        Margin = new Thickness(4, 4, 4, 4)
+                    });
+                    var favWrap = new WrapPanel { Orientation = Orientation.Horizontal };
+                    foreach (var f in favs) favWrap.Children.Add(CreateAppTile(f));
+                    AppsCategoriesPanel.Children.Add(favWrap);
+                }
+
                 var recents = ConfigService.Current.RecentApps
                     .Select(p => _allApps.FirstOrDefault(a => a.TargetPath.Equals(p, StringComparison.OrdinalIgnoreCase)))
                     .Where(a => a != null)
@@ -476,6 +531,18 @@ namespace GrouvyaDesktop.Views
                     BatchRenameRequested?.Invoke();
                     return;
                 }
+                if (app.TargetPath == "smartde://command-palette")
+                {
+                    Hide();
+                    CommandPaletteRequested?.Invoke();
+                    return;
+                }
+                if (app.TargetPath == "smartde://run-dialog")
+                {
+                    Hide();
+                    RunDialogRequested?.Invoke();
+                    return;
+                }
                 RecordRecentApp(app.TargetPath);
                 Win32ShellService.Launch(app.TargetPath, app.Arguments);
                 Hide();
@@ -499,11 +566,34 @@ namespace GrouvyaDesktop.Views
                         BatchRenameRequested?.Invoke();
                         return;
                     }
+                    if (app.TargetPath == "smartde://command-palette")
+                    {
+                        Hide();
+                        CommandPaletteRequested?.Invoke();
+                        return;
+                    }
+                    if (app.TargetPath == "smartde://run-dialog")
+                    {
+                        Hide();
+                        RunDialogRequested?.Invoke();
+                        return;
+                    }
                     RecordRecentApp(app.TargetPath);
                     Win32ShellService.Launch(app.TargetPath, app.Arguments);
                     Hide();
                 };
                 menu.Items.Add(miOpen);
+
+                bool isFav = ConfigService.Current.FavoriteApps.Contains(app.TargetPath, StringComparer.OrdinalIgnoreCase);
+                var miFav = new MenuItem { Header = isFav ? "☆ Remove from Favorites" : "★ Pin to Favorites" };
+                miFav.Click += (_, _) =>
+                {
+                    if (isFav) ConfigService.Current.FavoriteApps.RemoveAll(p => p.Equals(app.TargetPath, StringComparison.OrdinalIgnoreCase));
+                    else ConfigService.Current.FavoriteApps.Add(app.TargetPath);
+                    ConfigService.Save();
+                    RenderApps();
+                };
+                menu.Items.Add(miFav);
 
                 if (!app.TargetPath.StartsWith("smartde://", StringComparison.OrdinalIgnoreCase))
                 {
@@ -574,6 +664,7 @@ namespace GrouvyaDesktop.Views
         private void BtnSysThemes_Click(object sender, RoutedEventArgs e) { Hide(); ThemesSettingsRequested?.Invoke(); }
         private void BtnPowerLock_Click(object sender, RoutedEventArgs e) { Hide(); Win32ShellService.LockScreen(); }
         private void BtnPowerSleep_Click(object sender, RoutedEventArgs e) { Hide(); Win32ShellService.Sleep(); }
+        private void BtnPowerSignOut_Click(object sender, RoutedEventArgs e) { Hide(); Win32ShellService.SignOut(); }
         private void BtnPowerRestart_Click(object sender, RoutedEventArgs e) { Hide(); Win32ShellService.Restart(); }
         private void BtnPowerShutdown_Click(object sender, RoutedEventArgs e) { Hide(); Win32ShellService.Shutdown(); }
     }

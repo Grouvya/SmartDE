@@ -72,6 +72,8 @@
                 <StackPanel x:Name="TabsBar" Orientation="Horizontal" Margin="10,0,0,0" VerticalAlignment="Center"/>
                 <Button x:Name="BtnNewTab" Click="BtnNewTab_Click" Content="+ Tab" FontSize="11" FontWeight="SemiBold"
                         Padding="8,4" Margin="4,0,0,0" BorderThickness="1" Cursor="Hand" ToolTip="Open New Terminal Tab"/>
+                <Button x:Name="BtnFolderBookmarks" Click="BtnFolderBookmarks_Click" Content="📁 Jump" FontSize="11"
+                        Padding="8,4" Margin="4,0,0,0" BorderThickness="1" Cursor="Hand" ToolTip="Quick cd to common folders"/>
             </WrapPanel>
 
             <!-- Row 2: Terminal Font, Colour Customization & Pinned Snippets -->

@@ -20,8 +20,24 @@ namespace GrouvyaDesktop.Services
             RegexOptions.Compiled);
 
         public static bool IsGameModeActive { get; private set; }
+        public static bool IsKeepAwakeActive { get; private set; }
         private static string _prevPlanGuid = "";
         private static bool _prevDnd;
+
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+        private static extern uint SetThreadExecutionState(uint esFlags);
+        private const uint ES_CONTINUOUS = 0x80000000;
+        private const uint ES_SYSTEM_REQUIRED = 0x00000001;
+        private const uint ES_DISPLAY_REQUIRED = 0x00000002;
+
+        public static bool ToggleKeepAwake()
+        {
+            IsKeepAwakeActive = !IsKeepAwakeActive;
+            SetThreadExecutionState(IsKeepAwakeActive
+                ? (ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED)
+                : ES_CONTINUOUS);
+            return IsKeepAwakeActive;
+        }
 
         public static List<PowerPlanInfo> GetPowerPlans()
         {

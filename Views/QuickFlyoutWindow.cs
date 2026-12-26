@@ -24,9 +24,9 @@ namespace GrouvyaDesktop.Views
 
             _rootBorder = new Border
             {
-                CornerRadius = new CornerRadius(16),
+                CornerRadius = new CornerRadius(16), // CardCornerRadius token
                 BorderThickness = new Thickness(1),
-                Padding = new Thickness(14),
+                Padding = new Thickness(16), // SpacePad16 token
                 Child = content,
                 Effect = new System.Windows.Media.Effects.DropShadowEffect
                 {
@@ -40,13 +40,13 @@ namespace GrouvyaDesktop.Views
             Content = _rootBorder;
             ApplyTheme();
 
-            SourceInitialized += (_, _) => { Win32ShellService.PinToAllWorkspaces(this); ThemeEngine.ApplyGlassBackdrop(this, rounded: true); UiAnimationHelper.AnimateFadeIn(this, 130); };
+            SourceInitialized += (_, _) => { Win32ShellService.PinToAllWorkspaces(this); ThemeEngine.ApplyGlassBackdrop(this, rounded: true); UiAnimationHelper.AnimateFlyoutIn(this); };
             Deactivated += (_, _) => CloseSafe();
         }
 
         public void ApplyTheme()
         {
-            _rootBorder.Background = ThemeEngine.BlendedBgBrush;
+            _rootBorder.Background = ThemeEngine.PanelBgBrush;
             _rootBorder.BorderBrush = ThemeEngine.BorderBrush;
         }
 

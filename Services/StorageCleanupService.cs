@@ -41,6 +41,46 @@ namespace GrouvyaDesktop.Services
             return list.OrderByDescending(x => x.SizeBytes).Take(topN).ToList();
         }
 
+        public static List<FolderSizeInfo> GetLargestUserFiles(int topN = 12, long minBytes = 100L * 1024 * 1024)
+        {
+            string user = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            string[] roots =
+            {
+                Path.Combine(user, "Downloads"),
+                Path.Combine(user, "Videos"),
+                Path.Combine(user, "Desktop"),
+                Path.Combine(user, "Documents")
+            };
+            var found = new List<FolderSizeInfo>();
+            foreach (var r in roots)
+            {
+                if (!Directory.Exists(r)) continue;
+                CollectLargeFiles(r, minBytes, found, depth: 0, maxDepth: 3);
+            }
+            return found.OrderByDescending(x => x.SizeBytes).Take(topN).ToList();
+        }
+
+        private static void CollectLargeFiles(string dir, long minBytes, List<FolderSizeInfo> acc, int depth, int maxDepth)
+        {
+            if (depth > maxDepth) return;
+            try
+            {
+                foreach (var f in Directory.EnumerateFiles(dir))
+                {
+                    try
+                    {
+                        var fi = new FileInfo(f);
+                        if (fi.Length >= minBytes)
+                            acc.Add(new FolderSizeInfo { Name = fi.Name, FullPath = f, SizeBytes = fi.Length });
+                    }
+                    catch { }
+                }
+                foreach (var d in Directory.EnumerateDirectories(dir))
+                    CollectLargeFiles(d, minBytes, acc, depth + 1, maxDepth);
+            }
+            catch { }
+        }
+
         public static long GetTempSizeBytes()
         {
             long total = 0;

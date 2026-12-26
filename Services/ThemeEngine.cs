@@ -193,6 +193,10 @@ namespace GrouvyaDesktop.Services
                 res["ThemeSurfaceBrush"] = SurfaceBrush;
                 res["ThemeBorderBrush"] = BorderBrush;
                 res["ThemeTextBrush"] = TextBrush;
+                res["ThemeTextSecondaryBrush"] = TextSecondaryBrush;
+                res["ThemeContrastOnAccentBrush"] = ContrastOnAccentBrush;
+                res["HoverChipBrush"] = HoverChipBrush;
+                res["ChipBrush"] = ChipBrush;
             }
             catch { }
         }
@@ -374,6 +378,15 @@ namespace GrouvyaDesktop.Services
                 var bgRect = new System.Windows.Rect(0, 0, 100, 100);
                 group.Children.Add(new GeometryDrawing(baseBrush, null, new RectangleGeometry(bgRect)));
 
+                // Readability scrim (UI polish pass): a dark layer between the base
+                // colour and the blended picture keeps panel text readable over
+                // bright wallpapers. WPF transparent windows have no portable
+                // backdrop-blur, so a layered scrim is the honest equivalent.
+                double scrimAlpha = Math.Clamp(BackgroundImageBlendPercent / 100.0, 0.0, 1.0) * 0.28;
+                var scrim = new SolidColorBrush(Color.FromArgb((byte)(scrimAlpha * 255), 8, 10, 18));
+                scrim.Freeze();
+                group.Children.Add(new GeometryDrawing(scrim, null, new RectangleGeometry(bgRect)));
+
                 double imgAlpha = Math.Clamp((BackgroundImageBlendPercent / 100.0) * OpacityFactor, 0.0, 1.0);
                 var imgBrush = new ImageBrush(_cachedBgImage)
                 {
@@ -495,6 +508,77 @@ namespace GrouvyaDesktop.Services
         }
         public static SolidColorBrush BorderBrush => BrushFromHex(GetPalette().Border, 0.75);
         public static SolidColorBrush AccentBrush => BrushFromHex(AccentHex);
+
+        #region UI polish tokens (v19.8.0)
+
+        /// <summary>True when the active palette's background is light.</summary>
+        public static bool IsLightTheme
+        {
+            get
+            {
+                var c = ParseColor(GetPalette().Bg);
+                return (0.2126 * c.R + 0.7152 * c.G + 0.0722 * c.B) > 128;
+            }
+        }
+
+        /// <summary>The one shared hover highlight ("chip") for bar/dock items.
+        /// White-alpha on dark themes, black-alpha on light themes.</summary>
+        public static SolidColorBrush HoverChipBrush => IsLightTheme
+            ? new SolidColorBrush(Color.FromArgb(26, 15, 23, 42))
+            : new SolidColorBrush(Color.FromArgb(36, 255, 255, 255));
+
+        /// <summary>Subtle always-on chip background that groups small icons
+        /// (e.g. tray tiles) into one visual family.</summary>
+        public static SolidColorBrush ChipBrush => IsLightTheme
+            ? new SolidColorBrush(Color.FromArgb(16, 15, 23, 42))
+            : new SolidColorBrush(Color.FromArgb(20, 255, 255, 255));
+
+        /// <summary>Dark scrim used behind desktop icon labels/tiles. It sits on
+        /// the wallpaper (not on a themed surface), so it stays dark in both
+        /// themes — that's what keeps white label text readable.</summary>
+        public static SolidColorBrush ScrimBrush
+        {
+            get
+            {
+                var b = new SolidColorBrush(Color.FromArgb(166, 15, 23, 42));
+                b.Freeze();
+                return b;
+            }
+        }
+
+        /// <summary>Glass tile background for desktop stack/drive tiles: the dark
+        /// scrim layered under the themed surface colour, so tiles stay readable
+        /// over bright wallpaper areas while still following the theme.</summary>
+        public static Brush GlassTileBrush
+        {
+            get
+            {
+                var group = new DrawingGroup();
+                var rect = new System.Windows.Rect(0, 0, 100, 100);
+                group.Children.Add(new GeometryDrawing(ScrimBrush, null, new RectangleGeometry(rect)));
+                group.Children.Add(new GeometryDrawing(SurfaceBrush, null, new RectangleGeometry(rect)));
+                var db = new DrawingBrush(group) { Stretch = Stretch.Fill };
+                db.Freeze();
+                return db;
+            }
+        }
+
+        /// <summary>Panel background with a readability floor: blended/AI/image
+        /// backgrounds keep BlendedBgBrush (which now carries its own scrim);
+        /// plain themed panels are never more transparent than 94% opacity.</summary>
+        public static Brush PanelBgBrush
+        {
+            get
+            {
+                if (_cachedBgImage != null && BackgroundImageBlendPercent > 0)
+                    return BlendedBgBrush;
+                if (ConfigService.Current.EnableAiAbstractBg)
+                    return BlendedBgBrush;
+                return BrushFromHex(GetPalette().Bg, Math.Max(OpacityFactor, 0.94));
+            }
+        }
+
+        #endregion
         public static SolidColorBrush SuccessBrush => BrushFromHex(GetPalette().Success);
         public static SolidColorBrush DangerBrush => BrushFromHex(GetPalette().Danger);
         public static SolidColorBrush WarningBrush => BrushFromHex(GetPalette().Warning);

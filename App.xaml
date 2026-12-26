@@ -3,6 +3,10 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              ShutdownMode="OnExplicitShutdown">
     <Application.Resources>
+        <ResourceDictionary>
+        <ResourceDictionary.MergedDictionaries>
+            <ResourceDictionary Source="Themes/Tokens.xaml"/>
+        </ResourceDictionary.MergedDictionaries>
         <FontFamily x:Key="UiFont">Segoe UI Variable Text, Segoe UI</FontFamily>
         <FontFamily x:Key="DisplayFont">Segoe UI Variable Display, Segoe UI</FontFamily>
         <FontFamily x:Key="MonoFont">Cascadia Code, Consolas, Courier New</FontFamily>
@@ -40,7 +44,7 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="HoverOverlay" Property="Background" Value="#1EFFFFFF"/>
+                                <Setter TargetName="HoverOverlay" Property="Background" Value="{DynamicResource HoverChipBrush}"/>
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
                                 <Setter TargetName="HoverOverlay" Property="Background" Value="#30FFFFFF"/>
@@ -58,6 +62,57 @@
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
+        </Style>
+
+        <!-- ===== Shared UI-polish styles (v19.8.0) — consume Themes/Tokens.xaml ===== -->
+
+        <!-- Ghost icon/chip button for bars & docks: transparent until hovered,
+             then the one shared hover chip. Based on the default Button style
+             above so it keeps the same template/press behaviour. -->
+        <Style x:Key="HoverChipButtonStyle" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+        </Style>
+
+        <!-- The one primary (accent) button — follows the theme accent. -->
+        <Style x:Key="PrimaryButtonStyle" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Background" Value="{DynamicResource ThemeAccentBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource ThemeContrastOnAccentBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource ThemeAccentBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Padding" Value="14,7"/>
+        </Style>
+
+        <!-- The one secondary (ghost) button. -->
+        <Style x:Key="SecondaryButtonStyle" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Background" Value="{DynamicResource ThemeSurfaceBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource ThemeTextBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource ThemeBorderBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Padding" Value="12,7"/>
+        </Style>
+
+        <!-- Top-bar capsule group: shared radius/padding (colors are still
+             pushed by each window's ApplyTheme, as before). -->
+        <Style x:Key="CapsuleBorderStyle" TargetType="Border">
+            <Setter Property="Background" Value="{DynamicResource ThemeSurfaceBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource ThemeBorderBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="{StaticResource PillCornerRadius}"/>
+            <Setter Property="Padding" Value="{StaticResource CapsulePad}"/>
+        </Style>
+
+        <!-- Inner card used by panels and Settings sections. -->
+        <Style x:Key="CardBorderStyle" TargetType="Border">
+            <Setter Property="BorderBrush" Value="{DynamicResource ThemeBorderBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="{StaticResource SectionCardCornerRadius}"/>
+            <Setter Property="Padding" Value="{StaticResource SpacePad12}"/>
         </Style>
 
         <!-- Modern Rounded ProgressBar -->
@@ -372,5 +427,6 @@
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="BorderThickness" Value="0"/>
         </Style>
+        </ResourceDictionary>
     </Application.Resources>
 </Application>

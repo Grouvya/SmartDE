@@ -21,6 +21,7 @@ namespace GrouvyaDesktop.Views
         public event Action<string>? QuickLookRequested;
         public event Action<string>? EmojiFolderIconRequested;
         public event Action? DesktopWallpaperChanged;
+        public event Action? RunDialogRequested;
 
         [DllImport("user32.dll")]
         private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
@@ -172,7 +173,19 @@ namespace GrouvyaDesktop.Views
             DesktopCanvas.Children.Clear();
             if (!ConfigService.Current.ShowDesktopIcons) return;
 
-            var items = SortDesktopItems(AppDiscoveryService.GetDesktopItems(), ConfigService.Current.DesktopSortBy);
+            var desktopItems = AppDiscoveryService.GetDesktopItems();
+            if (ConfigService.Current.ShowStoreApps)
+            {
+                // Microsoft Store apps join the desktop with the same treatment as
+                // regular desktop items, deduplicated by display name.
+                var existingNames = new HashSet<string>(desktopItems.Select(i => i.Name), StringComparer.OrdinalIgnoreCase);
+                foreach (var storeItem in AppDiscoveryService.GetStoreAppDesktopItems())
+                {
+                    if (existingNames.Add(storeItem.Name))
+                        desktopItems.Add(storeItem);
+                }
+            }
+            var items = SortDesktopItems(desktopItems, ConfigService.Current.DesktopSortBy);
             const double gridW = 94;
             const double gridH = 98;
             const double originX = 18;
@@ -321,9 +334,12 @@ namespace GrouvyaDesktop.Views
             var card = new Border
             {
                 Width = 86,
+                // Fixed height (fits the 98px grid cell): the label can no longer
+                // grow the tile and overlap the tile below it.
+                Height = 92,
                 Padding = new Thickness(6),
                 CornerRadius = new CornerRadius(12),
-                Background = ThemeEngine.SurfaceBrush,
+                Background = ThemeEngine.GlassTileBrush,
                 BorderBrush = ThemeEngine.BorderBrush,
                 BorderThickness = new Thickness(1),
                 Cursor = Cursors.Hand,
@@ -386,7 +402,11 @@ namespace GrouvyaDesktop.Views
                 TextAlignment = TextAlignment.Center,
                 TextWrapping = TextWrapping.Wrap,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxHeight = 32,
+                // Deterministic two lines max (2 × 14px), then ellipsis — the full
+                // category name is always on the tile tooltip.
+                LineHeight = 14,
+                LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
+                MaxHeight = 28,
                 Margin = new Thickness(0, 4, 0, 0),
                 Effect = IconTextShadow
             };
@@ -402,7 +422,7 @@ namespace GrouvyaDesktop.Views
             };
             card.MouseLeave += (_, _) =>
             {
-                card.Background = ThemeEngine.SurfaceBrush;
+                card.Background = ThemeEngine.GlassTileBrush;
                 card.BorderBrush = ThemeEngine.BorderBrush;
             };
             card.MouseLeftButtonUp += (_, _) => OpenSmartStackMenu(category, groupItems, card);
@@ -496,26 +516,51 @@ namespace GrouvyaDesktop.Views
             _stackMenu.ShowAt((pt.X / scaleX) + 92, pt.Y / scaleY);
         }
 
+        private static bool TryGetDriveUsage(string path, out double usedFraction, out string caption)
+        {
+            usedFraction = 0;
+            caption = "";
+            try
+            {
+                string? root = Path.GetPathRoot(path);
+                if (string.IsNullOrEmpty(root)) return false;
+                var di = new DriveInfo(root);
+                if (!di.IsReady || di.TotalSize <= 0) return false;
+                usedFraction = 1.0 - (double)di.AvailableFreeSpace / di.TotalSize;
+                string label = string.IsNullOrWhiteSpace(di.VolumeLabel) ? root.TrimEnd('\\') : $"{di.VolumeLabel} ({root.TrimEnd('\\')})";
+                caption = $"{label} — {FormatBytes(di.AvailableFreeSpace)} free of {FormatBytes(di.TotalSize)}";
+                return true;
+            }
+            catch { return false; }
+        }
+
+        private static string FormatBytes(long bytes)
+            => bytes >= (1L << 30) ? $"{bytes / (double)(1L << 30):F1} GB" : $"{bytes / (double)(1L << 20):F0} MB";
+
         private Border CreateDesktopTile(DesktopIconItem item)
         {
+            bool isDrive = item.IsDriveOrShare;
             var card = new Border
             {
                 Width = 84,
+                // Fixed heights keep every grid row aligned (cell is 98px).
+                Height = isDrive ? 96 : 92,
                 Padding = new Thickness(6),
                 CornerRadius = new CornerRadius(10),
-                Background = Brushes.Transparent,
-                BorderBrush = Brushes.Transparent,
+                Background = isDrive ? ThemeEngine.GlassTileBrush : Brushes.Transparent,
+                BorderBrush = isDrive ? ThemeEngine.BorderBrush : Brushes.Transparent,
                 BorderThickness = new Thickness(1),
                 Cursor = Cursors.Hand,
-                Tag = item
+                Tag = item,
+                ToolTip = item.Name
             };
 
             var stack = new StackPanel();
             var img = new Image
             {
                 Source = item.Icon,
-                Width = 40,
-                Height = 40,
+                Width = isDrive ? 36 : 40,
+                Height = isDrive ? 36 : 40,
                 HorizontalAlignment = HorizontalAlignment.Center
             };
             RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
@@ -528,13 +573,15 @@ namespace GrouvyaDesktop.Views
                 TextAlignment = TextAlignment.Center,
                 TextWrapping = TextWrapping.Wrap,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxHeight = 34,
+                LineHeight = 15,
+                LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
+                MaxHeight = 30,
                 Effect = IconTextShadow
             };
 
             var lblPill = new Border
             {
-                Background = new SolidColorBrush(Color.FromArgb(115, 15, 23, 42)),
+                Background = ThemeEngine.ScrimBrush,
                 CornerRadius = new CornerRadius(6),
                 Padding = new Thickness(5, 2, 5, 2),
                 Margin = new Thickness(0, 4, 0, 0),
@@ -544,17 +591,42 @@ namespace GrouvyaDesktop.Views
 
             stack.Children.Add(img);
             stack.Children.Add(lblPill);
+
+            // Drives get the glass tile treatment plus a capacity bar (used/total).
+            if (isDrive && TryGetDriveUsage(item.FullPath, out double usedFrac, out string capTip))
+            {
+                var fill = new Border
+                {
+                    Width = Math.Max(2, 56 * usedFrac),
+                    Height = 5,
+                    CornerRadius = new CornerRadius(2.5),
+                    Background = usedFrac > 0.9 ? ThemeEngine.DangerBrush : ThemeEngine.AccentBrush,
+                    HorizontalAlignment = HorizontalAlignment.Left
+                };
+                var track = new Border
+                {
+                    Width = 56,
+                    Height = 5,
+                    CornerRadius = new CornerRadius(2.5),
+                    Background = ThemeEngine.ScrimBrush,
+                    Margin = new Thickness(0, 4, 0, 0),
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    Child = fill
+                };
+                stack.Children.Add(track);
+                card.ToolTip = capTip;
+            }
             card.Child = stack;
 
             card.MouseEnter += (_, _) =>
             {
-                card.Background = ThemeEngine.SurfaceBrush;
+                card.Background = ThemeEngine.SurfaceHoverBrush;
                 card.BorderBrush = ThemeEngine.BorderBrush;
             };
             card.MouseLeave += (_, _) =>
             {
-                card.Background = Brushes.Transparent;
-                card.BorderBrush = Brushes.Transparent;
+                card.Background = isDrive ? ThemeEngine.GlassTileBrush : Brushes.Transparent;
+                card.BorderBrush = isDrive ? ThemeEngine.BorderBrush : Brushes.Transparent;
             };
 
             card.MouseLeftButtonDown += (_, e) =>
@@ -610,17 +682,24 @@ namespace GrouvyaDesktop.Views
                     menu.Items.Add(miCrypto);
                 }
 
-                var miQuickLook = new MenuItem { Header = "Quick Look (Space)" };
-                miQuickLook.Click += (_, _) => QuickLookRequested?.Invoke(item.FullPath);
-                menu.Items.Add(miQuickLook);
+                bool isShellItem = item.FullPath.StartsWith("shell:", StringComparison.OrdinalIgnoreCase);
+                if (!isShellItem)
+                {
+                    var miQuickLook = new MenuItem { Header = "Quick Look (Space)" };
+                    miQuickLook.Click += (_, _) => QuickLookRequested?.Invoke(item.FullPath);
+                    menu.Items.Add(miQuickLook);
+                }
 
                 var miPin = new MenuItem { Header = "Pin to Dock" };
                 miPin.Click += (_, _) => PinToDockRequested?.Invoke(item.Name, item.TargetPath, "");
                 menu.Items.Add(miPin);
 
-                var miExplorer = new MenuItem { Header = "Show in Explorer" };
-                miExplorer.Click += (_, _) => Win32ShellService.Launch("explorer.exe", $"/select,\"{item.FullPath}\"");
-                menu.Items.Add(miExplorer);
+                if (!isShellItem)
+                {
+                    var miExplorer = new MenuItem { Header = "Show in Explorer" };
+                    miExplorer.Click += (_, _) => Win32ShellService.Launch("explorer.exe", $"/select,\"{item.FullPath}\"");
+                    menu.Items.Add(miExplorer);
+                }
 
                 card.ContextMenu = menu;
                 menu.IsOpen = true;
@@ -671,6 +750,15 @@ namespace GrouvyaDesktop.Views
             var miRefresh = new MenuItem { Header = "Refresh Desktop Icons" };
             miRefresh.Click += (_, _) => RefreshIcons();
             menu.Items.Add(miRefresh);
+
+            var miRun = new MenuItem { Header = "Run..." };
+            miRun.Click += (_, _) => RunDialogRequested?.Invoke();
+            menu.Items.Add(miRun);
+
+            var miTerminalHere = new MenuItem { Header = "Open Terminal Here" };
+            miTerminalHere.Click += (_, _) => Win32ShellService.Launch("wt.exe",
+                $"-d \"{Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory)}\"");
+            menu.Items.Add(miTerminalHere);
 
             var miThemes = new MenuItem { Header = "Billtracker Themes & Settings" };
             miThemes.Click += (_, _) => ThemesSettingsRequested?.Invoke();
@@ -737,6 +825,14 @@ namespace GrouvyaDesktop.Views
             var miGod = new MenuItem { Header = "God Mode" };
             miGod.Click += (_, _) => Win32ShellService.OpenGodMode();
             menu.Items.Add(miGod);
+
+            var miPersonalize = new MenuItem { Header = "Personalize" };
+            miPersonalize.Click += (_, _) => Win32ShellService.Launch("ms-settings:personalization");
+            menu.Items.Add(miPersonalize);
+
+            var miDisplay = new MenuItem { Header = "Display Settings" };
+            miDisplay.Click += (_, _) => Win32ShellService.Launch("ms-settings:display");
+            menu.Items.Add(miDisplay);
 
             DesktopCanvas.ContextMenu = menu;
             menu.IsOpen = true;

@@ -8,6 +8,10 @@
         ShowInTaskbar="False"
         ResizeMode="NoResize"
         Height="82">
+    <Window.Resources>
+        <!-- UI polish pass: dock buttons share the one hover chip. -->
+        <Style TargetType="Button" BasedOn="{StaticResource HoverChipButtonStyle}"/>
+    </Window.Resources>
     <Grid VerticalAlignment="Bottom">
         <Border x:Name="PeekHandle"
                 Width="96"

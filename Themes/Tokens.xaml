@@ -1,0 +1,49 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:sys="clr-namespace:System;assembly=mscorlib">
+
+    <!-- ============================================================
+         Smart DE design tokens (UI polish pass, v19.8.0)
+         One source for spacing, corner radii and text sizes.
+         Theme-dependent brushes (HoverChipBrush, ChipBrush,
+         ScrimBrush, ThemeTextSecondaryBrush, ThemeContrastOnAccentBrush)
+         are seeded here with dark-theme defaults and re-registered by
+         ThemeEngine.UpdateAppResources() on every theme change, so
+         consumers must reference them with DynamicResource.
+         ============================================================ -->
+
+    <!-- Spacing scale (raw values) -->
+    <sys:Double x:Key="Space4">4</sys:Double>
+    <sys:Double x:Key="Space8">8</sys:Double>
+    <sys:Double x:Key="Space12">12</sys:Double>
+    <sys:Double x:Key="Space16">16</sys:Double>
+    <sys:Double x:Key="Space24">24</sys:Double>
+
+    <!-- Spacing scale (ready-to-use padding) -->
+    <Thickness x:Key="SpacePad4">4</Thickness>
+    <Thickness x:Key="SpacePad8">8</Thickness>
+    <Thickness x:Key="SpacePad12">12</Thickness>
+    <Thickness x:Key="SpacePad16">16</Thickness>
+    <Thickness x:Key="SpacePad24">24</Thickness>
+    <!-- Horizontal padding for the top-bar capsule groups -->
+    <Thickness x:Key="CapsulePad">6,2</Thickness>
+
+    <!-- Corner radii -->
+    <CornerRadius x:Key="CardCornerRadius">16</CornerRadius>
+    <CornerRadius x:Key="SectionCardCornerRadius">12</CornerRadius>
+    <CornerRadius x:Key="PillCornerRadius">10</CornerRadius>
+    <CornerRadius x:Key="ChipCornerRadius">7</CornerRadius>
+
+    <!-- Text sizes: caption / body / title -->
+    <sys:Double x:Key="FontSizeCaption">11</sys:Double>
+    <sys:Double x:Key="FontSizeBody">13</sys:Double>
+    <sys:Double x:Key="FontSizeTitle">16</sys:Double>
+
+    <!-- Theme-dependent brush seeds (dark theme; ThemeEngine refreshes them) -->
+    <SolidColorBrush x:Key="HoverChipBrush" Color="#24FFFFFF"/>
+    <SolidColorBrush x:Key="ChipBrush" Color="#14FFFFFF"/>
+    <SolidColorBrush x:Key="ScrimBrush" Color="#A60F172A"/>
+    <SolidColorBrush x:Key="ThemeTextSecondaryBrush" Color="#B0B0B0"/>
+    <SolidColorBrush x:Key="ThemeContrastOnAccentBrush" Color="#FFFFFF"/>
+
+</ResourceDictionary>

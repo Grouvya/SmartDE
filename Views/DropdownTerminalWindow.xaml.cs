@@ -498,7 +498,7 @@ namespace GrouvyaDesktop.Views
             UpdateColorBtn(BtnTermPromptColor, "Prompt", ConfigService.Current.TerminalPromptColor);
             UpdateColorBtn(BtnTermErrorColor, "Error", ConfigService.Current.TerminalErrorColor);
 
-            foreach (var b in new[] { BtnRefreshWsl, BtnWslService, BtnSplitPane, BtnRestartSession, BtnOpenExternal, BtnClear, BtnClose, BtnTermResetStyle, BtnFontDec, BtnFontInc, BtnNewTab })
+            foreach (var b in new[] { BtnRefreshWsl, BtnWslService, BtnSplitPane, BtnRestartSession, BtnOpenExternal, BtnClear, BtnClose, BtnTermResetStyle, BtnFontDec, BtnFontInc, BtnNewTab, BtnFolderBookmarks })
             {
                 b.Background = ThemeEngine.SurfaceBrush;
                 b.Foreground = fg;
@@ -872,6 +872,50 @@ namespace GrouvyaDesktop.Views
                 TxtSplitOutput.AppendText($"> {cmd}\n");
                 try { _splitProc?.StandardInput.WriteLine(cmd); _splitProc?.StandardInput.Flush(); } catch { }
             }
+        }
+
+        private void BtnFolderBookmarks_Click(object sender, RoutedEventArgs e)
+        {
+            var menu = new ContextMenu();
+            void AddJump(string label, string dir)
+            {
+                var mi = new MenuItem { Header = label };
+                mi.Click += (_, _) =>
+                {
+                    if (_currentShell == ShellKind.Wsl && dir.Length >= 2 && dir[1] == ':')
+                    {
+                        string wslPath = $"/mnt/{char.ToLowerInvariant(dir[0])}{dir.Substring(2).Replace('\\', '/')}";
+                        TxtCommand.Text = $"cd \"{wslPath}\"";
+                    }
+                    else
+                    {
+                        TxtCommand.Text = $"cd \"{dir}\"";
+                    }
+                    SendCommandToActiveSession();
+                    TxtCommand.Focus();
+                };
+                menu.Items.Add(mi);
+            }
+            string user = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            AddJump("User Profile", user);
+            AddJump("Desktop", Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory));
+            AddJump("Downloads", Path.Combine(user, "Downloads"));
+            AddJump("Documents", Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments));
+            menu.Items.Add(new Separator());
+            var miBrowse = new MenuItem { Header = "Browse Folder..." };
+            miBrowse.Click += (_, _) =>
+            {
+                using var dlg = new System.Windows.Forms.FolderBrowserDialog();
+                if (dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK)
+                {
+                    TxtCommand.Text = $"cd \"{dlg.SelectedPath}\"";
+                    SendCommandToActiveSession();
+                    TxtCommand.Focus();
+                }
+            };
+            menu.Items.Add(miBrowse);
+            BtnFolderBookmarks.ContextMenu = menu;
+            menu.IsOpen = true;
         }
 
         private void BtnNewTab_Click(object sender, RoutedEventArgs e)

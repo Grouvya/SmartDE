@@ -48,11 +48,13 @@ namespace GrouvyaDesktop.Views
             CmbCornerBR.SelectedItem = ConfigService.Current.HotCornerBottomRight;
             ChkStyleWindows.IsChecked = ConfigService.Current.StyleWindowsWithTheme;
             ChkStartWithWindows.IsChecked = ConfigService.Current.StartWithWindows;
+            ChkServiceKeepRunning.IsChecked = ConfigService.Current.ServiceKeepRunning;
             ChkTopBarCpu.IsChecked = ConfigService.Current.ShowTopBarCpu;
             ChkTopBarRam.IsChecked = ConfigService.Current.ShowTopBarRam;
             ChkTopBarNetSpeed.IsChecked = ConfigService.Current.ShowTopBarNetSpeed;
             ChkAutoAudioDuck.IsChecked = ConfigService.Current.EnableAutoAudioDucking;
             ChkMinimizeOthersOnFocus.IsChecked = ConfigService.Current.MinimizeOthersOnFocus;
+            ChkCompactTopBar.IsChecked = ConfigService.Current.CompactTopBar;
             var screens = System.Windows.Forms.Screen.AllScreens;
             for (int i = 0; i < screens.Length; i++)
                 CmbWallpaperMonitor.Items.Add($"Display {i + 1}{(screens[i].Primary ? " (Primary)" : "")}");
@@ -61,6 +63,7 @@ namespace GrouvyaDesktop.Views
             RenderScheduledTasks();
             RenderTextSnippets();
             ChkShowDesktopIcons.IsChecked = ConfigService.Current.ShowDesktopIcons;
+            ChkShowStoreApps.IsChecked = ConfigService.Current.ShowStoreApps;
             ChkMonochromeIcons.IsChecked = ConfigService.Current.UseMonochromeIcons;
             ChkAiAbstractBg.IsChecked = ConfigService.Current.EnableAiAbstractBg;
             TxtAiBgPrompt.Text = ConfigService.Current.AiAbstractBgPrompt;
@@ -78,6 +81,10 @@ namespace GrouvyaDesktop.Views
             ChkSlideshow.IsChecked = ConfigService.Current.EnableWallpaperSlideshow;
             ChkSmartDesktopStacks.IsChecked = ConfigService.Current.UseSmartDesktopCategories;
             ChkDesktopWidgets.IsChecked = ConfigService.Current.ShowDesktopWidgets;
+            ChkAutoHideDock.IsChecked = ConfigService.Current.AutoHideDock;
+            if (CmbDockSize.Items.Count == 0)
+                foreach (var sz in new[] { "Compact (40px)", "Normal (50px)", "Large (60px)" }) CmbDockSize.Items.Add(sz);
+            CmbDockSize.SelectedIndex = ConfigService.Current.DockIconSize <= 42 ? 0 : (ConfigService.Current.DockIconSize >= 58 ? 2 : 1);
             ChkDesktopConnectedDrives.IsChecked = ConfigService.Current.ShowConnectedDrivesOnDesktop;
             ChkDesktopNetworkDrives.IsChecked = ConfigService.Current.ShowNetworkDrivesOnDesktop;
             ChkDesktopNetworkShares.IsChecked = ConfigService.Current.ShowNetworkSharesOnDesktop;
@@ -90,6 +97,7 @@ namespace GrouvyaDesktop.Views
             InitWindowRulesAndScriptsUi();
             InitWindowLayoutStyleUi();
             SyncShellServiceUiState();
+            RefreshServiceStatusUi();
             ApplyTheme();
             var ver = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "1.1.0";
             TxtTitle.Text = $"Smart DE Settings (v{ver})";
@@ -292,10 +300,10 @@ namespace GrouvyaDesktop.Views
             LblQuickScripts.Foreground = fg;
             LblHotkeysConfig.Foreground = fg;
             ChkRuleTop.Foreground = fg;
-            foreach (var lbl in new[] { LblHkSearch, LblHkTerm, LblHkQuick, LblHkSwitch, LblHkClip, LblHkColor, LblHkTop })
+            foreach (var lbl in new[] { LblHkSearch, LblHkTerm, LblHkQuick, LblHkSwitch, LblHkClip, LblHkColor, LblHkTop, LblHkRun })
                 lbl.Foreground = ThemeEngine.TextSecondaryBrush;
             foreach (var tb in new[] { TxtRuleProc, TxtRuleWs, TxtRuleOpacity, TxtScriptName, TxtScriptCmd,
-                TxtHkSearch, TxtHkTerm, TxtHkQuick, TxtHkSwitch, TxtHkClip, TxtHkColor, TxtHkTop })
+                TxtHkSearch, TxtHkTerm, TxtHkQuick, TxtHkSwitch, TxtHkClip, TxtHkColor, TxtHkTop, TxtHkRun })
             {
                 tb.Background = ThemeEngine.SurfaceBrush;
                 tb.Foreground = fg;
@@ -325,14 +333,27 @@ namespace GrouvyaDesktop.Views
             LblWinLayoutStyle.Foreground = ThemeEngine.TextSecondaryBrush;
             LblWinBackdropStyle.Foreground = ThemeEngine.TextSecondaryBrush;
             ChkStartWithWindows.Foreground = fg;
+            LblWinService.Foreground = fg;
+            TxtServiceStatus.Foreground = fg;
+            TxtServiceHint.Foreground = ThemeEngine.TextSecondaryBrush;
+            ChkServiceKeepRunning.Foreground = fg;
+            foreach (var b in new[] { BtnServiceInstall, BtnServiceUninstall, BtnServiceStart, BtnServiceStop, BtnServiceRefresh })
+            {
+                b.Background = ThemeEngine.SurfaceBrush;
+                b.Foreground = fg;
+                b.BorderBrush = ThemeEngine.BorderBrush;
+            }
             ChkTopBarCpu.Foreground = fg;
             ChkTopBarRam.Foreground = fg;
             ChkTopBarNetSpeed.Foreground = fg;
             ChkAutoAudioDuck.Foreground = fg;
             ChkMinimizeOthersOnFocus.Foreground = fg;
+            ChkCompactTopBar.Foreground = fg;
             ChkShowDesktopIcons.Foreground = fg;
+            ChkShowStoreApps.Foreground = fg;
             ChkSmartDesktopStacks.Foreground = fg;
             ChkDesktopWidgets.Foreground = fg;
+            ChkAutoHideDock.Foreground = fg;
             TxtHotkeysHint.Foreground = ThemeEngine.TextSecondaryBrush;
             ChkDesktopConnectedDrives.Foreground = fg;
             ChkDesktopNetworkDrives.Foreground = fg;
@@ -351,7 +372,7 @@ namespace GrouvyaDesktop.Views
                 BtnPickSlideshowFolder, BtnNextWallpaper,
                 BtnExportTheme, BtnImportTheme,
                 BtnTrayShowAll, BtnTrayHideAll, BtnTrayRefresh,
-                BtnWinSettings, BtnControlPanel, BtnGodMode, BtnUserFolder, BtnExportProfile, BtnImportProfile, BtnViewLog, BtnResetDesktopLayout, BtnEmojiFolderIcon, BtnRestoreExit })
+                BtnWinSettings, BtnControlPanel, BtnGodMode, BtnUserFolder, BtnExportProfile, BtnImportProfile, BtnViewLog, BtnResetDesktopLayout, BtnEmojiFolderIcon, BtnRestartSmartDe, BtnRestoreExit })
             {
                 b.Background = ThemeEngine.SurfaceBrush;
                 b.Foreground = fg;
@@ -547,15 +568,20 @@ namespace GrouvyaDesktop.Views
 
         private void SyncShellServiceUiState()
         {
-            bool active = ConfigService.Current.RunAsWindowsShellService;
-            ChkReplaceTaskbar.IsEnabled = !active;
-            BtnRestoreExit.IsEnabled = !active;
-            BtnRestoreExit.Opacity = active ? 0.45 : 1.0;
-            BtnRestoreExit.ToolTip = active
-                ? "Disabled in Windows Shell Service Mode. Use Rollback to revert."
+            bool shellMode = ConfigService.Current.RunAsWindowsShellService;
+            // "Exit & Restore Windows Taskbar" is disabled in BOTH shell modes:
+            // the registry shell-replacement mode and the watchdog Windows
+            // Service mode (service installed & running / this UI launched by
+            // it). It comes back as soon as the service is stopped/uninstalled.
+            bool restoreBlocked = shellMode || App.IsServiceModeActive();
+            ChkReplaceTaskbar.IsEnabled = !shellMode;
+            BtnRestoreExit.IsEnabled = !restoreBlocked;
+            BtnRestoreExit.Opacity = restoreBlocked ? 0.45 : 1.0;
+            BtnRestoreExit.ToolTip = restoreBlocked
+                ? "Disabled while Smart DE runs as a service / shell — there is no exit to the Windows taskbar in service mode. Stop or uninstall the watchdog service above, or use Rollback for Shell Service Mode."
                 : null;
-            BtnRollbackShell.IsEnabled = active;
-            BtnRollbackShell.Opacity = active ? 1.0 : 0.6;
+            BtnRollbackShell.IsEnabled = shellMode;
+            BtnRollbackShell.Opacity = shellMode ? 1.0 : 0.6;
         }
 
         private void ChkRunAsShellService_Changed(object sender, RoutedEventArgs e)
@@ -625,11 +651,122 @@ namespace GrouvyaDesktop.Views
             NotificationService.AddToast("Shell Service", "Rolled Back to Windows Shell", "Standard Windows taskbar and restore controls are active again.");
         }
 
+        // ---------------------------------------------------------------
+        // Windows Service (Boot Watchdog) — Feature D
+        // ---------------------------------------------------------------
+
+        private void ChkServiceKeepRunning_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_initializing) return;
+            ConfigService.Current.ServiceKeepRunning = ChkServiceKeepRunning.IsChecked == true;
+            ConfigService.Save();
+            // Mirror the choice into %ProgramData%\GrouvyaDesktop\service.json,
+            // which is what the service process reads.
+            ServiceManager.WriteSharedConfig();
+        }
+
+        private void RefreshServiceStatusUi()
+        {
+            try
+            {
+                var state = ServiceManager.GetState();
+                TxtServiceStatus.Text = "Service status: " + state switch
+                {
+                    SmartDeServiceState.NotInstalled => "Not installed",
+                    SmartDeServiceState.Stopped => "Installed — Stopped",
+                    SmartDeServiceState.StartPending => "Starting…",
+                    SmartDeServiceState.StopPending => "Stopping…",
+                    SmartDeServiceState.Running => "Installed — Running (Smart DE is in service mode)",
+                    SmartDeServiceState.Paused => "Installed — Paused",
+                    _ => "Unknown"
+                };
+                bool installed = state != SmartDeServiceState.NotInstalled;
+                BtnServiceInstall.IsEnabled = !installed;
+                BtnServiceUninstall.IsEnabled = installed;
+                BtnServiceStart.IsEnabled = installed && state != SmartDeServiceState.Running;
+                BtnServiceStop.IsEnabled = state == SmartDeServiceState.Running || state == SmartDeServiceState.StartPending;
+            }
+            catch { TxtServiceStatus.Text = "Service status: Unknown"; }
+            // Stopping/uninstalling the service re-enables "Restore Windows
+            // Taskbar & Exit" (and starting it disables it) — keep in sync.
+            SyncShellServiceUiState();
+        }
+
+        private void BtnServiceRefresh_Click(object sender, RoutedEventArgs e) => RefreshServiceStatusUi();
+
+        private async void RunServiceAction(string modeArg, Func<(bool Ok, string Error)> direct, string actionName)
+        {
+            if (ServiceManager.IsAdministrator())
+            {
+                var (ok, err) = direct();
+                if (!ok)
+                    MessageBox.Show(err, $"Service {actionName} failed", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+            else
+            {
+                // Not elevated: the action runs in an elevated copy of the exe
+                // (Program.Main handles the mode argument). Approve the UAC prompt.
+                if (!ServiceManager.RunElevatedMode(modeArg))
+                {
+                    NotificationService.AddToast("Windows Service", "Action cancelled",
+                        "The administrator (UAC) prompt was cancelled, so nothing changed.");
+                    RefreshServiceStatusUi();
+                    return;
+                }
+                NotificationService.AddToast("Windows Service", "Approve the UAC prompt",
+                    $"An elevated copy of Smart DE is performing: {actionName}.");
+            }
+            // The elevated process may take a moment — poll the status a few times.
+            for (int i = 0; i < 8; i++)
+            {
+                await System.Threading.Tasks.Task.Delay(1200);
+                RefreshServiceStatusUi();
+            }
+        }
+
+        private void BtnServiceInstall_Click(object sender, RoutedEventArgs e)
+        {
+            // Write the shared config from THIS process first (it holds the
+            // user's real settings); the elevated copy only creates it if missing.
+            ServiceManager.WriteSharedConfig();
+            RunServiceAction("--install-service", () =>
+            {
+                var r = ServiceManager.Install();
+                if (r.Ok) ServiceManager.Start();
+                return r;
+            }, "install");
+        }
+
+        private void BtnServiceUninstall_Click(object sender, RoutedEventArgs e)
+        {
+            var res = MessageBox.Show(
+                "Remove the Smart DE watchdog service? Smart DE will no longer start automatically at sign-in, and 'Restore Windows Taskbar & Exit' becomes available again.",
+                "Uninstall Windows Service", MessageBoxButton.YesNo, MessageBoxImage.Question);
+            if (res != MessageBoxResult.Yes) return;
+            RunServiceAction("--uninstall-service", () => ServiceManager.Uninstall(), "uninstall");
+        }
+
+        private void BtnServiceStart_Click(object sender, RoutedEventArgs e) =>
+            RunServiceAction("--start-service", () => ServiceManager.Start(), "start");
+
+        private void BtnServiceStop_Click(object sender, RoutedEventArgs e) =>
+            RunServiceAction("--stop-service", () => ServiceManager.Stop(), "stop");
+
         private void ChkShowDesktopIcons_Changed(object sender, RoutedEventArgs e)
         {
             if (_initializing) return;
             ConfigService.Current.ShowDesktopIcons = ChkShowDesktopIcons.IsChecked == true;
             ConfigService.Save();
+            DesktopIconsToggled?.Invoke();
+        }
+
+        private void ChkShowStoreApps_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_initializing) return;
+            ConfigService.Current.ShowStoreApps = ChkShowStoreApps.IsChecked == true;
+            ConfigService.Save();
+            // AppDiscoveryService rebuilds its cache when this flag flips, so the
+            // Start Menu picks the change up on next open; refresh the desktop now.
             DesktopIconsToggled?.Invoke();
         }
 
@@ -648,7 +785,10 @@ namespace GrouvyaDesktop.Views
             ConfigService.Current.ShowTopBarNetSpeed = ChkTopBarNetSpeed.IsChecked == true;
             ConfigService.Current.EnableAutoAudioDucking = ChkAutoAudioDuck.IsChecked == true;
             ConfigService.Current.MinimizeOthersOnFocus = ChkMinimizeOthersOnFocus.IsChecked == true;
+            ConfigService.Current.CompactTopBar = ChkCompactTopBar.IsChecked == true;
             ConfigService.Save();
+            foreach (Window w in Application.Current.Windows)
+                if (w is TopBarWindow tb) tb.ApplyCompactMode();
         }
 
         private void CmbWallpaperMonitor_Changed(object sender, SelectionChangedEventArgs e)
@@ -877,6 +1017,24 @@ namespace GrouvyaDesktop.Views
             Win32ShellService.SetStartWithWindows(enabled);
         }
 
+        private void ChkDockPrefs_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_initializing) return;
+            ConfigService.Current.AutoHideDock = ChkAutoHideDock.IsChecked == true;
+            ConfigService.Save();
+            foreach (Window w in Application.Current.Windows)
+                if (w is DockWindow dw) dw.ApplyDockPreferences();
+        }
+
+        private void CmbDockSize_Changed(object sender, SelectionChangedEventArgs e)
+        {
+            if (_initializing || CmbDockSize.SelectedIndex < 0) return;
+            ConfigService.Current.DockIconSize = CmbDockSize.SelectedIndex == 0 ? 40 : (CmbDockSize.SelectedIndex == 2 ? 60 : 50);
+            ConfigService.Save();
+            foreach (Window w in Application.Current.Windows)
+                if (w is DockWindow dw) dw.ApplyDockPreferences();
+        }
+
         private void ChkDesktopWidgets_Changed(object sender, RoutedEventArgs e)
         {
             if (_initializing) return;
@@ -1080,6 +1238,7 @@ namespace GrouvyaDesktop.Views
             TxtHkClip.Text = hk.Clipboard;
             TxtHkColor.Text = hk.ColorPicker;
             TxtHkTop.Text = hk.AlwaysOnTop;
+            TxtHkRun.Text = hk.RunDialog;
 
             RenderWindowRules();
             RenderQuickScripts();
@@ -1260,6 +1419,7 @@ namespace GrouvyaDesktop.Views
             hk.Clipboard = TxtHkClip.Text.Trim();
             hk.ColorPicker = TxtHkColor.Text.Trim();
             hk.AlwaysOnTop = TxtHkTop.Text.Trim();
+            hk.RunDialog = TxtHkRun.Text.Trim();
             ConfigService.Save();
             HotkeyService.RebindAll();
             NotificationService.AddToast("Hotkeys", "Global Hotkeys Updated", "New shortcut bindings are now active.");
@@ -1503,6 +1663,16 @@ namespace GrouvyaDesktop.Views
 
         private void BtnEmojiFolderIcon_Click(object sender, RoutedEventArgs e) => EmojiFolderIconRequested?.Invoke();
 
+        private void BtnRestartSmartDe_Click(object sender, RoutedEventArgs e)
+        {
+            string? exe = Environment.ProcessPath;
+            if (!string.IsNullOrEmpty(exe))
+            {
+                Win32ShellService.Launch(exe, "--replace");
+                App.RequestShutdown();
+            }
+        }
+
         private void SyncControlsFromConfig()
         {
             _initializing = true;
@@ -1518,17 +1688,25 @@ namespace GrouvyaDesktop.Views
                 ChkHotCorners.IsChecked = ConfigService.Current.EnableHotCorners;
                 ChkStyleWindows.IsChecked = ConfigService.Current.StyleWindowsWithTheme;
                 ChkStartWithWindows.IsChecked = ConfigService.Current.StartWithWindows;
+                ChkServiceKeepRunning.IsChecked = ConfigService.Current.ServiceKeepRunning;
+                RefreshServiceStatusUi();
                 ChkTopBarCpu.IsChecked = ConfigService.Current.ShowTopBarCpu;
                 ChkTopBarRam.IsChecked = ConfigService.Current.ShowTopBarRam;
                 ChkTopBarNetSpeed.IsChecked = ConfigService.Current.ShowTopBarNetSpeed;
                 ChkAutoAudioDuck.IsChecked = ConfigService.Current.EnableAutoAudioDucking;
                 ChkMinimizeOthersOnFocus.IsChecked = ConfigService.Current.MinimizeOthersOnFocus;
+                ChkCompactTopBar.IsChecked = ConfigService.Current.CompactTopBar;
                 ChkShowDesktopIcons.IsChecked = ConfigService.Current.ShowDesktopIcons;
+                ChkShowStoreApps.IsChecked = ConfigService.Current.ShowStoreApps;
                 ChkMonochromeIcons.IsChecked = ConfigService.Current.UseMonochromeIcons;
                 ChkAiAbstractBg.IsChecked = ConfigService.Current.EnableAiAbstractBg;
                 ChkAutoThemeSchedule.IsChecked = ConfigService.Current.EnableAutoThemeSchedule;
                 ChkSmartDesktopStacks.IsChecked = ConfigService.Current.UseSmartDesktopCategories;
                 ChkDesktopWidgets.IsChecked = ConfigService.Current.ShowDesktopWidgets;
+            ChkAutoHideDock.IsChecked = ConfigService.Current.AutoHideDock;
+            if (CmbDockSize.Items.Count == 0)
+                foreach (var sz in new[] { "Compact (40px)", "Normal (50px)", "Large (60px)" }) CmbDockSize.Items.Add(sz);
+            CmbDockSize.SelectedIndex = ConfigService.Current.DockIconSize <= 42 ? 0 : (ConfigService.Current.DockIconSize >= 58 ? 2 : 1);
                 SyncShellServiceUiState();
                 UpdateDesktopWallpaperStatus();
             }

@@ -88,7 +88,10 @@
                     <TextBlock x:Name="LblNote" Text="Sticky Note" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,8,0"/>
                     <Button x:Name="BtnNote1" Click="BtnNoteTab_Click" Tag="0" Content="1" Padding="6,1" Margin="0,0,3,0" FontSize="10" BorderThickness="1" Cursor="Hand"/>
                     <Button x:Name="BtnNote2" Click="BtnNoteTab_Click" Tag="1" Content="2" Padding="6,1" Margin="0,0,3,0" FontSize="10" BorderThickness="1" Cursor="Hand"/>
-                    <Button x:Name="BtnNote3" Click="BtnNoteTab_Click" Tag="2" Content="3" Padding="6,1" FontSize="10" BorderThickness="1" Cursor="Hand"/>
+                    <Button x:Name="BtnNote3" Click="BtnNoteTab_Click" Tag="2" Content="3" Padding="6,1" Margin="0,0,5,0" FontSize="10" BorderThickness="1" Cursor="Hand"/>
+                    <Button x:Name="BtnNoteFontDec" Click="BtnNoteFontDec_Click" Content="A-" Padding="4,1" Margin="0,0,2,0" FontSize="9.5" BorderThickness="1" Cursor="Hand" ToolTip="Smaller Note Font"/>
+                    <Button x:Name="BtnNoteFontInc" Click="BtnNoteFontInc_Click" Content="A+" Padding="4,1" Margin="0,0,2,0" FontSize="9.5" BorderThickness="1" Cursor="Hand" ToolTip="Larger Note Font"/>
+                    <Button x:Name="BtnNoteCopy" Click="BtnNoteCopy_Click" Content="Copy" Padding="5,1" FontSize="9.5" BorderThickness="1" Cursor="Hand" ToolTip="Copy Note Text"/>
                 </StackPanel>
                 <StackPanel x:Name="NoteColorDots" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center"/>
             </Grid>
@@ -104,8 +107,12 @@
                          TextChanged="TxtStickyNote_TextChanged"/>
             </Border>
 
-            <!-- Custom Command Widgets -->
+            <!-- Upcoming Reminders & Custom Command Widgets -->
             <StackPanel x:Name="CustomWidgetsSection" Grid.Row="5" Margin="0,8,0,0">
+                <StackPanel x:Name="RemindersSection" Margin="0,0,0,6" Visibility="Collapsed">
+                    <TextBlock Text="Upcoming Reminders" FontSize="11" FontWeight="SemiBold" Opacity="0.75" Margin="0,0,0,3"/>
+                    <StackPanel x:Name="RemindersPanel"/>
+                </StackPanel>
                 <TextBlock x:Name="LblCustomWidgets" Text="Custom Command Widgets" FontSize="11.5" FontWeight="SemiBold" Margin="0,0,0,4"/>
                 <Grid Margin="0,0,0,6">
                     <Grid.ColumnDefinitions>
