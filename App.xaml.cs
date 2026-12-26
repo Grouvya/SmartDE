@@ -20,18 +20,16 @@ namespace GrouvyaDesktop
         public static bool LaunchedByService { get; private set; } = false;
 
         /// <summary>
-        /// True while the watchdog Windows service is in charge of Smart DE:
-        /// either this instance was launched by the service, or the service is
-        /// installed and currently running. In service mode the Windows taskbar
-        /// stays hidden and "Exit &amp; Restore Windows Taskbar" is disabled;
-        /// stopping/uninstalling the service (Settings → Windows Service)
-        /// returns Smart DE to normal mode, where exit restores the taskbar.
+        /// "Service mode" was RETIRED in 19.8.4 together with shell
+        /// replacement: the watchdog service is now only an autostart
+        /// mechanism, and a service-launched UI behaves exactly like a
+        /// normal one — in particular, Exit always restores the Windows
+        /// taskbar. This method therefore always returns false; it is
+        /// kept so the existing call sites (taskbar-restore rules, menu
+        /// states) compile unchanged and now always take their
+        /// normal-mode branch.
         /// </summary>
-        public static bool IsServiceModeActive()
-        {
-            try { return LaunchedByService || ServiceManager.GetState() == SmartDeServiceState.Running; }
-            catch { return LaunchedByService; }
-        }
+        public static bool IsServiceModeActive() => false;
         private static System.Threading.Mutex? _singleInstanceMutex;
 
         private TopBarWindow? _topBar;
@@ -126,6 +124,16 @@ namespace GrouvyaDesktop
             };
 
             ConfigService.Load();
+
+            // 19.8.4 safety restore — must run BEFORE anything reads the
+            // legacy shell/service-mode state below: if an older version
+            // registered Smart DE as the Winlogon shell, this puts
+            // "explorer.exe" back and clears the legacy config flags
+            // (ShellCompatService.Start performs it; the later call site
+            // is then a no-op). Also applies the Win-key block setting.
+            ShellCompatService.Start();
+            WinKeyBlockService.ApplyFromConfig();
+
             ThemeEngine.SetTheme(
                 ConfigService.Current.ThemeName,
                 ConfigService.Current.AccentColor,
@@ -140,10 +148,11 @@ namespace GrouvyaDesktop
                 ConfigService.Current.BackgroundImagePath,
                 ConfigService.Current.BackgroundImageBlendPercent);
 
-            // Service mode: when the watchdog service launched this UI, Smart DE
-            // acts as the shell, so the Windows taskbar is hidden with the same
-            // mechanism as the other shell modes (restored again on Exit).
-            if (ConfigService.Current.ReplaceWindowsTaskbar || ConfigService.Current.RunAsWindowsShellService || LaunchedByService)
+            // Normal mode only (19.8.4): the taskbar is hidden solely by
+            // the "Replace Standard Windows Taskbar" overlay setting —
+            // the old shell-mode / service-launch conditions were removed
+            // with shell mode itself. Exit always restores the taskbar.
+            if (ConfigService.Current.ReplaceWindowsTaskbar)
             {
                 Win32ShellService.SetWindowsTaskbarVisible(false);
             }
@@ -308,11 +317,10 @@ namespace GrouvyaDesktop
                 });
             };
 
-            // Shell Compatibility layer: in shell-replacement mode explorer
-            // never runs, so Smart DE itself starts the Windows experience
-            // hosts (Settings / Store-app activation, WiFi flyouts), keeps
-            // an Explorer companion resident and processes the startup
-            // items. Runs on a background task; a no-op in normal mode.
+            // Shell Compatibility layer: RETIRED in 19.8.4 (shell mode
+            // removed). Start() already ran early in OnStartup and
+            // performed the one-time safety restore of the Winlogon
+            // Shell value; this historical call site is a no-op now.
             ShellCompatService.Start();
 
             // Global Hotkeys, Window Rules, Window Styling, Auto-Tiling & Drag-to-Edge Snap Assist
@@ -360,11 +368,43 @@ namespace GrouvyaDesktop
                 };
                 t.Start();
             }
-            else if (!ConfigService.Current.HasCompletedFirstRunPrompt)
+            else if (!ConfigService.Current.AutostartPromptDone)
             {
-                var firstRun = new FirstRunSetupWindow();
-                firstRun.Show();
-                firstRun.Activate();
+                // First-run question (19.8.4): "Start Smart DE with
+                // Windows?" — offer to register the autostart service.
+                // Asked exactly once. If the service is already
+                // installed there is nothing to ask: mark the question
+                // done silently and never show it.
+                bool serviceInstalled = false;
+                try { serviceInstalled = ServiceManager.IsInstalled(); } catch { }
+                if (serviceInstalled)
+                {
+                    ConfigService.Current.AutostartPromptDone = true;
+                    ConfigService.Current.HasCompletedFirstRunPrompt = true;
+                    ConfigService.Save();
+                }
+                else
+                {
+                    try
+                    {
+                        var firstRun = new FirstRunSetupWindow();
+                        firstRun.Show();
+                        firstRun.Activate();
+                    }
+                    catch (Exception ex)
+                    {
+                        // A broken prompt must never break startup — and
+                        // must not re-ask forever: count it as answered.
+                        Log($"First-run prompt failed to open ({ex.Message}) — marking it answered; the choice remains available in Settings.");
+                        try
+                        {
+                            ConfigService.Current.AutostartPromptDone = true;
+                            ConfigService.Current.HasCompletedFirstRunPrompt = true;
+                            ConfigService.Save();
+                        }
+                        catch { }
+                    }
+                }
             }
         }
 
@@ -383,11 +423,10 @@ namespace GrouvyaDesktop
                 // marker so the watchdog service treats this as "user chose
                 // Exit" and does NOT relaunch the UI (it only restarts the UI
                 // after a crash / non-zero exit, and only resumes watching at
-                // the next logon/unlock). The Windows taskbar is deliberately
-                // NOT restored here — in service mode Smart DE is the shell,
-                // so there is no exit-to-Windows-taskbar (the restore-exit
-                // actions are disabled in this mode; CleanupShell below also
-                // skips its taskbar restore while service mode is active).
+                // the next logon/unlock). Since 19.8.4 the service is only
+                // an autostart mechanism — Smart DE is never the shell —
+                // so CleanupShell below restores the Windows taskbar on
+                // every exit, including this one.
                 try
                 {
                     string dir = Path.Combine(
@@ -472,9 +511,10 @@ namespace GrouvyaDesktop
                 SnapAssistService.Stop();
                 WorkAreaGuardService.Stop();
                 ShellCompatService.Stop();
+                WinKeyBlockService.Stop();
                 HotkeyService.UnregisterAll();
-                // (taskbar restore happens at the end of CleanupShell,
-                //  skipped while service mode is active)
+                // (taskbar restore happens at the end of CleanupShell —
+                //  unconditionally since 19.8.4: there is no shell mode)
                 if (_topBar != null) Win32ShellService.UnregisterAppBar(_topBar);
                 if (_dock != null)
                 {
@@ -485,11 +525,10 @@ namespace GrouvyaDesktop
                     WindowStylingService.ResetAllWindowsToDefault();
             }
             catch { }
-            // Normal mode: exiting Smart DE restores the Windows taskbar.
-            // Service mode: the taskbar stays hidden — while the watchdog
-            // service is in charge there is no exit-to-Windows-taskbar.
-            if (!IsServiceModeActive())
-                Win32ShellService.EnsureTaskbarRestored();
+            // Exiting Smart DE always restores the Windows taskbar
+            // (19.8.4: shell/service mode is gone — IsServiceModeActive()
+            // is permanently false — so the restore is unconditional).
+            Win32ShellService.EnsureTaskbarRestored();
         }
     }
 }

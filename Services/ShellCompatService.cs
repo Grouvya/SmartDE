@@ -12,40 +12,34 @@ using Microsoft.Win32;
 namespace GrouvyaDesktop.Services
 {
     /// <summary>
-    /// Shell Compatibility layer — active only when Smart DE replaces the
-    /// Windows shell (Winlogon "Shell" points at Smart DE, the Shell Service
-    /// Mode setting, or this UI was launched by the watchdog service).
+    /// Shell Compatibility layer — RETIRED in 19.8.4.
     ///
-    /// Why it exists: when explorer.exe is not the shell it never runs, and
-    /// explorer is what normally (a) starts the Windows "experience hosts"
-    /// that packaged apps — Windows Settings (ImmersiveControlPanel), the
-    /// Search UI, the WiFi/network flyouts (ShellExperienceHost) — need for
-    /// activation, (b) processes the Run/RunOnce registry keys and the
-    /// Startup folders at sign-in, and (c) simply EXISTS for the many apps
-    /// and shell features that look for an explorer.exe process. Without it,
-    /// Settings won't open, most Store apps fail to activate, the Windows
-    /// WiFi UI breaks and startup programs never run. This service restores
-    /// those three jobs inside Smart DE:
+    /// History: in 19.8.1–19.8.3 this service ran while Smart DE replaced
+    /// the Windows shell: it activated the Windows experience hosts, kept
+    /// a windowless "Explorer companion" resident, and processed the
+    /// Run/RunOnce keys + Startup folders at sign-in. Shell replacement
+    /// proved too glitchy on real hardware, and in 19.8.4 the feature was
+    /// removed completely at the user's direction: Smart DE now ALWAYS
+    /// runs alongside the Windows shell, never instead of it.
     ///
-    ///   1. Experience hosts are activated at shell start through
-    ///      IApplicationActivationManager (the packaged-app activation API)
-    ///      and a light 30 s watchdog relaunches them if they exit
-    ///      (rate-limited: max 5 relaunches per host per 10 minutes).
-    ///   2. An "Explorer companion": explorer.exe is started once as a COM
-    ///      server (/factory,{…} -Embedding) so it stays resident as a file
-    ///      manager WITHOUT becoming the shell — when explorer is not the
-    ///      registered shell it creates no taskbar, so Smart DE stays in
-    ///      charge (and the service-mode taskbar rules are untouched).
-    ///      Controlled by DesktopConfig.KeepExplorerForCompatibility.
-    ///   3. Startup items: HKCU/HKLM Run + RunOnce keys and both Startup
-    ///      folders are processed once at shell start, like explorer does.
-    ///      Controlled by DesktopConfig.ProcessStartupItems.
-    ///
-    /// Everything is guarded with try/catch and logged to app.log; a host
-    /// that doesn't exist on a given Windows build must never break Smart DE.
-    /// Stopping the layer (App exit) stops the watchdog only — the hosts and
-    /// the Explorer companion belong to the Windows session and are left
-    /// running, exactly as explorer would leave them.
+    /// What remains of this class, and why:
+    ///   • <see cref="Start"/> performs the one-time SAFETY RESTORE (see
+    ///     PerformStartupSafetyRestore): if an older version registered
+    ///     Smart DE as the Winlogon shell, the registry value is put
+    ///     back to explorer.exe and the legacy config flags are cleared,
+    ///     so installing this build can never strand a machine without
+    ///     a shell.
+    ///   • The shell-mode behaviours are all DISABLED:
+    ///     IsShellModeActive() always returns false, the experience-host
+    ///     launcher / Explorer companion / startup-item processor are
+    ///     inert no-ops (kept only so existing call sites compile and
+    ///     log honestly), and the watchdog timer is never created.
+    ///     Explorer is never auto-started by Smart DE anymore — it
+    ///     starts when Windows or the user starts it.
+    ///   • The detection helpers (DetectShellMode,
+    ///     RegistryShellPointsAtSmartDe, ExtractShellExeCandidate) are
+    ///     kept: the safety restore uses them, and they remain useful
+    ///     diagnostics in app.log.
     /// </summary>
     public static class ShellCompatService
     {
@@ -70,33 +64,123 @@ namespace GrouvyaDesktop.Services
         // Shell-mode detection
         // ---------------------------------------------------------------
 
-        /// <summary>True when Smart DE is acting as the Windows shell:
-        /// the Shell Service Mode setting is on, the watchdog service
-        /// launched this UI, or the per-user Winlogon "Shell" value in the
-        /// registry points at this exe.</summary>
-        public static bool IsShellModeActive()
+        /// <summary>Shell mode was REMOVED in 19.8.4 — this always
+        /// returns false now. Every caller (launch fallbacks, Settings
+        /// activation, the window guard's rules, …) therefore always
+        /// takes its normal-mode path, which is the intent: Smart DE
+        /// runs alongside the Windows shell, never instead of it. The
+        /// real detection (<see cref="DetectShellMode"/>) survives only
+        /// as a diagnostic for the startup safety restore.</summary>
+        public static bool IsShellModeActive() => false;
+
+        /// <summary>Runs the full shell-mode detection and reports WHICH
+        /// source fired — or, when none did, a summary of everything that
+        /// was checked, including the raw Winlogon values. Start() logs
+        /// the outcome unmissably, so one app.log settles whether the
+        /// compatibility layer was even running on a given machine.
+        ///
+        /// Sources, in order (19.8.4 — detection hardened after the
+        /// "Class not registered" reports survived three fix passes; the
+        /// old code trusted the settings flag and a HKCU-only registry
+        /// check with a file-name substring match):
+        ///   1. DesktopConfig.ShellReplacementEnabled — the explicit flag
+        ///      the (now removed) shell toggle used to write.
+        ///      Authoritative while it lasted.
+        ///   2. DesktopConfig.RunAsWindowsShellService (the older flag).
+        ///   3. App.LaunchedByService (watchdog service launch).
+        ///   4. The Winlogon "Shell" value in HKCU, then HKLM (HKLM
+        ///      overrides HKCU for Winlogon, and other tools write
+        ///      there) — matched flexibly: the exe candidate is
+        ///      extracted from quoted / unquoted-with-arguments values
+        ///      and compared by full path AND by file name.</summary>
+        public static bool DetectShellMode(out string source)
         {
+            string hkcuRaw = "(not read)";
+            string hklmRaw = "(not read)";
             try
             {
-                if (ConfigService.Current.RunAsWindowsShellService) return true;
-                if (App.LaunchedByService) return true;
-                return RegistryShellIsSmartDe();
+                if (ConfigService.Current.ShellReplacementEnabled)
+                {
+                    source = "DesktopConfig.ShellReplacementEnabled (written by the shell toggle itself)";
+                    return true;
+                }
+                if (ConfigService.Current.RunAsWindowsShellService)
+                {
+                    source = "DesktopConfig.RunAsWindowsShellService";
+                    return true;
+                }
+                if (App.LaunchedByService)
+                {
+                    source = "watchdog service launch (--from-service)";
+                    return true;
+                }
+                if (RegistryShellPointsAtSmartDe(Registry.CurrentUser, out hkcuRaw))
+                {
+                    source = $"HKCU Winlogon Shell = '{hkcuRaw}'";
+                    return true;
+                }
+                if (RegistryShellPointsAtSmartDe(Registry.LocalMachine, out hklmRaw))
+                {
+                    source = $"HKLM Winlogon Shell = '{hklmRaw}'";
+                    return true;
+                }
+                source = $"no source fired (ShellReplacementEnabled=false, RunAsWindowsShellService=false, " +
+                         $"LaunchedByService=false, HKCU Shell='{hkcuRaw}', HKLM Shell='{hklmRaw}')";
+                return false;
+            }
+            catch (Exception ex)
+            {
+                source = $"detection failed: {ex.Message}";
+                return false;
+            }
+        }
+
+        private const string WinlogonKeyPath = @"Software\Microsoft\Windows NT\CurrentVersion\Winlogon";
+
+        /// <summary>Reads the Winlogon "Shell" value from one hive and
+        /// decides whether it points at this exe. The raw value is
+        /// returned (for the detection log line) even when it doesn't
+        /// match. Matching is deliberately flexible: the candidate exe
+        /// is extracted from the value first, then compared by full path
+        /// and by file name against Environment.ProcessPath.</summary>
+        private static bool RegistryShellPointsAtSmartDe(RegistryKey root, out string rawValue)
+        {
+            rawValue = "(absent)";
+            try
+            {
+                using var key = root.OpenSubKey(WinlogonKeyPath);
+                if (key?.GetValue("Shell") is not string shell || string.IsNullOrWhiteSpace(shell))
+                    return false;
+                rawValue = shell;
+
+                string ownPath = Environment.ProcessPath ?? "";
+                string ownName = Path.GetFileName(ownPath.Length > 0 ? ownPath : "GrouvyaDesktop.exe");
+                string candidate = ExtractShellExeCandidate(shell);
+                if (candidate.Length == 0) return false;
+                if (ownPath.Length > 0 &&
+                    candidate.Equals(ownPath, StringComparison.OrdinalIgnoreCase)) return true;
+                return Path.GetFileName(candidate).Equals(ownName, StringComparison.OrdinalIgnoreCase);
             }
             catch { return false; }
         }
 
-        private static bool RegistryShellIsSmartDe()
+        /// <summary>Extracts the exe path from a Winlogon Shell value:
+        /// "\"C:\…\app.exe\"" (quoted, what SetWindowsShellServiceMode
+        /// writes), "C:\…\app.exe /argument" (unquoted with arguments —
+        /// cut at the end of the .exe extension), or a bare path/name.</summary>
+        private static string ExtractShellExeCandidate(string shellValue)
         {
-            try
+            string s = shellValue.Trim();
+            if (s.Length == 0) return "";
+            if (s[0] == '"')
             {
-                using var key = Registry.CurrentUser.OpenSubKey(
-                    @"Software\Microsoft\Windows NT\CurrentVersion\Winlogon");
-                if (key?.GetValue("Shell") is not string shell || string.IsNullOrWhiteSpace(shell))
-                    return false;
-                string exeName = Path.GetFileName(Environment.ProcessPath ?? "GrouvyaDesktop.exe");
-                return shell.IndexOf(exeName, StringComparison.OrdinalIgnoreCase) >= 0;
+                int close = s.IndexOf('"', 1);
+                return close > 1 ? s.Substring(1, close - 1) : s.Trim('"');
             }
-            catch { return false; }
+            int exeEnd = s.IndexOf(".exe", StringComparison.OrdinalIgnoreCase);
+            if (exeEnd >= 0) return s.Substring(0, exeEnd + 4).Trim();
+            int space = s.IndexOf(' ');
+            return (space > 0 ? s.Substring(0, space) : s).Trim();
         }
 
         // ---------------------------------------------------------------
@@ -192,10 +276,11 @@ namespace GrouvyaDesktop.Services
         private static bool IsHostRunning(ExperienceHost host) =>
             host.ProcessNames.Any(IsProcessRunning);
 
-        /// <summary>Launches every experience host that isn't running.
-        /// Safe to call any time (also from the launch-retry path in
-        /// Win32ShellService.Launch); a no-op outside shell mode and for
-        /// hosts that are already alive.</summary>
+        /// <summary>RETIRED in 19.8.4 (shell mode removed): never
+        /// launches anything. Kept as an inert no-op so existing call
+        /// sites compile; IsShellModeActive() is always false now, so
+        /// the early return below is unconditional. Explorer starts the
+        /// experience hosts itself, as part of being the shell.</summary>
         public static void EnsureExperienceHostsRunning()
         {
             if (!IsShellModeActive()) return;
@@ -265,119 +350,30 @@ namespace GrouvyaDesktop.Services
         }
 
         // ---------------------------------------------------------------
-        // Explorer companion
+        // Explorer companion — RETIRED in 19.8.4
         // ---------------------------------------------------------------
 
-        private const string ExplorerFactoryArgs = "/factory,{75dff2b7-6936-4c06-a8bb-676a7b00b24b} -Embedding";
+        private static bool _companionRetirementLogged;
 
-        /// <summary>Keeps one explorer.exe process resident in shell mode
-        /// (setting permitting). Explorer is started as a COM server
-        /// (/factory … -Embedding): that instance hosts file-manager COM
-        /// objects and stays alive without opening a window and — because
-        /// explorer is not the registered shell — without creating the
-        /// Windows taskbar. If the factory start doesn't leave a process
-        /// behind, a plain explorer.exe is started and its initial folder
-        /// window is closed again right away.</summary>
+        /// <summary>RETIRED in 19.8.4: the Explorer companion (an
+        /// auto-started, windowless explorer.exe that Smart DE kept
+        /// resident while it was the shell) no longer exists. Explorer
+        /// is NEVER auto-started by Smart DE anymore — it starts when
+        /// Windows or the user starts it, and the on-demand File
+        /// Explorer entries (Start Menu system apps, desktop menu) open
+        /// it through the normal, user-clicked launch path. This method
+        /// remains only as an inert no-op so the launch code that used
+        /// to call it compiles unchanged; it logs once so app.log is
+        /// honest about the companion being gone. The 19.8.1–19.8.3
+        /// companion start (factory /factory,{…} -Embedding route, the
+        /// plain-launch fallback and the folder-window closing
+        /// machinery) and the Shell.Application folder-open broker that
+        /// depended on it were deleted with it.</summary>
         public static void StartExplorerCompanionIfNeeded()
         {
-            try
-            {
-                if (!IsShellModeActive()) return;
-                if (!ConfigService.Current.KeepExplorerForCompatibility) return;
-                if (IsProcessRunning("explorer")) return;
-                if (!CanLaunch("explorer-companion")) return;
-                RecordLaunch("explorer-companion");
-
-                try
-                {
-                    Process.Start(new ProcessStartInfo("explorer.exe", ExplorerFactoryArgs)
-                    {
-                        UseShellExecute = true
-                    });
-                    Log("Explorer companion started as COM server (/factory … -Embedding).");
-                }
-                catch (Exception ex)
-                {
-                    Log($"Explorer companion factory start failed: {ex.Message}");
-                }
-
-                // Verify asynchronously: if no explorer process survived,
-                // fall back to a plain launch + close the folder window it
-                // opens (the process stays the session's file manager).
-                _ = Task.Run(async () =>
-                {
-                    try
-                    {
-                        await Task.Delay(2500);
-                        if (IsProcessRunning("explorer")) return;
-                        Log("Explorer companion (factory mode) did not stay resident — falling back to a plain explorer.exe launch.");
-                        Process.Start(new ProcessStartInfo("explorer.exe") { UseShellExecute = true });
-                        await CloseInitialExplorerWindowAsync();
-                    }
-                    catch (Exception ex)
-                    {
-                        Log($"Explorer companion fallback failed: {ex.Message}");
-                    }
-                });
-            }
-            catch (Exception ex)
-            {
-                Log($"Explorer companion start failed: {ex.Message}");
-            }
-        }
-
-        // -- close the one folder window a plain explorer.exe opens ---------
-
-        private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
-
-        [DllImport("user32.dll")]
-        private static extern bool EnumWindows(EnumWindowsProc enumProc, IntPtr lParam);
-
-        [DllImport("user32.dll")]
-        private static extern bool IsWindowVisible(IntPtr hWnd);
-
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-        private static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
-
-        [DllImport("user32.dll")]
-        private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
-
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-        private static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
-
-        private const uint WM_CLOSE = 0x0010;
-
-        private static async Task CloseInitialExplorerWindowAsync()
-        {
-            // Poll briefly for the CabinetWClass (Explorer folder) window
-            // owned by an explorer.exe process and close just that window.
-            for (int attempt = 0; attempt < 10; attempt++)
-            {
-                await Task.Delay(500);
-                IntPtr found = IntPtr.Zero;
-                EnumWindows((hWnd, _) =>
-                {
-                    if (!IsWindowVisible(hWnd)) return true;
-                    var cls = new StringBuilder(256);
-                    if (GetClassName(hWnd, cls, cls.Capacity) == 0) return true;
-                    if (!cls.ToString().Equals("CabinetWClass", StringComparison.OrdinalIgnoreCase)) return true;
-                    GetWindowThreadProcessId(hWnd, out uint pid);
-                    try
-                    {
-                        using var p = Process.GetProcessById((int)pid);
-                        if (!p.ProcessName.Equals("explorer", StringComparison.OrdinalIgnoreCase)) return true;
-                    }
-                    catch { return true; }
-                    found = hWnd;
-                    return false;
-                }, IntPtr.Zero);
-                if (found != IntPtr.Zero)
-                {
-                    PostMessage(found, WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
-                    Log("Closed the Explorer companion's initial folder window (process stays resident).");
-                    return;
-                }
-            }
+            if (_companionRetirementLogged) return;
+            _companionRetirementLogged = true;
+            Log("Explorer companion is retired (19.8.4) — Smart DE never auto-starts explorer.exe.");
         }
 
         // ---------------------------------------------------------------
@@ -386,7 +382,13 @@ namespace GrouvyaDesktop.Services
 
         private static bool _startupItemsProcessed;
 
-        /// <summary>Processes the Run / RunOnce registry keys and the
+        /// <summary>RETIRED in 19.8.4 (shell mode removed): never
+        /// processes anything — IsShellModeActive() is always false, so
+        /// the guard below returns immediately. Explorer processes the
+        /// startup items itself again. Kept only so the historical call
+        /// sites compile.
+        ///
+        /// Processes the Run / RunOnce registry keys and the
         /// Startup folders exactly once, the way explorer does at sign-in.
         /// Shell mode + setting only; every item is individually guarded
         /// and logged. RunOnce values are deleted per Windows semantics
@@ -591,72 +593,194 @@ namespace GrouvyaDesktop.Services
         }
 
         // ---------------------------------------------------------------
-        // Lifecycle + watchdog
+        // Lifecycle — safety restore only (19.8.4)
         // ---------------------------------------------------------------
 
-        private static Timer? _watchdog;
         private static bool _started;
-        private static int _watchdogTickRunning;
 
-        /// <summary>Starts the compatibility layer (called once from
-        /// App.OnStartup). Outside shell-replacement mode this logs one
-        /// line and stays idle — explorer is handling everything.</summary>
+        /// <summary>Called once, early in App.OnStartup (right after the
+        /// config loads, and again — as a no-op — at the historical call
+        /// site). Since 19.8.4 this does exactly ONE thing: the startup
+        /// safety restore below. No watchdog timer is created, no
+        /// experience hosts are launched, no Explorer companion is
+        /// started, no startup items are processed — shell mode is gone.</summary>
         public static void Start()
         {
             if (_started) return;
             _started = true;
 
-            if (!IsShellModeActive())
-            {
-                Log("not in shell-replacement mode — compatibility layer idle (Explorer is the shell).");
-                return;
-            }
-
-            Log("shell-replacement mode detected — starting compatibility layer.");
-            _ = Task.Run(async () =>
-            {
-                try
-                {
-                    await Task.Delay(1200); // let the Smart DE windows come up first
-                    EnsureExperienceHostsRunning();
-                    StartExplorerCompanionIfNeeded();
-                    await Task.Delay(2000); // session plumbing before user apps
-                    ProcessStartupItems();
-                }
-                catch (Exception ex)
-                {
-                    Log($"start sequence failed: {ex.Message}");
-                }
-            });
-
-            _watchdog = new Timer(WatchdogTick, null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
+            PerformStartupSafetyRestore();
+            Log("Shell Compatibility layer is DISABLED (shell mode removed in 19.8.4): no experience-host launching, no Explorer companion, no startup-item processing. Smart DE always runs alongside the Windows shell.");
         }
 
-        /// <summary>Stops the watchdog. The experience hosts and the
-        /// Explorer companion are session processes and are deliberately
-        /// left running (explorer would leave them running too).</summary>
+        /// <summary>Kept for the existing App.CleanupShell call. There is
+        /// no watchdog anymore, so this is a no-op.</summary>
         public static void Stop()
         {
-            try { _watchdog?.Dispose(); } catch { }
-            _watchdog = null;
         }
 
-        private static void WatchdogTick(object? state)
+        /// <summary>
+        /// SAFETY RESTORE (19.8.4) — the critical migration step. Older
+        /// versions could register Smart DE as the Winlogon shell; this
+        /// build no longer has that feature, so a machine that still
+        /// carries the registration must not be stranded without a
+        /// shell. On every startup:
+        ///   1. HKCU, then HKLM, Winlogon "Shell": if the value
+        ///      CONFIDENTLY points at Smart DE (ClassifyShellValue —
+        ///      exact path, or file name + corroboration), it is
+        ///      restored to "explorer.exe" and the restore is logged
+        ///      unmissably. An ambiguous value (same file name, other
+        ///      folder, no corroboration) is logged and LEFT ALONE —
+        ///      the restore never writes on a guess.
+        ///      (HKLM writes need elevation; if one fails, the failure
+        ///      is logged with instructions instead of being hidden.)
+        ///   2. The legacy config flags (RunAsWindowsShellService,
+        ///      ShellReplacementEnabled) are cleared and saved, so every
+        ///      remaining shell/service-mode rule in the app (taskbar
+        ///      guards, exit behaviour, menu states) is inert from the
+        ///      first run of this build on.
+        ///   3. If a value WAS restored and no explorer.exe is running
+        ///      in this session, this session was booted with Smart DE
+        ///      as the shell — explorer.exe is started ONCE so the
+        ///      current session gets its Windows shell back immediately
+        ///      (it reads the just-restored value and creates the
+        ///      taskbar/desktop). This is a one-time rescue tied to the
+        ///      restore, NOT an autostart: on any normal startup
+        ///      (nothing restored) Smart DE starts nothing.
+        ///   4. The watchdog service's presence is logged (it is only
+        ///      an autostart mechanism now; it can be removed in
+        ///      Settings → Tray &amp; Shell if it is still installed).
+        /// Everything is individually guarded — a failure here must
+        /// never block the app from starting.
+        /// </summary>
+        private static void PerformStartupSafetyRestore()
         {
-            if (Interlocked.Exchange(ref _watchdogTickRunning, 1) == 1) return;
+            bool restoredAny = false;
             try
             {
-                if (!IsShellModeActive()) return;
-                EnsureExperienceHostsRunning();
-                StartExplorerCompanionIfNeeded();
+                restoredAny |= TryRestoreShellValue(Registry.CurrentUser, "HKCU");
+                restoredAny |= TryRestoreShellValue(Registry.LocalMachine, "HKLM");
             }
             catch (Exception ex)
             {
-                Log($"watchdog tick failed: {ex.Message}");
+                Log($"SAFETY RESTORE: registry check failed: {ex.Message}");
             }
-            finally
+
+            try
             {
-                Interlocked.Exchange(ref _watchdogTickRunning, 0);
+                if (ConfigService.Current.RunAsWindowsShellService ||
+                    ConfigService.Current.ShellReplacementEnabled)
+                {
+                    ConfigService.Current.RunAsWindowsShellService = false;
+                    ConfigService.Current.ShellReplacementEnabled = false;
+                    ConfigService.Save();
+                    Log("SAFETY RESTORE: legacy shell-mode config flags (RunAsWindowsShellService / ShellReplacementEnabled) were set — cleared. Smart DE cannot be the shell anymore (feature removed in 19.8.4).");
+                }
+            }
+            catch (Exception ex)
+            {
+                Log($"SAFETY RESTORE: clearing legacy config flags failed: {ex.Message}");
+            }
+
+            if (restoredAny && !IsProcessRunning("explorer"))
+            {
+                try
+                {
+                    string explorer = Path.Combine(
+                        Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+                    Process.Start(new ProcessStartInfo(explorer) { UseShellExecute = false });
+                    Log("SAFETY RESTORE: no explorer.exe was running in this session (it booted with Smart DE as the shell), so Explorer was started once to give this session its Windows shell back. This is a one-time rescue, not an autostart.");
+                }
+                catch (Exception ex)
+                {
+                    Log($"SAFETY RESTORE: starting Explorer for this session failed: {ex.Message} — sign out and back in; Windows will now boot into Explorer normally.");
+                }
+            }
+
+            try
+            {
+                var state = ServiceManager.GetState();
+                if (state != SmartDeServiceState.NotInstalled)
+                    Log($"Watchdog service 'GrouvyaSmartDE' is present (state: {state}). Since 19.8.4 it is only an autostart mechanism — it sets no shell values. It can be removed in Settings → Tray & Shell.");
+            }
+            catch { }
+        }
+
+        private enum ShellMatch { None, Confident, Ambiguous }
+
+        /// <summary>Classifies one hive's Winlogon "Shell" value for the
+        /// SAFETY RESTORE (19.8.4 review tightening): the restore writes
+        /// to the registry, so it must never act on a guess.
+        ///   Confident — restore it: the value is exactly this exe's
+        ///     full path; OR its file name is this exe's name AND (the
+        ///     value is a bare file name, or the app's own config flags
+        ///     corroborate that Smart DE registered itself as shell —
+        ///     the realistic case when she unzips a new build into a
+        ///     different folder than the registered old one).
+        ///   Ambiguous — a full path to a DIFFERENT folder whose file
+        ///     name happens to equal this exe's, with no config
+        ///     corroboration: log it unmissably and LEAVE IT — it may
+        ///     be another program, and writing a wrong Shell value is
+        ///     worse than leaving a suspicious one.
+        ///   None — no match / absent / unreadable.</summary>
+        private static ShellMatch ClassifyShellValue(RegistryKey root, out string rawValue)
+        {
+            rawValue = "(absent)";
+            try
+            {
+                using var key = root.OpenSubKey(WinlogonKeyPath);
+                if (key?.GetValue("Shell") is not string shell || string.IsNullOrWhiteSpace(shell))
+                    return ShellMatch.None;
+                rawValue = shell;
+
+                string ownPath = Environment.ProcessPath ?? "";
+                string ownName = Path.GetFileName(ownPath.Length > 0 ? ownPath : "GrouvyaDesktop.exe");
+                string candidate = ExtractShellExeCandidate(shell);
+                if (candidate.Length == 0) return ShellMatch.None;
+                if (ownPath.Length > 0 &&
+                    candidate.Equals(ownPath, StringComparison.OrdinalIgnoreCase))
+                    return ShellMatch.Confident;
+                if (!Path.GetFileName(candidate).Equals(ownName, StringComparison.OrdinalIgnoreCase))
+                    return ShellMatch.None;
+
+                bool bareName = !candidate.Contains('\\') && !candidate.Contains('/');
+                bool corroborated = ConfigService.Current.ShellReplacementEnabled ||
+                                    ConfigService.Current.RunAsWindowsShellService;
+                return (bareName || corroborated) ? ShellMatch.Confident : ShellMatch.Ambiguous;
+            }
+            catch { rawValue = "(unreadable)"; return ShellMatch.None; }
+        }
+
+        /// <summary>Restores one hive's Winlogon "Shell" value to
+        /// "explorer.exe" when it CONFIDENTLY points at Smart DE (see
+        /// ClassifyShellValue). Ambiguous values are logged and left
+        /// untouched. Returns true when a value was actually restored.</summary>
+        private static bool TryRestoreShellValue(RegistryKey root, string hiveName)
+        {
+            try
+            {
+                var match = ClassifyShellValue(root, out string raw);
+                if (match == ShellMatch.None) return false;
+                if (match == ShellMatch.Ambiguous)
+                {
+                    Log($"SAFETY RESTORE: {hiveName} Winlogon Shell = '{raw}' — the file name matches Smart DE's exe but the path is a different folder and nothing else confirms Smart DE registered it, so it was NOT changed automatically. If that path IS Smart DE, set the value to 'explorer.exe' manually (or run the build installed at that path once).");
+                    return false;
+                }
+
+                using var key = root.OpenSubKey(WinlogonKeyPath, writable: true);
+                if (key == null)
+                {
+                    Log($"SAFETY RESTORE: {hiveName} Winlogon Shell points at Smart DE ('{raw}') but the key could not be opened for writing.");
+                    return false;
+                }
+                key.SetValue("Shell", "explorer.exe", RegistryValueKind.String);
+                Log($"SAFETY RESTORE: {hiveName} Winlogon Shell pointed at Smart DE ('{raw}') — RESTORED to 'explorer.exe'. Windows will boot into the normal Explorer shell.");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Log($"SAFETY RESTORE: {hiveName} Winlogon Shell could not be restored ({ex.GetType().Name}: {ex.Message}). If it points at Smart DE, run Smart DE once as administrator, or set HKLM/HKCU \\Software\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon 'Shell' to 'explorer.exe' manually.");
+                return false;
             }
         }
     }

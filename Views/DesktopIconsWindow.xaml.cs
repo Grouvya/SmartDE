@@ -827,6 +827,14 @@ namespace GrouvyaDesktop.Views
             miUser.Click += (_, _) => Win32ShellService.OpenUserFolder();
             menu.Items.Add(miUser);
 
+            // On-demand File Explorer (19.8.4, Nia's request): Explorer is
+            // never auto-started by Smart DE any more — this menu item (and
+            // the guaranteed Start Menu entry) is how a window is opened:
+            // a deliberate click only, through the hardened Launch path.
+            var miExplorer = new MenuItem { Header = "Open File Explorer" };
+            miExplorer.Click += (_, _) => Win32ShellService.Launch("explorer.exe");
+            menu.Items.Add(miExplorer);
+
             var miSettings = new MenuItem { Header = "Windows Settings" };
             miSettings.Click += (_, _) => Win32ShellService.OpenWindowsSettings();
             menu.Items.Add(miSettings);

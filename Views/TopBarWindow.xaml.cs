@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -2413,6 +2414,11 @@ namespace GrouvyaDesktop.Views
 
         private void BtnBluetooth_Click(object sender, RoutedEventArgs e)
         {
+            // 19.8.4: the panel is WinRT-backed now (BluetoothWinRtService).
+            // The classic bluetoothapis.dll could not toggle the radio,
+            // pair, or connect — the WinRT Radio / DeviceInformation APIs
+            // can. The classic service file remains as a documented
+            // fallback for enumeration/removal only.
             var root = new StackPanel();
             root.Children.Add(MakeFlyoutHeader("Bluetooth"));
 
@@ -2442,121 +2448,253 @@ namespace GrouvyaDesktop.Views
             });
 
             bool panelAlive = true;
-            var nearby = new List<BluetoothDeviceInfo>();
-            bool scanning = false;
+            Windows.Devices.Radios.Radio? btRadio = null;
+            bool radioLoaded = false;
+            bool busy = false;
+            string? hint = null;
+            int enumerationsDone = 0;
+            var devices = new Dictionary<string, BtDevice>();
+            BluetoothWinRtService.WatcherSession? session = null;
+
+            Button MakeSmallButton(string text, Action onClick)
+            {
+                var b = new Button
+                {
+                    Content = text,
+                    Padding = new Thickness(8, 4, 8, 4),
+                    Margin = new Thickness(2),
+                    Background = ThemeEngine.SurfaceBrush,
+                    Foreground = ThemeEngine.TextBrush,
+                    BorderBrush = ThemeEngine.BorderBrush,
+                    BorderThickness = new Thickness(1),
+                    Cursor = System.Windows.Input.Cursors.Hand,
+                    FontSize = 11
+                };
+                b.Click += (_, _) => onClick();
+                return b;
+            }
+
+            string? ShowPinPrompt(string deviceName)
+            {
+                var prompt = new Window
+                {
+                    Title = "Bluetooth pairing PIN",
+                    Width = 320,
+                    SizeToContent = SizeToContent.Height,
+                    WindowStartupLocation = WindowStartupLocation.CenterScreen,
+                    ResizeMode = ResizeMode.NoResize,
+                    Background = ThemeEngine.BgBrush,
+                    Owner = this
+                };
+                var stack = new StackPanel { Margin = new Thickness(14) };
+                stack.Children.Add(new TextBlock
+                {
+                    Text = $"\"{deviceName}\" asks for a pairing PIN. Enter the PIN shown on the device (common defaults: 0000 or 1234).",
+                    Foreground = ThemeEngine.TextBrush,
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, 0, 0, 8)
+                });
+                var pinBox = new TextBox { Margin = new Thickness(0, 0, 0, 10), Padding = new Thickness(6, 4, 6, 4) };
+                stack.Children.Add(pinBox);
+                var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+                string? result = null;
+                var okBtn = new Button { Content = "Pair with this PIN", Padding = new Thickness(10, 5, 10, 5), Margin = new Thickness(0, 0, 6, 0) };
+                okBtn.Click += (_, _) => { result = pinBox.Text; prompt.DialogResult = true; };
+                var cancelBtn = new Button { Content = "Cancel", Padding = new Thickness(10, 5, 10, 5) };
+                cancelBtn.Click += (_, _) => { prompt.DialogResult = false; };
+                buttons.Children.Add(okBtn);
+                buttons.Children.Add(cancelBtn);
+                stack.Children.Add(buttons);
+                prompt.Content = stack;
+                prompt.Loaded += (_, _) => pinBox.Focus();
+                return prompt.ShowDialog() == true ? result : null;
+            }
 
             void Render()
             {
                 if (!panelAlive) return;
                 listPanel.Children.Clear();
 
-                bool hasRadio = BluetoothService.TryGetRadioInfo(out string radioName);
-                statusText.Text = hasRadio ? $"Radio: {radioName}" : "No Bluetooth radio detected";
-                subText.Text = hasRadio
-                    ? "Paired devices are managed here. The classic Bluetooth API can't switch the radio on/off or complete pairing — use the Windows Settings button below for those."
-                    : "Turn Bluetooth on in Windows Settings, then reopen this panel.";
+                if (!radioLoaded)
+                {
+                    statusText.Text = "Checking Bluetooth radio…";
+                    subText.Text = "";
+                }
+                else if (btRadio == null)
+                {
+                    statusText.Text = "No Bluetooth radio detected";
+                    subText.Text = "This PC has no Bluetooth radio Windows can see.";
+                }
+                else
+                {
+                    bool on = btRadio.State == Windows.Devices.Radios.RadioState.On;
+                    statusText.Text = $"Radio: {btRadio.Name} — {(on ? "On" : btRadio.State.ToString())}";
+                    subText.Text = "Pairing and the radio switch work here now. One Windows limit remains: after pairing, Windows connects audio devices (headphones, speakers) itself — apps cannot force that connection.";
 
-                var known = hasRadio ? BluetoothService.GetKnownDevices() : new List<BluetoothDeviceInfo>();
-                if (known.Count > 0)
+                    var radioRow = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+                    radioRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    radioRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    radioRow.Children.Add(new TextBlock
+                    {
+                        Text = "Bluetooth radio",
+                        Foreground = ThemeEngine.TextBrush,
+                        VerticalAlignment = VerticalAlignment.Center
+                    });
+                    var radioBtn = MakeActionButton(on ? "On — tap to turn off" : "Off — tap to turn on", async () =>
+                    {
+                        if (busy) return;
+                        busy = true;
+                        string res = await BluetoothWinRtService.SetBluetoothRadioAsync(!on);
+                        busy = false;
+                        hint = res == "ok" ? null : res;
+                        btRadio = await BluetoothWinRtService.GetBluetoothRadioAsync();
+                        Render();
+                    });
+                    radioBtn.IsEnabled = !busy;
+                    Grid.SetColumn(radioBtn, 1);
+                    radioRow.Children.Add(radioBtn);
+                    listPanel.Children.Add(radioRow);
+                }
+
+                if (hint != null)
                 {
                     listPanel.Children.Add(new TextBlock
                     {
-                        Text = "Paired / known devices",
+                        Text = hint,
+                        Foreground = ThemeEngine.TextSecondaryBrush,
+                        FontSize = 11.5,
+                        TextWrapping = TextWrapping.Wrap,
+                        Margin = new Thickness(2, 0, 0, 4)
+                    });
+                    listPanel.Children.Add(MakeActionButton("Open Windows Bluetooth Settings", () =>
+                    {
+                        Win32ShellService.OpenWindowsSettings("ms-settings:bluetooth");
+                        _activeFlyout?.CloseSafe();
+                    }));
+                }
+
+                bool radioOn = btRadio?.State == Windows.Devices.Radios.RadioState.On;
+                if (radioOn)
+                {
+                    listPanel.Children.Add(new TextBlock
+                    {
+                        Text = enumerationsDone >= 2 ? "Devices" : "Scanning for devices…",
                         FontSize = 11,
                         FontWeight = FontWeights.SemiBold,
                         Foreground = ThemeEngine.TextSecondaryBrush,
                         Margin = new Thickness(2, 2, 0, 4)
                     });
-                }
-                foreach (var dev in known)
-                {
-                    var captured = dev;
-                    var rowGrid = new Grid { Margin = new Thickness(2, 3, 2, 3) };
-                    rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                    rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                    var nameStack = new StackPanel();
-                    nameStack.Children.Add(new TextBlock
-                    {
-                        Text = captured.Name,
-                        FontWeight = FontWeights.SemiBold,
-                        TextTrimming = TextTrimming.CharacterEllipsis,
-                        Foreground = ThemeEngine.TextBrush
-                    });
-                    nameStack.Children.Add(new TextBlock
-                    {
-                        Text = (captured.Connected ? "Connected" : (captured.Authenticated ? "Paired" : "Remembered")) + "  •  " + captured.AddressText,
-                        FontSize = 10.5,
-                        Foreground = ThemeEngine.TextSecondaryBrush
-                    });
-                    rowGrid.Children.Add(nameStack);
-                    var removeBtn = MakeMiniIconButton("\uE74D", $"Remove (unpair) {captured.Name}", () =>
-                    {
-                        if (BluetoothService.RemoveDevice(captured.Address))
-                            NotificationService.AddToast("Bluetooth", "Device removed", captured.Name);
-                        else
-                            NotificationService.AddToast("Bluetooth", "Remove failed", captured.Name);
-                        Render();
-                    });
-                    Grid.SetColumn(removeBtn, 1);
-                    rowGrid.Children.Add(removeBtn);
-                    listPanel.Children.Add(rowGrid);
-                }
-                if (known.Count == 0 && hasRadio)
-                {
-                    listPanel.Children.Add(new TextBlock
-                    {
-                        Text = "No paired devices found.",
-                        Foreground = ThemeEngine.TextSecondaryBrush,
-                        FontSize = 11.5,
-                        Margin = new Thickness(2, 0, 0, 4)
-                    });
-                }
 
-                if (nearby.Count > 0)
-                {
-                    listPanel.Children.Add(new TextBlock
+                    var sorted = devices.Values
+                        .OrderByDescending(d => d.IsPaired)
+                        .ThenBy(d => d.Name, StringComparer.CurrentCultureIgnoreCase)
+                        .ToList();
+                    if (sorted.Count == 0)
                     {
-                        Text = "Nearby devices (tap to pair in Windows Settings)",
-                        FontSize = 11,
-                        FontWeight = FontWeights.SemiBold,
-                        Foreground = ThemeEngine.TextSecondaryBrush,
-                        Margin = new Thickness(2, 8, 0, 4)
-                    });
-                    foreach (var dev in nearby)
+                        listPanel.Children.Add(new TextBlock
+                        {
+                            Text = enumerationsDone >= 2
+                                ? "No devices found yet. Put the device in pairing mode — the list updates live."
+                                : "Looking for nearby and paired devices…",
+                            Foreground = ThemeEngine.TextSecondaryBrush,
+                            FontSize = 11.5,
+                            TextWrapping = TextWrapping.Wrap,
+                            Margin = new Thickness(2, 0, 0, 4)
+                        });
+                    }
+                    foreach (var dev in sorted)
                     {
                         var captured = dev;
-                        var btn = MakeActionButton($"\uE702  {captured.Name}  •  {captured.AddressText}", () =>
+                        var rowGrid = new Grid { Margin = new Thickness(2, 3, 2, 3) };
+                        rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                        rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                        var nameStack = new StackPanel();
+                        nameStack.Children.Add(new TextBlock
                         {
-                            Win32ShellService.OpenWindowsSettings("ms-settings:bluetooth");
-                            _activeFlyout?.CloseSafe();
+                            Text = captured.Name,
+                            FontWeight = FontWeights.SemiBold,
+                            TextTrimming = TextTrimming.CharacterEllipsis,
+                            Foreground = ThemeEngine.TextBrush
                         });
-                        listPanel.Children.Add(btn);
+                        nameStack.Children.Add(new TextBlock
+                        {
+                            Text = (captured.IsPaired ? "Paired" : "Not paired") + "  •  " + (captured.Kind == "LE" ? "Bluetooth LE" : "Bluetooth Classic"),
+                            FontSize = 10.5,
+                            Foreground = ThemeEngine.TextSecondaryBrush
+                        });
+                        rowGrid.Children.Add(nameStack);
+
+                        var btnStack = new StackPanel { Orientation = Orientation.Horizontal };
+                        if (!captured.IsPaired)
+                        {
+                            var pairBtn = MakeSmallButton("Pair", async () =>
+                            {
+                                if (busy) return;
+                                busy = true; Render();
+                                Func<Task<string?>> pinProvider = () =>
+                                {
+                                    var tcs = new TaskCompletionSource<string?>();
+                                    Dispatcher.BeginInvoke(() =>
+                                    {
+                                        try { tcs.TrySetResult(panelAlive ? ShowPinPrompt(captured.Name) : null); }
+                                        catch { tcs.TrySetResult(null); }
+                                    });
+                                    return tcs.Task;
+                                };
+                                string res = await BluetoothWinRtService.PairAsync(captured, pinProvider);
+                                busy = false;
+                                hint = res == "ok" ? null : res;
+                                if (res == "ok")
+                                {
+                                    captured.IsPaired = true;
+                                    NotificationService.AddToast("Bluetooth", "Paired", captured.Name);
+                                }
+                                Render();
+                            });
+                            pairBtn.IsEnabled = !busy;
+                            btnStack.Children.Add(pairBtn);
+                        }
+                        else
+                        {
+                            var connectBtn = MakeSmallButton("Connect", async () =>
+                            {
+                                if (busy) return;
+                                busy = true; Render();
+                                string res = await BluetoothWinRtService.ConnectAsync(captured);
+                                busy = false;
+                                hint = res == "ok" ? null : res;
+                                if (res == "ok") NotificationService.AddToast("Bluetooth", "Connected", captured.Name);
+                                Render();
+                            });
+                            connectBtn.IsEnabled = !busy;
+                            btnStack.Children.Add(connectBtn);
+                            var unpairBtn = MakeSmallButton("Unpair", async () =>
+                            {
+                                if (busy) return;
+                                busy = true; Render();
+                                string res = await BluetoothWinRtService.UnpairAsync(captured);
+                                busy = false;
+                                hint = res == "ok" ? null : res;
+                                if (res == "ok")
+                                {
+                                    captured.IsPaired = false;
+                                    NotificationService.AddToast("Bluetooth", "Unpaired", captured.Name);
+                                }
+                                Render();
+                            });
+                            unpairBtn.IsEnabled = !busy;
+                            btnStack.Children.Add(unpairBtn);
+                        }
+                        Grid.SetColumn(btnStack, 1);
+                        rowGrid.Children.Add(btnStack);
+                        listPanel.Children.Add(rowGrid);
                     }
                 }
-
-                var scanBtn = MakeActionButton(scanning ? "Scanning… (about 5 seconds)" : "Scan for nearby devices", () =>
-                {
-                    if (scanning) return;
-                    scanning = true;
-                    Render();
-                    _ = System.Threading.Tasks.Task.Run(() =>
-                    {
-                        var found = BluetoothService.ScanNearby();
-                        Dispatcher.BeginInvoke(() =>
-                        {
-                            scanning = false;
-                            nearby = found;
-                            Render();
-                        });
-                    });
-                });
-                scanBtn.IsEnabled = hasRadio && !scanning;
-                listPanel.Children.Add(scanBtn);
             }
 
             Render();
 
-            root.Children.Add(MakeActionButton("Open Bluetooth Settings (pairing & radio)", () =>
+            root.Children.Add(MakeActionButton("Open Bluetooth Settings", () =>
             {
                 Win32ShellService.OpenWindowsSettings("ms-settings:bluetooth");
                 _activeFlyout?.CloseSafe();
@@ -2564,7 +2702,46 @@ namespace GrouvyaDesktop.Views
 
             ShowFlyout(root, 330, 90);
             if (_activeFlyout != null)
-                _activeFlyout.Closed += (_, _) => { panelAlive = false; };
+                _activeFlyout.Closed += (_, _) =>
+                {
+                    panelAlive = false;
+                    try { session?.Dispose(); } catch { }
+                    session = null;
+                };
+
+            _ = System.Threading.Tasks.Task.Run(async () =>
+            {
+                var radio = await BluetoothWinRtService.GetBluetoothRadioAsync();
+                _ = Dispatcher.BeginInvoke(() =>
+                {
+                    if (!panelAlive) return;
+                    btRadio = radio;
+                    radioLoaded = true;
+                    if (radio != null)
+                    {
+                        session = new BluetoothWinRtService.WatcherSession();
+                        session.DeviceSeen += dev => Dispatcher.BeginInvoke(() =>
+                        {
+                            if (!panelAlive) return;
+                            devices[dev.Id] = dev;
+                            Render();
+                        });
+                        session.DeviceGone += id => Dispatcher.BeginInvoke(() =>
+                        {
+                            if (!panelAlive) return;
+                            if (devices.Remove(id)) Render();
+                        });
+                        session.EnumerationDone += () => Dispatcher.BeginInvoke(() =>
+                        {
+                            if (!panelAlive) return;
+                            enumerationsDone++;
+                            Render();
+                        });
+                        session.Start();
+                    }
+                    Render();
+                });
+            });
         }
 
         private void BtnNetwork_Click(object sender, RoutedEventArgs e)
@@ -4238,22 +4415,17 @@ namespace GrouvyaDesktop.Views
                 _activeFlyout?.CloseSafe();
                 PowerOverlayRequested?.Invoke();
             }));
-            if (ConfigService.Current.RunAsWindowsShellService || App.IsServiceModeActive())
+            // 19.8.4: shell/service mode is gone (the safety restore
+            // clears RunAsWindowsShellService at startup and
+            // IsServiceModeActive() is permanently false), so Exit
+            // always restores the Windows taskbar — the old disabled
+            // "Service Mode" variant of this button was removed with
+            // the feature it belonged to.
+            stack.Children.Add(MakeActionButton("Exit & Restore Windows Taskbar", () =>
             {
-                var disabledBtn = MakeActionButton("Restore Taskbar Disabled (Service Mode)", () => { });
-                disabledBtn.IsEnabled = false;
-                disabledBtn.Opacity = 0.5;
-                disabledBtn.ToolTip = "Exit & Restore Windows Taskbar is disabled while Smart DE runs as a service / shell — Smart DE is the shell, so there is no exit to the Windows taskbar. Stop or uninstall the watchdog service in Settings (or use Rollback for Shell Service Mode) to re-enable it.";
-                stack.Children.Add(disabledBtn);
-            }
-            else
-            {
-                stack.Children.Add(MakeActionButton("Exit & Restore Windows Taskbar", () =>
-                {
-                    _activeFlyout?.CloseSafe();
-                    App.RequestShutdown();
-                }));
-            }
+                _activeFlyout?.CloseSafe();
+                App.RequestShutdown();
+            }));
 
             ShowFlyout(stack, 290, 10);
         }

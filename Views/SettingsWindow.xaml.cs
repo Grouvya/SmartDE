@@ -33,7 +33,6 @@ namespace GrouvyaDesktop.Views
             SliderImageBlend.Value = ConfigService.Current.BackgroundImageBlendPercent;
             ChkUseCustomColors.IsChecked = ConfigService.Current.UseCustomColors;
             ChkReplaceTaskbar.IsChecked = ConfigService.Current.ReplaceWindowsTaskbar;
-            ChkRunAsShellService.IsChecked = ConfigService.Current.RunAsWindowsShellService;
             ChkSnapAssist.IsChecked = ConfigService.Current.EnableSnapAssist;
             ChkWindowAnimations.IsChecked = ConfigService.Current.EnableWindowAnimations;
             ChkHotCorners.IsChecked = ConfigService.Current.EnableHotCorners;
@@ -48,9 +47,7 @@ namespace GrouvyaDesktop.Views
             CmbCornerBR.SelectedItem = ConfigService.Current.HotCornerBottomRight;
             ChkStyleWindows.IsChecked = ConfigService.Current.StyleWindowsWithTheme;
             ChkStartWithWindows.IsChecked = ConfigService.Current.StartWithWindows;
-            ChkServiceKeepRunning.IsChecked = ConfigService.Current.ServiceKeepRunning;
-            ChkKeepExplorerCompat.IsChecked = ConfigService.Current.KeepExplorerForCompatibility;
-            ChkProcessStartupItems.IsChecked = ConfigService.Current.ProcessStartupItems;
+            ChkBlockWinKey.IsChecked = ConfigService.Current.BlockWinKeyMenu;
             ChkTopBarCpu.IsChecked = ConfigService.Current.ShowTopBarCpu;
             ChkTopBarRam.IsChecked = ConfigService.Current.ShowTopBarRam;
             ChkTopBarNetSpeed.IsChecked = ConfigService.Current.ShowTopBarNetSpeed;
@@ -98,7 +95,6 @@ namespace GrouvyaDesktop.Views
             InitSnapRulesUi();
             InitWindowRulesAndScriptsUi();
             InitWindowLayoutStyleUi();
-            SyncShellServiceUiState();
             RefreshServiceStatusUi();
             ApplyTheme();
             var ver = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "1.1.0";
@@ -323,13 +319,7 @@ namespace GrouvyaDesktop.Views
             TraySettingsBox.BorderBrush = ThemeEngine.BorderBrush;
             ChkUseCustomColors.Foreground = fg;
             ChkReplaceTaskbar.Foreground = fg;
-            ChkRunAsShellService.Foreground = fg;
-            ShellServiceWarningBox.Background = ThemeEngine.SurfaceBrush;
-            ShellServiceWarningBox.BorderBrush = ThemeEngine.WarningBrush;
-            TxtShellServiceWarning.Foreground = ThemeEngine.WarningBrush;
-            BtnRollbackShell.Background = ThemeEngine.SurfaceBrush;
-            BtnRollbackShell.Foreground = ThemeEngine.DangerBrush;
-            BtnRollbackShell.BorderBrush = ThemeEngine.DangerBrush;
+            ChkBlockWinKey.Foreground = fg;
             ChkSnapAssist.Foreground = fg;
             ChkWindowAnimations.Foreground = fg;
             ChkHotCorners.Foreground = fg;
@@ -340,12 +330,7 @@ namespace GrouvyaDesktop.Views
             LblWinService.Foreground = fg;
             TxtServiceStatus.Foreground = fg;
             TxtServiceHint.Foreground = ThemeEngine.TextSecondaryBrush;
-            ChkServiceKeepRunning.Foreground = fg;
-            LblShellCompat.Foreground = fg;
-            TxtShellCompatHint.Foreground = ThemeEngine.TextSecondaryBrush;
-            ChkKeepExplorerCompat.Foreground = fg;
-            ChkProcessStartupItems.Foreground = fg;
-            foreach (var b in new[] { BtnServiceInstall, BtnServiceUninstall, BtnServiceStart, BtnServiceStop, BtnServiceRefresh })
+            foreach (var b in new[] { BtnServiceInstall, BtnServiceUninstall })
             {
                 b.Background = ThemeEngine.SurfaceBrush;
                 b.Foreground = fg;
@@ -574,104 +559,28 @@ namespace GrouvyaDesktop.Views
             Win32ShellService.SetWindowsTaskbarVisible(!replace);
         }
 
-        private void SyncShellServiceUiState()
-        {
-            bool shellMode = ConfigService.Current.RunAsWindowsShellService;
-            // "Exit & Restore Windows Taskbar" is disabled in BOTH shell modes:
-            // the registry shell-replacement mode and the watchdog Windows
-            // Service mode (service installed & running / this UI launched by
-            // it). It comes back as soon as the service is stopped/uninstalled.
-            bool restoreBlocked = shellMode || App.IsServiceModeActive();
-            ChkReplaceTaskbar.IsEnabled = !shellMode;
-            BtnRestoreExit.IsEnabled = !restoreBlocked;
-            BtnRestoreExit.Opacity = restoreBlocked ? 0.45 : 1.0;
-            BtnRestoreExit.ToolTip = restoreBlocked
-                ? "Disabled while Smart DE runs as a service / shell — there is no exit to the Windows taskbar in service mode. Stop or uninstall the watchdog service above, or use Rollback for Shell Service Mode."
-                : null;
-            BtnRollbackShell.IsEnabled = shellMode;
-            BtnRollbackShell.Opacity = shellMode ? 1.0 : 0.6;
-        }
-
-        private void ChkRunAsShellService_Changed(object sender, RoutedEventArgs e)
-        {
-            if (_initializing) return;
-            bool enable = ChkRunAsShellService.IsChecked == true;
-            if (enable)
-            {
-                var res = MessageBox.Show(
-                    "Enabling Windows Shell Service Mode will set Smart DE as your Windows Shell replacement and disable all 'Restore Windows Taskbar' functions and buttons.\n\n" +
-                    "To revert to the standard Windows taskbar later, use the 'Rollback to Standard Windows Shell' button in Settings.\n\n" +
-                    "Do you want to enable Shell Service Mode?",
-                    "Warning: Replace Windows Shell",
-                    MessageBoxButton.YesNo,
-                    MessageBoxImage.Warning);
-
-                if (res != MessageBoxResult.Yes)
-                {
-                    _initializing = true;
-                    ChkRunAsShellService.IsChecked = false;
-                    _initializing = false;
-                    return;
-                }
-
-                ConfigService.Current.RunAsWindowsShellService = true;
-                ConfigService.Current.ReplaceWindowsTaskbar = true;
-                ConfigService.Save();
-                _initializing = true;
-                ChkReplaceTaskbar.IsChecked = true;
-                _initializing = false;
-                Win32ShellService.SetWindowsShellServiceMode(true);
-                SyncShellServiceUiState();
-                NotificationService.AddToast("Shell Service", "Shell Service Mode Active", "Windows taskbar restore buttons are now disabled. Use Rollback to revert.");
-            }
-            else
-            {
-                PerformRollback();
-            }
-        }
-
-        private void BtnRollbackShell_Click(object sender, RoutedEventArgs e)
-        {
-            var res = MessageBox.Show(
-                "Roll back to the standard Windows Shell (explorer.exe) and re-enable the standard Windows taskbar and restore buttons?",
-                "Rollback to Standard Windows Shell",
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Question);
-            if (res == MessageBoxResult.Yes)
-            {
-                PerformRollback();
-            }
-        }
-
-        private void PerformRollback()
-        {
-            ConfigService.Current.RunAsWindowsShellService = false;
-            ConfigService.Current.ReplaceWindowsTaskbar = false;
-            ConfigService.Save();
-
-            _initializing = true;
-            ChkRunAsShellService.IsChecked = false;
-            ChkReplaceTaskbar.IsChecked = false;
-            _initializing = false;
-
-            Win32ShellService.SetWindowsShellServiceMode(false);
-            SyncShellServiceUiState();
-            NotificationService.AddToast("Shell Service", "Rolled Back to Windows Shell", "Standard Windows taskbar and restore controls are active again.");
-        }
-
         // ---------------------------------------------------------------
-        // Windows Service (Boot Watchdog) — Feature D
+        // Windows-key Start-menu block (19.8.4)
         // ---------------------------------------------------------------
 
-        private void ChkServiceKeepRunning_Changed(object sender, RoutedEventArgs e)
+        private void ChkBlockWinKey_Changed(object sender, RoutedEventArgs e)
         {
             if (_initializing) return;
-            ConfigService.Current.ServiceKeepRunning = ChkServiceKeepRunning.IsChecked == true;
+            ConfigService.Current.BlockWinKeyMenu = ChkBlockWinKey.IsChecked == true;
             ConfigService.Save();
-            // Mirror the choice into %ProgramData%\GrouvyaDesktop\service.json,
-            // which is what the service process reads.
-            ServiceManager.WriteSharedConfig();
+            // Live toggle: the low-level hook is installed/removed right
+            // away, no restart (WinKeyBlockService).
+            WinKeyBlockService.SetEnabled(ConfigService.Current.BlockWinKeyMenu);
         }
+
+        // 19.8.4 — the shell-service UI that used to live here
+        // (SyncShellServiceUiState, ChkRunAsShellService_Changed,
+        // BtnRollbackShell_Click, PerformRollback,
+        // ChkServiceKeepRunning_Changed) was DELETED with shell mode
+        // itself: there is no shell toggle, no rollback and no
+        // service-mode taskbar rule anymore. "Exit & Restore Windows
+        // Taskbar" (BtnRestoreExit) is always enabled now — it simply
+        // keeps its XAML default state, nothing manages it.
 
         private void RefreshServiceStatusUi()
         {
@@ -684,23 +593,16 @@ namespace GrouvyaDesktop.Views
                     SmartDeServiceState.Stopped => "Installed — Stopped",
                     SmartDeServiceState.StartPending => "Starting…",
                     SmartDeServiceState.StopPending => "Stopping…",
-                    SmartDeServiceState.Running => "Installed — Running (Smart DE is in service mode)",
+                    SmartDeServiceState.Running => "Installed — Running",
                     SmartDeServiceState.Paused => "Installed — Paused",
                     _ => "Unknown"
                 };
                 bool installed = state != SmartDeServiceState.NotInstalled;
                 BtnServiceInstall.IsEnabled = !installed;
                 BtnServiceUninstall.IsEnabled = installed;
-                BtnServiceStart.IsEnabled = installed && state != SmartDeServiceState.Running;
-                BtnServiceStop.IsEnabled = state == SmartDeServiceState.Running || state == SmartDeServiceState.StartPending;
             }
             catch { TxtServiceStatus.Text = "Service status: Unknown"; }
-            // Stopping/uninstalling the service re-enables "Restore Windows
-            // Taskbar & Exit" (and starting it disables it) — keep in sync.
-            SyncShellServiceUiState();
         }
-
-        private void BtnServiceRefresh_Click(object sender, RoutedEventArgs e) => RefreshServiceStatusUi();
 
         private async void RunServiceAction(string modeArg, Func<(bool Ok, string Error)> direct, string actionName)
         {
@@ -748,41 +650,11 @@ namespace GrouvyaDesktop.Views
         private void BtnServiceUninstall_Click(object sender, RoutedEventArgs e)
         {
             var res = MessageBox.Show(
-                "Remove the Smart DE watchdog service? Smart DE will no longer start automatically at sign-in, and 'Restore Windows Taskbar & Exit' becomes available again.",
+                "Remove the Smart DE service? Smart DE will no longer start automatically when you sign in.",
                 "Uninstall Windows Service", MessageBoxButton.YesNo, MessageBoxImage.Question);
             if (res != MessageBoxResult.Yes) return;
             RunServiceAction("--uninstall-service", () => ServiceManager.Uninstall(), "uninstall");
         }
-
-        // ---------------------------------------------------------------
-        // Shell Compatibility — pass 4
-        // ---------------------------------------------------------------
-
-        private void ChkKeepExplorerCompat_Changed(object sender, RoutedEventArgs e)
-        {
-            if (_initializing) return;
-            ConfigService.Current.KeepExplorerForCompatibility = ChkKeepExplorerCompat.IsChecked == true;
-            ConfigService.Save();
-            // Turning it on while shell mode is active starts the Explorer
-            // companion right away; turning it off leaves the already
-            // running explorer.exe alone (it belongs to the session) and
-            // simply stops Smart DE from relaunching it.
-            if (ConfigService.Current.KeepExplorerForCompatibility)
-                ShellCompatService.StartExplorerCompanionIfNeeded();
-        }
-
-        private void ChkProcessStartupItems_Changed(object sender, RoutedEventArgs e)
-        {
-            if (_initializing) return;
-            ConfigService.Current.ProcessStartupItems = ChkProcessStartupItems.IsChecked == true;
-            ConfigService.Save();
-        }
-
-        private void BtnServiceStart_Click(object sender, RoutedEventArgs e) =>
-            RunServiceAction("--start-service", () => ServiceManager.Start(), "start");
-
-        private void BtnServiceStop_Click(object sender, RoutedEventArgs e) =>
-            RunServiceAction("--stop-service", () => ServiceManager.Stop(), "stop");
 
         private void ChkShowDesktopIcons_Changed(object sender, RoutedEventArgs e)
         {
@@ -1714,15 +1586,12 @@ namespace GrouvyaDesktop.Views
                 SliderImageBlend.Value = ConfigService.Current.BackgroundImageBlendPercent;
                 ChkUseCustomColors.IsChecked = ConfigService.Current.UseCustomColors;
                 ChkReplaceTaskbar.IsChecked = ConfigService.Current.ReplaceWindowsTaskbar;
-                ChkRunAsShellService.IsChecked = ConfigService.Current.RunAsWindowsShellService;
-                ChkSnapAssist.IsChecked = ConfigService.Current.EnableSnapAssist;
+                    ChkSnapAssist.IsChecked = ConfigService.Current.EnableSnapAssist;
                 ChkWindowAnimations.IsChecked = ConfigService.Current.EnableWindowAnimations;
                 ChkHotCorners.IsChecked = ConfigService.Current.EnableHotCorners;
                 ChkStyleWindows.IsChecked = ConfigService.Current.StyleWindowsWithTheme;
                 ChkStartWithWindows.IsChecked = ConfigService.Current.StartWithWindows;
-                ChkServiceKeepRunning.IsChecked = ConfigService.Current.ServiceKeepRunning;
-                ChkKeepExplorerCompat.IsChecked = ConfigService.Current.KeepExplorerForCompatibility;
-                ChkProcessStartupItems.IsChecked = ConfigService.Current.ProcessStartupItems;
+                ChkBlockWinKey.IsChecked = ConfigService.Current.BlockWinKeyMenu;
                 RefreshServiceStatusUi();
                 ChkTopBarCpu.IsChecked = ConfigService.Current.ShowTopBarCpu;
                 ChkTopBarRam.IsChecked = ConfigService.Current.ShowTopBarRam;
@@ -1741,7 +1610,6 @@ namespace GrouvyaDesktop.Views
             if (CmbDockSize.Items.Count == 0)
                 foreach (var sz in new[] { "Compact (40px)", "Normal (50px)", "Large (60px)" }) CmbDockSize.Items.Add(sz);
             CmbDockSize.SelectedIndex = ConfigService.Current.DockIconSize <= 42 ? 0 : (ConfigService.Current.DockIconSize >= 58 ? 2 : 1);
-                SyncShellServiceUiState();
                 UpdateDesktopWallpaperStatus();
             }
             finally

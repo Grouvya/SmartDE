@@ -29,12 +29,13 @@ namespace GrouvyaDesktop.Services
     ///      created on an MTA thread-pool thread, which is how the previous
     ///      ShellCompatService code path invoked it from Task.Run / Timer
     ///      callbacks.
-    ///   2. If that fails (any HRESULT, including 0x80040154) and shell mode
-    ///      with the compatibility setting allows it: start the Explorer
-    ///      companion, wait briefly for it, and retry the activation once.
-    ///   3. Last resort: explorer.exe started via CreateProcess
+    ///   2. Last resort: explorer.exe started via CreateProcess
     ///      (UseShellExecute = false, so no shell error UI can appear) with
     ///      the "shell:AppsFolder\&lt;AUMID&gt;" argument.
+    /// (19.8.4: the shell-mode middle step — ensure experience hosts /
+    /// Explorer companion, then retry — was removed together with shell
+    /// mode itself. Explorer is always the shell now, so the plain
+    /// two-step chain is the whole story again.)
     /// Every step is logged to app.log; nothing here can show a system error
     /// dialog or throw to the caller.
     /// </summary>
@@ -102,26 +103,7 @@ namespace GrouvyaDesktop.Services
             if (first.Success) return first;
             Log($"ActivateApplication('{appUserModelId}') failed with HRESULT 0x{first.HResult:X8}.");
 
-            // 2) Shell mode: some Windows builds only wire up packaged-app
-            //    activation once an explorer.exe process exists. Start the
-            //    Explorer companion (setting permitting) and retry once.
-            if (ShellCompatService.IsShellModeActive() &&
-                ConfigService.Current.KeepExplorerForCompatibility)
-            {
-                bool explorerWasRunning = IsProcessRunning("explorer");
-                ShellCompatService.StartExplorerCompanionIfNeeded();
-                if (!explorerWasRunning) WaitForProcess("explorer", 1800);
-                var second = TryActivateOnStaThread(appUserModelId, arguments);
-                if (second.Success)
-                {
-                    Log($"activated '{appUserModelId}' on the retry behind the Explorer companion.");
-                    return second;
-                }
-                Log($"retry of '{appUserModelId}' behind the Explorer companion failed with HRESULT 0x{second.HResult:X8}.");
-                first = second;
-            }
-
-            // 3) Explorer via CreateProcess — no ShellExecute involved, so
+            // 2) Explorer via CreateProcess — no ShellExecute involved, so
             //    Windows cannot show its own error dialog for this attempt.
             if (TryExplorerCreateProcess(appUserModelId))
                 return new ActivationResult { Success = true, HResult = 0 };

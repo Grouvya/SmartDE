@@ -370,18 +370,8 @@
                                                   Checked="ChkReplaceTaskbar_Changed" Unchecked="ChkReplaceTaskbar_Changed" Margin="0,0,0,8"/>
                                         <CheckBox x:Name="ChkStartWithWindows" Content="Start Smart DE with Windows" FontSize="13"
                                                   Checked="ChkStartWithWindows_Changed" Unchecked="ChkStartWithWindows_Changed" Margin="0,0,0,8"/>
-                                        <CheckBox x:Name="ChkRunAsShellService" Content="Run Smart DE as Windows Shell Service Instead of Standard Taskbar" FontSize="13" FontWeight="SemiBold"
-                                                  Checked="ChkRunAsShellService_Changed" Unchecked="ChkRunAsShellService_Changed" Margin="0,0,0,6"/>
-                                        <Border x:Name="ShellServiceWarningBox" CornerRadius="10" BorderThickness="1" Padding="10">
-                                            <StackPanel>
-                                                <TextBlock x:Name="TxtShellServiceWarning"
-                                                           Text="⚠ Warning: In Shell Service Mode, Smart DE replaces the standard Windows Shell/Taskbar. The 'Restore Windows Taskbar' function and its buttons are disabled. Use the Rollback button below to revert to standard Windows."
-                                                           FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,8"/>
-                                                <Button x:Name="BtnRollbackShell" Click="BtnRollbackShell_Click"
-                                                        Content="Rollback to Standard Windows Shell &amp; Restore Taskbar"
-                                                        Padding="10,6" BorderThickness="1" Cursor="Hand" HorizontalAlignment="Left"/>
-                                            </StackPanel>
-                                        </Border>
+                                        <CheckBox x:Name="ChkBlockWinKey" Content="Block Windows key from opening the Windows Start menu" FontSize="13"
+                                                  Checked="ChkBlockWinKey_Changed" Unchecked="ChkBlockWinKey_Changed" Margin="0,0,0,8"/>
                                         <UniformGrid Columns="4" Margin="0,10,0,0">
                                             <CheckBox x:Name="ChkTopBarCpu" Content="TopBar CPU%" FontSize="12" Checked="ChkTopBarStats_Changed" Unchecked="ChkTopBarStats_Changed"/>
                                             <CheckBox x:Name="ChkTopBarRam" Content="TopBar RAM%" FontSize="12" Checked="ChkTopBarStats_Changed" Unchecked="ChkTopBarStats_Changed"/>
@@ -397,31 +387,14 @@
 
                                 <Border Style="{StaticResource SettingsSectionCard}">
                                     <StackPanel>
-                                        <TextBlock x:Name="LblWinService" Text="Windows Service (Boot Watchdog)" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                                        <TextBlock x:Name="LblWinService" Text="Start with Windows (Service)" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,6"/>
                                         <TextBlock x:Name="TxtServiceStatus" Text="Service status: Not installed" FontSize="12" Margin="0,0,0,4"/>
                                         <TextBlock x:Name="TxtServiceHint" FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,8"
-                                                   Text="The watchdog service starts with Windows, launches the Smart DE UI when you sign in, and restarts it if it crashes. The UI itself never runs inside the service. While the service is in charge, Smart DE is the shell: the Windows taskbar stays hidden and 'Restore Windows Taskbar &amp; Exit' is disabled. Installing, starting, stopping or removing the service needs administrator approval (UAC). The service is never installed automatically — only when you click Install."/>
-                                        <CheckBox x:Name="ChkServiceKeepRunning" Content="Service keeps Smart DE running (restart the UI if it crashes)" FontSize="12.5"
-                                                  Checked="ChkServiceKeepRunning_Changed" Unchecked="ChkServiceKeepRunning_Changed" Margin="0,0,0,8"/>
+                                                   Text="The Smart DE service starts Smart DE automatically when you sign in (and restarts it if it crashes). It is only an autostart mechanism: Smart DE always runs alongside the Windows shell, never instead of it — shell replacement was removed in 19.8.4. Installing or removing the service needs administrator approval (UAC). The service is never installed automatically — only when you click Install, or answered Yes to the first-run question."/>
                                         <WrapPanel>
                                             <Button x:Name="BtnServiceInstall" Click="BtnServiceInstall_Click" Content="Install Service" Padding="10,5" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand"/>
                                             <Button x:Name="BtnServiceUninstall" Click="BtnServiceUninstall_Click" Content="Uninstall" Padding="10,5" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand"/>
-                                            <Button x:Name="BtnServiceStart" Click="BtnServiceStart_Click" Content="Start" Padding="10,5" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand"/>
-                                            <Button x:Name="BtnServiceStop" Click="BtnServiceStop_Click" Content="Stop" Padding="10,5" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand"/>
-                                            <Button x:Name="BtnServiceRefresh" Click="BtnServiceRefresh_Click" Content="Refresh Status" Padding="10,5" BorderThickness="1" Cursor="Hand"/>
                                         </WrapPanel>
-                                    </StackPanel>
-                                </Border>
-
-                                <Border Style="{StaticResource SettingsSectionCard}">
-                                    <StackPanel>
-                                        <TextBlock x:Name="LblShellCompat" Text="Shell Compatibility (Shell-Replacement Mode)" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,6"/>
-                                        <TextBlock x:Name="TxtShellCompatHint" FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,8"
-                                                   Text="When Smart DE replaces the Windows shell, explorer.exe no longer starts the pieces that Windows Settings, Store apps and the WiFi / network flyouts depend on — and your startup programs never run. Smart DE can do those jobs itself: it starts the Windows experience hosts, keeps a background Explorer process resident (no taskbar — Smart DE stays the shell), and runs your startup programs at sign-in."/>
-                                        <CheckBox x:Name="ChkKeepExplorerCompat" Content="Keep Explorer running for compatibility (fixes Settings &amp; Store apps)" FontSize="12.5"
-                                                  Checked="ChkKeepExplorerCompat_Changed" Unchecked="ChkKeepExplorerCompat_Changed" Margin="0,0,0,8"/>
-                                        <CheckBox x:Name="ChkProcessStartupItems" Content="Run startup programs in Shell Mode (Run keys &amp; Startup folders, like Explorer)" FontSize="12.5"
-                                                  Checked="ChkProcessStartupItems_Changed" Unchecked="ChkProcessStartupItems_Changed" Margin="0,0,0,0"/>
                                     </StackPanel>
                                 </Border>
 

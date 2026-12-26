@@ -7,6 +7,35 @@ using GrouvyaDesktop.Services;
 
 namespace GrouvyaDesktop.Views
 {
+    /// <summary>
+    /// First-run question (19.8.4): "Start Smart DE with Windows?"
+    ///
+    /// Shown exactly once — the first time Smart DE runs with a config
+    /// that has not answered it (DesktopConfig.AutostartPromptDone) and
+    /// only when the autostart service is not already installed (App
+    /// checks ServiceManager.IsInstalled() before showing; an installed
+    /// service marks the question done silently). Either answer sets
+    /// AutostartPromptDone, so it never appears again; the choice can
+    /// be reversed any time in Settings → Tray &amp; Shell → "Start with
+    /// Windows (Service)".
+    ///
+    /// YES runs the standard service install + start flow (the same
+    /// ServiceManager calls the Settings buttons use, including the
+    /// elevated relaunch when Smart DE is not running as administrator).
+    /// The service is ONLY an autostart mechanism: it sets no Winlogon
+    /// Shell value and enables no shell-mode behaviour (shell mode was
+    /// removed in 19.8.4). If the install fails or the UAC prompt is
+    /// declined, the app simply keeps running normally — the outcome is
+    /// reported with a toast and written to app.log, never blocking.
+    ///
+    /// NO installs and registers nothing; after the dialog closes, a
+    /// toast reminds the user: "You can still do this in Settings
+    /// later." (the same sentence also appears as a subtle note inside
+    /// the dialog).
+    ///
+    /// (This window replaces the pre-19.8.4 first-run setup, which
+    /// offered a shell-replacement checkbox — that feature is gone.)
+    /// </summary>
     public class FirstRunSetupWindow : Window
     {
         public FirstRunSetupWindow()
@@ -41,7 +70,7 @@ namespace GrouvyaDesktop.Views
             var stack = new StackPanel();
             stack.Children.Add(new TextBlock
             {
-                Text = "Welcome to Smart DE",
+                Text = "Start Smart DE with Windows?",
                 FontSize = 17,
                 FontWeight = FontWeights.Bold,
                 Foreground = ThemeEngine.TextBrush,
@@ -49,56 +78,27 @@ namespace GrouvyaDesktop.Views
             });
             stack.Children.Add(new TextBlock
             {
-                Text = "Choose how Smart DE should integrate with Windows:",
+                Text = "Smart DE can register itself as a Windows service so it starts automatically when you sign in. You can change this later in Settings.",
                 FontSize = 12,
                 Foreground = ThemeEngine.TextSecondaryBrush,
-                Margin = new Thickness(0, 0, 0, 14)
-            });
-
-            var chkStartup = new CheckBox
-            {
-                Content = "Start Smart DE automatically with Windows",
-                IsChecked = true,
-                FontSize = 13,
-                Foreground = ThemeEngine.TextBrush,
-                Margin = new Thickness(0, 0, 0, 10)
-            };
-            stack.Children.Add(chkStartup);
-
-            var chkShell = new CheckBox
-            {
-                Content = "Run Smart DE as Windows Shell Replacement",
-                IsChecked = ConfigService.Current.RunAsWindowsShellService,
-                FontSize = 13,
-                Foreground = ThemeEngine.TextBrush,
+                TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 0, 0, 6)
-            };
-            stack.Children.Add(chkShell);
-
-            stack.Children.Add(new Border
+            });
+            stack.Children.Add(new TextBlock
             {
-                CornerRadius = new CornerRadius(8),
-                Background = ThemeEngine.SurfaceBrush,
-                BorderBrush = ThemeEngine.WarningBrush,
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(10, 7, 10, 7),
-                Margin = new Thickness(0, 0, 0, 16),
-                Child = new TextBlock
-                {
-                    Text = "Shell mode replaces the standard Windows taskbar and disables taskbar restore buttons. You can roll back anytime in Smart DE Settings → Tray & Shell.",
-                    FontSize = 11,
-                    Foreground = ThemeEngine.WarningBrush,
-                    TextWrapping = TextWrapping.Wrap
-                }
+                Text = "You can still do this in Settings later.",
+                FontSize = 11,
+                Foreground = ThemeEngine.TextSecondaryBrush,
+                Margin = new Thickness(0, 0, 0, 16)
             });
 
             var btnRow = new Grid();
             btnRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             btnRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            var btnSkip = new Button
+            var btnNotNow = new Button
             {
-                Content = "Skip for Now",
+                Content = "Not now",
                 Padding = new Thickness(14, 7, 14, 7),
                 HorizontalAlignment = HorizontalAlignment.Left,
                 Background = ThemeEngine.SurfaceBrush,
@@ -107,16 +107,18 @@ namespace GrouvyaDesktop.Views
                 BorderThickness = new Thickness(1),
                 Cursor = Cursors.Hand
             };
-            btnSkip.Click += (_, _) =>
+            btnNotNow.Click += (_, _) =>
             {
-                ConfigService.Current.HasCompletedFirstRunPrompt = true;
-                ConfigService.Save();
+                MarkPromptAnswered();
                 Close();
+                NotificationService.AddToast("Smart DE",
+                    "You can still do this in Settings later.",
+                    "Settings → Tray & Shell → Start with Windows (Service).");
             };
 
-            var btnApply = new Button
+            var btnYes = new Button
             {
-                Content = "Apply & Continue",
+                Content = "Yes, start with Windows",
                 Padding = new Thickness(16, 7, 16, 7),
                 FontWeight = FontWeights.SemiBold,
                 Background = ThemeEngine.AccentBrush,
@@ -125,29 +127,64 @@ namespace GrouvyaDesktop.Views
                 BorderThickness = new Thickness(1),
                 Cursor = Cursors.Hand
             };
-            btnApply.Click += (_, _) =>
+            btnYes.Click += (_, _) =>
             {
-                bool runStartup = chkStartup.IsChecked == true;
-                bool runShell = chkShell.IsChecked == true;
-
-                ConfigService.Current.HasCompletedFirstRunPrompt = true;
-                ConfigService.Current.StartWithWindows = runStartup;
-                Win32ShellService.SetStartWithWindows(runStartup);
-
-                if (runShell)
+                MarkPromptAnswered();
+                try
                 {
-                    ConfigService.Current.RunAsWindowsShellService = true;
-                    ConfigService.Current.ReplaceWindowsTaskbar = true;
-                    Win32ShellService.SetWindowsTaskbarVisible(false);
-                    Win32ShellService.SetWindowsShellServiceMode(true);
+                    // Write the shared config from THIS process first (it
+                    // holds the user's real settings); the elevated copy
+                    // only creates it if missing.
+                    ServiceManager.WriteSharedConfig();
+                    if (ServiceManager.IsAdministrator())
+                    {
+                        var r = ServiceManager.Install();
+                        if (r.Ok)
+                        {
+                            ServiceManager.Start();
+                            NotificationService.AddToast("Smart DE", "Start with Windows is ON",
+                                "The Smart DE service was installed — Smart DE will start automatically when you sign in.");
+                        }
+                        else
+                        {
+                            NotificationService.AddToast("Smart DE", "Service install failed",
+                                string.IsNullOrWhiteSpace(r.Error)
+                                    ? "Smart DE will run normally; you can try again in Settings."
+                                    : r.Error);
+                        }
+                    }
+                    else if (ServiceManager.RunElevatedMode("--install-service"))
+                    {
+                        NotificationService.AddToast("Smart DE", "Approve the UAC prompt",
+                            "An elevated copy of Smart DE is installing the autostart service.");
+                    }
+                    else
+                    {
+                        NotificationService.AddToast("Smart DE", "Start with Windows not set up",
+                            "The administrator (UAC) prompt was cancelled, so nothing was installed. Smart DE will run normally.");
+                    }
                 }
-                ConfigService.Save();
+                catch (Exception ex)
+                {
+                    // Never block the app on this: log + toast, run normally.
+                    try
+                    {
+                        string dir = System.IO.Path.Combine(
+                            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GrouvyaDesktop");
+                        System.IO.Directory.CreateDirectory(dir);
+                        System.IO.File.AppendAllText(System.IO.Path.Combine(dir, "app.log"),
+                            $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] FirstRun: autostart service install failed: {ex}{Environment.NewLine}");
+                    }
+                    catch { }
+                    NotificationService.AddToast("Smart DE", "Start with Windows not set up",
+                        "Something went wrong during the service install. Smart DE will run normally.");
+                }
                 Close();
             };
-            Grid.SetColumn(btnApply, 1);
+            Grid.SetColumn(btnYes, 1);
 
-            btnRow.Children.Add(btnSkip);
-            btnRow.Children.Add(btnApply);
+            btnRow.Children.Add(btnNotNow);
+            btnRow.Children.Add(btnYes);
             stack.Children.Add(btnRow);
 
             root.Child = stack;
@@ -155,6 +192,22 @@ namespace GrouvyaDesktop.Views
 
             SourceInitialized += (_, _) => { Win32ShellService.PinToAllWorkspaces(this); ThemeEngine.ApplyGlassBackdrop(this, rounded: true); };
             Loaded += (_, _) => UiAnimationHelper.AnimatePopIn(this, 160);
+            // Safety net: however this window goes away — a button, an
+            // Alt+F4, a windowing error — the question counts as
+            // answered, so it can never nag on every launch. (Both
+            // buttons already mark it before acting; this covers every
+            // other exit path.)
+            Closed += (_, _) => { try { MarkPromptAnswered(); } catch { } };
+        }
+
+        /// <summary>Either answer retires the question for good (and
+        /// also retires the pre-19.8.4 first-run flag, whose dialog this
+        /// window replaced).</summary>
+        private static void MarkPromptAnswered()
+        {
+            ConfigService.Current.AutostartPromptDone = true;
+            ConfigService.Current.HasCompletedFirstRunPrompt = true;
+            ConfigService.Save();
         }
     }
 }

@@ -25,15 +25,12 @@ namespace GrouvyaDesktop.Services
     ///   • remove (unpair) a device via BluetoothRemoveDevice.
     ///
     /// What it honestly CANNOT do:
-    ///   • switch the radio on/off — that lives in the WinRT Radio API
-    ///     (Windows.Devices.Radios), which this TFM (net11.0-windows without a
-    ///     version suffix) does not project. The panel therefore shows the
-    ///     radio state and offers an "Open Bluetooth Settings" deep link for
-    ///     the toggle.
-    ///   • complete a new pairing — pairing needs the WinRT
-    ///     DeviceInformation.Pairing ceremony (PIN/consent UI). The panel
-    ///     deep-links to Windows Bluetooth Settings for pairing instead of
-    ///     faking it.
+    ///   • switch the radio on/off or complete a new pairing — those live
+    ///     in the WinRT APIs. Since 19.8.4 the app targets
+    ///     net11.0-windows10.0.22621.0 and the Bluetooth panel is backed by
+    ///     BluetoothWinRtService (Radio.SetStateAsync + DeviceInformation
+    ///     pairing + watchers). This classic service is kept as a fallback
+    ///     for fast enumeration/removal and is no longer the panel's path.
     /// </summary>
     public static class BluetoothService
     {

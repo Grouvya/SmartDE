@@ -250,9 +250,6 @@ namespace GrouvyaDesktop.Services
         {
             try
             {
-                if (visible && ConfigService.Current.RunAsWindowsShellService)
-                    return;
-
                 int cmd = visible ? SW_SHOW : SW_HIDE;
                 IntPtr main = FindWindow("Shell_TrayWnd", null);
                 if (main != IntPtr.Zero) ShowWindow(main, cmd);
@@ -280,41 +277,24 @@ namespace GrouvyaDesktop.Services
 
         public static void EnsureTaskbarRestored()
         {
-            if (ConfigService.Current.RunAsWindowsShellService) return;
+            // 19.8.4: the old shell-mode early return is gone — exiting
+            // Smart DE ALWAYS restores the Windows taskbar again, in
+            // every mode (there is no shell/service mode anymore).
             if (_taskbarHiddenByUs)
             {
                 SetWindowsTaskbarVisible(true);
             }
         }
 
-        public static void SetWindowsShellServiceMode(bool enabled)
-        {
-            try
-            {
-                using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
-                    @"Software\Microsoft\Windows NT\CurrentVersion\Winlogon", writable: true)
-                    ?? Microsoft.Win32.Registry.CurrentUser.CreateSubKey(
-                        @"Software\Microsoft\Windows NT\CurrentVersion\Winlogon");
-
-                if (enabled)
-                {
-                    string exe = Environment.ProcessPath ?? "";
-                    if (!string.IsNullOrEmpty(exe))
-                        key.SetValue("Shell", $"\"{exe}\"");
-                    SetWindowsTaskbarVisible(false);
-                }
-                else
-                {
-                    key.DeleteValue("Shell", throwOnMissingValue: false);
-                    SetWindowsTaskbarVisible(true);
-                    if (FindWindow("Shell_TrayWnd", null) == IntPtr.Zero)
-                    {
-                        Launch("explorer.exe");
-                    }
-                }
-            }
-            catch { }
-        }
+        // 19.8.4 — SetWindowsShellServiceMode was DELETED here. It was the
+        // one method that wrote the Winlogon "Shell" registry value to
+        // register Smart DE as the Windows shell (and deleted it on
+        // rollback). Shell replacement was removed completely: NO code
+        // path in the app writes the Winlogon Shell value anymore. The
+        // one remaining registry interaction with that value is the
+        // read-and-restore safety check in
+        // ShellCompatService.PerformStartupSafetyRestore, which puts
+        // "explorer.exe" back if an older version left Smart DE there.
 
         public static void RegisterAppBar(Window window, uint edge, int thicknessDip)
         {
@@ -888,6 +868,24 @@ namespace GrouvyaDesktop.Services
 
         public static bool EjectDrive(string driveLetter)
         {
+            // 19.8.4 — the Shell.Application COM object is created on a
+            // dedicated STA thread. The previous code created it on
+            // whatever thread called in (DeviceService runs on background
+            // threads), and creating shell COM objects from an MTA
+            // thread is one of the remaining ways to earn a 0x80040154
+            // "Class not registered" — the same reason StoreAppService
+            // and PackagedAppActivator do their COM work on STA threads.
+            bool result = false;
+            var thread = new Thread(() => { result = EjectDriveOnStaThread(driveLetter); });
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.IsBackground = true;
+            thread.Start();
+            if (!thread.Join(TimeSpan.FromSeconds(10))) return false;
+            return result;
+        }
+
+        private static bool EjectDriveOnStaThread(string driveLetter)
+        {
             try
             {
                 Type? shellType = Type.GetTypeFromProgID("Shell.Application");
@@ -1105,8 +1103,10 @@ namespace GrouvyaDesktop.Services
         // arguments parameter is exactly how Windows itself tells
         // Settings which page to open. Fallback chain: activation fails →
         // ensure the experience hosts + Explorer companion are up →
-        // retry activation once → explorer.exe with the URI argument via
-        // CreateProcess. Every step's HRESULT is logged. No ShellExecute
+        // retry activation once → (NORMAL mode only) explorer.exe with
+        // the URI argument via CreateProcess. In shell mode the chain
+        // ends at the retry (19.8.4): the explorer step opens a window.
+        // Every step's HRESULT is logged. No ShellExecute
         // on an ms-settings: URI happens anywhere after this change.
         // ---------------------------------------------------------------
 
@@ -1149,6 +1149,9 @@ namespace GrouvyaDesktop.Services
                 // Last resort: explorer.exe with the URI as its argument,
                 // started via CreateProcess (UseShellExecute = false) so
                 // this attempt cannot raise a shell error dialog either.
+                // (Explorer is the shell again since 19.8.4, so this
+                // fallback is an ordinary user-visible Settings open, not
+                // a background start.)
                 try
                 {
                     string explorer = Path.Combine(
@@ -1189,8 +1192,8 @@ namespace GrouvyaDesktop.Services
             {
                 // Fallback for shell parsing names other than AppsFolder
                 // (packaged apps never reach this method): Explorer opens
-                // the same name. CreateProcess (UseShellExecute = false) so
-                // this attempt cannot raise a shell error dialog either.
+                // the same name. CreateProcess (UseShellExecute = false)
+                // so this attempt cannot raise a shell error dialog either.
                 try
                 {
                     string explorer = Path.Combine(

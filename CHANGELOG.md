@@ -1,5 +1,56 @@
 # Smart DE — Changelog
 
+## What's new in 19.8.4
+
+A direction release: Smart DE stops trying to replace the Windows shell and
+gets better at living alongside it.
+
+- **Shell mode is REMOVED** — Smart DE can no longer register itself as the
+  Windows shell, and the Settings controls for it are gone. It now always
+  runs alongside the normal Explorer shell. If an older version had
+  registered Smart DE as your shell, this build **restores the Windows
+  shell automatically on first start** (you'll see a "SAFETY RESTORE" line
+  in the log) and, if that session had booted without Explorer, starts
+  Explorer once so the current session gets its taskbar and desktop back.
+  Exiting Smart DE now always restores the Windows taskbar, in every mode.
+- **Explorer is never auto-started anymore** — the old "Explorer companion"
+  that Smart DE kept running in the background is gone, so no Explorer
+  windows can pop open by themselves. When YOU want one, there's a
+  guaranteed **File Explorer** entry in the Start Menu's system apps and an
+  **Open File Explorer** item in the desktop right-click menu — a window
+  opens only when you click.
+- **First-run question: "Start Smart DE with Windows?"** — the first time
+  you run Smart DE it asks whether to register its autostart service.
+  "Yes, start with Windows" installs it (with the usual administrator
+  prompt); "Not now" installs nothing and shows a reminder that
+  "You can still do this in Settings later." Either way you're only asked
+  once, and the choice can be changed any time in Settings → Tray & Shell →
+  "Start with Windows (Service)". The service is only an autostart
+  mechanism — it sets no shell settings.
+- **Bluetooth actually works now** — the panel was limited by the old
+  classic Bluetooth API, which cannot switch the radio or pair devices.
+  The panel now uses the Windows WinRT Bluetooth APIs: the **radio switch
+  works**, **scanning shows nearby devices live** (Classic and LE, with
+  paired state), and devices can be **paired** (including PIN prompts),
+  **unpaired** and **connected** right in the panel. One honest Windows
+  limit remains: after pairing, Windows connects audio devices
+  (headphones, speakers) itself — apps are not allowed to force that
+  connection, and the panel says so instead of pretending.
+- **New setting: "Block Windows key from opening the Windows Start menu"**
+  (Settings → Tray & Shell, off by default). While it's on, a solo Windows
+  key press is swallowed so the Windows menu can't pop up over Smart DE.
+  Win+key combinations (Win+R, Win+E, …) keep working, and Smart DE's own
+  hotkeys are unaffected. The block turns on and off live — no restart.
+- **Wi-Fi radio switch hardened against error 87** — some drivers still
+  refused the (already corrected) radio on/off command with
+  ERROR_INVALID_PARAMETER. The toggle now retries the way picky drivers
+  expect — one physical radio at a time — and logs the exact parameters
+  and result of every attempt, so any remaining refusal is diagnosable
+  from the log. The panel still offers the Windows Wi-Fi Settings page as
+  a fallback whenever Windows refuses the change.
+
+See CHANGELOG.md in the download for the full list.
+
 ## What's new in 19.8.3
 
 A fix release from real-world testing of 19.8.2:

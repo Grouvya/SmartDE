@@ -25,6 +25,9 @@ namespace GrouvyaDesktop.Models
         public int SlideshowIntervalMinutes { get; set; } = 15;
         public bool ReplaceWindowsTaskbar { get; set; } = true;
         public bool RunAsWindowsShellService { get; set; } = false;
+        public bool ShellReplacementEnabled { get; set; } = false; // LEGACY (pre-19.8.4): was written by the shell-replacement toggle when it registered Smart DE as the Winlogon shell. Nothing sets it anymore — the 19.8.4 safety restore only READS it (as corroboration) and CLEARS it. Kept so old config files load cleanly.
+        public bool BlockWinKeyMenu { get; set; } = false; // swallow a solo Windows-key press so it can't open the Windows Start menu (WinKeyBlockService); Win+key combos still pass through
+        public bool AutostartPromptDone { get; set; } = false; // the first-run "Start Smart DE with Windows?" (service autostart) question has been answered (or the service was already installed) — never ask again
         public bool StyleWindowsWithTheme { get; set; } = true;
         public string WindowLayoutStyle { get; set; } = "Floating (Themed)"; // Floating (Themed), Master-Stack, 2-Column Split, Grid Layout, Centered Cascade
         public string WindowBackdropStyle { get; set; } = "Auto (By Theme)"; // Auto (By Theme), Acrylic Glass, Mica, Tabbed Mica, Solid Theme
@@ -35,8 +38,8 @@ namespace GrouvyaDesktop.Models
         public bool EnableWindowAnimations { get; set; } = true;
         public bool StartWithWindows { get; set; } = false;
         public bool ServiceKeepRunning { get; set; } = true; // watchdog service restarts the UI after a crash (not after a deliberate Exit)
-        public bool KeepExplorerForCompatibility { get; set; } = true; // shell mode: keep explorer.exe resident (COM companion, no taskbar) so Settings/Store apps & shell features keep working
-        public bool ProcessStartupItems { get; set; } = true; // shell mode: process Run/RunOnce keys + Startup folders at sign-in, like explorer does
+        public bool KeepExplorerForCompatibility { get; set; } = true; // LEGACY (pre-19.8.4 shell mode): kept the Explorer companion resident. Unused since 19.8.4 — Explorer is the shell again and is never auto-started. Kept so old config files load cleanly.
+        public bool ProcessStartupItems { get; set; } = true; // LEGACY (pre-19.8.4 shell mode): Smart DE processed Run/RunOnce keys + Startup folders at sign-in. Unused since 19.8.4 — Explorer does this itself again. Kept so old config files load cleanly.
         public bool ShowDesktopIcons { get; set; } = true;
         public bool ShowStoreApps { get; set; } = true;
         public List<string> RunHistory { get; set; } = new();
