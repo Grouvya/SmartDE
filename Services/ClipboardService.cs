@@ -63,6 +63,18 @@ namespace GrouvyaDesktop.Services
             try { Clipboard.SetText(text); } catch { }
         }
 
+        public static string ExpandSnippetVariables(string text)
+        {
+            if (string.IsNullOrEmpty(text) || !text.Contains('{')) return text;
+            var now = DateTime.Now;
+            return text
+                .Replace("{date}", now.ToString("yyyy-MM-dd"), StringComparison.OrdinalIgnoreCase)
+                .Replace("{time}", now.ToString("HH:mm:ss"), StringComparison.OrdinalIgnoreCase)
+                .Replace("{iso}", DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"), StringComparison.OrdinalIgnoreCase)
+                .Replace("{uuid}", Guid.NewGuid().ToString(), StringComparison.OrdinalIgnoreCase)
+                .Replace("{user}", Environment.UserName, StringComparison.OrdinalIgnoreCase);
+        }
+
         public static void CopyImageToClipboard(BitmapSource img)
         {
             try { Clipboard.SetImage(img); } catch { }

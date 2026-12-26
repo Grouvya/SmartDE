@@ -487,6 +487,39 @@ namespace GrouvyaDesktop.Services
             return list;
         }
 
+        private static readonly Dictionary<uint, int> _preDuckVolumes = new();
+        private static bool _isDucked = false;
+
+        public static void SetAudioDucking(bool duck)
+        {
+            if (duck == _isDucked) return;
+            _isDucked = duck;
+            try
+            {
+                var sessions = GetAudioSessions();
+                if (duck)
+                {
+                    _preDuckVolumes.Clear();
+                    foreach (var s in sessions)
+                    {
+                        string n = s.DisplayName.ToLowerInvariant();
+                        if (n.Contains("spotify") || n.Contains("vlc") || n.Contains("chrome") || n.Contains("msedge") || n.Contains("firefox") || n.Contains("brave"))
+                        {
+                            _preDuckVolumes[s.ProcessId] = s.VolumePercent;
+                            if (s.VolumePercent > 25) SetSessionVolume(s.ProcessId, 25);
+                        }
+                    }
+                }
+                else
+                {
+                    foreach (var kv in _preDuckVolumes)
+                        SetSessionVolume(kv.Key, kv.Value);
+                    _preDuckVolumes.Clear();
+                }
+            }
+            catch { }
+        }
+
         public static void SetDefaultOutputDevice(string deviceId)
         {
             if (string.IsNullOrWhiteSpace(deviceId)) return;

@@ -315,6 +315,47 @@ namespace GrouvyaDesktop.Views
             BtnWsTile.Foreground = AutoTilingService.IsEnabled ? ThemeEngine.ContrastOnAccentBrush : fg;
         }
 
+        private long _prevNetRx;
+        private long _prevNetTx;
+        private DateTime _prevNetUtc = DateTime.MinValue;
+
+        private string BuildTopBarStatsText(double cpu, double ram)
+        {
+            var parts = new List<string>();
+            if (ConfigService.Current.ShowTopBarCpu) parts.Add($"CPU {cpu:F0}%");
+            if (ConfigService.Current.ShowTopBarRam) parts.Add($"RAM {ram:F0}%");
+            if (ConfigService.Current.ShowTopBarNetSpeed)
+            {
+                try
+                {
+                    long rx = 0, tx = 0;
+                    foreach (var nic in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
+                    {
+                        if (nic.OperationalStatus != System.Net.NetworkInformation.OperationalStatus.Up ||
+                            nic.NetworkInterfaceType == System.Net.NetworkInformation.NetworkInterfaceType.Loopback) continue;
+                        var st = nic.GetIPv4Statistics();
+                        rx += st.BytesReceived;
+                        tx += st.BytesSent;
+                    }
+                    var now = DateTime.UtcNow;
+                    if (_prevNetUtc != DateTime.MinValue)
+                    {
+                        double sec = Math.Max(0.5, (now - _prevNetUtc).TotalSeconds);
+                        double downKbps = Math.Max(0, (rx - _prevNetRx) / sec / 1024.0);
+                        double upKbps = Math.Max(0, (tx - _prevNetTx) / sec / 1024.0);
+                        string fmtDown = downKbps >= 1024 ? $"{downKbps / 1024:F1}M" : $"{downKbps:F0}K";
+                        string fmtUp = upKbps >= 1024 ? $"{upKbps / 1024:F1}M" : $"{upKbps:F0}K";
+                        parts.Add($"↓{fmtDown} ↑{fmtUp}");
+                    }
+                    _prevNetRx = rx;
+                    _prevNetTx = tx;
+                    _prevNetUtc = now;
+                }
+                catch { }
+            }
+            return parts.Count > 0 ? string.Join("  ", parts) : "Stats";
+        }
+
         private DateTime _lastLowBatteryAlertUtc = DateTime.MinValue;
         private DateTime _lastHighRamAlertUtc = DateTime.MinValue;
 
@@ -343,13 +384,54 @@ namespace GrouvyaDesktop.Views
             catch { }
         }
 
+        private DateTime? _countdownEndUtc;
+
+        private void StartCountdown(int minutes)
+        {
+            _countdownEndUtc = minutes > 0 ? DateTime.UtcNow.AddMinutes(minutes) : null;
+            UpdateClock();
+        }
+
         private void UpdateClock()
         {
             string baseClock = DateTime.Now.ToString("HH:mm  ddd d");
+            if (_countdownEndUtc.HasValue)
+            {
+                var rem = _countdownEndUtc.Value - DateTime.UtcNow;
+                if (rem <= TimeSpan.Zero)
+                {
+                    _countdownEndUtc = null;
+                    NotificationService.AddToast("Timer Finished", "Countdown Complete", "Your quick countdown timer has ended.");
+                }
+                else
+                {
+                    baseClock = $"{baseClock}  ⏳ {(int)rem.TotalMinutes:D2}:{rem.Seconds:D2}";
+                }
+            }
             if (FocusTimerService.IsRunning)
                 TxtClock.Text = $"{baseClock}  ⏱ {FocusTimerService.FormatRemaining()}";
             else
                 TxtClock.Text = baseClock;
+
+            if (ConfigService.Current.ScheduledTasks.Count > 0)
+            {
+                string hhmm = DateTime.Now.ToString("HH:mm");
+                string today = DateTime.Now.ToString("yyyy-MM-dd");
+                bool changed = false;
+                foreach (var task in ConfigService.Current.ScheduledTasks)
+                {
+                    if (!string.IsNullOrWhiteSpace(task.Command) &&
+                        task.TimeHHmm == hhmm &&
+                        task.LastRunDate != today)
+                    {
+                        task.LastRunDate = today;
+                        changed = true;
+                        SearchActionService.RunQuickScript("PowerShell", task.Command);
+                        NotificationService.AddToast("Scheduled Task", $"Ran {hhmm} Task", task.Command);
+                    }
+                }
+                if (changed) ConfigService.Save();
+            }
         }
 
         private async void UpdateLiveStatus()
@@ -372,7 +454,7 @@ namespace GrouvyaDesktop.Views
                     return (stats, volInfo, langs, net, fgWin, media);
                 });
 
-                TxtMiniStats.Text = $"CPU {snap.stats.CpuPercent:F0}%  RAM {snap.stats.RamPercent:F0}%";
+                TxtMiniStats.Text = BuildTopBarStatsText(snap.stats.CpuPercent, snap.stats.RamPercent);
                 CheckSystemHealthAlerts(snap.stats.RamPercent);
                 if (ConfigService.Current.EnableAutoThemeSchedule && _statusTickCount % 20 == 1)
                 {
@@ -1085,6 +1167,27 @@ namespace GrouvyaDesktop.Views
                 winExtras.Children.Add(MakeActionButton("60% Op.", () => { Win32ShellService.SetWindowOpacity(targetWin.Hwnd, 60); _activeFlyout?.CloseSafe(); }));
                 infoStack.Children.Add(winExtras);
 
+                var opSliderRow = new Grid { Margin = new Thickness(0, 6, 0, 2) };
+                opSliderRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                opSliderRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                opSliderRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                opSliderRow.Children.Add(new TextBlock { Text = "Opacity:", FontSize = 10.5, Foreground = ThemeEngine.TextSecondaryBrush, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) });
+                var opSlider = new Slider { Minimum = 30, Maximum = 100, Value = 100, VerticalAlignment = VerticalAlignment.Center };
+                opSlider.ValueChanged += (_, args) => Win32ShellService.SetWindowOpacity(targetWin.Hwnd, (int)Math.Round(args.NewValue));
+                Grid.SetColumn(opSlider, 1);
+                var ghostBtn = MakeActionButton("👻 Ghost", () =>
+                {
+                    Win32ShellService.SetWindowClickThrough(targetWin.Hwnd, true);
+                    NotificationService.AddToast("Ghost Mode", targetWin.ProcessName, "Window is now translucent & click-through.");
+                    _activeFlyout?.CloseSafe();
+                });
+                ghostBtn.Padding = new Thickness(8, 3, 8, 3);
+                ghostBtn.Margin = new Thickness(6, 0, 0, 0);
+                Grid.SetColumn(ghostBtn, 2);
+                opSliderRow.Children.Add(opSlider);
+                opSliderRow.Children.Add(ghostBtn);
+                infoStack.Children.Add(opSliderRow);
+
                 var snapOps = new UniformGrid { Columns = 3, Margin = new Thickness(0, 4, 0, 0) };
                 snapOps.Children.Add(MakeActionButton("Snap 1/2 L", () => { Win32ShellService.SnapWindowLeft(targetWin.Hwnd); _activeFlyout?.CloseSafe(); }));
                 snapOps.Children.Add(MakeActionButton("Snap 1/2 R", () => { Win32ShellService.SnapWindowRight(targetWin.Hwnd); _activeFlyout?.CloseSafe(); }));
@@ -1143,6 +1246,29 @@ namespace GrouvyaDesktop.Views
             });
             privacyBtn.Margin = new Thickness(0, 0, 0, 6);
             stack.Children.Add(privacyBtn);
+
+            if (Win32ShellService.HasGhostWindows)
+            {
+                var unghostBtn = MakeActionButton("👁 Restore All Ghost Windows", () =>
+                {
+                    Win32ShellService.RestoreAllGhostWindows();
+                    _activeFlyout?.CloseSafe();
+                });
+                unghostBtn.Margin = new Thickness(0, 0, 0, 6);
+                stack.Children.Add(unghostBtn);
+            }
+
+            if (ConfigService.Current.LastSessionApps.Count > 0)
+            {
+                var reopenBtn = MakeActionButton($"🔄 Reopen Last Session ({ConfigService.Current.LastSessionApps.Count} apps)", () =>
+                {
+                    foreach (var exe in ConfigService.Current.LastSessionApps.ToList())
+                        if (File.Exists(exe)) Win32ShellService.Launch(exe);
+                    _activeFlyout?.CloseSafe();
+                });
+                reopenBtn.Margin = new Thickness(0, 0, 0, 6);
+                stack.Children.Add(reopenBtn);
+            }
             btnRow.Children.Add(MakeActionButton("Grid Stack", () =>
             {
                 Win32ShellService.TileWindowsGrid(Win32ShellService.GetOpenWindows());
@@ -1272,10 +1398,28 @@ namespace GrouvyaDesktop.Views
                 Foreground = ThemeEngine.TextBrush,
                 VerticalAlignment = VerticalAlignment.Center
             });
+            var rightHdr = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+            var plainBtn = MakeActionButton("Plain Text", () =>
+            {
+                try
+                {
+                    if (Clipboard.ContainsText())
+                    {
+                        string plain = Clipboard.GetText().Trim();
+                        Clipboard.SetText(plain);
+                        NotificationService.AddToast("Clipboard", "Formatting Stripped", "Plain text ready to paste.");
+                    }
+                }
+                catch { }
+                _activeFlyout?.CloseSafe();
+            });
+            plainBtn.Padding = new Thickness(8, 3, 8, 3);
+            plainBtn.Margin = new Thickness(0, 0, 4, 0);
             var clearBtn = MakeActionButton("Clear", () => { ClipboardService.ClearHistory(); _activeFlyout?.CloseSafe(); });
-            clearBtn.HorizontalAlignment = HorizontalAlignment.Right;
             clearBtn.Padding = new Thickness(8, 3, 8, 3);
-            header.Children.Add(clearBtn);
+            rightHdr.Children.Add(plainBtn);
+            rightHdr.Children.Add(clearBtn);
+            header.Children.Add(rightHdr);
             stack.Children.Add(header);
 
             var qrContainer = new Border
@@ -1405,7 +1549,7 @@ namespace GrouvyaDesktop.Views
                 string preview = text.Replace("\r", " ").Replace("\n", " ").Trim();
                 if (preview.Length > 70) preview = preview.Substring(0, 70) + "...";
                 mainBtn.Content = new TextBlock { Text = $"{preview}\n({sub})", Foreground = ThemeEngine.TextBrush, FontSize = 11.5, TextWrapping = TextWrapping.Wrap };
-                mainBtn.Click += (_, _) => { ClipboardService.CopyToClipboard(text); _activeFlyout?.CloseSafe(); };
+                mainBtn.Click += (_, _) => { ClipboardService.CopyToClipboard(ClipboardService.ExpandSnippetVariables(text)); _activeFlyout?.CloseSafe(); };
             }
             Grid.SetColumn(mainBtn, 0);
             row.Children.Add(mainBtn);
@@ -1531,6 +1675,20 @@ namespace GrouvyaDesktop.Views
             presetRow.Children.Add(MakeActionButton("50 / 10m", () => FocusTimerService.Configure(50, 10)));
             presetRow.Children.Add(MakeActionButton("15m Quick", () => FocusTimerService.Configure(15, 3)));
             focusStack.Children.Add(presetRow);
+
+            var cdRow = new UniformGrid { Columns = 4, Margin = new Thickness(0, 2, 0, 4) };
+            cdRow.Children.Add(MakeActionButton("⏳ 5m", () => { StartCountdown(5); _activeFlyout?.CloseSafe(); }));
+            cdRow.Children.Add(MakeActionButton("⏳ 10m", () => { StartCountdown(10); _activeFlyout?.CloseSafe(); }));
+            cdRow.Children.Add(MakeActionButton("⏳ 30m", () => { StartCountdown(30); _activeFlyout?.CloseSafe(); }));
+            cdRow.Children.Add(MakeActionButton("Stop ⏳", () => { StartCountdown(0); _activeFlyout?.CloseSafe(); }));
+            focusStack.Children.Add(cdRow);
+
+            var ambRow = new UniformGrid { Columns = 4, Margin = new Thickness(0, 2, 0, 4) };
+            ambRow.Children.Add(MakeActionButton("🌊 Brown", () => AmbientSoundService.Play("Brown")));
+            ambRow.Children.Add(MakeActionButton("🌸 Pink", () => AmbientSoundService.Play("Pink")));
+            ambRow.Children.Add(MakeActionButton("🌧 Rain", () => AmbientSoundService.Play("Rain")));
+            ambRow.Children.Add(MakeActionButton("⏹ Noise", () => AmbientSoundService.Stop()));
+            focusStack.Children.Add(ambRow);
 
             var ctrlRow = new UniformGrid { Columns = 2, Margin = new Thickness(0, 2, 0, 4) };
             var btnToggle = MakeActionButton(FocusTimerService.IsRunning ? "Pause" : "Start Focus", () =>
@@ -2879,6 +3037,33 @@ namespace GrouvyaDesktop.Views
                     TextTrimming = TextTrimming.CharacterEllipsis,
                     VerticalAlignment = VerticalAlignment.Center
                 });
+                var rightBtns = new StackPanel { Orientation = Orientation.Horizontal };
+                var shaBtn = new Button
+                {
+                    Content = "#",
+                    FontSize = 10.5,
+                    FontWeight = FontWeights.Bold,
+                    Background = Brushes.Transparent,
+                    Foreground = ThemeEngine.AccentBrush,
+                    BorderThickness = new Thickness(0),
+                    Margin = new Thickness(0, 0, 6, 0),
+                    Cursor = System.Windows.Input.Cursors.Hand,
+                    ToolTip = "Compute & Copy SHA-256"
+                };
+                shaBtn.Click += async (_, ev) =>
+                {
+                    ev.Handled = true;
+                    if (!File.Exists(fileCopy)) return;
+                    string hex = await System.Threading.Tasks.Task.Run(() =>
+                    {
+                        using var fs = File.OpenRead(fileCopy);
+                        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(fs)).ToLowerInvariant();
+                    });
+                    ClipboardService.CopyToClipboard(hex);
+                    NotificationService.AddToast("SHA-256 Copied", Path.GetFileName(fileCopy), hex[..16] + "…");
+                };
+                rightBtns.Children.Add(shaBtn);
+
                 var rmBtn = new Button
                 {
                     Content = "✕",
@@ -2896,8 +3081,9 @@ namespace GrouvyaDesktop.Views
                     _activeFlyout?.CloseSafe();
                     BtnDropShelf_Click(sender, e);
                 };
-                Grid.SetColumn(rmBtn, 1);
-                g.Children.Add(rmBtn);
+                rightBtns.Children.Add(rmBtn);
+                Grid.SetColumn(rightBtns, 1);
+                g.Children.Add(rightBtns);
                 row.Child = g;
 
                 Point dragStart = default;
@@ -3128,6 +3314,16 @@ namespace GrouvyaDesktop.Views
         {
             NotificationService.IsFocusMode = !NotificationService.IsFocusMode;
             bool on = NotificationService.IsFocusMode;
+            if (ConfigService.Current.EnableAutoAudioDucking)
+                AudioService.SetAudioDucking(on);
+            if (on && ConfigService.Current.MinimizeOthersOnFocus)
+            {
+                foreach (var w in Win32ShellService.GetOpenWindows())
+                {
+                    if (!w.IsActive && !w.ProcessName.Equals("GrouvyaDesktop", StringComparison.OrdinalIgnoreCase))
+                        Win32ShellService.MinimizeWindow(w.Hwnd);
+                }
+            }
             BtnFocusMode.Background = on ? ThemeEngine.AccentBrush : Brushes.Transparent;
             BtnFocusMode.Foreground = on ? ThemeEngine.ContrastOnAccentBrush : ThemeEngine.TextBrush;
             FocusModeToggled?.Invoke(on);

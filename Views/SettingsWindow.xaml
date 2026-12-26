@@ -92,8 +92,11 @@
                                 <Button x:Name="BtnAboutDonate" Click="BtnAboutDonate_Click" HorizontalContentAlignment="Left" Padding="12,9" Margin="0,0,0,8" BorderThickness="1" Cursor="Hand">
                                     <TextBlock Text="donate: https://www.revolut.me/grouvya" FontSize="12.5" FontWeight="SemiBold"/>
                                 </Button>
-                                <Button x:Name="BtnAboutSite" Click="BtnAboutSite_Click" HorizontalContentAlignment="Left" Padding="12,9" BorderThickness="1" Cursor="Hand">
+                                <Button x:Name="BtnAboutSite" Click="BtnAboutSite_Click" HorizontalContentAlignment="Left" Padding="12,9" Margin="0,0,0,8" BorderThickness="1" Cursor="Hand">
                                     <TextBlock Text="See all apps, music and links: https://grouvya.site" FontSize="12.5" FontWeight="SemiBold"/>
+                                </Button>
+                                <Button x:Name="BtnCheckUpdates" Click="BtnCheckUpdates_Click" HorizontalContentAlignment="Left" Padding="12,9" BorderThickness="1" Cursor="Hand">
+                                    <TextBlock x:Name="TxtUpdateStatus" Text="Check for Updates (GitHub: Grouvya/SmartDE)" FontSize="12.5" FontWeight="SemiBold"/>
                                 </Button>
                             </StackPanel>
                         </Border>
@@ -214,6 +217,10 @@
                                             <TextBox x:Name="TxtWebWallpaperUrl" Grid.Column="0" Padding="7,5" Margin="0,0,6,0" ToolTip="Enter webpage URL (e.g. https://... or local .html)"/>
                                             <Button x:Name="BtnApplyWebWallpaper" Grid.Column="1" Click="BtnApplyWebWallpaper_Click" Content="Set Webpage" Padding="10,5" BorderThickness="1" Cursor="Hand"/>
                                         </Grid>
+                                        <StackPanel Orientation="Horizontal" Margin="0,4,0,4">
+                                            <TextBlock Text="Target Display:" FontSize="11.5" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                            <ComboBox x:Name="CmbWallpaperMonitor" Width="170" Padding="6,3" SelectionChanged="CmbWallpaperMonitor_Changed"/>
+                                        </StackPanel>
                                         <TextBlock x:Name="TxtDesktopWallpaperStatus" Text="Wallpaper: None" FontSize="11" TextTrimming="CharacterEllipsis"/>
                                     </StackPanel>
                                 </Border>
@@ -355,6 +362,14 @@
                                                         Padding="10,6" BorderThickness="1" Cursor="Hand" HorizontalAlignment="Left"/>
                                             </StackPanel>
                                         </Border>
+                                        <UniformGrid Columns="4" Margin="0,10,0,0">
+                                            <CheckBox x:Name="ChkTopBarCpu" Content="TopBar CPU%" FontSize="12" Checked="ChkTopBarStats_Changed" Unchecked="ChkTopBarStats_Changed"/>
+                                            <CheckBox x:Name="ChkTopBarRam" Content="TopBar RAM%" FontSize="12" Checked="ChkTopBarStats_Changed" Unchecked="ChkTopBarStats_Changed"/>
+                                            <CheckBox x:Name="ChkTopBarNetSpeed" Content="Net Speed" FontSize="12" Checked="ChkTopBarStats_Changed" Unchecked="ChkTopBarStats_Changed"/>
+                                            <CheckBox x:Name="ChkAutoAudioDuck" Content="Duck Audio (Focus)" FontSize="12" Checked="ChkTopBarStats_Changed" Unchecked="ChkTopBarStats_Changed"/>
+                                        </UniformGrid>
+                                        <CheckBox x:Name="ChkMinimizeOthersOnFocus" Content="Minimize background windows when Focus Mode starts" FontSize="12" Margin="0,6,0,0"
+                                                  Checked="ChkTopBarStats_Changed" Unchecked="ChkTopBarStats_Changed"/>
                                     </StackPanel>
                                 </Border>
 
@@ -412,6 +427,30 @@
                                             <Button x:Name="BtnAddScript" Grid.Column="3" Click="BtnAddScript_Click" Content="Add" Padding="10,4" BorderThickness="1" Cursor="Hand"/>
                                         </Grid>
                                         <StackPanel x:Name="QuickScriptsPanel"/>
+                                        <TextBlock Text="Daily Scheduled Tasks (HH:mm PowerShell/App)" FontSize="12.5" FontWeight="SemiBold" Margin="0,10,0,4"/>
+                                        <Grid Margin="0,0,0,4">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="72"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBox x:Name="TxtSchedTime" Grid.Column="0" Text="09:00" Padding="6,4" Margin="0,0,4,0" ToolTip="Time (HH:mm)"/>
+                                            <TextBox x:Name="TxtSchedCmd" Grid.Column="1" Padding="6,4" Margin="0,0,4,0" ToolTip="PowerShell command or app path"/>
+                                            <Button x:Name="BtnAddSched" Grid.Column="2" Click="BtnAddSched_Click" Content="Schedule" Padding="10,4" BorderThickness="1" Cursor="Hand"/>
+                                        </Grid>
+                                        <StackPanel x:Name="SchedListPanel"/>
+                                        <TextBlock Text="Text Snippets (Type ';alias' in Search to expand &amp; copy)" FontSize="12.5" FontWeight="SemiBold" Margin="0,10,0,4"/>
+                                        <Grid Margin="0,0,0,4">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="95"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBox x:Name="TxtSnipAlias" Grid.Column="0" Text=";email" Padding="6,4" Margin="0,0,4,0" ToolTip="Alias starting with ;"/>
+                                            <TextBox x:Name="TxtSnipBody" Grid.Column="1" Padding="6,4" Margin="0,0,4,0" ToolTip="Expanded text (supports {date}, {time}, {uuid}, {user})"/>
+                                            <Button x:Name="BtnAddSnip" Grid.Column="2" Click="BtnAddSnip_Click" Content="Add" Padding="10,4" BorderThickness="1" Cursor="Hand"/>
+                                        </Grid>
+                                        <StackPanel x:Name="SnipListPanel"/>
                                     </StackPanel>
                                 </Border>
 

@@ -602,6 +602,13 @@ namespace GrouvyaDesktop.Views
                     miEmoji.Click += (_, _) => EmojiFolderIconRequested?.Invoke(item.FullPath);
                     menu.Items.Add(miEmoji);
                 }
+                else if (File.Exists(item.FullPath))
+                {
+                    bool isEncrypted = item.FullPath.EndsWith(".sde", StringComparison.OrdinalIgnoreCase);
+                    var miCrypto = new MenuItem { Header = isEncrypted ? "🔓 Decrypt .sde File..." : "🔒 Encrypt File (AES-256)..." };
+                    miCrypto.Click += (_, _) => PromptFileCrypto(item.FullPath, decrypt: isEncrypted);
+                    menu.Items.Add(miCrypto);
+                }
 
                 var miQuickLook = new MenuItem { Header = "Quick Look (Space)" };
                 miQuickLook.Click += (_, _) => QuickLookRequested?.Invoke(item.FullPath);
@@ -733,6 +740,54 @@ namespace GrouvyaDesktop.Views
 
             DesktopCanvas.ContextMenu = menu;
             menu.IsOpen = true;
+        }
+
+        private void PromptFileCrypto(string filePath, bool decrypt)
+        {
+            var win = new Window
+            {
+                Title = decrypt ? "Decrypt File" : "Encrypt File (AES-256)",
+                Width = 380,
+                Height = 160,
+                WindowStartupLocation = WindowStartupLocation.CenterScreen,
+                WindowStyle = WindowStyle.None,
+                AllowsTransparency = true,
+                Background = Brushes.Transparent,
+                Topmost = true,
+                ShowInTaskbar = false
+            };
+            var root = new Border { Background = ThemeEngine.BlendedBgBrush, BorderBrush = ThemeEngine.BorderBrush, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(14), Padding = new Thickness(16) };
+            var sp = new StackPanel();
+            sp.Children.Add(new TextBlock { Text = $"{(decrypt ? "Decrypt" : "Encrypt")}: {Path.GetFileName(filePath)}", FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextBrush, Margin = new Thickness(0, 0, 0, 8) });
+            var pb = new PasswordBox { Background = ThemeEngine.SurfaceBrush, Foreground = ThemeEngine.TextBrush, BorderBrush = ThemeEngine.BorderBrush, Padding = new Thickness(8, 5, 8, 5), Margin = new Thickness(0, 0, 0, 10) };
+            sp.Children.Add(pb);
+            var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+            var btnCancel = new Button { Content = "Cancel", Padding = new Thickness(12, 5, 12, 5), Margin = new Thickness(0, 0, 6, 0), Background = ThemeEngine.SurfaceBrush, Foreground = ThemeEngine.TextBrush, BorderBrush = ThemeEngine.BorderBrush, BorderThickness = new Thickness(1), Cursor = Cursors.Hand };
+            btnCancel.Click += (_, _) => win.Close();
+            var btnOk = new Button { Content = decrypt ? "Decrypt" : "Encrypt", Padding = new Thickness(14, 5, 14, 5), Background = ThemeEngine.AccentBrush, Foreground = ThemeEngine.ContrastOnAccentBrush, BorderBrush = ThemeEngine.AccentBrush, BorderThickness = new Thickness(1), Cursor = Cursors.Hand };
+            btnOk.Click += (_, _) =>
+            {
+                string pwd = pb.Password;
+                if (string.IsNullOrEmpty(pwd)) return;
+                try
+                {
+                    string outFile = decrypt ? FileCryptoService.DecryptFile(filePath, pwd) : FileCryptoService.EncryptFile(filePath, pwd);
+                    NotificationService.AddToast("File Vault", decrypt ? "File Decrypted" : "File Encrypted", Path.GetFileName(outFile));
+                    RefreshIcons();
+                    win.Close();
+                }
+                catch (Exception ex)
+                {
+                    NotificationService.AddToast("File Vault Error", "Operation Failed", ex.Message);
+                }
+            };
+            btns.Children.Add(btnCancel);
+            btns.Children.Add(btnOk);
+            sp.Children.Add(btns);
+            root.Child = sp;
+            win.Content = root;
+            win.Show();
+            pb.Focus();
         }
 
         private void PickDesktopBackground(string mode, string filter)

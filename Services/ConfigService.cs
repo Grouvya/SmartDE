@@ -92,6 +92,9 @@ namespace GrouvyaDesktop.Services
             cfg.WorkspaceIconPositions ??= new();
             cfg.RecentApps ??= new();
             cfg.TopBarQuickApps ??= new();
+            cfg.ScheduledTasks ??= new();
+            cfg.LastSessionApps ??= new();
+            cfg.TextSnippets ??= new() { [";date"] = "{date}", [";uuid"] = "{uuid}", [";sig"] = "Best regards, {user}" };
             return cfg;
         }
 

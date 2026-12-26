@@ -835,6 +835,41 @@ namespace GrouvyaDesktop.Services
             return next;
         }
 
+        private static readonly HashSet<IntPtr> _ghostWindows = new();
+
+        public static bool HasGhostWindows => _ghostWindows.Count > 0;
+
+        public static void SetWindowClickThrough(IntPtr hwnd, bool enabled)
+        {
+            if (hwnd == IntPtr.Zero) return;
+            try
+            {
+                int ex = GetWindowLong(hwnd, -20);
+                if (enabled)
+                {
+                    SetWindowLong(hwnd, -20, ex | 0x00080000 | 0x00000020);
+                    SetWindowOpacity(hwnd, 65);
+                    SetWindowTopMost(hwnd, true);
+                    _ghostWindows.Add(hwnd);
+                }
+                else
+                {
+                    SetWindowLong(hwnd, -20, ex & ~0x00000020);
+                    SetWindowOpacity(hwnd, 100);
+                    SetWindowTopMost(hwnd, false);
+                    _ghostWindows.Remove(hwnd);
+                }
+            }
+            catch { }
+        }
+
+        public static void RestoreAllGhostWindows()
+        {
+            foreach (var h in _ghostWindows.ToList())
+                SetWindowClickThrough(h, false);
+            _ghostWindows.Clear();
+        }
+
         public static void SetWindowOpacity(IntPtr hwnd, int percent)
         {
             if (hwnd == IntPtr.Zero) return;

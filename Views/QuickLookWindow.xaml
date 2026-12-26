@@ -33,6 +33,7 @@
                     <TextBlock x:Name="TxtFileName" Text="Quick Look" FontSize="15" FontWeight="Bold" VerticalAlignment="Center" MaxWidth="460" TextTrimming="CharacterEllipsis"/>
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button x:Name="BtnCopyHash" Click="BtnCopyHash_Click" Content="SHA-256" Padding="10,4" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand" ToolTip="Compute &amp; Copy SHA-256 Checksum"/>
                     <Button x:Name="BtnOpenFile" Click="BtnOpenFile_Click" Content="Open" Padding="10,4" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand"/>
                     <Button x:Name="BtnClose" Click="BtnClose_Click" Content="&#xE8BB;" FontFamily="{StaticResource IconFont}" Padding="8,4" BorderThickness="1" Cursor="Hand"/>
                 </StackPanel>

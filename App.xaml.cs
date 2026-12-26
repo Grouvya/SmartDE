@@ -27,6 +27,7 @@ namespace GrouvyaDesktop
         private QuickLookWindow? _quickLook;
         private EmojiFolderIconWindow? _emojiFolderIcon;
         private FlipperLoginWindow? _flipperLogin;
+        private BatchRenameWindow? _batchRename;
         private WebWallpaperWindow? _webWallpaper;
         private readonly System.Collections.Generic.List<SecondaryBarWindow> _secondaryBars = new();
         private readonly System.Collections.Generic.List<SecondaryDockWindow> _secondaryDocks = new();
@@ -135,6 +136,7 @@ namespace GrouvyaDesktop
             _quickLook = new QuickLookWindow();
             _emojiFolderIcon = new EmojiFolderIconWindow();
             _flipperLogin = new FlipperLoginWindow();
+            _batchRename = new BatchRenameWindow();
 
             MainWindow = _topBar;
 
@@ -169,6 +171,7 @@ namespace GrouvyaDesktop
             _startMenu.ThemesSettingsRequested += () => { _settings.Show(); _settings.Activate(); };
             _startMenu.QuickLookRequested += path => _quickLook.PreviewPath(path);
             _startMenu.EmojiFolderIconRequested += () => _emojiFolderIcon.OpenForFolder();
+            _startMenu.BatchRenameRequested += () => _batchRename.OpenWindow();
 
             _desktop.PinToDockRequested += (name, target, args) => _dock.PinApp(name, target, args);
             _desktop.ThemesSettingsRequested += () => { _settings.Show(); _settings.Activate(); };
@@ -318,6 +321,7 @@ namespace GrouvyaDesktop
             if (ConfigService.Current.DesktopWallpaperType.Equals("Webpage", StringComparison.OrdinalIgnoreCase) &&
                 !string.IsNullOrWhiteSpace(ConfigService.Current.DesktopWallpaperSource))
             {
+                _webWallpaper?.SetTargetScreen(ConfigService.Current.WallpaperMonitorIndex);
                 _webWallpaper?.LoadUrl(ConfigService.Current.DesktopWallpaperSource);
             }
             else
@@ -331,6 +335,20 @@ namespace GrouvyaDesktop
         {
             try
             {
+                AmbientSoundService.Stop();
+                Win32ShellService.RestoreAllGhostWindows();
+                var openExes = Win32ShellService.GetOpenWindows()
+                    .Where(w => !w.ProcessName.Equals("GrouvyaDesktop", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(w.ExecutablePath) && File.Exists(w.ExecutablePath))
+                    .Select(w => w.ExecutablePath)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Take(8)
+                    .ToList();
+                if (openExes.Count > 0)
+                {
+                    ConfigService.Current.LastSessionApps = openExes;
+                    ConfigService.Save();
+                }
+
                 SnapAssistService.Stop();
                 HotkeyService.UnregisterAll();
                 if (_topBar != null) Win32ShellService.UnregisterAppBar(_topBar);

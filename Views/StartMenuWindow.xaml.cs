@@ -18,6 +18,7 @@ namespace GrouvyaDesktop.Views
         public event Action? ThemesSettingsRequested;
         public event Action<string>? QuickLookRequested;
         public event Action? EmojiFolderIconRequested;
+        public event Action? BatchRenameRequested;
 
         private List<AppEntry> _allApps = new();
         private List<AppEntry> _filtered = new();
@@ -89,6 +90,16 @@ namespace GrouvyaDesktop.Views
                     TargetPath = "smartde://emoji-folder-icon",
                     Category = "Utilities & Tools",
                     Icon = ColorfulIconHelper.GetIcon("folder")
+                });
+            }
+            if (!_allApps.Any(a => a.TargetPath == "smartde://batch-rename"))
+            {
+                _allApps.Insert(1, new AppEntry
+                {
+                    Name = "Batch File Renamer",
+                    TargetPath = "smartde://batch-rename",
+                    Category = "Utilities & Tools",
+                    Icon = ColorfulIconHelper.GetIcon("clipboard")
                 });
             }
             _selectedCategory = "All";
@@ -176,6 +187,12 @@ namespace GrouvyaDesktop.Views
                     {
                         Hide();
                         EmojiFolderIconRequested?.Invoke();
+                        return;
+                    }
+                    if (_filtered[0].TargetPath == "smartde://batch-rename")
+                    {
+                        Hide();
+                        BatchRenameRequested?.Invoke();
                         return;
                     }
                     RecordRecentApp(_filtered[0].TargetPath);
@@ -453,6 +470,12 @@ namespace GrouvyaDesktop.Views
                     EmojiFolderIconRequested?.Invoke();
                     return;
                 }
+                if (app.TargetPath == "smartde://batch-rename")
+                {
+                    Hide();
+                    BatchRenameRequested?.Invoke();
+                    return;
+                }
                 RecordRecentApp(app.TargetPath);
                 Win32ShellService.Launch(app.TargetPath, app.Arguments);
                 Hide();
@@ -470,13 +493,19 @@ namespace GrouvyaDesktop.Views
                         EmojiFolderIconRequested?.Invoke();
                         return;
                     }
+                    if (app.TargetPath == "smartde://batch-rename")
+                    {
+                        Hide();
+                        BatchRenameRequested?.Invoke();
+                        return;
+                    }
                     RecordRecentApp(app.TargetPath);
                     Win32ShellService.Launch(app.TargetPath, app.Arguments);
                     Hide();
                 };
                 menu.Items.Add(miOpen);
 
-                if (app.TargetPath != "smartde://emoji-folder-icon")
+                if (!app.TargetPath.StartsWith("smartde://", StringComparison.OrdinalIgnoreCase))
                 {
                     var miPin = new MenuItem { Header = "Pin to Dock" };
                     miPin.Click += (_, _) => PinToDockRequested?.Invoke(app);

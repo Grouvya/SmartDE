@@ -86,11 +86,35 @@ namespace GrouvyaDesktop.Models
         public List<PinnedApp> TopBarQuickApps { get; set; } = new();
         public bool FlipperLockOnUnplug { get; set; } = false;
         public bool HasCompletedFirstRunPrompt { get; set; } = false;
+        public bool ShowTopBarCpu { get; set; } = true;
+        public bool ShowTopBarRam { get; set; } = true;
+        public bool ShowTopBarNetSpeed { get; set; } = false;
+        public bool EnableAutoAudioDucking { get; set; } = true;
+        public List<string> StickyNotes { get; set; } = new() { "", "", "" };
+        public int ActiveStickyNoteIndex { get; set; } = 0;
+        public string StickyNoteColorHex { get; set; } = "";
         public bool EnableAutoThemeSchedule { get; set; } = false;
         public string DayThemeName { get; set; } = "Light";
         public string NightThemeName { get; set; } = "Dark";
         public int DayStartHour { get; set; } = 8;
         public int NightStartHour { get; set; } = 19;
+        public int WallpaperMonitorIndex { get; set; } = 0;
+        public bool MinimizeOthersOnFocus { get; set; } = false;
+        public List<ScheduledTaskItem> ScheduledTasks { get; set; } = new();
+        public List<string> LastSessionApps { get; set; } = new();
+        public Dictionary<string, string> TextSnippets { get; set; } = new()
+        {
+            [";date"] = "{date}",
+            [";uuid"] = "{uuid}",
+            [";sig"] = "Best regards, {user}"
+        };
+    }
+
+    public class ScheduledTaskItem
+    {
+        public string TimeHHmm { get; set; } = "09:00";
+        public string Command { get; set; } = "";
+        public string LastRunDate { get; set; } = "";
     }
 
     public class ScratchpadTodoItem

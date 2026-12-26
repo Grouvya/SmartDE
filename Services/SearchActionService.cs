@@ -41,6 +41,19 @@ namespace GrouvyaDesktop.Services
             if (string.IsNullOrWhiteSpace(rawQuery)) return null;
             string q = rawQuery.Trim();
 
+            // 0. Quick Text Snippets (";alias")
+            if (q.StartsWith(";") && ConfigService.Current.TextSnippets.TryGetValue(q, out var rawSnippet))
+            {
+                string expanded = ClipboardService.ExpandSnippetVariables(rawSnippet);
+                return new SpotlightResult
+                {
+                    Title = $"Snippet {q}: {expanded}",
+                    Subtitle = "Click or Enter to copy expanded snippet",
+                    IsCopyAction = true,
+                    CopyValue = expanded
+                };
+            }
+
             // 0. Quick Scripts ("> scriptname" or "> powershell cmd" or matching configured script name)
             if (q.StartsWith(">"))
             {

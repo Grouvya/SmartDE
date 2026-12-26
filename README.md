@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-18.9.0-38BDF8?style=flat-square" alt="Version 18.9.0" />
+  <img src="https://img.shields.io/badge/Version-19.3.0-38BDF8?style=flat-square" alt="Version 19.3.0" />
   <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0EA5E9?style=flat-square" alt="Windows x64" />
   <img src="https://img.shields.io/badge/.NET-11.0%20WPF-6366F1?style=flat-square" alt=".NET 11 WPF" />
 </p>
@@ -31,8 +31,8 @@
 
 - **Modern Top Bar & System Capsule**
   - Workspace switcher (`WS 1`, `WS 2`, `WS 3`) with per-workspace themes, **Workspace Snapshots** (save & restore open window layouts), and auto-tiling toggle.
-  - Live CPU/RAM monitor, Weather, Media Now-Playing HUD, interactive Windows System Tray (with drag-to-reorder & show/hide settings), USB/Drives, Input Language, Bluetooth, Network Diagnostics (`Flush DNS`), Volume & Sound Mixer (with Mic Mute & per-device volume memory).
-  - **Quick Tools Capsule:** Screenshot, Color Picker & Pixel Ruler, Searchable Clipboard History (with QR generator, Image OCR, and text transforms), File Drop Shelf, Markdown Scratchpad & Checklist, **Flipper Login**, Quick Settings (with 1-click Theme/Accent dots, Power Plans, Game Mode, Display Switcher, Night Light Warmth), Focus/DND, and Notification Center.
+  - Live customizable CPU / RAM / Net Speed (`↓↑`) monitor, Weather, Media Now-Playing HUD, Quick Countdown Timer (`⏳`), **Ambient Focus Sound Generator** (Brown / Pink / Rain noise), interactive Windows System Tray (drag-to-reorder & show/hide), USB/Drives, Input Language, Bluetooth, Network Diagnostics (`Flush DNS`), Volume & Sound Mixer (Mic Mute, per-device volume memory & Focus auto-ducking).
+  - **Quick Tools Capsule:** Screenshot, Color Picker & Pixel Ruler (with live zoom loupe), Searchable Clipboard History (QR generator, Image OCR, text transforms, Plain-Text strip, dynamic `{date}`/`{time}`/`{uuid}` variables), File Drop Shelf (with SHA-256 hashing & zip), Markdown Scratchpad & Checklist, **Flipper Login**, Quick Settings (1-click Theme/Accent dots, Power Plans, Game Mode, Display Switcher, Night Light Warmth), Focus/DND, and Notification Center.
 - **Animated macOS-Style Dock**
   - Neighbor hover magnification, live **DWM Window Thumbnail Previews** on hover, launch bounce, per-app **Jump Lists**, **Pin as Floating PiP**, Always-on-Top & Opacity toggles, and drag-and-drop pinning.
 - **Smart Start Menu & Command Palette**
@@ -45,7 +45,9 @@
   - PowerShell, CMD, and **WSL (Fish/Bash)** tabs with ANSI color rendering, split pane, font `A-`/`A+`, custom colors, pinned command snippets, and file/folder drag-and-drop path pasting.
 - **Bundled Power Tools**
   - **Emoji Folder Icon:** Apply custom multi-resolution emoji icons (`.ico` + `desktop.ini`) to any folder from Desktop right-click, Start Menu, or Settings.
-  - **Flipper Login:** Live Flipper Zero / FIDO U2F USB detection, Credential Provider status check, and debounced **Lock Screen on Unplug**.
+  - **Flipper Login:** Live Flipper Zero / FIDO U2F USB detection (`VID_0483`, `PID_5740`/`5741`/`DF11`), Credential Provider status check, and debounced **Lock Screen on Unplug**.
+  - **Batch File Renamer & AES-256 File Vault:** Batch-rename files with live preview from Start Menu, and password-encrypt/decrypt Desktop files into `.sde` archives via AES-256.
+  - **Ghost Mode, Session Restore & Daily Scheduler:** Make any active window translucent & click-through, reopen last session apps, expand `;alias` text snippets, schedule daily `HH:mm` tasks, and check for updates directly from GitHub Releases.
 - **Windows Shell Replacement & First-Launch Setup**
   - Optional Windows startup & full Windows Shell Replacement mode (with one-click rollback in Settings → Tray & Shell), plus system-wide window styling (`Floating`, `Master-Stack`, `2-Column Split`, `Grid`, `Cascade`) and Mouse Hot Corners.
 
@@ -53,7 +55,7 @@
 
 ## Installation
 
-1. Download **`SmartDE-v18.9.0-Setup.exe`** from the [Releases](../../releases/latest) page.
+1. Download **`SmartDE-v19.3.0-Setup.exe`** from the [Releases](../../releases/latest) page.
 2. Run the installer and launch **Smart DE**.
 3. On first launch, choose whether to **Start with Windows** and/or **Run as Windows Shell Replacement** (both can be changed anytime in Settings).
 

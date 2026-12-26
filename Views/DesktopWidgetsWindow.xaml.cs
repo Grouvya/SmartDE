@@ -1,6 +1,7 @@
 using System;
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -33,9 +34,16 @@ namespace GrouvyaDesktop.Views
             };
             MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed) DragMove(); };
 
-            TxtStickyNote.Text = ConfigService.Current.StickyNoteText;
+            if (ConfigService.Current.StickyNotes == null || ConfigService.Current.StickyNotes.Count < 3)
+                ConfigService.Current.StickyNotes = new() { ConfigService.Current.StickyNoteText, "", "" };
+            else if (string.IsNullOrEmpty(ConfigService.Current.StickyNotes[0]) && !string.IsNullOrEmpty(ConfigService.Current.StickyNoteText))
+                ConfigService.Current.StickyNotes[0] = ConfigService.Current.StickyNoteText;
+
+            int noteIdx = Math.Clamp(ConfigService.Current.ActiveStickyNoteIndex, 0, 2);
+            TxtStickyNote.Text = ConfigService.Current.StickyNotes[noteIdx];
             _loading = false;
 
+            BuildNoteColorDots();
             ApplyTheme();
             ThemeEngine.ThemeChanged += () => Dispatcher.BeginInvoke(ApplyTheme);
 
@@ -99,7 +107,7 @@ namespace GrouvyaDesktop.Views
         {
             RootBorder.Background = ThemeEngine.BlendedBgBrush;
             RootBorder.BorderBrush = ThemeEngine.BorderBrush;
-            NoteBox.Background = ThemeEngine.SurfaceBrush;
+            ApplyNoteColor();
             NoteBox.BorderBrush = ThemeEngine.BorderBrush;
             MediaCard.Background = ThemeEngine.SurfaceBrush;
             MediaCard.BorderBrush = ThemeEngine.BorderBrush;
@@ -112,6 +120,12 @@ namespace GrouvyaDesktop.Views
             TxtMediaTrack.Foreground = fg;
             TxtWidgetDate.Foreground = ThemeEngine.TextSecondaryBrush;
             TxtWidgetStats.Foreground = ThemeEngine.AccentBrush;
+            TxtMiniCalc.Background = ThemeEngine.BgBrush;
+            TxtMiniCalc.Foreground = fg;
+            TxtMiniCalc.BorderBrush = ThemeEngine.BorderBrush;
+            BtnMiniCalcResult.Background = ThemeEngine.AccentBrush;
+            BtnMiniCalcResult.Foreground = ThemeEngine.ContrastOnAccentBrush;
+            BtnMiniCalcResult.BorderBrush = ThemeEngine.AccentBrush;
             LblNote.Foreground = ThemeEngine.TextSecondaryBrush;
             LblCustomWidgets.Foreground = ThemeEngine.TextSecondaryBrush;
             TxtTimer.Foreground = ThemeEngine.AccentBrush;
@@ -142,7 +156,72 @@ namespace GrouvyaDesktop.Views
         {
             if (_loading) return;
             ConfigService.Current.StickyNoteText = TxtStickyNote.Text;
+            ConfigService.Current.StickyNoteText = TxtStickyNote.Text;
+            int noteIdx = Math.Clamp(ConfigService.Current.ActiveStickyNoteIndex, 0, 2);
+            if (ConfigService.Current.StickyNotes.Count > noteIdx)
+                ConfigService.Current.StickyNotes[noteIdx] = TxtStickyNote.Text;
             ConfigService.Save();
+        }
+
+        private void BtnNoteTab_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is Button b && int.TryParse(b.Tag?.ToString(), out int idx))
+            {
+                _loading = true;
+                ConfigService.Current.ActiveStickyNoteIndex = Math.Clamp(idx, 0, 2);
+                TxtStickyNote.Text = ConfigService.Current.StickyNotes[ConfigService.Current.ActiveStickyNoteIndex];
+                _loading = false;
+                ConfigService.Save();
+                UpdateNoteTabStyles();
+            }
+        }
+
+        private void BuildNoteColorDots()
+        {
+            NoteColorDots.Children.Clear();
+            foreach (var hex in new[] { "", "#78350F", "#064E3B", "#0C4A6E", "#881337" })
+            {
+                string captured = hex;
+                var dot = new Button
+                {
+                    Width = 12,
+                    Height = 12,
+                    Margin = new Thickness(3, 0, 0, 0),
+                    Padding = new Thickness(0),
+                    Background = string.IsNullOrEmpty(captured) ? ThemeEngine.SurfaceBrush : ThemeEngine.BrushFromHex(captured),
+                    BorderBrush = ThemeEngine.BorderBrush,
+                    BorderThickness = new Thickness(1),
+                    Cursor = Cursors.Hand,
+                    ToolTip = string.IsNullOrEmpty(captured) ? "Default Theme Color" : "Note Accent"
+                };
+                dot.Click += (_, _) =>
+                {
+                    ConfigService.Current.StickyNoteColorHex = captured;
+                    ConfigService.Save();
+                    ApplyNoteColor();
+                };
+                NoteColorDots.Children.Add(dot);
+            }
+        }
+
+        private void ApplyNoteColor()
+        {
+            string hex = ConfigService.Current.StickyNoteColorHex;
+            NoteBox.Background = string.IsNullOrWhiteSpace(hex) ? ThemeEngine.SurfaceBrush : ThemeEngine.BrushFromHex(hex, 0.55);
+            UpdateNoteTabStyles();
+        }
+
+        private void UpdateNoteTabStyles()
+        {
+            int cur = Math.Clamp(ConfigService.Current.ActiveStickyNoteIndex, 0, 2);
+            var btns = new[] { BtnNote1, BtnNote2, BtnNote3 };
+            for (int i = 0; i < btns.Length; i++)
+            {
+                bool active = i == cur;
+                btns[i].Background = active ? ThemeEngine.AccentBrush : ThemeEngine.SurfaceBrush;
+                btns[i].Foreground = active ? ThemeEngine.ContrastOnAccentBrush : ThemeEngine.TextBrush;
+                btns[i].BorderBrush = active ? ThemeEngine.AccentBrush : ThemeEngine.BorderBrush;
+            }
         }
 
         public void StartFocusTimerIfStopped()
@@ -185,6 +264,37 @@ namespace GrouvyaDesktop.Views
             CustomWidgetsSection.Visibility = vis;
             Height = _widgetsCollapsed ? 68 : 490;
             BtnWidgetCollapse.Content = _widgetsCollapsed ? "+" : "—";
+        }
+
+        private string _miniCalcCopyVal = "";
+
+        private void TxtMiniCalc_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            string q = TxtMiniCalc.Text.Trim();
+            if (string.IsNullOrEmpty(q))
+            {
+                _miniCalcCopyVal = "";
+                BtnMiniCalcResult.Content = "=";
+                return;
+            }
+            var res = SearchActionService.EvaluateQuickAction(q.StartsWith("=") || q.Contains(" to ", StringComparison.OrdinalIgnoreCase) ? q : "=" + q);
+            if (res != null && res.IsCopyAction)
+            {
+                _miniCalcCopyVal = res.CopyValue;
+                BtnMiniCalcResult.Content = res.Title;
+            }
+            else
+            {
+                _miniCalcCopyVal = "";
+                BtnMiniCalcResult.Content = "?";
+            }
+        }
+
+        private void BtnMiniCalcResult_Click(object sender, RoutedEventArgs e)
+        {
+            if (string.IsNullOrEmpty(_miniCalcCopyVal)) return;
+            ClipboardService.CopyToClipboard(_miniCalcCopyVal);
+            NotificationService.AddToast("Calculator", "Result Copied", _miniCalcCopyVal);
         }
 
         private void BtnWPrev_Click(object sender, RoutedEventArgs e) => MediaService.PrevTrack();

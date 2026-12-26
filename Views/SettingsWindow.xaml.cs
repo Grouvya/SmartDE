@@ -48,6 +48,18 @@ namespace GrouvyaDesktop.Views
             CmbCornerBR.SelectedItem = ConfigService.Current.HotCornerBottomRight;
             ChkStyleWindows.IsChecked = ConfigService.Current.StyleWindowsWithTheme;
             ChkStartWithWindows.IsChecked = ConfigService.Current.StartWithWindows;
+            ChkTopBarCpu.IsChecked = ConfigService.Current.ShowTopBarCpu;
+            ChkTopBarRam.IsChecked = ConfigService.Current.ShowTopBarRam;
+            ChkTopBarNetSpeed.IsChecked = ConfigService.Current.ShowTopBarNetSpeed;
+            ChkAutoAudioDuck.IsChecked = ConfigService.Current.EnableAutoAudioDucking;
+            ChkMinimizeOthersOnFocus.IsChecked = ConfigService.Current.MinimizeOthersOnFocus;
+            var screens = System.Windows.Forms.Screen.AllScreens;
+            for (int i = 0; i < screens.Length; i++)
+                CmbWallpaperMonitor.Items.Add($"Display {i + 1}{(screens[i].Primary ? " (Primary)" : "")}");
+            if (CmbWallpaperMonitor.Items.Count > 0)
+                CmbWallpaperMonitor.SelectedIndex = Math.Clamp(ConfigService.Current.WallpaperMonitorIndex, 0, CmbWallpaperMonitor.Items.Count - 1);
+            RenderScheduledTasks();
+            RenderTextSnippets();
             ChkShowDesktopIcons.IsChecked = ConfigService.Current.ShowDesktopIcons;
             ChkMonochromeIcons.IsChecked = ConfigService.Current.UseMonochromeIcons;
             ChkAiAbstractBg.IsChecked = ConfigService.Current.EnableAiAbstractBg;
@@ -87,6 +99,7 @@ namespace GrouvyaDesktop.Views
             {
                 if (IsVisible)
                 {
+                    SyncControlsFromConfig();
                     BuildTraySettingsList();
                     UiAnimationHelper.AnimateFadeIn(this, 140);
                 }
@@ -312,6 +325,11 @@ namespace GrouvyaDesktop.Views
             LblWinLayoutStyle.Foreground = ThemeEngine.TextSecondaryBrush;
             LblWinBackdropStyle.Foreground = ThemeEngine.TextSecondaryBrush;
             ChkStartWithWindows.Foreground = fg;
+            ChkTopBarCpu.Foreground = fg;
+            ChkTopBarRam.Foreground = fg;
+            ChkTopBarNetSpeed.Foreground = fg;
+            ChkAutoAudioDuck.Foreground = fg;
+            ChkMinimizeOthersOnFocus.Foreground = fg;
             ChkShowDesktopIcons.Foreground = fg;
             ChkSmartDesktopStacks.Foreground = fg;
             ChkDesktopWidgets.Foreground = fg;
@@ -327,7 +345,7 @@ namespace GrouvyaDesktop.Views
             UpdateColorSwatchButton(BtnPickBorder, "Border", ConfigService.Current.CustomBorderHex);
             UpdateColorSwatchButton(BtnPickAccent, "Accent", ConfigService.Current.AccentColor);
 
-            foreach (var b in new[] { BtnClose, BtnOpenAbout, BtnAboutBack, BtnAboutDonate, BtnAboutSite,
+            foreach (var b in new[] { BtnClose, BtnOpenAbout, BtnAboutBack, BtnAboutDonate, BtnAboutSite, BtnCheckUpdates,
                 BtnDesktopPic, BtnDesktopVideo, BtnApplyWebWallpaper, BtnClearDesktopWallpaper,
                 BtnBrowsePicture, BtnUseWallpaper, BtnAutoAccent, BtnClearPicture,
                 BtnPickSlideshowFolder, BtnNextWallpaper,
@@ -620,6 +638,85 @@ namespace GrouvyaDesktop.Views
             if (_initializing) return;
             ConfigService.Current.EnableSnapAssist = ChkSnapAssist.IsChecked == true;
             ConfigService.Save();
+        }
+
+        private void ChkTopBarStats_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_initializing) return;
+            ConfigService.Current.ShowTopBarCpu = ChkTopBarCpu.IsChecked == true;
+            ConfigService.Current.ShowTopBarRam = ChkTopBarRam.IsChecked == true;
+            ConfigService.Current.ShowTopBarNetSpeed = ChkTopBarNetSpeed.IsChecked == true;
+            ConfigService.Current.EnableAutoAudioDucking = ChkAutoAudioDuck.IsChecked == true;
+            ConfigService.Current.MinimizeOthersOnFocus = ChkMinimizeOthersOnFocus.IsChecked == true;
+            ConfigService.Save();
+        }
+
+        private void CmbWallpaperMonitor_Changed(object sender, SelectionChangedEventArgs e)
+        {
+            if (_initializing || CmbWallpaperMonitor.SelectedIndex < 0) return;
+            ConfigService.Current.WallpaperMonitorIndex = CmbWallpaperMonitor.SelectedIndex;
+            ConfigService.Save();
+            DesktopWallpaperChanged?.Invoke();
+        }
+
+        private void BtnAddSched_Click(object sender, RoutedEventArgs e)
+        {
+            string tm = TxtSchedTime.Text.Trim();
+            string cmd = TxtSchedCmd.Text.Trim();
+            if (string.IsNullOrEmpty(tm) || string.IsNullOrEmpty(cmd)) return;
+            ConfigService.Current.ScheduledTasks.Add(new Models.ScheduledTaskItem { TimeHHmm = tm, Command = cmd });
+            ConfigService.Save();
+            TxtSchedCmd.Text = "";
+            RenderScheduledTasks();
+            RenderTextSnippets();
+        }
+
+        private void RenderScheduledTasks()
+        {
+            SchedListPanel.Children.Clear();
+            foreach (var t in ConfigService.Current.ScheduledTasks.ToList())
+            {
+                var captured = t;
+                var row = new Grid { Margin = new Thickness(0, 2, 0, 2) };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                row.Children.Add(new TextBlock { Text = $"{captured.TimeHHmm}  →  {captured.Command}", FontSize = 11.5, Foreground = ThemeEngine.TextBrush, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
+                var del = new Button { Content = "✕", Padding = new Thickness(6, 2, 6, 2), Background = ThemeEngine.SurfaceBrush, Foreground = ThemeEngine.TextBrush, BorderBrush = ThemeEngine.BorderBrush, BorderThickness = new Thickness(1), Cursor = Cursors.Hand };
+                del.Click += (_, _) => { ConfigService.Current.ScheduledTasks.Remove(captured); ConfigService.Save(); RenderScheduledTasks(); };
+                Grid.SetColumn(del, 1);
+                row.Children.Add(del);
+                SchedListPanel.Children.Add(row);
+            }
+        }
+
+        private void BtnAddSnip_Click(object sender, RoutedEventArgs e)
+        {
+            string alias = TxtSnipAlias.Text.Trim();
+            string body = TxtSnipBody.Text.Trim();
+            if (string.IsNullOrEmpty(alias) || string.IsNullOrEmpty(body)) return;
+            if (!alias.StartsWith(";")) alias = ";" + alias;
+            ConfigService.Current.TextSnippets[alias] = body;
+            ConfigService.Save();
+            TxtSnipBody.Text = "";
+            RenderTextSnippets();
+        }
+
+        private void RenderTextSnippets()
+        {
+            SnipListPanel.Children.Clear();
+            foreach (var kv in ConfigService.Current.TextSnippets.ToList())
+            {
+                string keyCopy = kv.Key;
+                var row = new Grid { Margin = new Thickness(0, 2, 0, 2) };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                row.Children.Add(new TextBlock { Text = $"{kv.Key}  →  {kv.Value}", FontSize = 11.5, Foreground = ThemeEngine.TextBrush, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
+                var del = new Button { Content = "✕", Padding = new Thickness(6, 2, 6, 2), Background = ThemeEngine.SurfaceBrush, Foreground = ThemeEngine.TextBrush, BorderBrush = ThemeEngine.BorderBrush, BorderThickness = new Thickness(1), Cursor = Cursors.Hand };
+                del.Click += (_, _) => { ConfigService.Current.TextSnippets.Remove(keyCopy); ConfigService.Save(); RenderTextSnippets(); };
+                Grid.SetColumn(del, 1);
+                row.Children.Add(del);
+                SnipListPanel.Children.Add(row);
+            }
         }
 
         private void ChkWindowAnimations_Changed(object sender, RoutedEventArgs e)
@@ -1224,6 +1321,29 @@ namespace GrouvyaDesktop.Views
         private void BtnAboutDonate_Click(object sender, RoutedEventArgs e) => Win32ShellService.Launch("https://www.revolut.me/grouvya");
         private void BtnAboutSite_Click(object sender, RoutedEventArgs e) => Win32ShellService.Launch("https://grouvya.site");
 
+        private async void BtnCheckUpdates_Click(object sender, RoutedEventArgs e)
+        {
+            TxtUpdateStatus.Text = "Checking GitHub for updates...";
+            var (avail, tag, url, err) = await UpdateCheckerService.CheckForUpdateAsync();
+            if (!string.IsNullOrEmpty(err))
+            {
+                TxtUpdateStatus.Text = "Update check failed (click to open Releases)";
+                Win32ShellService.Launch(url);
+                return;
+            }
+            if (avail)
+            {
+                TxtUpdateStatus.Text = $"Update available: {tag} (click to download)";
+                NotificationService.AddToast("Smart DE Update", $"New Version {tag} Available", "Opening GitHub Releases.");
+                Win32ShellService.Launch(url);
+            }
+            else
+            {
+                TxtUpdateStatus.Text = $"You're up to date ({tag})";
+                NotificationService.AddToast("Smart DE", "Up to Date", $"Latest release on GitHub: {tag}");
+            }
+        }
+
         private void UpdateDesktopWallpaperStatus()
         {
             string t = ConfigService.Current.DesktopWallpaperType;
@@ -1372,6 +1492,7 @@ namespace GrouvyaDesktop.Views
             };
             if (dlg.ShowDialog() == true && ConfigService.ImportFromFile(dlg.FileName))
             {
+                SyncControlsFromConfig();
                 ThemeEngine.SetTheme(ConfigService.Current.ThemeName, ConfigService.Current.AccentColor, ConfigService.Current.TransparencyPercent);
                 TraySettingsChanged?.Invoke();
                 DesktopIconsToggled?.Invoke();
@@ -1381,6 +1502,41 @@ namespace GrouvyaDesktop.Views
         }
 
         private void BtnEmojiFolderIcon_Click(object sender, RoutedEventArgs e) => EmojiFolderIconRequested?.Invoke();
+
+        private void SyncControlsFromConfig()
+        {
+            _initializing = true;
+            try
+            {
+                SliderTransparency.Value = ConfigService.Current.TransparencyPercent;
+                SliderImageBlend.Value = ConfigService.Current.BackgroundImageBlendPercent;
+                ChkUseCustomColors.IsChecked = ConfigService.Current.UseCustomColors;
+                ChkReplaceTaskbar.IsChecked = ConfigService.Current.ReplaceWindowsTaskbar;
+                ChkRunAsShellService.IsChecked = ConfigService.Current.RunAsWindowsShellService;
+                ChkSnapAssist.IsChecked = ConfigService.Current.EnableSnapAssist;
+                ChkWindowAnimations.IsChecked = ConfigService.Current.EnableWindowAnimations;
+                ChkHotCorners.IsChecked = ConfigService.Current.EnableHotCorners;
+                ChkStyleWindows.IsChecked = ConfigService.Current.StyleWindowsWithTheme;
+                ChkStartWithWindows.IsChecked = ConfigService.Current.StartWithWindows;
+                ChkTopBarCpu.IsChecked = ConfigService.Current.ShowTopBarCpu;
+                ChkTopBarRam.IsChecked = ConfigService.Current.ShowTopBarRam;
+                ChkTopBarNetSpeed.IsChecked = ConfigService.Current.ShowTopBarNetSpeed;
+                ChkAutoAudioDuck.IsChecked = ConfigService.Current.EnableAutoAudioDucking;
+                ChkMinimizeOthersOnFocus.IsChecked = ConfigService.Current.MinimizeOthersOnFocus;
+                ChkShowDesktopIcons.IsChecked = ConfigService.Current.ShowDesktopIcons;
+                ChkMonochromeIcons.IsChecked = ConfigService.Current.UseMonochromeIcons;
+                ChkAiAbstractBg.IsChecked = ConfigService.Current.EnableAiAbstractBg;
+                ChkAutoThemeSchedule.IsChecked = ConfigService.Current.EnableAutoThemeSchedule;
+                ChkSmartDesktopStacks.IsChecked = ConfigService.Current.UseSmartDesktopCategories;
+                ChkDesktopWidgets.IsChecked = ConfigService.Current.ShowDesktopWidgets;
+                SyncShellServiceUiState();
+                UpdateDesktopWallpaperStatus();
+            }
+            finally
+            {
+                _initializing = false;
+            }
+        }
 
         private void BtnClose_Click(object sender, RoutedEventArgs e) => Hide();
     }

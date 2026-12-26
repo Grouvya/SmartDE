@@ -52,11 +52,36 @@ namespace GrouvyaDesktop.Views
             TxtBinaryInfo.Foreground = ThemeEngine.TextSecondaryBrush;
             TxtMetaFooter.Foreground = ThemeEngine.TextSecondaryBrush;
 
-            foreach (var b in new[] { BtnOpenFile, BtnClose })
+            foreach (var b in new[] { BtnCopyHash, BtnOpenFile, BtnClose })
             {
                 b.Background = ThemeEngine.SurfaceBrush;
                 b.Foreground = fg;
                 b.BorderBrush = ThemeEngine.BorderBrush;
+            }
+        }
+
+        private async void BtnCopyHash_Click(object sender, RoutedEventArgs e)
+        {
+            if (string.IsNullOrWhiteSpace(_currentPath) || !File.Exists(_currentPath)) return;
+            BtnCopyHash.IsEnabled = false;
+            BtnCopyHash.Content = "Hashing...";
+            try
+            {
+                string path = _currentPath;
+                string hex = await System.Threading.Tasks.Task.Run(() =>
+                {
+                    using var fs = File.OpenRead(path);
+                    byte[] hash = SHA256.HashData(fs);
+                    return Convert.ToHexString(hash).ToLowerInvariant();
+                });
+                ClipboardService.CopyToClipboard(hex);
+                NotificationService.AddToast("SHA-256 Copied", Path.GetFileName(_currentPath), hex[..16] + "…");
+            }
+            catch { }
+            finally
+            {
+                BtnCopyHash.Content = "SHA-256";
+                BtnCopyHash.IsEnabled = true;
             }
         }
 

@@ -70,10 +70,28 @@
                     </Grid>
                     <TextBlock x:Name="TxtWorldClock" Text="ZRH 00:00  •  LON 00:00  •  NYC 00:00  •  TYO 00:00"
                                FontFamily="{StaticResource MonoFont}" FontSize="10" Opacity="0.78" Margin="0,3,0,0"/>
+                    <Grid Margin="0,5,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBox x:Name="TxtMiniCalc" Grid.Column="0" Padding="5,2" FontFamily="{StaticResource MonoFont}" FontSize="11"
+                                 TextChanged="TxtMiniCalc_TextChanged" ToolTip="Quick Math / Conversion (e.g. 1280*0.75, 50 eur to usd)"/>
+                        <Button x:Name="BtnMiniCalcResult" Grid.Column="1" Click="BtnMiniCalcResult_Click" Content="=" Padding="8,2" Margin="4,0,0,0"
+                                FontFamily="{StaticResource MonoFont}" FontSize="11" BorderThickness="1" Cursor="Hand" ToolTip="Click to copy result"/>
+                    </Grid>
                 </StackPanel>
             </Border>
 
-            <TextBlock x:Name="LblNote" Grid.Row="3" Text="Sticky Note" FontSize="11.5" FontWeight="SemiBold" Margin="0,0,0,4"/>
+            <Grid Grid.Row="3" Margin="0,0,0,4">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock x:Name="LblNote" Text="Sticky Note" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                    <Button x:Name="BtnNote1" Click="BtnNoteTab_Click" Tag="0" Content="1" Padding="6,1" Margin="0,0,3,0" FontSize="10" BorderThickness="1" Cursor="Hand"/>
+                    <Button x:Name="BtnNote2" Click="BtnNoteTab_Click" Tag="1" Content="2" Padding="6,1" Margin="0,0,3,0" FontSize="10" BorderThickness="1" Cursor="Hand"/>
+                    <Button x:Name="BtnNote3" Click="BtnNoteTab_Click" Tag="2" Content="3" Padding="6,1" FontSize="10" BorderThickness="1" Cursor="Hand"/>
+                </StackPanel>
+                <StackPanel x:Name="NoteColorDots" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+            </Grid>
 
             <Border x:Name="NoteBox" Grid.Row="4" CornerRadius="10" BorderThickness="1" Padding="8" MinHeight="85">
                 <TextBox x:Name="TxtStickyNote"
