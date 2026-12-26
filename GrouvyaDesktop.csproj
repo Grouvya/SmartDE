@@ -14,9 +14,9 @@
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <Product>Smart DE</Product>
     <Title>Smart DE</Title>
-    <Version>19.8.0</Version>
-    <AssemblyVersion>19.8.0.0</AssemblyVersion>
-    <FileVersion>19.8.0.0</FileVersion>
+    <Version>19.8.1</Version>
+    <AssemblyVersion>19.8.1.0</AssemblyVersion>
+    <FileVersion>19.8.1.0</FileVersion>
   </PropertyGroup>
 
   <ItemGroup>

@@ -848,6 +848,8 @@ namespace GrouvyaDesktop.Services
         /// blocks the UI. Failures are caught and written to app.log instead of
         /// failing silently; for shell: targets an Explorer fallback is tried.
         /// </summary>
+        [ThreadStatic] private static bool _launchRetryInProgress;
+
         public static void Launch(string target, string arguments = "", bool asAdmin = false)
         {
             if (string.IsNullOrWhiteSpace(target))
@@ -862,6 +864,46 @@ namespace GrouvyaDesktop.Services
                 LogLaunchFailure(target, arguments, new ArgumentException("Store app target has an empty AppUserModelID."));
                 return;
             }
+
+            if (AttemptLaunch(target, arguments, asAdmin)) return;
+
+            // Shell-replacement mode: packaged apps (including Windows
+            // Settings) and ms-settings: URIs activate through the Windows
+            // experience hosts / shell plumbing that explorer normally
+            // keeps alive. If the first attempt failed, bring the hosts up
+            // via the Shell Compatibility layer and retry exactly once —
+            // the failure and the retry are both logged, never silent.
+            if (!asAdmin && !_launchRetryInProgress &&
+                IsPackagedOrSettingsTarget(target) && ShellCompatService.IsShellModeActive())
+            {
+                _launchRetryInProgress = true;
+                try
+                {
+                    LogLaunchFailure(target, arguments, new InvalidOperationException(
+                        "Launch failed in shell mode — ensuring Windows experience hosts are running, then retrying once."));
+                    ShellCompatService.EnsureExperienceHostsRunning();
+                    AttemptLaunch(target, arguments, asAdmin);
+                }
+                catch (Exception ex)
+                {
+                    LogLaunchFailure(target, arguments, ex);
+                }
+                finally
+                {
+                    _launchRetryInProgress = false;
+                }
+            }
+        }
+
+        private static bool IsPackagedOrSettingsTarget(string target) =>
+            target.StartsWith("shell:AppsFolder\\", StringComparison.OrdinalIgnoreCase) ||
+            target.StartsWith("ms-settings:", StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>One launch attempt: ShellExecute, plus the Explorer
+        /// fallback for shell: targets. Returns true when the target was
+        /// started (by either path); every failure is logged.</summary>
+        private static bool AttemptLaunch(string target, string arguments, bool asAdmin)
+        {
             try
             {
                 var psi = new ProcessStartInfo
@@ -872,6 +914,7 @@ namespace GrouvyaDesktop.Services
                 };
                 if (asAdmin) psi.Verb = "runas";
                 Process.Start(psi);
+                return true;
             }
             catch (Exception ex)
             {
@@ -886,9 +929,11 @@ namespace GrouvyaDesktop.Services
                         {
                             UseShellExecute = true
                         });
+                        return true;
                     }
                     catch (Exception ex2) { LogLaunchFailure($"explorer.exe \"{target}\"", "", ex2); }
                 }
+                return false;
             }
         }
 

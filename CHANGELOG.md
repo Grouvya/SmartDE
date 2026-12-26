@@ -1,5 +1,32 @@
 # Smart DE — Changelog
 
+## What's new in 19.8.1
+
+A fix release for shell-replacement mode. If you use Smart DE **as your Windows shell**,
+Windows Settings, most Store apps and the Windows WiFi UI could stop working — because
+explorer.exe normally starts the Windows components those apps depend on, and it never
+runs when Smart DE is the shell. Smart DE now does those jobs itself:
+
+- **Shell Compatibility layer** — in shell-replacement mode Smart DE now starts the
+  Windows experience hosts (Shell Experience Host, Start Menu Experience Host, Search,
+  Text Input Host) at sign-in and quietly restarts them if they exit, so Windows
+  Settings, Store apps and the WiFi / network flyouts work again.
+- **Explorer companion** — new setting **Settings → Tray & Shell → "Keep Explorer
+  running for compatibility"** (on by default): explorer.exe stays resident in the
+  background purely as a file manager — no taskbar appears, Smart DE stays your
+  shell — which fixes the apps that simply need Explorer to exist.
+- **Your startup programs run again** — Smart DE now processes the Run / RunOnce
+  registry keys and both Startup folders at sign-in, exactly like Explorer does
+  (new setting, on by default).
+- **Self-healing launches** — if opening Windows Settings or a Store app still fails
+  in shell mode, Smart DE brings the Windows hosts up and retries once automatically,
+  and logs what happened instead of failing silently.
+
+Note: Smart DE's own WiFi panel (Top Bar → network) never depended on the Windows
+shell and keeps working either way.
+
+---
+
 ## What's new in 19.8.0
 
 Smart DE 19.8.0 is the biggest update yet — it closes the gaps between Smart DE and the
@@ -30,6 +57,33 @@ Windows shell it replaces:
 ---
 
 ## Full changelog
+
+### Shell Compatibility (19.8.1)
+- New **Shell Compatibility layer**, active only in shell-replacement mode
+  (Shell Service Mode, watchdog-service launches, or the Winlogon shell registry
+  value pointing at Smart DE). In normal mode nothing changes — Explorer is the
+  shell and already does all of this.
+- **Experience hosts**: Shell Experience Host, Start Menu Experience Host,
+  Search Host and Text Input Host are activated at shell start via the Windows
+  packaged-app activation API, and a watchdog (every 30 s, rate-limited)
+  relaunches any that exit. This is what makes Windows Settings, Store-app
+  activation and the Windows WiFi / network flyouts work without Explorer.
+- **Explorer companion**: explorer.exe is kept resident as a COM server
+  (`/factory … -Embedding`) — it hosts file-manager functionality for other
+  apps but creates no taskbar while Smart DE is the registered shell.
+  New setting: **"Keep Explorer running for compatibility (fixes Settings &
+  Store apps)"**, on by default.
+- **Startup items**: HKCU/HKLM Run keys (including the 32-bit views), RunOnce
+  keys (values deleted with normal Windows semantics) and the per-user and
+  common Startup folders are processed once at shell start. Entries pointing
+  at explorer.exe or Smart DE itself are skipped. New setting: **"Run startup
+  programs in Shell Mode"**, on by default.
+- **Launch retry**: a failed Windows Settings / Store-app launch in shell mode
+  now ensures the experience hosts are running and retries once; every failure
+  is written to the log (`%AppData%\GrouvyaDesktop\app.log`).
+- Smart DE does not stop or disable any Windows service (including WLAN) —
+  the Windows network UI recovers through the experience hosts above, and
+  Smart DE's own WiFi panel works independently of the shell as before.
 
 ### Apps & Start Menu
 - Microsoft Store / packaged apps are discovered automatically and merged into the

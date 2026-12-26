@@ -289,6 +289,13 @@ namespace GrouvyaDesktop
             // Top Bar / Dock reserved strips even when they ignore the work area.
             WorkAreaGuardService.Start();
 
+            // Shell Compatibility layer: in shell-replacement mode explorer
+            // never runs, so Smart DE itself starts the Windows experience
+            // hosts (Settings / Store-app activation, WiFi flyouts), keeps
+            // an Explorer companion resident and processes the startup
+            // items. Runs on a background task; a no-op in normal mode.
+            ShellCompatService.Start();
+
             // Global Hotkeys, Window Rules, Window Styling, Auto-Tiling & Drag-to-Edge Snap Assist
             SnapAssistService.Start();
             WindowRulesService.Start();
@@ -445,6 +452,7 @@ namespace GrouvyaDesktop
 
                 SnapAssistService.Stop();
                 WorkAreaGuardService.Stop();
+                ShellCompatService.Stop();
                 HotkeyService.UnregisterAll();
                 // (taskbar restore happens at the end of CleanupShell,
                 //  skipped while service mode is active)

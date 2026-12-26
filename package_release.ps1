@@ -2,7 +2,7 @@ $ProgressPreference = "SilentlyContinue"
 & "d:\Development\Desktop Environment\publish.ps1"
 $dist = "d:\Development\Desktop Environment\dist"
 New-Item -ItemType Directory -Force -Path $dist | Out-Null
-$zip = Join-Path $dist "SmartDE-v19.8.0-win-x64.zip"
+$zip = Join-Path $dist "SmartDE-v19.8.1-win-x64.zip"
 if (Test-Path $zip) { Remove-Item $zip -Force }
 Compress-Archive -Path @(
     "d:\Development\Desktop Environment\publish\win-x64\GrouvyaDesktop.exe",

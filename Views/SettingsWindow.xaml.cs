@@ -49,6 +49,8 @@ namespace GrouvyaDesktop.Views
             ChkStyleWindows.IsChecked = ConfigService.Current.StyleWindowsWithTheme;
             ChkStartWithWindows.IsChecked = ConfigService.Current.StartWithWindows;
             ChkServiceKeepRunning.IsChecked = ConfigService.Current.ServiceKeepRunning;
+            ChkKeepExplorerCompat.IsChecked = ConfigService.Current.KeepExplorerForCompatibility;
+            ChkProcessStartupItems.IsChecked = ConfigService.Current.ProcessStartupItems;
             ChkTopBarCpu.IsChecked = ConfigService.Current.ShowTopBarCpu;
             ChkTopBarRam.IsChecked = ConfigService.Current.ShowTopBarRam;
             ChkTopBarNetSpeed.IsChecked = ConfigService.Current.ShowTopBarNetSpeed;
@@ -337,6 +339,10 @@ namespace GrouvyaDesktop.Views
             TxtServiceStatus.Foreground = fg;
             TxtServiceHint.Foreground = ThemeEngine.TextSecondaryBrush;
             ChkServiceKeepRunning.Foreground = fg;
+            LblShellCompat.Foreground = fg;
+            TxtShellCompatHint.Foreground = ThemeEngine.TextSecondaryBrush;
+            ChkKeepExplorerCompat.Foreground = fg;
+            ChkProcessStartupItems.Foreground = fg;
             foreach (var b in new[] { BtnServiceInstall, BtnServiceUninstall, BtnServiceStart, BtnServiceStop, BtnServiceRefresh })
             {
                 b.Background = ThemeEngine.SurfaceBrush;
@@ -744,6 +750,30 @@ namespace GrouvyaDesktop.Views
                 "Uninstall Windows Service", MessageBoxButton.YesNo, MessageBoxImage.Question);
             if (res != MessageBoxResult.Yes) return;
             RunServiceAction("--uninstall-service", () => ServiceManager.Uninstall(), "uninstall");
+        }
+
+        // ---------------------------------------------------------------
+        // Shell Compatibility — pass 4
+        // ---------------------------------------------------------------
+
+        private void ChkKeepExplorerCompat_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_initializing) return;
+            ConfigService.Current.KeepExplorerForCompatibility = ChkKeepExplorerCompat.IsChecked == true;
+            ConfigService.Save();
+            // Turning it on while shell mode is active starts the Explorer
+            // companion right away; turning it off leaves the already
+            // running explorer.exe alone (it belongs to the session) and
+            // simply stops Smart DE from relaunching it.
+            if (ConfigService.Current.KeepExplorerForCompatibility)
+                ShellCompatService.StartExplorerCompanionIfNeeded();
+        }
+
+        private void ChkProcessStartupItems_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_initializing) return;
+            ConfigService.Current.ProcessStartupItems = ChkProcessStartupItems.IsChecked == true;
+            ConfigService.Save();
         }
 
         private void BtnServiceStart_Click(object sender, RoutedEventArgs e) =>
@@ -1689,6 +1719,8 @@ namespace GrouvyaDesktop.Views
                 ChkStyleWindows.IsChecked = ConfigService.Current.StyleWindowsWithTheme;
                 ChkStartWithWindows.IsChecked = ConfigService.Current.StartWithWindows;
                 ChkServiceKeepRunning.IsChecked = ConfigService.Current.ServiceKeepRunning;
+                ChkKeepExplorerCompat.IsChecked = ConfigService.Current.KeepExplorerForCompatibility;
+                ChkProcessStartupItems.IsChecked = ConfigService.Current.ProcessStartupItems;
                 RefreshServiceStatusUi();
                 ChkTopBarCpu.IsChecked = ConfigService.Current.ShowTopBarCpu;
                 ChkTopBarRam.IsChecked = ConfigService.Current.ShowTopBarRam;

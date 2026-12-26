@@ -35,6 +35,8 @@ namespace GrouvyaDesktop.Models
         public bool EnableWindowAnimations { get; set; } = true;
         public bool StartWithWindows { get; set; } = false;
         public bool ServiceKeepRunning { get; set; } = true; // watchdog service restarts the UI after a crash (not after a deliberate Exit)
+        public bool KeepExplorerForCompatibility { get; set; } = true; // shell mode: keep explorer.exe resident (COM companion, no taskbar) so Settings/Store apps & shell features keep working
+        public bool ProcessStartupItems { get; set; } = true; // shell mode: process Run/RunOnce keys + Startup folders at sign-in, like explorer does
         public bool ShowDesktopIcons { get; set; } = true;
         public bool ShowStoreApps { get; set; } = true;
         public List<string> RunHistory { get; set; } = new();

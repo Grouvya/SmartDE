@@ -401,6 +401,18 @@
 
                                 <Border Style="{StaticResource SettingsSectionCard}">
                                     <StackPanel>
+                                        <TextBlock x:Name="LblShellCompat" Text="Shell Compatibility (Shell-Replacement Mode)" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                                        <TextBlock x:Name="TxtShellCompatHint" FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,8"
+                                                   Text="When Smart DE replaces the Windows shell, explorer.exe no longer starts the pieces that Windows Settings, Store apps and the WiFi / network flyouts depend on — and your startup programs never run. Smart DE can do those jobs itself: it starts the Windows experience hosts, keeps a background Explorer process resident (no taskbar — Smart DE stays the shell), and runs your startup programs at sign-in."/>
+                                        <CheckBox x:Name="ChkKeepExplorerCompat" Content="Keep Explorer running for compatibility (fixes Settings &amp; Store apps)" FontSize="12.5"
+                                                  Checked="ChkKeepExplorerCompat_Changed" Unchecked="ChkKeepExplorerCompat_Changed" Margin="0,0,0,8"/>
+                                        <CheckBox x:Name="ChkProcessStartupItems" Content="Run startup programs in Shell Mode (Run keys &amp; Startup folders, like Explorer)" FontSize="12.5"
+                                                  Checked="ChkProcessStartupItems_Changed" Unchecked="ChkProcessStartupItems_Changed" Margin="0,0,0,0"/>
+                                    </StackPanel>
+                                </Border>
+
+                                <Border Style="{StaticResource SettingsSectionCard}">
+                                    <StackPanel>
                                         <TextBlock x:Name="LblTraySettings" Text="Top Bar Tray Icons (Show / Hide)" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,6"/>
                                         <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
                                             <Button x:Name="BtnTrayShowAll" Click="BtnTrayShowAll_Click" Content="Show All" Padding="9,4" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand"/>
