@@ -12,7 +12,7 @@
         <!-- UI polish pass: every clickable bar item shares the one hover chip. -->
         <Style TargetType="Button" BasedOn="{StaticResource HoverChipButtonStyle}"/>
     </Window.Resources>
-    <Border x:Name="BarRoot" CornerRadius="0,0,14,14" BorderThickness="1,0,1,1" Margin="6,0,6,0" Padding="8,0">
+    <Border x:Name="BarRoot" CornerRadius="0,0,14,14" BorderThickness="1,0,1,1" Margin="6,0,6,0" Padding="8,0" ClipToBounds="True">
         <Border.Effect>
             <DropShadowEffect Color="Black" BlurRadius="14" ShadowDepth="2" Opacity="0.35"/>
         </Border.Effect>
@@ -22,6 +22,17 @@
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
+            <!-- Row 0 = the main bar row. Row 1 = the overflow row: when the
+                 capsules' total desired width exceeds the bar width, the bar
+                 grows to twice its height and lower-priority capsules move
+                 to row 1 (see EvaluateTopBarOverflow in the code-behind).
+                 Row heights are driven from code so they always match the
+                 AppBar reservation. ClipToBounds on BarRoot is the final
+                 guarantee that nothing can ever paint outside the bar. -->
+            <Grid.RowDefinitions>
+                <RowDefinition x:Name="MainRow" Height="40" />
+                <RowDefinition x:Name="OverflowRow" Height="0" />
+            </Grid.RowDefinitions>
             <Border Grid.ColumnSpan="3" Height="1" VerticalAlignment="Top" Margin="6,0,6,0" IsHitTestVisible="False">
                 <Border.Background>
                     <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
@@ -33,7 +44,7 @@
             </Border>
 
             <!-- Left: Start, Search, Workspaces, Window Stacker, Dropdown Terminal -->
-            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+            <StackPanel x:Name="LeftPanel" Grid.Column="0" Grid.Row="0" Orientation="Horizontal" VerticalAlignment="Center">
                 <Button x:Name="BtnStart" Click="BtnStart_Click" ToolTip="Smart DE Menu &amp; Apps"
                         Padding="7,4" Margin="0,0,3,0" Cursor="Hand" BorderThickness="0">
                     <StackPanel Orientation="Horizontal">
@@ -93,7 +104,7 @@
             </StackPanel>
 
             <!-- Right: grouped capsules — Media | Monitors | Tray | Tools | Status | Clock & Weather | User -->
-            <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+            <StackPanel x:Name="RightPanel" Grid.Column="2" Grid.Row="0" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
 
                 <!-- Media Controls Capsule -->
                 <Border x:Name="MediaPill" Style="{StaticResource CapsuleBorderStyle}" Margin="0,0,6,0">
@@ -124,7 +135,7 @@
                     <StackPanel Orientation="Horizontal">
                         <Button x:Name="BtnStats" Click="BtnStats_Click" ToolTip="Open System Resource Statistics (CPU, GPU, RAM, Disks, Network)"
                                 Padding="6,3" Margin="0,0,1,0" Cursor="Hand" BorderThickness="0">
-                            <TextBlock x:Name="TxtMiniStats" Text="CPU 0%  RAM 0%" FontFamily="{StaticResource MonoFont}" FontSize="11"/>
+                            <TextBlock x:Name="TxtMiniStats" Text="CPU 0%  RAM 0%" FontFamily="{StaticResource MonoFont}" FontSize="11" MaxWidth="190" TextTrimming="CharacterEllipsis"/>
                         </Button>
                         <Button x:Name="BtnTaskManager" Click="BtnTaskManager_Click" ToolTip="Open Windows Task Manager"
                                 Padding="5,3" Cursor="Hand" BorderThickness="0">
@@ -284,7 +295,7 @@
                         </Button>
                         <Button x:Name="BtnWeather" Click="BtnWeather_Click" ToolTip="Live Weather &amp; 5-Day Forecast"
                                 Padding="6,3" Cursor="Hand" BorderThickness="0" VerticalAlignment="Center">
-                            <TextBlock x:Name="TxtWeather" Text="☀ --°C" FontSize="{StaticResource FontSizeBody}" FontWeight="SemiBold"/>
+                            <TextBlock x:Name="TxtWeather" Text="☀ --°C" FontSize="{StaticResource FontSizeBody}" FontWeight="SemiBold" MaxWidth="110" TextTrimming="CharacterEllipsis"/>
                         </Button>
                     </StackPanel>
                 </Border>
@@ -300,10 +311,19 @@
                                 <Image x:Name="ImgAvatar" Stretch="UniformToFill" Visibility="Collapsed"/>
                             </Grid>
                         </Border>
-                        <TextBlock x:Name="TxtUserName" Text="User" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="TxtUserName" Text="User" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" MaxWidth="110" TextTrimming="CharacterEllipsis"/>
                     </StackPanel>
                 </Button>
             </StackPanel>
+
+            <!-- Overflow row (row 1): capsules that no longer fit in row 0
+                 are moved here by EvaluateTopBarOverflow — Tray first, then
+                 Tools, Media, Monitors, Status. Right-aligned like row 0's
+                 right side; spans the full width so it can use the space
+                 under the flexible centre column too. -->
+            <StackPanel x:Name="OverflowPanel" Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="3"
+                        Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center"
+                        Visibility="Collapsed" />
         </Grid>
     </Border>
 </Window>

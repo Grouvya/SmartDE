@@ -1,5 +1,34 @@
 # Smart DE — Changelog
 
+## What's new in 19.8.2
+
+A fix release from real-world use:
+
+- **Fixed the "Class not registered" error when opening some apps** — Microsoft Store
+  (packaged) apps are now started through Windows' app activation manager on a
+  dedicated thread, the way Windows itself does it, instead of through the shell
+  shortcut that depended on Explorer. If activation still fails, Smart DE starts its
+  Explorer companion and retries, then falls back to Explorer directly — and if an app
+  genuinely can't open, you now get Smart DE's own "Couldn't open …" notification
+  instead of a raw Windows error dialog. The exact failure is written to the log.
+- **Top Bar grows a second row instead of overlapping** — when the Top Bar's capsules
+  (tray icons, clock, media, …) no longer fit on one row — many tray icons, high DPI
+  scaling, smaller screens — the bar now automatically doubles its height and moves
+  the extra capsules to a second row. Maximized windows respect the taller bar, and
+  the bar shrinks back to one row as soon as everything fits again.
+- **Windows can't slide under the Top Bar anymore** — the window guard now also
+  checks windows that were already open when Smart DE started, windows the moment
+  they appear or come to the front, and re-checks every few seconds. Borderless apps
+  that maximize over the whole screen (Chrome, Electron apps) are now correctly
+  told apart from true fullscreen games/video, which are still left alone.
+- **New app icons** — Smart DE's own icons (app + settings) were redrawn as crisp
+  vector artwork with proper transparency and every Windows size from 16 px to
+  256 px, so they stay sharp in the taskbar, Alt-Tab, shortcuts and Settings.
+- **A face in the About card** — Settings → About Me now shows the developer's
+  photo as a round avatar next to the bio.
+
+---
+
 ## What's new in 19.8.1
 
 A fix release for shell-replacement mode. If you use Smart DE **as your Windows shell**,

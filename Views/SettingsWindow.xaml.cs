@@ -267,6 +267,8 @@ namespace GrouvyaDesktop.Views
             TxtWebWallpaperUrl.BorderBrush = ThemeEngine.BorderBrush;
             ImgSettingsLogo.Source = ColorfulIconHelper.GetSettingsLogo();
             ImgAboutLogo.Source = ColorfulIconHelper.GetAppLogo();
+            var authorPhoto = ColorfulIconHelper.GetAuthorPhoto();
+            if (authorPhoto != null) AboutAvatarBrush.ImageSource = authorPhoto;
             AboutCard.Background = ThemeEngine.SurfaceBrush;
             AboutCard.BorderBrush = ThemeEngine.BorderBrush;
             TxtAboutTitle.Foreground = fg;

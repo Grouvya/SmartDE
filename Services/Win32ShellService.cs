@@ -150,6 +150,51 @@ namespace GrouvyaDesktop.Services
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         private static extern int RegisterWindowMessage(string lpString);
 
+        // ShellExecuteEx — used by the launch path instead of
+        // Process.Start(UseShellExecute = true) so failures come back as
+        // error codes: SEE_MASK_FLAG_NO_UI stops Windows from showing its
+        // own raw error dialogs (the "Class not registered" popup of
+        // 19.8.1), SEE_MASK_NOCLOSEPROCESS + SEE_MASK_NOASYNC are the
+        // recommended flags for ShellExecuteEx callers.
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct SHELLEXECUTEINFO
+        {
+            public int cbSize;
+            public uint fMask;
+            public IntPtr hwnd;
+            [MarshalAs(UnmanagedType.LPWStr)] public string? lpVerb;
+            [MarshalAs(UnmanagedType.LPWStr)] public string? lpFile;
+            [MarshalAs(UnmanagedType.LPWStr)] public string? lpParameters;
+            [MarshalAs(UnmanagedType.LPWStr)] public string? lpDirectory;
+            public int nShow;
+            public IntPtr hInstApp;
+            public IntPtr lpIDList;
+            [MarshalAs(UnmanagedType.LPWStr)] public string? lpClass;
+            public IntPtr hkeyClass;
+            public uint dwHotKey;
+            public IntPtr hIconOrMonitor;
+            public IntPtr hProcess;
+        }
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool ShellExecuteEx(ref SHELLEXECUTEINFO lpExecInfo);
+
+        [DllImport("kernel32.dll")]
+        private static extern bool CloseHandle(IntPtr hObject);
+
+        private const uint SEE_MASK_NOCLOSEPROCESS = 0x00000040;
+        private const uint SEE_MASK_NOASYNC = 0x00000100;
+        private const uint SEE_MASK_FLAG_NO_UI = 0x00000400;
+
+        /// <summary>The Top Bar's CURRENT reserved height in DIPs — the base
+        /// height (34 compact / 40 normal) × the row count (the bar grows to
+        /// two rows when its content overflows). TopBarWindow keeps this in
+        /// sync on every AppBar (re)registration; WorkAreaGuardService reads
+        /// it so its enforced top strip always matches the real reservation,
+        /// including while the bar is doubled.</summary>
+        public static int CurrentTopBarHeightDip { get; set; }
+
         private const uint ABM_NEW = 0x00000000;
         private const uint ABM_REMOVE = 0x00000001;
         private const uint ABM_QUERYPOS = 0x00000002;
@@ -838,19 +883,27 @@ namespace GrouvyaDesktop.Services
 
         /// <summary>
         /// The one launch path used by the Start Menu, desktop icons, the Dock,
-        /// the Run dialog and every ms-settings: deep link. ShellExecute handles
-        /// plain exe paths, protocol URIs (ms-settings:, https:) and shell
-        /// parsing names — including "shell:AppsFolder\&lt;AppUserModelID&gt;",
-        /// which is THE supported way to start a packaged (Microsoft Store)
-        /// app: packaged apps have no reliably launchable exe path (the
-        /// WindowsApps folder is ACL-locked), they must be activated through
-        /// their AUMID. Process.Start returns immediately, so launching never
-        /// blocks the UI. Failures are caught and written to app.log instead of
-        /// failing silently; for shell: targets an Explorer fallback is tried.
+        /// the Run dialog, the Command Palette and every ms-settings: deep link.
+        ///
+        /// Packaged (Microsoft Store) apps — targets of the form
+        /// "shell:AppsFolder\&lt;AppUserModelID&gt;" — are activated through
+        /// PackagedAppActivator (IApplicationActivationManager on a dedicated
+        /// STA thread, with the Explorer-companion retry and a CreateProcess
+        /// Explorer fallback). They are deliberately NOT ShellExecuted: the
+        /// parsing name routes through shell COM plumbing hosted by
+        /// explorer.exe, which is exactly what produced the raw Windows
+        /// "Class not registered" (0x80040154) dialog when Explorer was not
+        /// running as the shell (19.8.2 fix).
+        ///
+        /// Everything else goes through ShellExecuteEx with
+        /// SEE_MASK_FLAG_NO_UI, so a failure returns an error code to us —
+        /// it is logged (with the HRESULT / Win32 error) and surfaced as
+        /// Smart DE's own "Couldn't open …" toast instead of a system
+        /// dialog. Launching never throws and never blocks the UI.
         /// </summary>
         [ThreadStatic] private static bool _launchRetryInProgress;
 
-        public static void Launch(string target, string arguments = "", bool asAdmin = false)
+        public static void Launch(string target, string arguments = "", bool asAdmin = false, string? displayName = null)
         {
             if (string.IsNullOrWhiteSpace(target))
             {
@@ -865,14 +918,28 @@ namespace GrouvyaDesktop.Services
                 return;
             }
 
+            // Packaged apps: the activation-manager route (see class doc).
+            // Packaged apps have no reliably launchable exe path (the
+            // WindowsApps folder is ACL-locked) — the AUMID is the app.
+            if (!asAdmin && IsPackagedTarget(target))
+            {
+                string aumid = target.Substring("shell:AppsFolder\\".Length);
+                var result = PackagedAppActivator.Activate(aumid, arguments);
+                if (result.Success) return;
+                LogLaunchFailure(target, arguments, new COMException(
+                    $"Packaged app activation failed (HRESULT 0x{result.HResult:X8}).", result.HResult));
+                ShowLaunchFailureToast(displayName, target);
+                return;
+            }
+
             if (AttemptLaunch(target, arguments, asAdmin)) return;
 
-            // Shell-replacement mode: packaged apps (including Windows
-            // Settings) and ms-settings: URIs activate through the Windows
-            // experience hosts / shell plumbing that explorer normally
-            // keeps alive. If the first attempt failed, bring the hosts up
-            // via the Shell Compatibility layer and retry exactly once —
-            // the failure and the retry are both logged, never silent.
+            // Shell-replacement mode: ms-settings: URIs (Windows Settings
+            // deep links) activate through the Windows experience hosts /
+            // shell plumbing that explorer normally keeps alive. If the
+            // first attempt failed, bring the hosts up via the Shell
+            // Compatibility layer and retry exactly once — the failure and
+            // the retry are both logged, never silent.
             if (!asAdmin && !_launchRetryInProgress &&
                 IsPackagedOrSettingsTarget(target) && ShellCompatService.IsShellModeActive())
             {
@@ -882,7 +949,7 @@ namespace GrouvyaDesktop.Services
                     LogLaunchFailure(target, arguments, new InvalidOperationException(
                         "Launch failed in shell mode — ensuring Windows experience hosts are running, then retrying once."));
                     ShellCompatService.EnsureExperienceHostsRunning();
-                    AttemptLaunch(target, arguments, asAdmin);
+                    if (AttemptLaunch(target, arguments, asAdmin)) return;
                 }
                 catch (Exception ex)
                 {
@@ -893,59 +960,149 @@ namespace GrouvyaDesktop.Services
                     _launchRetryInProgress = false;
                 }
             }
+
+            // A user-facing launch failed for good: Smart DE's own toast
+            // replaces the raw Windows error dialog users used to get.
+            if (displayName != null || IsPackagedOrSettingsTarget(target))
+                ShowLaunchFailureToast(displayName, target);
         }
+
+        private static bool IsPackagedTarget(string target) =>
+            target.StartsWith("shell:AppsFolder\\", StringComparison.OrdinalIgnoreCase) &&
+            target.Length > "shell:AppsFolder\\".Length;
 
         private static bool IsPackagedOrSettingsTarget(string target) =>
             target.StartsWith("shell:AppsFolder\\", StringComparison.OrdinalIgnoreCase) ||
             target.StartsWith("ms-settings:", StringComparison.OrdinalIgnoreCase);
 
-        /// <summary>One launch attempt: ShellExecute, plus the Explorer
-        /// fallback for shell: targets. Returns true when the target was
-        /// started (by either path); every failure is logged.</summary>
+        /// <summary>One launch attempt via ShellExecuteEx (no shell error
+        /// UI), plus the Explorer fallback for non-AppsFolder shell:
+        /// targets. Returns true when the target was started (by either
+        /// path); every failure is logged with its error code.</summary>
         private static bool AttemptLaunch(string target, string arguments, bool asAdmin)
         {
+            if (TryShellExecuteEx(target, arguments, asAdmin, out int errorCode)) return true;
+
+            LogLaunchFailure(target, arguments, new System.ComponentModel.Win32Exception(errorCode,
+                $"ShellExecuteEx failed with error {errorCode}."));
+
+            if (!asAdmin && target.StartsWith("shell:", StringComparison.OrdinalIgnoreCase))
+            {
+                // Fallback for shell parsing names other than AppsFolder
+                // (packaged apps never reach this method): Explorer opens
+                // the same name. CreateProcess (UseShellExecute = false) so
+                // this attempt cannot raise a shell error dialog either.
+                try
+                {
+                    string explorer = Path.Combine(
+                        Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+                    Process.Start(new ProcessStartInfo(explorer, $"\"{target}\"")
+                    {
+                        UseShellExecute = false
+                    });
+                    return true;
+                }
+                catch (Exception ex2) { LogLaunchFailure($"explorer.exe \"{target}\"", "", ex2); }
+            }
+            return false;
+        }
+
+        /// <summary>ShellExecuteEx with SEE_MASK_FLAG_NO_UI |
+        /// SEE_MASK_NOASYNC | SEE_MASK_NOCLOSEPROCESS. .NET's
+        /// Process.Start(UseShellExecute = true) calls the same API
+        /// WITHOUT FLAG_NO_UI, which is why Windows used to show its own
+        /// "Class not registered" / "no application associated" dialogs
+        /// for failed launches — with the flag, the failure is just an
+        /// error code returned to us.</summary>
+        private static bool TryShellExecuteEx(string target, string arguments, bool asAdmin, out int errorCode)
+        {
+            errorCode = 0;
             try
             {
-                var psi = new ProcessStartInfo
+                var sei = new SHELLEXECUTEINFO
                 {
-                    FileName = target,
-                    Arguments = arguments,
-                    UseShellExecute = true
+                    cbSize = Marshal.SizeOf<SHELLEXECUTEINFO>(),
+                    fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+                    hwnd = IntPtr.Zero,
+                    lpVerb = asAdmin ? "runas" : null,
+                    lpFile = target,
+                    lpParameters = string.IsNullOrEmpty(arguments) ? null : arguments,
+                    lpDirectory = null,
+                    nShow = SW_SHOWNORMAL
                 };
-                if (asAdmin) psi.Verb = "runas";
-                Process.Start(psi);
-                return true;
+                bool ok = ShellExecuteEx(ref sei);
+                if (sei.hProcess != IntPtr.Zero) CloseHandle(sei.hProcess);
+                if (!ok) errorCode = Marshal.GetLastWin32Error();
+                return ok;
             }
             catch (Exception ex)
             {
-                LogLaunchFailure(target, arguments, ex);
-                if (!asAdmin && target.StartsWith("shell:", StringComparison.OrdinalIgnoreCase))
-                {
-                    // Fallback for packaged apps / shell shortcuts: Explorer
-                    // activates the same parsing name.
-                    try
-                    {
-                        Process.Start(new ProcessStartInfo("explorer.exe", $"\"{target}\"")
-                        {
-                            UseShellExecute = true
-                        });
-                        return true;
-                    }
-                    catch (Exception ex2) { LogLaunchFailure($"explorer.exe \"{target}\"", "", ex2); }
-                }
+                errorCode = ex.HResult;
                 return false;
             }
+        }
+
+        /// <summary>Smart DE's own failure toast (the notification-centre
+        /// toast every other feature uses) — shown instead of the raw
+        /// Windows error dialog a failed launch used to produce.</summary>
+        private static void ShowLaunchFailureToast(string? displayName, string target)
+        {
+            string name = !string.IsNullOrWhiteSpace(displayName)
+                ? displayName
+                : DeriveLaunchDisplayName(target);
+            Action show = () =>
+            {
+                try
+                {
+                    NotificationService.AddToast("Smart DE", $"Couldn't open {name}",
+                        "The app could not be started. The failure was written to the log.");
+                }
+                catch { }
+            };
+            try
+            {
+                var dispatcher = Application.Current?.Dispatcher;
+                if (dispatcher != null && !dispatcher.CheckAccess())
+                    dispatcher.BeginInvoke(show);
+                else
+                    show();
+            }
+            catch { }
+        }
+
+        private static string DeriveLaunchDisplayName(string target)
+        {
+            try
+            {
+                if (IsPackagedTarget(target))
+                {
+                    string aumid = target.Substring("shell:AppsFolder\\".Length);
+                    int bang = aumid.IndexOf('!');
+                    return bang >= 0 && bang < aumid.Length - 1 ? aumid.Substring(bang + 1) : aumid;
+                }
+                if (target.StartsWith("ms-settings:", StringComparison.OrdinalIgnoreCase))
+                    return "Windows Settings";
+                string file = Path.GetFileName(target.Trim('"'));
+                if (!string.IsNullOrEmpty(file)) return Path.GetFileNameWithoutExtension(file);
+            }
+            catch { }
+            return target;
         }
 
         private static void LogLaunchFailure(string target, string arguments, Exception ex)
         {
             try
             {
+                string detail = ex.Message;
+                if (ex is COMException comEx)
+                    detail += $" (HRESULT 0x{comEx.HResult:X8})";
+                else if (ex is System.ComponentModel.Win32Exception winEx)
+                    detail += $" (error {winEx.NativeErrorCode})";
                 string dir = Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GrouvyaDesktop");
                 Directory.CreateDirectory(dir);
                 File.AppendAllText(Path.Combine(dir, "app.log"),
-                    $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] Launch failed: '{target}' args='{arguments}': {ex.Message}{Environment.NewLine}");
+                    $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] Launch failed: '{target}' args='{arguments}': {detail}{Environment.NewLine}");
             }
             catch { }
         }

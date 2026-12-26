@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-19.8.1-38BDF8?style=flat-square" alt="Version 19.8.1" />
+  <img src="https://img.shields.io/badge/Version-19.8.2-38BDF8?style=flat-square" alt="Version 19.8.2" />
   <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0EA5E9?style=flat-square" alt="Windows x64" />
   <img src="https://img.shields.io/badge/.NET-11.0%20WPF-6366F1?style=flat-square" alt=".NET 11 WPF" />
 </p>
@@ -55,7 +55,7 @@
 
 ## Installation
 
-1. Download **`SmartDE-v19.8.1-Setup.exe`** from the [Releases](../../releases/latest) page.
+1. Download **`SmartDE-v19.8.2-Setup.exe`** from the [Releases](../../releases/latest) page.
 2. Run the installer and launch **Smart DE**.
 3. On first launch, choose whether to **Start with Windows** and/or **Run as Windows Shell Replacement** (both can be changed anytime in Settings).
 

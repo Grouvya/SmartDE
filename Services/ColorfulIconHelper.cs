@@ -32,6 +32,51 @@ namespace GrouvyaDesktop.Services
             return gray;
         }
 
+        /// <summary>The developer's photo for the Settings → About Me card
+        /// (Assets/about-author.png, embedded like the logos). Deliberately
+        /// NOT passed through the monochrome conversion — it is a photo,
+        /// not an icon. Same loose-file fallback as GetAppLogo for
+        /// loose-file deployments.</summary>
+        public static ImageSource? GetAuthorPhoto()
+        {
+            const string key = "__author_photo__";
+            if (Cache.TryGetValue(key, out var cached)) return cached;
+            try
+            {
+                using var stream = System.Reflection.Assembly.GetExecutingAssembly()
+                    .GetManifestResourceStream("GrouvyaDesktop.Assets.about-author.png");
+                if (stream != null)
+                {
+                    var bi = new BitmapImage();
+                    bi.BeginInit();
+                    bi.CacheOption = BitmapCacheOption.OnLoad;
+                    bi.StreamSource = stream;
+                    bi.EndInit();
+                    bi.Freeze();
+                    Cache[key] = bi;
+                    return bi;
+                }
+            }
+            catch { }
+            try
+            {
+                string pngPath = Path.Combine(AppContext.BaseDirectory, "Assets", "about-author.png");
+                if (File.Exists(pngPath))
+                {
+                    var bi = new BitmapImage();
+                    bi.BeginInit();
+                    bi.CacheOption = BitmapCacheOption.OnLoad;
+                    bi.UriSource = new Uri(pngPath, UriKind.Absolute);
+                    bi.EndInit();
+                    bi.Freeze();
+                    Cache[key] = bi;
+                    return bi;
+                }
+            }
+            catch { }
+            return null;
+        }
+
         public static ImageSource? GetAppLogo()
         {
             string key = IsMonochrome ? "__app_logo_mono__" : "__app_logo__";

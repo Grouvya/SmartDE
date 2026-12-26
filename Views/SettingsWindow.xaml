@@ -85,8 +85,22 @@
                                     <Button x:Name="BtnAboutBack" Click="BtnAboutBack_Click" Content="← Back to Settings"
                                             HorizontalAlignment="Right" VerticalAlignment="Center" Padding="10,6" BorderThickness="1" Cursor="Hand"/>
                                 </Grid>
-                                <TextBlock x:Name="TxtAboutBio" FontSize="13" LineHeight="21" TextWrapping="Wrap" Margin="0,0,0,14"
-                                           Text="Grouvya! is an indie app developer and AI app builder living in Lucerne, Switzerland. Working solo and building every product with AI tools, she has designed, built and published 12 apps for Windows and Linux — utilities, streaming tools, keyboard and login tools, and an AI mixing &amp; mastering plug-in — available on the Microsoft Store, the Snap Store and GitHub. Alongside the apps, Grouvya! produces electronic music, with a Beatport release and tracks signed to Natural Rhythm for 2027."/>
+                                <Grid Margin="0,0,0,14">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <!-- Developer's photo (19.8.2): circular avatar beside the bio.
+                                         The ImageBrush source is set from code-behind
+                                         (ColorfulIconHelper.GetAuthorPhoto). -->
+                                    <Ellipse Grid.Column="0" Width="84" Height="84" Margin="0,2,14,0" VerticalAlignment="Top">
+                                        <Ellipse.Fill>
+                                            <ImageBrush x:Name="AboutAvatarBrush" Stretch="UniformToFill"/>
+                                        </Ellipse.Fill>
+                                    </Ellipse>
+                                    <TextBlock x:Name="TxtAboutBio" Grid.Column="1" FontSize="13" LineHeight="21" TextWrapping="Wrap"
+                                               Text="Grouvya! is an indie app developer and AI app builder living in Lucerne, Switzerland. Working solo and building every product with AI tools, she has designed, built and published 12 apps for Windows and Linux — utilities, streaming tools, keyboard and login tools, and an AI mixing &amp; mastering plug-in — available on the Microsoft Store, the Snap Store and GitHub. Alongside the apps, Grouvya! produces electronic music, with a Beatport release and tracks signed to Natural Rhythm for 2027."/>
+                                </Grid>
                                 <Button x:Name="BtnAboutDonate" Click="BtnAboutDonate_Click" HorizontalContentAlignment="Left" Padding="12,9" Margin="0,0,0,8" BorderThickness="1" Cursor="Hand">
                                     <TextBlock Text="donate: https://www.revolut.me/grouvya" FontSize="12.5" FontWeight="SemiBold"/>
                                 </Button>

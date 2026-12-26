@@ -230,7 +230,7 @@ namespace GrouvyaDesktop.Views
                         return;
                     }
                     RecordRecentApp(_filtered[0].TargetPath);
-                    Win32ShellService.Launch(_filtered[0].TargetPath, _filtered[0].Arguments);
+                    Win32ShellService.Launch(_filtered[0].TargetPath, _filtered[0].Arguments, displayName: _filtered[0].Name);
                     Hide();
                 }
             }
@@ -279,7 +279,7 @@ namespace GrouvyaDesktop.Views
             }
             else if (!string.IsNullOrEmpty(_spotlightAction.ActionTarget))
             {
-                Win32ShellService.Launch(_spotlightAction.ActionTarget);
+                Win32ShellService.Launch(_spotlightAction.ActionTarget, displayName: _spotlightAction.Title);
             }
             Hide();
         }
@@ -544,7 +544,7 @@ namespace GrouvyaDesktop.Views
                     return;
                 }
                 RecordRecentApp(app.TargetPath);
-                Win32ShellService.Launch(app.TargetPath, app.Arguments);
+                Win32ShellService.Launch(app.TargetPath, app.Arguments, displayName: app.Name);
                 Hide();
             };
 
@@ -579,7 +579,7 @@ namespace GrouvyaDesktop.Views
                         return;
                     }
                     RecordRecentApp(app.TargetPath);
-                    Win32ShellService.Launch(app.TargetPath, app.Arguments);
+                    Win32ShellService.Launch(app.TargetPath, app.Arguments, displayName: app.Name);
                     Hide();
                 };
                 menu.Items.Add(miOpen);
@@ -610,7 +610,7 @@ namespace GrouvyaDesktop.Views
                     menu.Items.Add(miDesk);
 
                     var miAdmin = new MenuItem { Header = "Run as Administrator" };
-                    miAdmin.Click += (_, _) => { Win32ShellService.Launch(app.TargetPath, app.Arguments, true); Hide(); };
+                    miAdmin.Click += (_, _) => { Win32ShellService.Launch(app.TargetPath, app.Arguments, true, app.Name); Hide(); };
                     menu.Items.Add(miAdmin);
                 }
 
@@ -641,7 +641,7 @@ namespace GrouvyaDesktop.Views
             void AddTool(string label, string exe, string args = "", bool admin = true)
             {
                 var mi = new MenuItem { Header = label };
-                mi.Click += (_, _) => { Win32ShellService.Launch(exe, args, asAdmin: admin); Hide(); };
+                mi.Click += (_, _) => { Win32ShellService.Launch(exe, args, asAdmin: admin, displayName: label); Hide(); };
                 menu.Items.Add(mi);
             }
             AddTool("Open Windows Tools (Control Panel)", "explorer.exe", "shell:::{D20EA4E1-3957-11d2-A40B-0C5020524153}", admin: false);

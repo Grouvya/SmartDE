@@ -248,7 +248,7 @@ namespace GrouvyaDesktop.Views
             ConfigService.Save();
 
             Hide();
-            Win32ShellService.Launch(file, args);
+            Win32ShellService.Launch(file, args, displayName: file);
         }
     }
 }

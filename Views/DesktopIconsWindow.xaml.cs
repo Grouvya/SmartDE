@@ -499,7 +499,7 @@ namespace GrouvyaDesktop.Views
                 {
                     if (!dragged)
                     {
-                        Win32ShellService.Launch(item.FullPath);
+                        Win32ShellService.Launch(item.FullPath, displayName: item.Name);
                         _stackMenu?.CloseSafe();
                     }
                 };
@@ -636,7 +636,7 @@ namespace GrouvyaDesktop.Views
                 var now = DateTime.UtcNow;
                 if (_lastClickedPath == item.FullPath && (now - _lastClickTime).TotalMilliseconds < 450)
                 {
-                    Win32ShellService.Launch(item.FullPath);
+                    Win32ShellService.Launch(item.FullPath, displayName: item.Name);
                     _lastClickedPath = "";
                 }
                 else
@@ -665,7 +665,7 @@ namespace GrouvyaDesktop.Views
                 e.Handled = true;
                 var menu = new ContextMenu();
                 var miOpen = new MenuItem { Header = "Open" };
-                miOpen.Click += (_, _) => Win32ShellService.Launch(item.FullPath);
+                miOpen.Click += (_, _) => Win32ShellService.Launch(item.FullPath, displayName: item.Name);
                 menu.Items.Add(miOpen);
 
                 if (Directory.Exists(item.FullPath))

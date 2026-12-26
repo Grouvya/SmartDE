@@ -96,7 +96,7 @@ namespace GrouvyaDesktop.Views
                 tile.Child = img;
                 tile.MouseEnter += (_, _) => tile.Background = ThemeEngine.SurfaceBrush;
                 tile.MouseLeave += (_, _) => tile.Background = Brushes.Transparent;
-                tile.MouseLeftButtonUp += (_, _) => Win32ShellService.Launch(pin.ExecutablePath, pin.Arguments);
+                tile.MouseLeftButtonUp += (_, _) => Win32ShellService.Launch(pin.ExecutablePath, pin.Arguments, displayName: pin.Name);
                 _icons.Children.Add(tile);
             }
         }

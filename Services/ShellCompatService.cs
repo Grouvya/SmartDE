@@ -100,73 +100,26 @@ namespace GrouvyaDesktop.Services
         }
 
         // ---------------------------------------------------------------
-        // Packaged-app activation (IApplicationActivationManager)
+        // Packaged-app activation — centralised in PackagedAppActivator
+        // (19.8.2). The activation manager used to be created right here,
+        // on whatever thread called in — and the background callers of this
+        // service (Task.Run start sequence, watchdog Timer) run on MTA
+        // thread-pool threads, where creating the COM class can itself
+        // fail with 0x80040154 / apartment errors. PackagedAppActivator
+        // always activates on a dedicated STA thread and owns the
+        // Explorer-companion retry + CreateProcess fallback chain.
         // ---------------------------------------------------------------
 
-        private enum ActivateOptions : uint
-        {
-            None = 0,
-            NoErrorUI = 0x00000002,
-        }
-
-        [ComImport]
-        [Guid("2e941141-7f97-4756-ba1d-9decde894a3d")]
-        [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-        private interface IApplicationActivationManager
-        {
-            // Only the first vtable slot is declared — that is all we call.
-            [PreserveSig]
-            int ActivateApplication(
-                [MarshalAs(UnmanagedType.LPWStr)] string appUserModelId,
-                [MarshalAs(UnmanagedType.LPWStr)] string? arguments,
-                ActivateOptions options,
-                out uint processId);
-        }
-
-        private static readonly Guid ApplicationActivationManagerClsid = new("45BA127D-10A8-46EA-8AB7-56EA9078943C");
-
-        /// <summary>Activates a packaged app by AppUserModelID. Tries the
-        /// activation manager first; falls back to Explorer activating the
-        /// AppsFolder parsing name. Returns true when a launch was started
+        /// <summary>Activates a packaged app by AppUserModelID through
+        /// PackagedAppActivator. Returns true when a launch was started
         /// without an immediate error.</summary>
         public static bool ActivatePackage(string appUserModelId)
         {
             if (string.IsNullOrWhiteSpace(appUserModelId)) return false;
-            try
-            {
-                var type = Type.GetTypeFromCLSID(ApplicationActivationManagerClsid);
-                if (type != null &&
-                    Activator.CreateInstance(type) is IApplicationActivationManager manager)
-                {
-                    int hr = manager.ActivateApplication(appUserModelId, null, ActivateOptions.NoErrorUI, out uint pid);
-                    Marshal.FinalReleaseComObject(manager);
-                    if (hr >= 0)
-                    {
-                        Log($"activated '{appUserModelId}' (pid {pid}).");
-                        return true;
-                    }
-                    Log($"ActivateApplication('{appUserModelId}') returned HRESULT 0x{hr:X8} — trying Explorer fallback.");
-                }
-            }
-            catch (Exception ex)
-            {
-                Log($"ActivateApplication('{appUserModelId}') failed: {ex.Message} — trying Explorer fallback.");
-            }
-
-            try
-            {
-                Process.Start(new ProcessStartInfo("explorer.exe", $"\"shell:AppsFolder\\{appUserModelId}\"")
-                {
-                    UseShellExecute = true
-                });
-                Log($"activated '{appUserModelId}' via Explorer fallback.");
-                return true;
-            }
-            catch (Exception ex)
-            {
-                Log($"Explorer fallback activation of '{appUserModelId}' failed: {ex.Message}");
-                return false;
-            }
+            var result = PackagedAppActivator.Activate(appUserModelId, null);
+            if (result.Success) return true;
+            Log($"ActivatePackage('{appUserModelId}') failed with HRESULT 0x{result.HResult:X8}.");
+            return false;
         }
 
         // ---------------------------------------------------------------

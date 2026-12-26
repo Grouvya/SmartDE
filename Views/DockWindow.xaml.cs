@@ -818,13 +818,13 @@ namespace GrouvyaDesktop.Views
                 if (e.Data.GetDataPresent(DataFormats.FileDrop) &&
                     e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0)
                 {
-                    Win32ShellService.Launch(item.ExecutablePath, $"\"{files[0]}\"");
+                    Win32ShellService.Launch(item.ExecutablePath, $"\"{files[0]}\"", displayName: item.Name);
                     e.Handled = true;
                 }
                 else if (e.Data.GetDataPresent("GrouvyaDesktopIcon") &&
                          e.Data.GetData("GrouvyaDesktopIcon") is DesktopIconItem deskItem)
                 {
-                    Win32ShellService.Launch(item.ExecutablePath, $"\"{deskItem.FullPath}\"");
+                    Win32ShellService.Launch(item.ExecutablePath, $"\"{deskItem.FullPath}\"", displayName: item.Name);
                     e.Handled = true;
                 }
             };
@@ -884,7 +884,7 @@ namespace GrouvyaDesktop.Views
             {
                 if (anchor is Border b && b.Child is Grid g && g.Children.Count > 0 && g.Children[0] is Image img)
                     UiAnimationHelper.AnimateDockBounce(img);
-                Win32ShellService.Launch(item.ExecutablePath, item.Arguments);
+                Win32ShellService.Launch(item.ExecutablePath, item.Arguments, displayName: item.Name);
                 return;
             }
 
@@ -1102,11 +1102,11 @@ namespace GrouvyaDesktop.Views
         {
             var menu = new ContextMenu();
             var miLaunch = new MenuItem { Header = $"Open {item.Name}" };
-            miLaunch.Click += (_, _) => Win32ShellService.Launch(item.ExecutablePath, item.Arguments);
+            miLaunch.Click += (_, _) => Win32ShellService.Launch(item.ExecutablePath, item.Arguments, displayName: item.Name);
             menu.Items.Add(miLaunch);
 
             var miAdmin = new MenuItem { Header = "Run as Administrator" };
-            miAdmin.Click += (_, _) => Win32ShellService.Launch(item.ExecutablePath, item.Arguments, asAdmin: true);
+            miAdmin.Click += (_, _) => Win32ShellService.Launch(item.ExecutablePath, item.Arguments, asAdmin: true, displayName: item.Name);
             menu.Items.Add(miAdmin);
 
             // App-Specific Jump List Actions

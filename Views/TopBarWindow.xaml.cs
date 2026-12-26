@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Windows;
@@ -45,15 +46,30 @@ namespace GrouvyaDesktop.Views
         private int _statusTickCount = 0;
         private Point _trayDragStart;
 
+        // Two-row overflow state (19.8.2): the movable capsules in move
+        // priority order, and each capsule's home index in RightPanel.
+        private bool _twoRowMode;
+        private bool _evaluatingOverflow;
+        private Border[] _overflowCapsules = Array.Empty<Border>();
+        private readonly Dictionary<Border, int> _capsuleHomeIndex = new();
+
         public TopBarWindow()
         {
             InitializeComponent();
+            // Two-row overflow bookkeeping: which capsules may move to the
+            // overflow row (Tray first, then Tools, Media, Monitors,
+            // Status) and where each one lives in RightPanel when home, so
+            // row 2 keeps the original visual order and a restore is exact.
+            _overflowCapsules = new[] { TrayCapsule, ToolsCapsule, MediaPill, MonitorsCapsule, SystemCapsule };
+            foreach (var capsule in new[] { MediaPill, MonitorsCapsule, TrayCapsule, ToolsCapsule, SystemCapsule })
+                _capsuleHomeIndex[capsule] = RightPanel.Children.IndexOf(capsule);
+            SizeChanged += (_, _) => EvaluateTopBarOverflow();
             Closing += (_, e) => { if (!App.IsShuttingDown) e.Cancel = true; };
             SourceInitialized += (_, _) =>
             {
                 Win32ShellService.PinToAllWorkspaces(this);
-                Win32ShellService.RegisterAppBar(this, Win32ShellService.ABE_TOP,
-                    ConfigService.Current.CompactTopBar ? 34 : 40);
+                Win32ShellService.CurrentTopBarHeightDip = CurrentBarHeightDip();
+                Win32ShellService.RegisterAppBar(this, Win32ShellService.ABE_TOP, CurrentBarHeightDip());
                 ThemeEngine.ApplyGlassBackdrop(this, rounded: true);
                 ClipboardService.Attach(this);
                 var hwndSrc = System.Windows.Interop.HwndSource.FromHwnd(new System.Windows.Interop.WindowInteropHelper(this).Handle);
@@ -69,6 +85,7 @@ namespace GrouvyaDesktop.Views
                 Left = bounds.Left / scaleX;
                 Top = bounds.Top / scaleY;
                 Width = bounds.Width / scaleX;
+                EvaluateTopBarOverflow();
             };
 
             LoadUserInfo();
@@ -85,7 +102,7 @@ namespace GrouvyaDesktop.Views
             UpdateClock();
 
             _statusTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) };
-            _statusTimer.Tick += (_, _) => UpdateLiveStatus();
+            _statusTimer.Tick += (_, _) => { UpdateLiveStatus(); EvaluateTopBarOverflow(); };
             _statusTimer.Start();
             UpdateLiveStatus();
 
@@ -192,7 +209,7 @@ namespace GrouvyaDesktop.Views
                 {
                     btn.Content = new TextBlock { Text = captured.Name.Length > 0 ? captured.Name[..1].ToUpperInvariant() : "•", FontSize = 11, FontWeight = FontWeights.Bold, Foreground = ThemeEngine.TextBrush };
                 }
-                btn.Click += (_, _) => Win32ShellService.Launch(captured.ExecutablePath, captured.Arguments);
+                btn.Click += (_, _) => Win32ShellService.Launch(captured.ExecutablePath, captured.Arguments, displayName: captured.Name);
                 btn.MouseRightButtonUp += (_, _) =>
                 {
                     ConfigService.Current.TopBarQuickApps.RemoveAll(a => a.ExecutablePath.Equals(captured.ExecutablePath, StringComparison.OrdinalIgnoreCase));
@@ -201,16 +218,146 @@ namespace GrouvyaDesktop.Views
                 };
                 TopBarQuickPanel.Children.Add(btn);
             }
+            EvaluateTopBarOverflow();
         }
 
         public void ApplyCompactMode()
         {
-            bool compact = ConfigService.Current.CompactTopBar || (ActualWidth > 0 && ActualWidth < 1440);
-            Height = compact ? 34 : 40;
-            // Keep the AppBar reservation in sync with the bar's real height,
-            // otherwise maximized windows leave a gap (or slide under the bar).
-            Win32ShellService.UpdateAppBarPosition(this, Win32ShellService.ABE_TOP, compact ? 34 : 40);
-            TxtMediaNowPlaying.MaxWidth = compact ? 70 : 105;
+            TxtMediaNowPlaying.MaxWidth = IsCompactBar() ? 70 : 105;
+            // Keep the AppBar reservation in sync with the bar's real height
+            // (base height × row count), otherwise maximized windows leave a
+            // gap (or slide under the bar).
+            SyncBarHeight();
+            EvaluateTopBarOverflow();
+        }
+
+        // ---------------------------------------------------------------
+        // Two-row overflow (19.8.2)
+        //
+        // Why capsules used to overlap: the left and right groups sit in
+        // Auto-width Grid columns as horizontal StackPanels, and a
+        // StackPanel never shrinks — when their combined desired width
+        // exceeded the bar (many tray icons, long clock/user text, 125–150%
+        // DPI scaling, smaller resolutions), WPF kept both groups at full
+        // desired size and they painted over each other; nothing measured,
+        // clipped or overflowed. Now the fit is measured honestly: when
+        // row 0 doesn't fit, the bar grows to twice its height and the
+        // lower-priority capsules (Tray first, then Tools, Media,
+        // Monitors, Status) move to a second row; when everything fits
+        // again (icons removed, resolution up), the bar shrinks back. The
+        // AppBar reservation and the WorkAreaGuardService top strip always
+        // use CurrentBarHeightDip(), so maximized windows sit below the
+        // bar in both modes. ClipToBounds on BarRoot is the last-resort
+        // guarantee that nothing can paint outside the bar.
+        // ---------------------------------------------------------------
+
+        private bool IsCompactBar() =>
+            ConfigService.Current.CompactTopBar || (ActualWidth > 0 && ActualWidth < 1440);
+
+        private int BaseBarHeightDip() => IsCompactBar() ? 34 : 40;
+
+        private int CurrentBarHeightDip() => BaseBarHeightDip() * (_twoRowMode ? 2 : 1);
+
+        /// <summary>Applies the current bar height everywhere it matters:
+        /// the window itself, the two grid rows, the shared height the
+        /// window guard enforces, and the AppBar work-area reservation.</summary>
+        private void SyncBarHeight(bool fullRegister = false)
+        {
+            int heightDip = CurrentBarHeightDip();
+            Height = heightDip;
+            MainRow.Height = new GridLength(BaseBarHeightDip());
+            OverflowRow.Height = new GridLength(_twoRowMode ? BaseBarHeightDip() : 0);
+            Win32ShellService.CurrentTopBarHeightDip = heightDip;
+            if (fullRegister)
+                Win32ShellService.RegisterAppBar(this, Win32ShellService.ABE_TOP, heightDip);
+            else
+                Win32ShellService.UpdateAppBarPosition(this, Win32ShellService.ABE_TOP, heightDip);
+        }
+
+        private static Size MeasureDesired(FrameworkElement element)
+        {
+            element.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            return element.DesiredSize;
+        }
+
+        private void RestoreAllCapsules()
+        {
+            if (OverflowPanel.Children.Count == 0) return;
+            var moved = OverflowPanel.Children.OfType<Border>().ToList();
+            OverflowPanel.Children.Clear();
+            foreach (var capsule in moved.OrderBy(c => _capsuleHomeIndex.TryGetValue(c, out var i) ? i : int.MaxValue))
+            {
+                int idx = _capsuleHomeIndex.TryGetValue(capsule, out var home) ? home : RightPanel.Children.Count;
+                if (idx >= RightPanel.Children.Count) RightPanel.Children.Add(capsule);
+                else RightPanel.Children.Insert(idx, capsule);
+            }
+        }
+
+        private void MoveCapsuleToOverflow(Border capsule)
+        {
+            RightPanel.Children.Remove(capsule);
+            int myHome = _capsuleHomeIndex.TryGetValue(capsule, out var h) ? h : int.MaxValue;
+            int pos = 0;
+            while (pos < OverflowPanel.Children.Count &&
+                   OverflowPanel.Children[pos] is Border other &&
+                   (_capsuleHomeIndex.TryGetValue(other, out var oh) ? oh : int.MaxValue) < myHome)
+                pos++;
+            OverflowPanel.Children.Insert(pos, capsule);
+        }
+
+        /// <summary>Measures whether row 0 fits and grows/shrinks the bar
+        /// between one and two rows accordingly. Re-evaluated on size
+        /// changes (resolution/DPI), tray icon rebuilds, quick-app changes,
+        /// compact-mode changes and every status-timer tick (clock/stats
+        /// text widths drift). A 24 DIP hysteresis band keeps the bar from
+        /// flapping when the content sits exactly at the fit edge. The
+        /// decision is a pure function of content + available width (+ the
+        /// hysteresis band), so repeated evaluations are stable.</summary>
+        public void EvaluateTopBarOverflow()
+        {
+            if (_evaluatingOverflow || !IsLoaded || ActualWidth <= 0) return;
+            if (_overflowCapsules.Length == 0) return;
+            _evaluatingOverflow = true;
+            try
+            {
+                bool wasTwoRow = _twoRowMode;
+                RestoreAllCapsules();
+                // Measure with the Tray at its full single-row width so the
+                // fit decision is honest; the narrower Tray is only a
+                // last-resort shrink inside row 2 (below).
+                TrayScroll.MaxWidth = 240;
+
+                // BarRoot margins (6+6) + padding (8+8) = 28; the centre
+                // column must keep at least 16 DIP of breathing room.
+                double available = ActualWidth - 28;
+                const double centreGap = 16;
+                double leftW = MeasureDesired(LeftPanel).Width;
+                double rightW = MeasureDesired(RightPanel).Width;
+                double threshold = available - (wasTwoRow ? 24 : 0);
+
+                int moveIdx = 0;
+                while (leftW + centreGap + rightW > threshold && moveIdx < _overflowCapsules.Length)
+                {
+                    var capsule = _overflowCapsules[moveIdx++];
+                    if (capsule.Parent != RightPanel) continue;
+                    MoveCapsuleToOverflow(capsule);
+                    rightW = MeasureDesired(RightPanel).Width;
+                }
+
+                bool nowTwoRow = OverflowPanel.Children.Count > 0;
+                OverflowPanel.Visibility = nowTwoRow ? Visibility.Visible : Visibility.Collapsed;
+                if (nowTwoRow && MeasureDesired(OverflowPanel).Width > available)
+                {
+                    // Even row 2 is full: the Tray gives up width first —
+                    // its icons scroll with the mouse wheel.
+                    TrayScroll.MaxWidth = 120;
+                }
+
+                _twoRowMode = nowTwoRow;
+                if (nowTwoRow != wasTwoRow) SyncBarHeight();
+            }
+            catch { }
+            finally { _evaluatingOverflow = false; }
         }
 
         private void CheckHotCorners()
@@ -273,8 +420,8 @@ namespace GrouvyaDesktop.Views
                 if ((DateTime.UtcNow - _lastAppBarAssertUtc).TotalMilliseconds > 600)
                 {
                     _lastAppBarAssertUtc = DateTime.UtcNow;
-                    bool compact = ConfigService.Current.CompactTopBar || (ActualWidth > 0 && ActualWidth < 1440);
-                    Win32ShellService.UpdateAppBarPosition(this, Win32ShellService.ABE_TOP, compact ? 34 : 40);
+                    // Re-assert with the CURRENT height (base × row count).
+                    SyncBarHeight();
                 }
             }
             else if (msg == Win32ShellService.TaskbarCreatedMessageId)
@@ -282,8 +429,7 @@ namespace GrouvyaDesktop.Views
                 // Explorer (re)started: every AppBar registration is gone.
                 // Register from scratch (full ABM_NEW + SETPOS).
                 _lastAppBarAssertUtc = DateTime.UtcNow;
-                Win32ShellService.RegisterAppBar(this, Win32ShellService.ABE_TOP,
-                    ConfigService.Current.CompactTopBar ? 34 : 40);
+                SyncBarHeight(fullRegister: true);
             }
             return IntPtr.Zero;
         }
@@ -815,6 +961,7 @@ namespace GrouvyaDesktop.Views
                     };
                     TrayIconsPanel.Children.Add(tile);
                 }
+                EvaluateTopBarOverflow();
             }
             catch { }
             finally
