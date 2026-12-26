@@ -1,0 +1,306 @@
+using System;
+using System.Collections.Generic;
+using System.Windows.Media;
+
+namespace GrouvyaDesktop.Models
+{
+    public class DesktopConfig
+    {
+        public string ThemeName { get; set; } = "Dark";
+        public string AccentColor { get; set; } = "#6200ea";
+        public int TransparencyPercent { get; set; } = 15; // 15% transparent = 85% opaque
+        public bool UseCustomColors { get; set; } = false;
+        public string CustomBgHex { get; set; } = "#1e1e2d";
+        public string CustomSurfaceHex { get; set; } = "#2d2d3d";
+        public string CustomTextHex { get; set; } = "#ffffff";
+        public string CustomBorderHex { get; set; } = "#3d3d3d";
+        public string BackgroundImagePath { get; set; } = "";
+        public int BackgroundImageBlendPercent { get; set; } = 35;
+        public string DesktopWallpaperType { get; set; } = "None"; // None, Picture, Video, Webpage
+        public string DesktopWallpaperSource { get; set; } = "";
+        public bool DesktopWallpaperMuted { get; set; } = true;
+        public bool AutoAccentFromPicture { get; set; } = false;
+        public bool EnableWallpaperSlideshow { get; set; } = false;
+        public string SlideshowFolder { get; set; } = "";
+        public int SlideshowIntervalMinutes { get; set; } = 15;
+        public bool ReplaceWindowsTaskbar { get; set; } = true;
+        public bool RunAsWindowsShellService { get; set; } = false;
+        public bool StyleWindowsWithTheme { get; set; } = true;
+        public string WindowLayoutStyle { get; set; } = "Floating (Themed)"; // Floating (Themed), Master-Stack, 2-Column Split, Grid Layout, Centered Cascade
+        public string WindowBackdropStyle { get; set; } = "Auto (By Theme)"; // Auto (By Theme), Acrylic Glass, Mica, Tabbed Mica, Solid Theme
+        public bool EnableAiAbstractBg { get; set; } = false;
+        public string AiAbstractBgPrompt { get; set; } = "neon aurora ocean";
+        public bool UseMonochromeIcons { get; set; } = false;
+        public bool EnableSnapAssist { get; set; } = true;
+        public bool EnableWindowAnimations { get; set; } = true;
+        public bool StartWithWindows { get; set; } = false;
+        public bool ShowDesktopIcons { get; set; } = true;
+        public bool ShowDesktopWidgets { get; set; } = false;
+        public string StickyNoteText { get; set; } = "Welcome to Smart DE!\n• Drag icons between Desktop, Menu & Dock\n• Alt+Space: Search   Ctrl+`: Terminal   Alt+Q: Quick Settings";
+        public Dictionary<int, string> WorkspaceNames { get; set; } = new()
+        {
+            [1] = "WS 1",
+            [2] = "WS 2",
+            [3] = "WS 3"
+        };
+        public Dictionary<int, string> WorkspaceThemes { get; set; } = new();
+        public bool SnapDesktopToGrid { get; set; } = true;
+        public bool UseSmartDesktopCategories { get; set; } = false;
+        public string DesktopSortBy { get; set; } = "Name";
+        public bool ShowConnectedDrivesOnDesktop { get; set; } = false;
+        public bool ShowNetworkDrivesOnDesktop { get; set; } = false;
+        public bool ShowNetworkSharesOnDesktop { get; set; } = false;
+        public string TerminalFontFamily { get; set; } = "Cascadia Code";
+        public double TerminalFontSize { get; set; } = 12.5;
+        public string TerminalTextColor { get; set; } = "#E2E8F0";
+        public string TerminalPromptColor { get; set; } = "#38BDF8";
+        public string TerminalErrorColor { get; set; } = "#FB7185";
+        public List<string> TrayIconOrder { get; set; } = new();
+        public List<string> HiddenTrayIcons { get; set; } = new();
+        public List<AppSnapRule> AppSnapRules { get; set; } = new();
+        public List<WindowRule> WindowRules { get; set; } = new();
+        public List<QuickScriptItem> QuickScripts { get; set; } = new();
+        public HotkeyBindingsConfig Hotkeys { get; set; } = new();
+        public List<ReminderItem> Reminders { get; set; } = new();
+        public bool SyncDndWithPomodoro { get; set; } = true;
+        public bool EnableAutoTiling { get; set; } = false;
+        public int AutoTileGapPx { get; set; } = 8;
+        public List<string> PinnedClipboardItems { get; set; } = new();
+        public List<CustomWidgetConfig> CustomWidgets { get; set; } = new();
+        public bool InterceptWinKey { get; set; } = false;
+        public List<PinnedApp> PinnedApps { get; set; } = new();
+        public Dictionary<string, DesktopIconPos> DesktopIconPositions { get; set; } = new();
+        public List<WorkspaceSnapshot> WorkspaceSnapshots { get; set; } = new();
+        public List<string> TerminalSnippets { get; set; } = new() { "git status", "ipconfig", "wsl --status", "Get-Process | Sort-Object CPU -Desc | Select -First 10" };
+        public string ScratchpadNotes { get; set; } = "";
+        public List<ScratchpadTodoItem> ScratchpadTodos { get; set; } = new();
+        public Dictionary<string, int> DeviceVolumes { get; set; } = new();
+        public Dictionary<int, Dictionary<string, DesktopIconPos>> WorkspaceIconPositions { get; set; } = new();
+        public List<string> RecentApps { get; set; } = new();
+        public bool EnableHotCorners { get; set; } = true;
+        public string HotCornerTopLeft { get; set; } = "StartMenu";
+        public string HotCornerTopRight { get; set; } = "Notifications";
+        public string HotCornerBottomLeft { get; set; } = "None";
+        public string HotCornerBottomRight { get; set; } = "None";
+        public int NightLightPercent { get; set; } = 0;
+        public List<PinnedApp> TopBarQuickApps { get; set; } = new();
+        public bool FlipperLockOnUnplug { get; set; } = false;
+        public bool HasCompletedFirstRunPrompt { get; set; } = false;
+        public bool EnableAutoThemeSchedule { get; set; } = false;
+        public string DayThemeName { get; set; } = "Light";
+        public string NightThemeName { get; set; } = "Dark";
+        public int DayStartHour { get; set; } = 8;
+        public int NightStartHour { get; set; } = 19;
+    }
+
+    public class ScratchpadTodoItem
+    {
+        public string Text { get; set; } = "";
+        public bool Done { get; set; }
+    }
+
+    public class WorkspaceSnapshot
+    {
+        public string Name { get; set; } = "Layout";
+        public List<SnapshotWindowEntry> Windows { get; set; } = new();
+    }
+
+    public class SnapshotWindowEntry
+    {
+        public string ProcessName { get; set; } = "";
+        public string ExecutablePath { get; set; } = "";
+        public int X { get; set; }
+        public int Y { get; set; }
+        public int Width { get; set; }
+        public int Height { get; set; }
+    }
+
+    public class AppSnapRule
+    {
+        public string ProcessName { get; set; } = "";
+        public string SnapZone { get; set; } = "Left";
+    }
+
+    public class PinnedApp
+    {
+        public string Name { get; set; } = "";
+        public string ExecutablePath { get; set; } = "";
+        public string Arguments { get; set; } = "";
+        public string IconPath { get; set; } = "";
+    }
+
+    public class DesktopIconPos
+    {
+        public double X { get; set; }
+        public double Y { get; set; }
+    }
+
+    public class AppEntry
+    {
+        public string Name { get; set; } = "";
+        public string TargetPath { get; set; } = "";
+        public string Arguments { get; set; } = "";
+        public string Category { get; set; } = "App";
+        public ImageSource? Icon { get; set; }
+        public bool IsSystemItem { get; set; }
+    }
+
+    public class RunningWindowInfo
+    {
+        public IntPtr Hwnd { get; set; }
+        public string Title { get; set; } = "";
+        public string ProcessName { get; set; } = "";
+        public string ExecutablePath { get; set; } = "";
+        public uint ProcessId { get; set; }
+        public bool IsMinimized { get; set; }
+        public bool IsMaximized { get; set; }
+        public bool IsActive { get; set; }
+        public ImageSource? Icon { get; set; }
+    }
+
+    public class DockItemViewModel
+    {
+        public string Id { get; set; } = "";
+        public string Name { get; set; } = "";
+        public string ExecutablePath { get; set; } = "";
+        public string Arguments { get; set; } = "";
+        public bool IsPinned { get; set; }
+        public bool IsRunning => Windows.Count > 0;
+        public bool IsActive { get; set; }
+        public ImageSource? Icon { get; set; }
+        public List<RunningWindowInfo> Windows { get; set; } = new();
+    }
+
+    public class DesktopIconItem
+    {
+        public string Name { get; set; } = "";
+        public string FullPath { get; set; } = "";
+        public string TargetPath { get; set; } = "";
+        public string Extension { get; set; } = "";
+        public string Category { get; set; } = "Apps & Shortcuts";
+        public long SizeBytes { get; set; }
+        public DateTime LastUsed { get; set; }
+        public DateTime CreationDate { get; set; }
+        public bool IsDirectory { get; set; }
+        public bool IsDriveOrShare { get; set; }
+        public string DriveTypeTag { get; set; } = "";
+        public double X { get; set; }
+        public double Y { get; set; }
+        public ImageSource? Icon { get; set; }
+    }
+
+    public class RemovableDriveInfo
+    {
+        public string DriveLetter { get; set; } = "";
+        public string Label { get; set; } = "";
+        public string SizeText { get; set; } = "";
+        public double UsedPercent { get; set; }
+        public string DriveTypeLabel { get; set; } = "USB Drive";
+    }
+
+    public class PluggedDeviceInfo
+    {
+        public string Name { get; set; } = "";
+        public string Category { get; set; } = "USB Device";
+        public string InstanceId { get; set; } = "";
+        public uint DevInst { get; set; }
+        public bool IsRemovable { get; set; }
+    }
+
+    public class InputLanguageInfo
+    {
+        public IntPtr Hkl { get; set; }
+        public string ShortCode { get; set; } = "ENG";
+        public string DisplayName { get; set; } = "English";
+        public bool IsCurrent { get; set; }
+    }
+
+    public class SystemStatsSnapshot
+    {
+        public double CpuPercent { get; set; }
+        public string CpuName { get; set; } = "CPU";
+        public double RamUsedGb { get; set; }
+        public double RamTotalGb { get; set; }
+        public double RamPercent { get; set; }
+        public double GpuPercent { get; set; }
+        public string GpuName { get; set; } = "GPU";
+        public double NetworkDownMbps { get; set; }
+        public double NetworkUpMbps { get; set; }
+        public string NetworkAdapterName { get; set; } = "Network";
+        public List<DiskStatInfo> Disks { get; set; } = new();
+    }
+
+    public class DiskStatInfo
+    {
+        public string Name { get; set; } = "";
+        public string Label { get; set; } = "";
+        public double UsedGb { get; set; }
+        public double TotalGb { get; set; }
+        public double UsedPercent { get; set; }
+        public double ActivityPercent { get; set; }
+    }
+
+    public class TrayAppItem
+    {
+        public string Name { get; set; } = "";
+        public string Tooltip { get; set; } = "";
+        public string ProcessName { get; set; } = "";
+        public string ExecutablePath { get; set; } = "";
+        public bool IsPromoted { get; set; }
+        public int ProcessId { get; set; }
+        public IntPtr Hwnd { get; set; }
+        public ImageSource? Icon { get; set; }
+    }
+
+    public class NotificationItem
+    {
+        public string AppName { get; set; } = "Windows";
+        public string Title { get; set; } = "";
+        public string Body { get; set; } = "";
+        public DateTime Timestamp { get; set; } = DateTime.Now;
+    }
+
+    public class ReminderItem
+    {
+        public string Id { get; set; } = Guid.NewGuid().ToString("N");
+        public string Title { get; set; } = "";
+        public string Date { get; set; } = DateTime.Today.ToString("yyyy-MM-dd");
+        public bool Done { get; set; }
+    }
+
+    public class WindowRule
+    {
+        public string ProcessName { get; set; } = "";
+        public int TargetWorkspace { get; set; } = 0; // 0 = no change, 1..N = workspace
+        public bool AlwaysOnTop { get; set; } = false;
+        public int OpacityPercent { get; set; } = 100; // 30..100
+        public string SnapZone { get; set; } = "None"; // None, Left, Right, Maximize
+    }
+
+    public class QuickScriptItem
+    {
+        public string Name { get; set; } = "";
+        public string Shell { get; set; } = "PowerShell"; // PowerShell, CMD, WSL
+        public string Command { get; set; } = "";
+    }
+
+    public class HotkeyBindingsConfig
+    {
+        public string StartSearch { get; set; } = "Alt+Space";
+        public string Terminal { get; set; } = "Ctrl+`";
+        public string QuickSettings { get; set; } = "Alt+Q";
+        public string WindowSwitcher { get; set; } = "Alt+W";
+        public string Clipboard { get; set; } = "Ctrl+Shift+V";
+        public string ColorPicker { get; set; } = "Ctrl+Shift+C";
+        public string AlwaysOnTop { get; set; } = "Ctrl+Shift+T";
+        public string AutoTile { get; set; } = "Alt+T";
+    }
+
+    public class CustomWidgetConfig
+    {
+        public string Title { get; set; } = "System Info";
+        public string Shell { get; set; } = "PowerShell";
+        public string Command { get; set; } = "";
+        public int RefreshSeconds { get; set; } = 10;
+    }
+}

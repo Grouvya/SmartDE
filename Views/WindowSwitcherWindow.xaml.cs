@@ -1,0 +1,258 @@
+using System;
+using System.Collections.Generic;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using GrouvyaDesktop.Models;
+using GrouvyaDesktop.Services;
+
+namespace GrouvyaDesktop.Views
+{
+    public partial class WindowSwitcherWindow : Window
+    {
+        private readonly List<IntPtr> _thumbIds = new();
+        private List<RunningWindowInfo> _allWindows = new();
+        private List<RunningWindowInfo> _windows = new();
+        private int _selectedIndex = 0;
+
+        public WindowSwitcherWindow()
+        {
+            InitializeComponent();
+            SourceInitialized += (_, _) =>
+            {
+                Win32ShellService.PinToAllWorkspaces(this);
+                ThemeEngine.ApplyGlassBackdrop(this, rounded: true);
+            };
+            Closing += (_, e) => { if (!App.IsShuttingDown) { e.Cancel = true; HideSwitcher(); } };
+            Deactivated += (_, _) => HideSwitcher();
+            ThemeEngine.ThemeChanged += () => Dispatcher.BeginInvoke(ApplyTheme);
+            ApplyTheme();
+        }
+
+        public void ApplyTheme()
+        {
+            RootBorder.Background = ThemeEngine.BlendedBgBrush;
+            RootBorder.BorderBrush = ThemeEngine.BorderBrush;
+            TxtTitle.Foreground = ThemeEngine.TextBrush;
+            TxtSwitchFilter.Background = ThemeEngine.SurfaceBrush;
+            TxtSwitchFilter.Foreground = ThemeEngine.TextBrush;
+            TxtSwitchFilter.BorderBrush = ThemeEngine.BorderBrush;
+            foreach (var b in new[] { BtnCascade, BtnTile, BtnClose })
+            {
+                b.Background = ThemeEngine.SurfaceBrush;
+                b.Foreground = ThemeEngine.TextBrush;
+                b.BorderBrush = ThemeEngine.BorderBrush;
+            }
+        }
+
+        public void OpenSwitcher()
+        {
+            if (IsVisible)
+            {
+                HideSwitcher();
+                return;
+            }
+
+            _allWindows = Win32ShellService.GetOpenWindows(forceRefresh: true);
+            TxtSwitchFilter.Text = "";
+            RenderFilteredWindows("");
+
+            Show();
+            UiAnimationHelper.AnimateFadeIn(this, 130);
+            Activate();
+            TxtSwitchFilter.Focus();
+        }
+
+        private void TxtSwitchFilter_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            if (IsVisible) RenderFilteredWindows(TxtSwitchFilter.Text);
+        }
+
+        private void RenderFilteredWindows(string query)
+        {
+            DetachAll();
+            string q = query.Trim();
+            _windows = string.IsNullOrEmpty(q)
+                ? _allWindows
+                : _allWindows.FindAll(w => w.Title.Contains(q, StringComparison.OrdinalIgnoreCase) || w.ProcessName.Contains(q, StringComparison.OrdinalIgnoreCase));
+            _selectedIndex = 0;
+            CardsPanel.Children.Clear();
+
+            var slots = new List<(Border Slot, IntPtr Hwnd)>();
+            for (int i = 0; i < _windows.Count; i++)
+            {
+                var w = _windows[i];
+                int idx = i;
+                var card = new Border
+                {
+                    Width = 240,
+                    Margin = new Thickness(6),
+                    Padding = new Thickness(8),
+                    CornerRadius = new CornerRadius(12),
+                    Background = ThemeEngine.SurfaceBrush,
+                    BorderBrush = i == _selectedIndex ? ThemeEngine.AccentBrush : ThemeEngine.BorderBrush,
+                    BorderThickness = new Thickness(i == _selectedIndex ? 2 : 1),
+                    Cursor = Cursors.Hand
+                };
+
+                var sp = new StackPanel();
+                var top = new Grid { Margin = new Thickness(0, 0, 0, 6) };
+                top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                if (w.Icon != null)
+                {
+                    var img = new Image { Source = w.Icon, Width = 16, Height = 16, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center };
+                    RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+                    Grid.SetColumn(img, 0);
+                    top.Children.Add(img);
+                }
+
+                var title = new TextBlock
+                {
+                    Text = w.Title,
+                    Foreground = ThemeEngine.TextBrush,
+                    FontSize = 11.5,
+                    FontWeight = FontWeights.SemiBold,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                Grid.SetColumn(title, 1);
+                top.Children.Add(title);
+
+                var closeBtn = new Button
+                {
+                    Content = "✕",
+                    Padding = new Thickness(6, 1, 6, 1),
+                    Margin = new Thickness(4, 0, 0, 0),
+                    Background = ThemeEngine.BgBrush,
+                    Foreground = ThemeEngine.DangerBrush,
+                    BorderBrush = ThemeEngine.BorderBrush,
+                    Cursor = Cursors.Hand
+                };
+                closeBtn.Click += (_, e) =>
+                {
+                    e.Handled = true;
+                    Win32ShellService.CloseWindow(w.Hwnd);
+                    HideSwitcher();
+                };
+                Grid.SetColumn(closeBtn, 2);
+                top.Children.Add(closeBtn);
+                sp.Children.Add(top);
+
+                var thumbSlot = new Border
+                {
+                    Height = 130,
+                    CornerRadius = new CornerRadius(8),
+                    Background = ThemeEngine.BgBrush
+                };
+                slots.Add((thumbSlot, w.Hwnd));
+                sp.Children.Add(thumbSlot);
+
+                card.Child = sp;
+                card.MouseEnter += (_, _) =>
+                {
+                    _selectedIndex = idx;
+                    HighlightSelected();
+                };
+                card.MouseLeftButtonUp += (_, _) =>
+                {
+                    Win32ShellService.FocusWindow(w.Hwnd);
+                    HideSwitcher();
+                };
+                CardsPanel.Children.Add(card);
+            }
+
+            if (_windows.Count == 0)
+            {
+                CardsPanel.Children.Add(new TextBlock
+                {
+                    Text = "No open windows.",
+                    Foreground = ThemeEngine.TextSecondaryBrush,
+                    FontSize = 14,
+                    Margin = new Thickness(20)
+                });
+            }
+
+            Dispatcher.BeginInvoke(() =>
+            {
+                foreach (var (slot, hwnd) in slots)
+                {
+                    var tid = DwmThumbnailHelper.AttachThumbnail(this, hwnd, slot);
+                    if (tid != IntPtr.Zero) _thumbIds.Add(tid);
+                }
+            });
+        }
+
+        private void HighlightSelected()
+        {
+            for (int i = 0; i < CardsPanel.Children.Count; i++)
+            {
+                if (CardsPanel.Children[i] is Border b)
+                {
+                    bool sel = i == _selectedIndex;
+                    b.BorderBrush = sel ? ThemeEngine.AccentBrush : ThemeEngine.BorderBrush;
+                    b.BorderThickness = new Thickness(sel ? 2 : 1);
+                }
+            }
+        }
+
+        private void DetachAll()
+        {
+            foreach (var id in _thumbIds) DwmThumbnailHelper.DetachThumbnail(id);
+            _thumbIds.Clear();
+        }
+
+        public void HideSwitcher()
+        {
+            DetachAll();
+            if (IsVisible) Hide();
+        }
+
+        private void Window_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Escape)
+            {
+                HideSwitcher();
+            }
+            else if (e.Key == Key.Right && _windows.Count > 0)
+            {
+                _selectedIndex = (_selectedIndex + 1) % _windows.Count;
+                HighlightSelected();
+            }
+            else if (e.Key == Key.Left && _windows.Count > 0)
+            {
+                _selectedIndex = (_selectedIndex - 1 + _windows.Count) % _windows.Count;
+                HighlightSelected();
+            }
+            else if (e.Key == Key.Enter && _windows.Count > 0 && _selectedIndex < _windows.Count)
+            {
+                Win32ShellService.FocusWindow(_windows[_selectedIndex].Hwnd);
+                HideSwitcher();
+            }
+            else if (e.Key == Key.Delete && _windows.Count > 0 && _selectedIndex < _windows.Count)
+            {
+                var target = _windows[_selectedIndex];
+                Win32ShellService.CloseWindow(target.Hwnd);
+                _allWindows.Remove(target);
+                RenderFilteredWindows(TxtSwitchFilter.Text);
+            }
+        }
+
+        private void BtnCascade_Click(object sender, RoutedEventArgs e)
+        {
+            Win32ShellService.CascadeStackWindows(_windows);
+            HideSwitcher();
+        }
+
+        private void BtnTile_Click(object sender, RoutedEventArgs e)
+        {
+            Win32ShellService.TileWindowsGrid(_windows);
+            HideSwitcher();
+        }
+
+        private void BtnClose_Click(object sender, RoutedEventArgs e) => HideSwitcher();
+    }
+}

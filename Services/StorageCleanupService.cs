@@ -1,0 +1,133 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+
+namespace GrouvyaDesktop.Services
+{
+    public class FolderSizeInfo
+    {
+        public string Name { get; set; } = "";
+        public string FullPath { get; set; } = "";
+        public long SizeBytes { get; set; }
+    }
+
+    public static class StorageCleanupService
+    {
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        private static extern uint SHEmptyRecycleBin(IntPtr hwnd, string? pszRootPath, uint dwFlags);
+
+        private const uint SHERB_NOCONFIRMATION = 0x00000001;
+        private const uint SHERB_NOPROGRESSUI = 0x00000002;
+        private const uint SHERB_NOSOUND = 0x00000004;
+
+        public static List<FolderSizeInfo> GetTopUserFolders(int topN = 10)
+        {
+            string root = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            var list = new List<FolderSizeInfo>();
+            try
+            {
+                foreach (var dir in Directory.GetDirectories(root))
+                {
+                    string name = Path.GetFileName(dir);
+                    if (name.StartsWith(".")) continue;
+                    long sz = MeasureDirSafe(dir, maxDepth: 3);
+                    list.Add(new FolderSizeInfo { Name = name, FullPath = dir, SizeBytes = sz });
+                }
+            }
+            catch { }
+
+            return list.OrderByDescending(x => x.SizeBytes).Take(topN).ToList();
+        }
+
+        public static long GetTempSizeBytes()
+        {
+            long total = 0;
+            foreach (var dir in new[] { Path.GetTempPath(), Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Temp") })
+            {
+                total += MeasureDirSafe(dir, maxDepth: 3);
+            }
+            return total;
+        }
+
+        public static (int DeletedFiles, long FreedBytes) CleanTempFiles()
+        {
+            int count = 0;
+            long freed = 0;
+            foreach (var dir in new[] { Path.GetTempPath(), Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Temp") })
+            {
+                if (!Directory.Exists(dir)) continue;
+                try
+                {
+                    foreach (var f in Directory.EnumerateFiles(dir, "*", SearchOption.TopDirectoryOnly))
+                    {
+                        try
+                        {
+                            long len = new FileInfo(f).Length;
+                            File.Delete(f);
+                            freed += len;
+                            count++;
+                        }
+                        catch { }
+                    }
+                    foreach (var d in Directory.EnumerateDirectories(dir, "*", SearchOption.TopDirectoryOnly))
+                    {
+                        try
+                        {
+                            long sz = MeasureDirSafe(d, maxDepth: 2);
+                            Directory.Delete(d, true);
+                            freed += sz;
+                            count++;
+                        }
+                        catch { }
+                    }
+                }
+                catch { }
+            }
+            return (count, freed);
+        }
+
+        public static bool EmptyRecycleBin()
+        {
+            try
+            {
+                uint hr = SHEmptyRecycleBin(IntPtr.Zero, null, SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND);
+                return hr == 0;
+            }
+            catch { return false; }
+        }
+
+        public static string FormatBytes(long bytes)
+        {
+            if (bytes < 1024) return $"{bytes} B";
+            if (bytes < 1024 * 1024) return $"{bytes / 1024.0:F1} KB";
+            if (bytes < 1024L * 1024 * 1024) return $"{bytes / (1024.0 * 1024):F1} MB";
+            return $"{bytes / (1024.0 * 1024 * 1024):F2} GB";
+        }
+
+        private static long MeasureDirSafe(string path, int maxDepth, int depth = 0)
+        {
+            if (!Directory.Exists(path)) return 0;
+            long total = 0;
+            try
+            {
+                foreach (var f in Directory.EnumerateFiles(path))
+                {
+                    try { total += new FileInfo(f).Length; } catch { }
+                }
+                if (depth < maxDepth)
+                {
+                    foreach (var d in Directory.EnumerateDirectories(path))
+                    {
+                        var attr = File.GetAttributes(d);
+                        if ((attr & FileAttributes.ReparsePoint) != 0) continue;
+                        total += MeasureDirSafe(d, maxDepth, depth + 1);
+                    }
+                }
+            }
+            catch { }
+            return total;
+        }
+    }
+}

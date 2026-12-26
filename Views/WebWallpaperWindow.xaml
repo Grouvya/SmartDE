@@ -1,0 +1,12 @@
+<Window x:Class="GrouvyaDesktop.Views.WebWallpaperWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        WindowStyle="None"
+        Background="#0F172A"
+        ShowInTaskbar="False"
+        ResizeMode="NoResize"
+        IsHitTestVisible="False">
+    <Grid>
+        <WebBrowser x:Name="WallpaperWeb"/>
+    </Grid>
+</Window>

@@ -1,0 +1,858 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Windows;
+using System.Windows.Interop;
+using GrouvyaDesktop.Models;
+
+namespace GrouvyaDesktop.Services
+{
+    public static class Win32ShellService
+    {
+        #region Win32 Declarations
+
+        private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        private static extern bool EnumWindows(EnumWindowsProc enumProc, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsWindowVisible(IntPtr hWnd);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+
+        [DllImport("user32.dll")]
+        private static extern int GetWindowTextLength(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+
+        [DllImport("user32.dll")]
+        private static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
+
+        [DllImport("user32.dll")]
+        private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsIconic(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsZoomed(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern IntPtr FindWindow(string? lpClassName, string? lpWindowName);
+
+        [DllImport("user32.dll")]
+        private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+
+        [DllImport("user32.dll")]
+        private static extern int GetKeyboardLayoutList(int nBuff, [Out] IntPtr[]? lpList);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetKeyboardLayout(uint idThread);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr ActivateKeyboardLayout(IntPtr hkl, uint Flags);
+
+        [DllImport("user32.dll")]
+        private static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+
+        [DllImport("user32.dll")]
+        private static extern bool LockWorkStation();
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool ExitWindowsEx(uint uFlags, uint dwReason);
+
+        [DllImport("powrprof.dll", SetLastError = true)]
+        private static extern bool SetSuspendState(bool hibernate, bool forceCritical, bool disableWakeEvent);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct RECT
+        {
+            public int Left, Top, Right, Bottom;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct APPBARDATA
+        {
+            public int cbSize;
+            public IntPtr hWnd;
+            public uint uCallbackMessage;
+            public uint uEdge;
+            public RECT rc;
+            public int lParam;
+        }
+
+        [DllImport("shell32.dll")]
+        private static extern uint SHAppBarMessage(uint dwMessage, ref APPBARDATA pData);
+
+        private const int GWL_STYLE = -16;
+        private const int GWL_EXSTYLE = -20;
+        private const int WS_EX_TOOLWINDOW = 0x00000080;
+        private const int WS_EX_APPWINDOW = 0x00040000;
+        private const uint GW_OWNER = 4;
+        private const int DWMWA_CLOAKED = 14;
+        private const int SW_HIDE = 0;
+        private const int SW_SHOWNORMAL = 1;
+        private const int SW_SHOWMINIMIZED = 2;
+        private const int SW_MAXIMIZE = 3;
+        private const int SW_SHOW = 5;
+        private const int SW_MINIMIZE = 6;
+        private const int SW_RESTORE = 9;
+        private const uint WM_CLOSE = 0x0010;
+        private const uint WM_INPUTLANGCHANGEREQUEST = 0x0050;
+        private const uint SWP_NOZORDER = 0x0004;
+        private const uint SWP_SHOWWINDOW = 0x0040;
+
+        private const uint ABM_NEW = 0x00000000;
+        private const uint ABM_REMOVE = 0x00000001;
+        private const uint ABM_QUERYPOS = 0x00000002;
+        private const uint ABM_SETPOS = 0x00000003;
+        public const uint ABE_TOP = 1;
+        public const uint ABE_BOTTOM = 3;
+
+        #endregion
+
+        private static readonly HashSet<string> IgnoredClasses = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd",
+            "Windows.UI.Core.CoreWindow", "ApplicationFrameWindow"
+        };
+
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<uint, (string ProcName, string ExePath)> _procCache = new();
+        private static List<RunningWindowInfo> _cachedWindows = new();
+        private static DateTime _lastWindowsScanUtc = DateTime.MinValue;
+        private static bool _taskbarHiddenByUs = false;
+
+        public static void SetWindowsTaskbarVisible(bool visible)
+        {
+            try
+            {
+                if (visible && ConfigService.Current.RunAsWindowsShellService)
+                    return;
+
+                int cmd = visible ? SW_SHOW : SW_HIDE;
+                IntPtr main = FindWindow("Shell_TrayWnd", null);
+                if (main != IntPtr.Zero) ShowWindow(main, cmd);
+
+                IntPtr secondary = FindWindow("Shell_SecondaryTrayWnd", null);
+                if (secondary != IntPtr.Zero) ShowWindow(secondary, cmd);
+
+                _taskbarHiddenByUs = !visible;
+            }
+            catch { }
+        }
+
+        public static void PinToAllWorkspaces(Window window)
+        {
+            try
+            {
+                IntPtr hwnd = new WindowInteropHelper(window).Handle;
+                if (hwnd == IntPtr.Zero) return;
+                int exStyle = GetWindowLong(hwnd, GWL_EXSTYLE);
+                exStyle = (exStyle | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW;
+                SetWindowLong(hwnd, GWL_EXSTYLE, exStyle);
+            }
+            catch { }
+        }
+
+        public static void EnsureTaskbarRestored()
+        {
+            if (ConfigService.Current.RunAsWindowsShellService) return;
+            if (_taskbarHiddenByUs)
+            {
+                SetWindowsTaskbarVisible(true);
+            }
+        }
+
+        public static void SetWindowsShellServiceMode(bool enabled)
+        {
+            try
+            {
+                using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
+                    @"Software\Microsoft\Windows NT\CurrentVersion\Winlogon", writable: true)
+                    ?? Microsoft.Win32.Registry.CurrentUser.CreateSubKey(
+                        @"Software\Microsoft\Windows NT\CurrentVersion\Winlogon");
+
+                if (enabled)
+                {
+                    string exe = Environment.ProcessPath ?? "";
+                    if (!string.IsNullOrEmpty(exe))
+                        key.SetValue("Shell", $"\"{exe}\"");
+                    SetWindowsTaskbarVisible(false);
+                }
+                else
+                {
+                    key.DeleteValue("Shell", throwOnMissingValue: false);
+                    SetWindowsTaskbarVisible(true);
+                    if (FindWindow("Shell_TrayWnd", null) == IntPtr.Zero)
+                    {
+                        Launch("explorer.exe");
+                    }
+                }
+            }
+            catch { }
+        }
+
+        public static void RegisterAppBar(Window window, uint edge, int thicknessDip)
+        {
+            try
+            {
+                IntPtr hwnd = new WindowInteropHelper(window).Handle;
+                if (hwnd == IntPtr.Zero) return;
+
+                var screen = System.Windows.Forms.Screen.PrimaryScreen;
+                if (screen == null) return;
+
+                var source = PresentationSource.FromVisual(window);
+                double scaleX = source?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
+                double scaleY = source?.CompositionTarget?.TransformToDevice.M22 ?? 1.0;
+
+                int thicknessPx = (int)Math.Round(thicknessDip * scaleY);
+                var bounds = screen.Bounds;
+
+                var abd = new APPBARDATA
+                {
+                    cbSize = Marshal.SizeOf<APPBARDATA>(),
+                    hWnd = hwnd,
+                    uCallbackMessage = 0x0400 + 42,
+                    uEdge = edge,
+                    rc = new RECT
+                    {
+                        Left = bounds.Left,
+                        Right = bounds.Right,
+                        Top = edge == ABE_TOP ? bounds.Top : bounds.Bottom - thicknessPx,
+                        Bottom = edge == ABE_TOP ? bounds.Top + thicknessPx : bounds.Bottom
+                    }
+                };
+
+                SHAppBarMessage(ABM_NEW, ref abd);
+                SHAppBarMessage(ABM_QUERYPOS, ref abd);
+
+                if (edge == ABE_TOP)
+                {
+                    abd.rc.Top = bounds.Top;
+                    abd.rc.Bottom = bounds.Top + thicknessPx;
+                }
+                else if (edge == ABE_BOTTOM)
+                {
+                    abd.rc.Bottom = bounds.Bottom;
+                    abd.rc.Top = bounds.Bottom - thicknessPx;
+                }
+
+                SHAppBarMessage(ABM_SETPOS, ref abd);
+
+                window.Left = abd.rc.Left / scaleX;
+                window.Top = abd.rc.Top / scaleY;
+                window.Width = (abd.rc.Right - abd.rc.Left) / scaleX;
+                window.Height = (abd.rc.Bottom - abd.rc.Top) / scaleY;
+
+                SetWindowPos(hwnd, new IntPtr(-1) /* HWND_TOPMOST */,
+                    abd.rc.Left, abd.rc.Top,
+                    abd.rc.Right - abd.rc.Left, abd.rc.Bottom - abd.rc.Top,
+                    0x0010 /* SWP_NOACTIVATE */ | SWP_SHOWWINDOW);
+            }
+            catch { }
+        }
+
+        public static void UnregisterAppBar(Window window)
+        {
+            try
+            {
+                IntPtr hwnd = new WindowInteropHelper(window).Handle;
+                if (hwnd == IntPtr.Zero) return;
+                var abd = new APPBARDATA
+                {
+                    cbSize = Marshal.SizeOf<APPBARDATA>(),
+                    hWnd = hwnd
+                };
+                SHAppBarMessage(ABM_REMOVE, ref abd);
+            }
+            catch { }
+        }
+
+        public static List<RunningWindowInfo> GetOpenWindows(bool forceRefresh = false)
+        {
+            if (!forceRefresh && (DateTime.UtcNow - _lastWindowsScanUtc).TotalMilliseconds < 350 && _cachedWindows.Count > 0)
+                return _cachedWindows;
+
+            var result = new List<RunningWindowInfo>();
+            IntPtr fg = GetForegroundWindow();
+            uint currentPid = (uint)Environment.ProcessId;
+
+            EnumWindows((hwnd, _) =>
+            {
+                if (!IsWindowVisible(hwnd)) return true;
+
+                int len = GetWindowTextLength(hwnd);
+                if (len == 0) return true;
+
+                int exStyle = GetWindowLong(hwnd, GWL_EXSTYLE);
+                if ((exStyle & WS_EX_TOOLWINDOW) != 0 && (exStyle & WS_EX_APPWINDOW) == 0)
+                    return true;
+
+                if (GetWindow(hwnd, GW_OWNER) != IntPtr.Zero && (exStyle & WS_EX_APPWINDOW) == 0)
+                    return true;
+
+                if (DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, out int cloaked, sizeof(int)) == 0 && cloaked != 0)
+                    return true;
+
+                var cls = new StringBuilder(128);
+                GetClassName(hwnd, cls, cls.Capacity);
+                string clsName = cls.ToString();
+                if (IgnoredClasses.Contains(clsName))
+                    return true;
+
+                GetWindowThreadProcessId(hwnd, out uint pid);
+                if (pid == currentPid) return true;
+
+                var sb = new StringBuilder(len + 1);
+                GetWindowText(hwnd, sb, sb.Capacity);
+                string title = sb.ToString().Trim();
+                if (string.IsNullOrEmpty(title)) return true;
+
+                if (!_procCache.TryGetValue(pid, out var procInfo))
+                {
+                    string procName = "";
+                    string exePath = "";
+                    try
+                    {
+                        using var p = Process.GetProcessById((int)pid);
+                        procName = p.ProcessName;
+                        exePath = p.MainModule?.FileName ?? "";
+                    }
+                    catch { }
+                    procInfo = (procName, exePath);
+                    if (_procCache.Count > 256) _procCache.Clear();
+                    _procCache[pid] = procInfo;
+                }
+
+                result.Add(new RunningWindowInfo
+                {
+                    Hwnd = hwnd,
+                    Title = title,
+                    ProcessName = procInfo.ProcName,
+                    ExecutablePath = procInfo.ExePath,
+                    ProcessId = pid,
+                    IsMinimized = IsIconic(hwnd),
+                    IsMaximized = IsZoomed(hwnd),
+                    IsActive = hwnd == fg,
+                    Icon = IconHelper.GetWindowIcon(hwnd, procInfo.ExePath)
+                });
+
+                return true;
+            }, IntPtr.Zero);
+
+            _cachedWindows = result;
+            _lastWindowsScanUtc = DateTime.UtcNow;
+            return result;
+        }
+
+        public static void FocusOrToggleWindow(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero) return;
+            IntPtr fg = GetForegroundWindow();
+            if (IsIconic(hwnd))
+            {
+                ShowWindow(hwnd, SW_RESTORE);
+                SetForegroundWindow(hwnd);
+            }
+            else if (fg == hwnd)
+            {
+                ShowWindow(hwnd, SW_MINIMIZE);
+            }
+            else
+            {
+                ShowWindow(hwnd, SW_SHOW);
+                SetForegroundWindow(hwnd);
+            }
+        }
+
+        public static void FocusWindow(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero) return;
+            if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
+            SetForegroundWindow(hwnd);
+        }
+
+        public static void MinimizeWindow(IntPtr hwnd) => ShowWindow(hwnd, SW_MINIMIZE);
+
+        public static void MaximizeOrRestoreWindow(IntPtr hwnd)
+        {
+            if (IsZoomed(hwnd))
+                ShowWindow(hwnd, SW_RESTORE);
+            else
+                ShowWindow(hwnd, SW_MAXIMIZE);
+            SetForegroundWindow(hwnd);
+        }
+
+        public static void CloseWindow(IntPtr hwnd) => PostMessage(hwnd, WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+
+        public static void MinimizeAllWindows()
+        {
+            foreach (var w in GetOpenWindows())
+            {
+                if (!w.IsMinimized)
+                    ShowWindow(w.Hwnd, SW_MINIMIZE);
+            }
+        }
+
+        private static System.Drawing.Rectangle GetWorkArea()
+        {
+            var wa = System.Windows.Forms.Screen.PrimaryScreen?.WorkingArea
+                ?? new System.Drawing.Rectangle(0, 42, 1920, 960);
+            return wa;
+        }
+
+        public static void SnapWindowLeft(IntPtr hwnd)
+        {
+            var wa = GetWorkArea();
+            MoveResizeWindow(hwnd, wa.Left, wa.Top, wa.Width / 2, wa.Height);
+            SetForegroundWindow(hwnd);
+        }
+
+        public static void SnapWindowRight(IntPtr hwnd)
+        {
+            var wa = GetWorkArea();
+            MoveResizeWindow(hwnd, wa.Left + wa.Width / 2, wa.Top, wa.Width / 2, wa.Height);
+            SetForegroundWindow(hwnd);
+        }
+
+        [DllImport("user32.dll")]
+        private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+        public static (int X, int Y, int Width, int Height)? GetWindowBounds(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero || !GetWindowRect(hwnd, out var r)) return null;
+            return (r.Left, r.Top, Math.Max(100, r.Right - r.Left), Math.Max(100, r.Bottom - r.Top));
+        }
+
+        public static void MoveResizeWindow(IntPtr hwnd, int x, int y, int width, int height)
+        {
+            if (hwnd == IntPtr.Zero) return;
+            if (IsIconic(hwnd) || IsZoomed(hwnd)) ShowWindow(hwnd, SW_RESTORE);
+
+            var cur = ConfigService.Current.EnableWindowAnimations ? GetWindowBounds(hwnd) : null;
+            if (cur == null)
+            {
+                SetWindowPos(hwnd, IntPtr.Zero, x, y, width, height, SWP_NOZORDER | SWP_SHOWWINDOW);
+                return;
+            }
+
+            var start = cur.Value;
+            _ = System.Threading.Tasks.Task.Run(async () =>
+            {
+                const int steps = 9;
+                for (int i = 1; i <= steps; i++)
+                {
+                    double t = (double)i / steps;
+                    double ease = 1.0 - Math.Pow(1.0 - t, 3);
+                    int ix = start.X + (int)Math.Round((x - start.X) * ease);
+                    int iy = start.Y + (int)Math.Round((y - start.Y) * ease);
+                    int iw = start.Width + (int)Math.Round((width - start.Width) * ease);
+                    int ih = start.Height + (int)Math.Round((height - start.Height) * ease);
+                    SetWindowPos(hwnd, IntPtr.Zero, ix, iy, iw, ih, SWP_NOZORDER | 0x0010 | SWP_SHOWWINDOW);
+                    if (i < steps) await System.Threading.Tasks.Task.Delay(14);
+                }
+            });
+        }
+
+        public static void SnapWindowZone(IntPtr hwnd, double xRatio, double yRatio, double wRatio, double hRatio)
+        {
+            var wa = GetWorkArea();
+            int x = wa.Left + (int)(wa.Width * xRatio);
+            int y = wa.Top + (int)(wa.Height * yRatio);
+            int w = (int)(wa.Width * wRatio);
+            int h = (int)(wa.Height * hRatio);
+            MoveResizeWindow(hwnd, x, y, w, h);
+            SetForegroundWindow(hwnd);
+        }
+
+        public static void SetStartWithWindows(bool enabled)
+        {
+            try
+            {
+                using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
+                    @"Software\Microsoft\Windows\CurrentVersion\Run", writable: true);
+                if (key == null) return;
+                if (enabled)
+                {
+                    string? exe = Environment.ProcessPath;
+                    if (!string.IsNullOrEmpty(exe))
+                        key.SetValue("GrouvyaDesktop", $"\"{exe}\"");
+                }
+                else
+                {
+                    key.DeleteValue("GrouvyaDesktop", throwOnMissingValue: false);
+                }
+            }
+            catch { }
+        }
+
+        public static void CascadeStackWindows(List<RunningWindowInfo> windows)
+        {
+            var targets = windows.Where(w => !w.IsMinimized).ToList();
+            if (targets.Count == 0) targets = windows;
+            if (targets.Count == 0) return;
+
+            var wa = GetWorkArea();
+            int wWidth = (int)(wa.Width * 0.68);
+            int wHeight = (int)(wa.Height * 0.72);
+            int step = 36;
+
+            for (int i = 0; i < targets.Count; i++)
+            {
+                var win = targets[i];
+                ShowWindow(win.Hwnd, SW_RESTORE);
+                int x = wa.Left + 24 + (i * step) % Math.Max(100, wa.Width - wWidth - 48);
+                int y = wa.Top + 18 + (i * step) % Math.Max(80, wa.Height - wHeight - 36);
+                SetWindowPos(win.Hwnd, IntPtr.Zero, x, y, wWidth, wHeight, SWP_SHOWWINDOW);
+                SetForegroundWindow(win.Hwnd);
+            }
+        }
+
+        public static void TileWindowsVertical(List<RunningWindowInfo> windows)
+        {
+            var targets = windows.Where(w => !w.IsMinimized).ToList();
+            if (targets.Count == 0) return;
+            var wa = GetWorkArea();
+            int colWidth = wa.Width / targets.Count;
+            for (int i = 0; i < targets.Count; i++)
+            {
+                ShowWindow(targets[i].Hwnd, SW_RESTORE);
+                SetWindowPos(targets[i].Hwnd, IntPtr.Zero, wa.Left + i * colWidth, wa.Top, colWidth, wa.Height, SWP_NOZORDER | SWP_SHOWWINDOW);
+            }
+        }
+
+        public static void TileWindowsGrid(List<RunningWindowInfo> windows)
+        {
+            var targets = windows.Where(w => !w.IsMinimized).ToList();
+            if (targets.Count == 0) return;
+            var wa = GetWorkArea();
+            int cols = (int)Math.Ceiling(Math.Sqrt(targets.Count));
+            int rows = (int)Math.Ceiling((double)targets.Count / cols);
+            int cellW = wa.Width / cols;
+            int cellH = wa.Height / rows;
+
+            for (int i = 0; i < targets.Count; i++)
+            {
+                int r = i / cols;
+                int c = i % cols;
+                ShowWindow(targets[i].Hwnd, SW_RESTORE);
+                SetWindowPos(targets[i].Hwnd, IntPtr.Zero, wa.Left + c * cellW, wa.Top + r * cellH, cellW, cellH, SWP_NOZORDER | SWP_SHOWWINDOW);
+            }
+        }
+
+        #region Virtual Workspaces
+
+        private const byte VK_LWIN = 0x5B;
+        private const byte VK_CONTROL = 0x11;
+        private const byte VK_LEFT = 0x25;
+        private const byte VK_RIGHT = 0x27;
+        private const byte VK_TAB = 0x09;
+        private const byte VK_D = 0x44;
+        private const byte VK_F4 = 0x73;
+        private const uint KEYEVENTF_KEYUP = 0x0002;
+
+        private static void SendKeyCombo(params byte[] keys)
+        {
+            foreach (var k in keys) keybd_event(k, 0, 0, UIntPtr.Zero);
+            for (int i = keys.Length - 1; i >= 0; i--) keybd_event(keys[i], 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+        }
+
+        public static void SwitchWorkspaceLeft() => SendKeyCombo(VK_CONTROL, VK_LWIN, VK_LEFT);
+        public static void SwitchWorkspaceRight() => SendKeyCombo(VK_CONTROL, VK_LWIN, VK_RIGHT);
+        public static void CreateWorkspace() => SendKeyCombo(VK_CONTROL, VK_LWIN, VK_D);
+        public static void CloseWorkspace() => SendKeyCombo(VK_CONTROL, VK_LWIN, VK_F4);
+        public static void OpenTaskView() => SendKeyCombo(VK_LWIN, VK_TAB);
+
+        #endregion
+
+        #region Input Languages
+
+        public static List<InputLanguageInfo> GetInputLanguages()
+        {
+            var list = new List<InputLanguageInfo>();
+            try
+            {
+                IntPtr fg = GetForegroundWindow();
+                uint threadId = fg != IntPtr.Zero ? GetWindowThreadProcessId(fg, out _) : 0;
+                IntPtr currentHkl = GetKeyboardLayout(threadId);
+
+                int count = GetKeyboardLayoutList(0, null);
+                if (count > 0)
+                {
+                    var hkls = new IntPtr[count];
+                    GetKeyboardLayoutList(count, hkls);
+                    foreach (var hkl in hkls)
+                    {
+                        int langId = (int)((long)hkl & 0xFFFF);
+                        string shortCode = "ENG";
+                        string display = "English";
+                        try
+                        {
+                            var ci = CultureInfo.GetCultureInfo(langId);
+                            shortCode = ci.ThreeLetterISOLanguageName.ToUpperInvariant();
+                            display = ci.DisplayName;
+                        }
+                        catch { }
+
+                        list.Add(new InputLanguageInfo
+                        {
+                            Hkl = hkl,
+                            ShortCode = shortCode,
+                            DisplayName = display,
+                            IsCurrent = hkl == currentHkl
+                        });
+                    }
+                }
+            }
+            catch { }
+
+            if (list.Count == 0)
+            {
+                list.Add(new InputLanguageInfo { ShortCode = "ENG", DisplayName = "English (Default)", IsCurrent = true });
+            }
+            return list;
+        }
+
+        public static void SwitchInputLanguage(IntPtr hkl)
+        {
+            try
+            {
+                if (hkl == IntPtr.Zero) return;
+                ActivateKeyboardLayout(hkl, 0x00000100 /* KLF_SETFORPROCESS */);
+                IntPtr fg = GetForegroundWindow();
+                if (fg != IntPtr.Zero)
+                    PostMessage(fg, WM_INPUTLANGCHANGEREQUEST, IntPtr.Zero, hkl);
+            }
+            catch { }
+        }
+
+        #endregion
+
+        #region Removable Drives & System Launchers
+
+        public static List<RemovableDriveInfo> GetRemovableDrives()
+        {
+            var list = new List<RemovableDriveInfo>();
+            try
+            {
+                foreach (var d in DriveInfo.GetDrives())
+                {
+                    if (d.DriveType == DriveType.Removable && d.IsReady)
+                    {
+                        double totalGb = d.TotalSize / (1024.0 * 1024 * 1024);
+                        double freeGb = d.AvailableFreeSpace / (1024.0 * 1024 * 1024);
+                        double usedGb = totalGb - freeGb;
+                        list.Add(new RemovableDriveInfo
+                        {
+                            DriveLetter = d.Name.TrimEnd('\\'),
+                            Label = string.IsNullOrWhiteSpace(d.VolumeLabel) ? "USB Drive" : d.VolumeLabel,
+                            SizeText = $"{freeGb:F1} GB free of {totalGb:F1} GB",
+                            UsedPercent = totalGb > 0 ? (usedGb / totalGb) * 100.0 : 0
+                        });
+                    }
+                }
+            }
+            catch { }
+            return list;
+        }
+
+        public static bool EjectDrive(string driveLetter)
+        {
+            try
+            {
+                Type? shellType = Type.GetTypeFromProgID("Shell.Application");
+                if (shellType == null) return false;
+                dynamic? shell = Activator.CreateInstance(shellType);
+                if (shell == null) return false;
+                dynamic? folder = shell.Namespace(17); // ssfDRIVES
+                dynamic? item = folder?.ParseName(driveLetter.TrimEnd('\\') + "\\");
+                if (item != null)
+                {
+                    item.InvokeVerb("Eject");
+                    Marshal.FinalReleaseComObject(item);
+                }
+                if (folder != null) Marshal.FinalReleaseComObject(folder);
+                Marshal.FinalReleaseComObject(shell);
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public static void Launch(string target, string arguments = "", bool asAdmin = false)
+        {
+            try
+            {
+                var psi = new ProcessStartInfo
+                {
+                    FileName = target,
+                    Arguments = arguments,
+                    UseShellExecute = true
+                };
+                if (asAdmin) psi.Verb = "runas";
+                Process.Start(psi);
+            }
+            catch { }
+        }
+
+        public static void OpenUserFolder() => Launch("explorer.exe", Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+        public static void OpenWindowsSettings(string uri = "ms-settings:") => Launch(uri);
+        public static void OpenControlPanel() => Launch("control.exe");
+        public static void OpenAdminTools() => Launch("explorer.exe", "shell:::{D20EA4E1-3957-11d2-A40B-0C5020524153}");
+        public static void OpenGodMode() => Launch("explorer.exe", "shell:::{ED7BA470-8E54-465E-825C-99712043E01C}");
+        public static void OpenTaskManager() => Launch("taskmgr.exe");
+
+        public static void LockScreen() => LockWorkStation();
+        public static void SignOut() => ExitWindowsEx(0 /* EWX_LOGOFF */, 0);
+        public static void Sleep() => SetSuspendState(false, false, false);
+        public static void Restart() => Launch("shutdown.exe", "/r /t 0");
+        public static void Shutdown() => Launch("shutdown.exe", "/s /t 0");
+
+        public static (string UserName, string? AvatarPath) GetWindowsUserInfo()
+        {
+            string user = Environment.UserName;
+            string? avatar = null;
+            try
+            {
+                string? sid = System.Security.Principal.WindowsIdentity.GetCurrent().User?.Value;
+
+                // 1. Windows 11 Registry AccountPicture\Users\<SID>
+                if (!string.IsNullOrEmpty(sid))
+                {
+                    using var regKey = Microsoft.Win32.Registry.LocalMachine.OpenSubKey($@"SOFTWARE\Microsoft\Windows\CurrentVersion\AccountPicture\Users\{sid}");
+                    if (regKey != null)
+                    {
+                        foreach (var valName in new[] { "Image192", "Image448", "Image96", "Image1080" })
+                        {
+                            string? p = regKey.GetValue(valName)?.ToString();
+                            if (!string.IsNullOrEmpty(p) && File.Exists(p))
+                            {
+                                avatar = p;
+                                break;
+                            }
+                        }
+                    }
+
+                    // 2. C:\Users\Public\AccountPictures\<SID>
+                    if (avatar == null)
+                    {
+                        string pubDir = Path.Combine(@"C:\Users\Public\AccountPictures", sid);
+                        if (Directory.Exists(pubDir))
+                        {
+                            var files = Directory.GetFiles(pubDir, "*.*")
+                                .Where(f => f.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) ||
+                                            f.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ||
+                                            f.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase))
+                                .OrderByDescending(f => f.Contains("192") || f.Contains("448"))
+                                .ThenByDescending(f => new FileInfo(f).LastWriteTimeUtc)
+                                .ToList();
+                            if (files.Count > 0) avatar = files[0];
+                        }
+                    }
+                }
+
+                // 3. Roaming AccountPictures
+                if (avatar == null)
+                {
+                    string acctDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                        "Microsoft", "Windows", "AccountPictures");
+                    if (Directory.Exists(acctDir))
+                    {
+                        avatar = Directory.GetFiles(acctDir, "*.*")
+                            .FirstOrDefault(f => f.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ||
+                                                 f.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase));
+                    }
+                }
+
+                // 4. Default Windows fallback
+                if (avatar == null)
+                {
+                    string def = @"C:\ProgramData\Microsoft\User Account Pictures\user-192.png";
+                    if (File.Exists(def)) avatar = def;
+                }
+            }
+            catch { }
+            return (user, avatar);
+        }
+
+        #endregion
+
+        #region Always-on-Top & Per-Window Opacity
+
+        [DllImport("user32.dll")]
+        private static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint crKey, byte bAlpha, uint dwFlags);
+
+        public static IntPtr GetForegroundWindowHandle() => GetForegroundWindow();
+
+        public static bool IsWindowTopMost(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero) return false;
+            return (GetWindowLong(hwnd, -20 /* GWL_EXSTYLE */) & 0x00000008 /* WS_EX_TOPMOST */) != 0;
+        }
+
+        public static void SetWindowTopMost(IntPtr hwnd, bool topMost)
+        {
+            if (hwnd == IntPtr.Zero) return;
+            SetWindowPos(hwnd, new IntPtr(topMost ? -1 : -2), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+        }
+
+        public static bool ToggleAlwaysOnTop(IntPtr hwnd)
+        {
+            bool next = !IsWindowTopMost(hwnd);
+            SetWindowTopMost(hwnd, next);
+            return next;
+        }
+
+        public static void SetWindowOpacity(IntPtr hwnd, int percent)
+        {
+            if (hwnd == IntPtr.Zero) return;
+            percent = Math.Clamp(percent, 25, 100);
+            int ex = GetWindowLong(hwnd, -20 /* GWL_EXSTYLE */);
+            if (percent < 100)
+            {
+                SetWindowLong(hwnd, -20, ex | 0x00080000 /* WS_EX_LAYERED */);
+                byte alpha = (byte)Math.Round(percent / 100.0 * 255.0);
+                SetLayeredWindowAttributes(hwnd, 0, alpha, 0x02 /* LWA_ALPHA */);
+            }
+            else
+            {
+                SetLayeredWindowAttributes(hwnd, 0, 255, 0x02);
+                SetWindowLong(hwnd, -20, ex & ~0x00080000);
+            }
+        }
+
+        #endregion
+    }
+}

@@ -1,0 +1,307 @@
+using System;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Threading;
+using GrouvyaDesktop.Services;
+
+namespace GrouvyaDesktop.Views
+{
+    public partial class DesktopWidgetsWindow : Window
+    {
+        [DllImport("user32.dll")]
+        private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+
+        private readonly DispatcherTimer _swTimer;
+        private readonly DispatcherTimer _widgetInfoTimer;
+        private int _elapsedSeconds = 0;
+        private bool _swRunning = false;
+        private bool _loading = true;
+
+        public DesktopWidgetsWindow()
+        {
+            InitializeComponent();
+            Closing += (_, e) => { if (!App.IsShuttingDown) { e.Cancel = true; Hide(); } };
+            SourceInitialized += (_, _) =>
+            {
+                Win32ShellService.PinToAllWorkspaces(this);
+                ThemeEngine.ApplyGlassBackdrop(this, rounded: true);
+                PositionDefault();
+                SendToBottom();
+            };
+            MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed) DragMove(); };
+
+            TxtStickyNote.Text = ConfigService.Current.StickyNoteText;
+            _loading = false;
+
+            ApplyTheme();
+            ThemeEngine.ThemeChanged += () => Dispatcher.BeginInvoke(ApplyTheme);
+
+            _swTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            _swTimer.Tick += (_, _) =>
+            {
+                _elapsedSeconds++;
+                TxtTimer.Text = TimeSpan.FromSeconds(_elapsedSeconds).ToString(@"mm\:ss");
+            };
+
+            _widgetInfoTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+            _widgetInfoTimer.Tick += (_, _) => { UpdateWidgetInfo(); RefreshCustomWidgetsAsync(); };
+            IsVisibleChanged += (_, _) =>
+            {
+                if (IsVisible) { UpdateWidgetInfo(); RefreshCustomWidgetsAsync(); _widgetInfoTimer.Start(); }
+                else _widgetInfoTimer.Stop();
+            };
+        }
+
+        private void UpdateWidgetInfo()
+        {
+            TxtWidgetDate.Text = DateTime.Now.ToString("ddd, MMM d");
+            var (cpu, ram) = SystemMonitorService.CaptureLite();
+            TxtWidgetStats.Text = $"CPU {cpu:F0}%  RAM {ram:F0}%";
+            TxtMediaTrack.Text = MediaService.GetNowPlayingLabel();
+            try
+            {
+                var utc = DateTime.UtcNow;
+                string zrh = TimeZoneInfo.ConvertTimeFromUtc(utc, TimeZoneInfo.FindSystemTimeZoneById("W. Europe Standard Time")).ToString("HH:mm");
+                string lon = TimeZoneInfo.ConvertTimeFromUtc(utc, TimeZoneInfo.FindSystemTimeZoneById("GMT Standard Time")).ToString("HH:mm");
+                string nyc = TimeZoneInfo.ConvertTimeFromUtc(utc, TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time")).ToString("HH:mm");
+                string tyo = TimeZoneInfo.ConvertTimeFromUtc(utc, TimeZoneInfo.FindSystemTimeZoneById("Tokyo Standard Time")).ToString("HH:mm");
+                TxtWorldClock.Text = $"ZRH {zrh}  •  LON {lon}  •  NYC {nyc}  •  TYO {tyo}";
+            }
+            catch { }
+        }
+
+        private void PositionDefault()
+        {
+            var bounds = System.Windows.Forms.Screen.PrimaryScreen?.Bounds
+                ?? new System.Drawing.Rectangle(0, 0, 1920, 1080);
+            var src = PresentationSource.FromVisual(this);
+            double sx = src?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
+            double sy = src?.CompositionTarget?.TransformToDevice.M22 ?? 1.0;
+            Left = (bounds.Right / sx) - Width - 120;
+            Top = (bounds.Top / sy) + 56;
+        }
+
+        private void SendToBottom()
+        {
+            try
+            {
+                IntPtr hwnd = new WindowInteropHelper(this).Handle;
+                if (hwnd != IntPtr.Zero)
+                    SetWindowPos(hwnd, new IntPtr(1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+            }
+            catch { }
+        }
+
+        public void ApplyTheme()
+        {
+            RootBorder.Background = ThemeEngine.BlendedBgBrush;
+            RootBorder.BorderBrush = ThemeEngine.BorderBrush;
+            NoteBox.Background = ThemeEngine.SurfaceBrush;
+            NoteBox.BorderBrush = ThemeEngine.BorderBrush;
+            MediaCard.Background = ThemeEngine.SurfaceBrush;
+            MediaCard.BorderBrush = ThemeEngine.BorderBrush;
+            StatsStrip.Background = ThemeEngine.SurfaceBrush;
+            StatsStrip.BorderBrush = ThemeEngine.BorderBrush;
+
+            var fg = ThemeEngine.TextBrush;
+            TxtTitle.Foreground = fg;
+            LblMediaHeader.Foreground = ThemeEngine.TextSecondaryBrush;
+            TxtMediaTrack.Foreground = fg;
+            TxtWidgetDate.Foreground = ThemeEngine.TextSecondaryBrush;
+            TxtWidgetStats.Foreground = ThemeEngine.AccentBrush;
+            LblNote.Foreground = ThemeEngine.TextSecondaryBrush;
+            LblCustomWidgets.Foreground = ThemeEngine.TextSecondaryBrush;
+            TxtTimer.Foreground = ThemeEngine.AccentBrush;
+            TxtStickyNote.Foreground = fg;
+            TxtStickyNote.CaretBrush = fg;
+
+            foreach (var tb in new[] { TxtWidgetCmdTitle, TxtWidgetCmd })
+            {
+                tb.Background = ThemeEngine.SurfaceBrush;
+                tb.Foreground = fg;
+                tb.BorderBrush = ThemeEngine.BorderBrush;
+            }
+
+            foreach (var b in new[] { BtnTimerToggle, BtnTimerReset, BtnAddCustomWidget, BtnWidgetCollapse })
+            {
+                b.Background = ThemeEngine.SurfaceBrush;
+                b.Foreground = fg;
+                b.BorderBrush = ThemeEngine.BorderBrush;
+            }
+            foreach (var b in new[] { BtnWPrev, BtnWPlay, BtnWNext })
+            {
+                b.Background = Brushes.Transparent;
+                b.Foreground = fg;
+            }
+        }
+
+        private void TxtStickyNote_TextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
+        {
+            if (_loading) return;
+            ConfigService.Current.StickyNoteText = TxtStickyNote.Text;
+            ConfigService.Save();
+        }
+
+        public void StartFocusTimerIfStopped()
+        {
+            if (!_swRunning)
+            {
+                _swRunning = true;
+                _swTimer.Start();
+                BtnTimerToggle.Content = "\uE769";
+            }
+        }
+
+        private void BtnTimerToggle_Click(object sender, RoutedEventArgs e)
+        {
+            _swRunning = !_swRunning;
+            if (_swRunning) _swTimer.Start();
+            else _swTimer.Stop();
+            BtnTimerToggle.Content = _swRunning ? "\uE769" : "\uE768";
+        }
+
+        private void BtnTimerReset_Click(object sender, RoutedEventArgs e)
+        {
+            _swTimer.Stop();
+            _swRunning = false;
+            _elapsedSeconds = 0;
+            TxtTimer.Text = "00:00";
+            BtnTimerToggle.Content = "\uE768";
+        }
+
+        private bool _widgetsCollapsed = false;
+
+        private void BtnWidgetCollapse_Click(object sender, RoutedEventArgs e)
+        {
+            _widgetsCollapsed = !_widgetsCollapsed;
+            var vis = _widgetsCollapsed ? Visibility.Collapsed : Visibility.Visible;
+            MediaCard.Visibility = vis;
+            StatsStrip.Visibility = vis;
+            LblNote.Visibility = vis;
+            NoteBox.Visibility = vis;
+            CustomWidgetsSection.Visibility = vis;
+            Height = _widgetsCollapsed ? 68 : 490;
+            BtnWidgetCollapse.Content = _widgetsCollapsed ? "+" : "—";
+        }
+
+        private void BtnWPrev_Click(object sender, RoutedEventArgs e) => MediaService.PrevTrack();
+        private void BtnWPlay_Click(object sender, RoutedEventArgs e) => MediaService.PlayPause();
+        private void BtnWNext_Click(object sender, RoutedEventArgs e) => MediaService.NextTrack();
+
+        private void BtnAddCustomWidget_Click(object sender, RoutedEventArgs e)
+        {
+            string title = TxtWidgetCmdTitle.Text.Trim();
+            string cmd = TxtWidgetCmd.Text.Trim();
+            if (string.IsNullOrEmpty(title) || string.IsNullOrEmpty(cmd)) return;
+
+            ConfigService.Current.CustomWidgets.Add(new Models.CustomWidgetConfig
+            {
+                Title = title,
+                Shell = "PowerShell",
+                Command = cmd,
+                RefreshSeconds = 10
+            });
+            ConfigService.Save();
+            TxtWidgetCmdTitle.Text = "";
+            TxtWidgetCmd.Text = "";
+            RefreshCustomWidgetsAsync();
+        }
+
+        private bool _customWidgetsInFlight = false;
+
+        private async void RefreshCustomWidgetsAsync()
+        {
+            if (_customWidgetsInFlight) return;
+            var widgets = ConfigService.Current.CustomWidgets.ToList();
+            if (widgets.Count == 0)
+            {
+                CustomWidgetsPanel.Children.Clear();
+                return;
+            }
+
+            _customWidgetsInFlight = true;
+            try
+            {
+                var results = await System.Threading.Tasks.Task.Run(() =>
+                {
+                    var list = new System.Collections.Generic.List<(Models.CustomWidgetConfig Cfg, string Output)>();
+                    foreach (var w in widgets)
+                    {
+                        string outStr = "(no output)";
+                        try
+                        {
+                            var psi = new System.Diagnostics.ProcessStartInfo("powershell.exe", $"-NoProfile -NonInteractive -Command \"{w.Command.Replace("\"", "\\\"")}\"")
+                            {
+                                RedirectStandardOutput = true,
+                                RedirectStandardError = true,
+                                UseShellExecute = false,
+                                CreateNoWindow = true
+                            };
+                            using var p = System.Diagnostics.Process.Start(psi);
+                            if (p != null)
+                            {
+                                string stdout = p.StandardOutput.ReadToEnd().Trim();
+                                p.WaitForExit(2500);
+                                if (!string.IsNullOrEmpty(stdout)) outStr = stdout;
+                            }
+                        }
+                        catch (Exception ex) { outStr = ex.Message; }
+                        list.Add((w, outStr));
+                    }
+                    return list;
+                });
+
+                CustomWidgetsPanel.Children.Clear();
+                foreach (var (cfg, output) in results)
+                {
+                    var card = new System.Windows.Controls.Border
+                    {
+                        Background = ThemeEngine.SurfaceBrush,
+                        BorderBrush = ThemeEngine.BorderBrush,
+                        BorderThickness = new Thickness(1),
+                        CornerRadius = new CornerRadius(8),
+                        Padding = new Thickness(8, 5, 8, 5),
+                        Margin = new Thickness(0, 0, 0, 4)
+                    };
+                    var g = new System.Windows.Controls.Grid();
+                    g.ColumnDefinitions.Add(new System.Windows.Controls.ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    g.ColumnDefinitions.Add(new System.Windows.Controls.ColumnDefinition { Width = GridLength.Auto });
+
+                    var sp = new System.Windows.Controls.StackPanel();
+                    sp.Children.Add(new System.Windows.Controls.TextBlock { Text = cfg.Title, FontSize = 10.5, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.AccentBrush });
+                    sp.Children.Add(new System.Windows.Controls.TextBlock { Text = output, FontSize = 11.5, Foreground = ThemeEngine.TextBrush, TextWrapping = TextWrapping.Wrap });
+                    System.Windows.Controls.Grid.SetColumn(sp, 0);
+                    g.Children.Add(sp);
+
+                    var del = new System.Windows.Controls.Button
+                    {
+                        Content = "✕",
+                        Background = Brushes.Transparent,
+                        Foreground = ThemeEngine.DangerBrush,
+                        BorderThickness = new Thickness(0),
+                        Padding = new Thickness(4, 1, 4, 1),
+                        Cursor = Cursors.Hand,
+                        VerticalAlignment = VerticalAlignment.Top
+                    };
+                    var captured = cfg;
+                    del.Click += (_, _) =>
+                    {
+                        ConfigService.Current.CustomWidgets.Remove(captured);
+                        ConfigService.Save();
+                        RefreshCustomWidgetsAsync();
+                    };
+                    System.Windows.Controls.Grid.SetColumn(del, 1);
+                    g.Children.Add(del);
+
+                    card.Child = g;
+                    CustomWidgetsPanel.Children.Add(card);
+                }
+            }
+            catch { }
+            finally { _customWidgetsInFlight = false; }
+        }
+    }
+}

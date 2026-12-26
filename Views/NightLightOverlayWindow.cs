@@ -1,0 +1,64 @@
+using System;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media;
+
+namespace GrouvyaDesktop.Views
+{
+    public class NightLightOverlayWindow : Window
+    {
+        [DllImport("user32.dll")]
+        private static extern int GetWindowLong(IntPtr hwnd, int index);
+        [DllImport("user32.dll")]
+        private static extern int SetWindowLong(IntPtr hwnd, int index, int newStyle);
+
+        private const int GWL_EXSTYLE = -20;
+        private const int WS_EX_TRANSPARENT = 0x00000020;
+        private const int WS_EX_TOOLWINDOW = 0x00000080;
+        private const int WS_EX_NOACTIVATE = 0x08000000;
+
+        public NightLightOverlayWindow()
+        {
+            WindowStyle = WindowStyle.None;
+            AllowsTransparency = true;
+            Background = new SolidColorBrush(Color.FromArgb(0, 255, 140, 40));
+            Topmost = true;
+            ShowInTaskbar = false;
+            ShowActivated = false;
+            IsHitTestVisible = false;
+            ResizeMode = ResizeMode.NoResize;
+
+            var bounds = System.Windows.Forms.Screen.PrimaryScreen?.Bounds
+                ?? new System.Drawing.Rectangle(0, 0, 1920, 1080);
+            Left = bounds.Left;
+            Top = bounds.Top;
+            Width = bounds.Width;
+            Height = bounds.Height;
+
+            SourceInitialized += (_, _) =>
+            {
+                Services.Win32ShellService.PinToAllWorkspaces(this);
+                IntPtr hwnd = new WindowInteropHelper(this).Handle;
+                if (hwnd != IntPtr.Zero)
+                {
+                    int style = GetWindowLong(hwnd, GWL_EXSTYLE);
+                    SetWindowLong(hwnd, GWL_EXSTYLE, style | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE);
+                }
+            };
+        }
+
+        public void SetLevel(int percent)
+        {
+            int clamped = Math.Clamp(percent, 0, 70);
+            if (clamped == 0)
+            {
+                Hide();
+                return;
+            }
+            byte alpha = (byte)Math.Round(clamped / 100.0 * 180);
+            Background = new SolidColorBrush(Color.FromArgb(alpha, 255, 130, 30));
+            if (!IsVisible) Show();
+        }
+    }
+}

@@ -1,0 +1,173 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Text.RegularExpressions;
+using Microsoft.Win32;
+
+namespace GrouvyaDesktop.Services
+{
+    public class PortEntry
+    {
+        public string Protocol { get; set; } = "TCP";
+        public string LocalAddress { get; set; } = "";
+        public int Port { get; set; }
+        public int Pid { get; set; }
+        public string ProcessName { get; set; } = "";
+    }
+
+    public class StartupEntry
+    {
+        public string Name { get; set; } = "";
+        public string Command { get; set; } = "";
+        public string Source { get; set; } = "HKCU Run";
+        public bool CanRemove { get; set; }
+    }
+
+    public static class PortAndStartupService
+    {
+        public static List<PortEntry> GetListeningPorts()
+        {
+            var result = new List<PortEntry>();
+            try
+            {
+                var procMap = Process.GetProcesses().ToDictionary(p => p.Id, p =>
+                {
+                    try { return p.ProcessName; } catch { return "System"; }
+                });
+
+                var psi = new ProcessStartInfo("netstat", "-ano")
+                {
+                    RedirectStandardOutput = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                };
+                using var proc = Process.Start(psi);
+                string output = proc?.StandardOutput.ReadToEnd() ?? "";
+                proc?.WaitForExit(2000);
+
+                var rx = new Regex(@"^\s*(TCP|UDP)\s+(\S+):(\d+)\s+\S+\s+(LISTENING)?\s*(\d+)\s*$", RegexOptions.IgnoreCase);
+                foreach (var rawLine in output.Split('\n'))
+                {
+                    var m = rx.Match(rawLine.Trim());
+                    if (!m.Success) continue;
+                    string proto = m.Groups[1].Value.ToUpperInvariant();
+                    if (proto == "TCP" && string.IsNullOrEmpty(m.Groups[4].Value)) continue;
+                    if (!int.TryParse(m.Groups[3].Value, out int port)) continue;
+                    if (!int.TryParse(m.Groups[5].Value, out int pid)) continue;
+
+                    result.Add(new PortEntry
+                    {
+                        Protocol = proto,
+                        LocalAddress = m.Groups[2].Value,
+                        Port = port,
+                        Pid = pid,
+                        ProcessName = procMap.TryGetValue(pid, out var pname) ? pname : $"PID {pid}"
+                    });
+                }
+            }
+            catch { }
+
+            return result
+                .GroupBy(p => (p.Protocol, p.Port, p.Pid))
+                .Select(g => g.First())
+                .OrderBy(p => p.Port)
+                .ToList();
+        }
+
+        public static bool KillProcess(int pid)
+        {
+            try
+            {
+                using var p = Process.GetProcessById(pid);
+                p.Kill();
+                return true;
+            }
+            catch { return false; }
+        }
+
+        public static List<StartupEntry> GetStartupEntries()
+        {
+            var list = new List<StartupEntry>();
+            try
+            {
+                using var hkcu = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", false);
+                if (hkcu != null)
+                {
+                    foreach (var name in hkcu.GetValueNames())
+                    {
+                        list.Add(new StartupEntry
+                        {
+                            Name = name,
+                            Command = hkcu.GetValue(name)?.ToString() ?? "",
+                            Source = "HKCU Run",
+                            CanRemove = true
+                        });
+                    }
+                }
+            }
+            catch { }
+
+            try
+            {
+                using var hklm = Registry.LocalMachine.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", false);
+                if (hklm != null)
+                {
+                    foreach (var name in hklm.GetValueNames())
+                    {
+                        list.Add(new StartupEntry
+                        {
+                            Name = name,
+                            Command = hklm.GetValue(name)?.ToString() ?? "",
+                            Source = "HKLM Run",
+                            CanRemove = false
+                        });
+                    }
+                }
+            }
+            catch { }
+
+            try
+            {
+                string startupDir = Environment.GetFolderPath(Environment.SpecialFolder.Startup);
+                if (Directory.Exists(startupDir))
+                {
+                    foreach (var f in Directory.GetFiles(startupDir))
+                    {
+                        list.Add(new StartupEntry
+                        {
+                            Name = Path.GetFileNameWithoutExtension(f),
+                            Command = f,
+                            Source = "Startup Folder",
+                            CanRemove = true
+                        });
+                    }
+                }
+            }
+            catch { }
+
+            return list.OrderBy(x => x.Name).ToList();
+        }
+
+        public static bool RemoveStartupEntry(StartupEntry entry)
+        {
+            try
+            {
+                if (entry.Source == "HKCU Run")
+                {
+                    using var hkcu = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true);
+                    hkcu?.DeleteValue(entry.Name, false);
+                    return true;
+                }
+                if (entry.Source == "Startup Folder" && File.Exists(entry.Command))
+                {
+                    File.Delete(entry.Command);
+                    return true;
+                }
+            }
+            catch { }
+            return false;
+        }
+    }
+}

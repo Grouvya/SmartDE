@@ -1,0 +1,615 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using Color = System.Windows.Media.Color;
+using Brush = System.Windows.Media.Brush;
+using Brushes = System.Windows.Media.Brushes;
+
+namespace GrouvyaDesktop.Services
+{
+    public class ThemePalette
+    {
+        public string Name { get; set; } = "Dark";
+        public string Bg { get; set; } = "#1e1e2d";
+        public string Surface { get; set; } = "#2d2d3d";
+        public string Text { get; set; } = "#ffffff";
+        public string TextSecondary { get; set; } = "#b0b0b0";
+        public string Border { get; set; } = "#3d3d3d";
+        public string Success { get; set; } = "#00c853";
+        public string Danger { get; set; } = "#e63946";
+        public string Warning { get; set; } = "#ffaa00";
+        public bool IsSpecialGradient { get; set; }
+    }
+
+    public static class ThemeEngine
+    {
+        public static event Action? ThemeChanged;
+
+        public static string CurrentTheme { get; private set; } = "Dark";
+        public static string AccentHex { get; private set; } = "#6200ea";
+        public static int TransparencyPercent { get; private set; } = 15; // 15% transparent = 85% opaque
+        public static bool UseCustomColors { get; private set; } = false;
+        public static ThemePalette CustomPalette { get; } = new();
+        public static string BackgroundImagePath { get; private set; } = "";
+        public static int BackgroundImageBlendPercent { get; private set; } = 35;
+        private static BitmapImage? _cachedBgImage;
+        private static string _cachedBgImagePath = "";
+        private static Color? _cachedBgTint;
+        private static string _cachedBgTintPath = "";
+
+        public static readonly Dictionary<string, string> BilltrackerAccents = new()
+        {
+            { "Billtracker Purple", "#6200ea" },
+            { "SkyBlue", "#60CDFF" },
+            { "AeroCyan", "#22D3EE" },
+            { "Emerald", "#34D399" },
+            { "Violet", "#A78BFA" },
+            { "Amber", "#FBBF24" },
+            { "Rose", "#FB7185" }
+        };
+
+        public static readonly Dictionary<string, ThemePalette> Palettes = new()
+        {
+            ["Dark"] = new ThemePalette
+            {
+                Name = "Dark",
+                Bg = "#1e1e2d",
+                Surface = "#2d2d3d",
+                Text = "#ffffff",
+                TextSecondary = "#b0b0b0",
+                Border = "#3d3d3d",
+                Success = "#00c853",
+                Danger = "#e63946",
+                Warning = "#ffaa00"
+            },
+            ["Light"] = new ThemePalette
+            {
+                Name = "Light",
+                Bg = "#f5f6fa",
+                Surface = "#ffffff",
+                Text = "#000000",
+                TextSecondary = "#5f6368",
+                Border = "#e0e0e0",
+                Success = "#2e7d32",
+                Danger = "#d32f2f",
+                Warning = "#f57c00"
+            },
+            ["Neon Night"] = new ThemePalette
+            {
+                Name = "Neon Night",
+                Bg = "#0f0c29",
+                Surface = "#1a1a2e",
+                Text = "#e0e0e0",
+                TextSecondary = "#9a9ae0",
+                Border = "#302b63",
+                Success = "#00ffcc",
+                Danger = "#ff007f",
+                Warning = "#ffea00"
+            },
+            ["Nordic Forest"] = new ThemePalette
+            {
+                Name = "Nordic Forest",
+                Bg = "#2e3440",
+                Surface = "#3b4252",
+                Text = "#eceff4",
+                TextSecondary = "#d8dee9",
+                Border = "#4c566a",
+                Success = "#a3be8c",
+                Danger = "#bf616a",
+                Warning = "#ebcb8b"
+            },
+            ["Pride"] = new ThemePalette
+            {
+                Name = "Pride",
+                Bg = "#121212",
+                Surface = "#1e1e1e",
+                Text = "#ffffff",
+                TextSecondary = "#A0A0A0",
+                Border = "#732982",
+                Success = "#008026",
+                Danger = "#E40303",
+                Warning = "#FFED00",
+                IsSpecialGradient = true
+            },
+            ["Trans Pride"] = new ThemePalette
+            {
+                Name = "Trans Pride",
+                Bg = "#1a1a2e",
+                Surface = "#16213e",
+                Text = "#ffffff",
+                TextSecondary = "#5BCEFA",
+                Border = "#F5A9B8",
+                Success = "#5BCEFA",
+                Danger = "#F5A9B8",
+                Warning = "#fdfdfd",
+                IsSpecialGradient = true
+            },
+            ["Shattered Glass"] = new ThemePalette
+            {
+                Name = "Shattered Glass",
+                Bg = "#14141e",
+                Surface = "#262638",
+                Text = "#ffffff",
+                TextSecondary = "#cccccc",
+                Border = "#55ffffff",
+                Success = "#00ffcc",
+                Danger = "#ff007f",
+                Warning = "#ffea00"
+            },
+            ["Pastel Dream"] = new ThemePalette
+            {
+                Name = "Pastel Dream",
+                Bg = "#ffb3ba",
+                Surface = "#ffdfba",
+                Text = "#2d2d2d",
+                TextSecondary = "#555555",
+                Border = "#ffffba",
+                Success = "#baffc9",
+                Danger = "#ffb3ba",
+                Warning = "#ffffba"
+            }
+        };
+
+        public static void SetTheme(string themeName, string? accentHex = null, int? transparencyPercent = null)
+        {
+            if (Palettes.ContainsKey(themeName))
+                CurrentTheme = themeName;
+            if (!string.IsNullOrWhiteSpace(accentHex))
+                AccentHex = accentHex;
+            if (transparencyPercent.HasValue)
+                TransparencyPercent = Math.Clamp(transparencyPercent.Value, 0, 80);
+
+            AiBackgroundGeneratorService.InvalidateCache();
+            UpdateAppResources();
+            ThemeChanged?.Invoke();
+        }
+
+        public static void SetCustomColors(bool enabled, string? bgHex = null, string? surfaceHex = null, string? textHex = null, string? borderHex = null)
+        {
+            UseCustomColors = enabled;
+            if (!string.IsNullOrWhiteSpace(bgHex)) CustomPalette.Bg = bgHex;
+            if (!string.IsNullOrWhiteSpace(surfaceHex)) CustomPalette.Surface = surfaceHex;
+            if (!string.IsNullOrWhiteSpace(textHex)) CustomPalette.Text = textHex;
+            if (!string.IsNullOrWhiteSpace(borderHex)) CustomPalette.Border = borderHex;
+            CustomPalette.TextSecondary = CustomPalette.Text;
+            AiBackgroundGeneratorService.InvalidateCache();
+            UpdateAppResources();
+            ThemeChanged?.Invoke();
+        }
+
+        public static void UpdateAppResources()
+        {
+            try
+            {
+                var res = Application.Current?.Resources;
+                if (res == null) return;
+                res["ThemeAccentBrush"] = AccentBrush;
+                res["ThemeBgBrush"] = BrushFromHex(GetPalette().Bg, 0.96);
+                res["ThemeSurfaceBrush"] = SurfaceBrush;
+                res["ThemeBorderBrush"] = BorderBrush;
+                res["ThemeTextBrush"] = TextBrush;
+            }
+            catch { }
+        }
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool SystemParametersInfo(uint uiAction, uint uiParam, string pvParam, uint fWinIni);
+
+        public static Color? GetPictureTintColor()
+        {
+            if (string.IsNullOrWhiteSpace(BackgroundImagePath) || !File.Exists(BackgroundImagePath))
+                return null;
+            if (_cachedBgTint.HasValue && _cachedBgTintPath.Equals(BackgroundImagePath, StringComparison.OrdinalIgnoreCase))
+                return _cachedBgTint;
+
+            try
+            {
+                using var bmp = new System.Drawing.Bitmap(BackgroundImagePath);
+                long rSum = 0, gSum = 0, bSum = 0, count = 0;
+                int stepX = Math.Max(1, bmp.Width / 24);
+                int stepY = Math.Max(1, bmp.Height / 24);
+                for (int y = 0; y < bmp.Height; y += stepY)
+                {
+                    for (int x = 0; x < bmp.Width; x += stepX)
+                    {
+                        var px = bmp.GetPixel(x, y);
+                        rSum += px.R; gSum += px.G; bSum += px.B; count++;
+                    }
+                }
+                if (count > 0)
+                {
+                    _cachedBgTint = Color.FromRgb((byte)(rSum / count), (byte)(gSum / count), (byte)(bSum / count));
+                    _cachedBgTintPath = BackgroundImagePath;
+                    return _cachedBgTint;
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        public static string? ExtractDominantAccentHex(string imagePath)
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(imagePath) || !File.Exists(imagePath)) return null;
+                using var orig = new System.Drawing.Bitmap(imagePath);
+                using var small = new System.Drawing.Bitmap(orig, new System.Drawing.Size(24, 24));
+                double bestScore = -1;
+                System.Drawing.Color bestColor = System.Drawing.Color.FromArgb(96, 205, 255);
+
+                for (int y = 0; y < small.Height; y++)
+                {
+                    for (int x = 0; x < small.Width; x++)
+                    {
+                        var c = small.GetPixel(x, y);
+                        float sat = c.GetSaturation();
+                        float bri = c.GetBrightness();
+                        if (bri < 0.2f || bri > 0.85f || sat < 0.25f) continue;
+                        double score = sat * (1.0 - Math.Abs(bri - 0.55));
+                        if (score > bestScore)
+                        {
+                            bestScore = score;
+                            bestColor = c;
+                        }
+                    }
+                }
+                return $"#{bestColor.R:X2}{bestColor.G:X2}{bestColor.B:X2}";
+            }
+            catch { return null; }
+        }
+
+        public static void SetWindowsWallpaper(string imagePath)
+        {
+            try
+            {
+                if (File.Exists(imagePath))
+                    SystemParametersInfo(20 /* SPI_SETDESKWALLPAPER */, 0, imagePath, 0x01 | 0x02);
+            }
+            catch { }
+        }
+
+        public static void SetBackgroundPicture(string? path, int? blendPercent = null)
+        {
+            if (path != null)
+            {
+                BackgroundImagePath = path;
+                if (!string.Equals(_cachedBgImagePath, path, StringComparison.OrdinalIgnoreCase))
+                {
+                    _cachedBgImage = null;
+                    _cachedBgImagePath = path;
+                    if (!string.IsNullOrWhiteSpace(path) && File.Exists(path))
+                    {
+                        try
+                        {
+                            var bmp = new BitmapImage();
+                            bmp.BeginInit();
+                            bmp.UriSource = new Uri(path, UriKind.Absolute);
+                            bmp.CacheOption = BitmapCacheOption.OnLoad;
+                            bmp.DecodePixelWidth = 1280;
+                            bmp.EndInit();
+                            bmp.Freeze();
+                            _cachedBgImage = bmp;
+                        }
+                        catch { _cachedBgImage = null; }
+                    }
+                }
+            }
+            if (blendPercent.HasValue)
+                BackgroundImageBlendPercent = Math.Clamp(blendPercent.Value, 0, 100);
+
+            UpdateAppResources();
+            ThemeChanged?.Invoke();
+        }
+
+        public static ThemePalette GetPalette()
+        {
+            if (UseCustomColors) return CustomPalette;
+            return Palettes.TryGetValue(CurrentTheme, out var p) ? p : Palettes["Dark"];
+        }
+
+        public static double OpacityFactor => (100.0 - TransparencyPercent) / 100.0;
+
+        public static Color ParseColor(string hex, byte? overrideAlpha = null)
+        {
+            hex = hex.TrimStart('#');
+            if (hex.Length == 6)
+            {
+                byte r = Convert.ToByte(hex.Substring(0, 2), 16);
+                byte g = Convert.ToByte(hex.Substring(2, 2), 16);
+                byte b = Convert.ToByte(hex.Substring(4, 2), 16);
+                return Color.FromArgb(overrideAlpha ?? 255, r, g, b);
+            }
+            if (hex.Length == 8)
+            {
+                byte a = overrideAlpha ?? Convert.ToByte(hex.Substring(0, 2), 16);
+                byte r = Convert.ToByte(hex.Substring(2, 2), 16);
+                byte g = Convert.ToByte(hex.Substring(4, 2), 16);
+                byte b = Convert.ToByte(hex.Substring(6, 2), 16);
+                return Color.FromArgb(a, r, g, b);
+            }
+            return Colors.Transparent;
+        }
+
+        public static SolidColorBrush BrushFromHex(string hex, double? alphaMultiplier = null)
+        {
+            var c = ParseColor(hex);
+            if (alphaMultiplier.HasValue)
+                c.A = (byte)Math.Clamp((int)(255 * alphaMultiplier.Value), 0, 255);
+            var b = new SolidColorBrush(c);
+            b.Freeze();
+            return b;
+        }
+
+        public static SolidColorBrush BgBrush => BrushFromHex(GetPalette().Bg, OpacityFactor);
+
+        public static Brush BlendedBgBrush
+        {
+            get
+            {
+                Brush baseBrush;
+                if (ConfigService.Current.EnableAiAbstractBg)
+                {
+                    baseBrush = AiBackgroundGeneratorService.GetAiAbstractBrush(
+                        ConfigService.Current.AiAbstractBgPrompt,
+                        OpacityFactor);
+                }
+                else if (!UseCustomColors && CurrentTheme.Equals("Pastel Dream", StringComparison.OrdinalIgnoreCase))
+                {
+                    baseBrush = AiBackgroundGeneratorService.GetPastelStripesBrush(OpacityFactor);
+                }
+                else
+                {
+                    baseBrush = BgBrush;
+                }
+
+                if (_cachedBgImage == null || BackgroundImageBlendPercent <= 0)
+                    return baseBrush;
+
+                var group = new DrawingGroup();
+                var bgRect = new System.Windows.Rect(0, 0, 100, 100);
+                group.Children.Add(new GeometryDrawing(baseBrush, null, new RectangleGeometry(bgRect)));
+
+                double imgAlpha = Math.Clamp((BackgroundImageBlendPercent / 100.0) * OpacityFactor, 0.0, 1.0);
+                var imgBrush = new ImageBrush(_cachedBgImage)
+                {
+                    Stretch = Stretch.UniformToFill,
+                    Opacity = imgAlpha
+                };
+                imgBrush.Freeze();
+                group.Children.Add(new GeometryDrawing(imgBrush, null, new RectangleGeometry(bgRect)));
+
+                var db = new DrawingBrush(group) { Stretch = Stretch.UniformToFill };
+                return db;
+            }
+        }
+        public static SolidColorBrush SurfaceBrush => BrushFromHex(GetPalette().Surface, Math.Clamp(OpacityFactor * 0.92, 0.15, 0.96));
+        public static SolidColorBrush SurfaceHoverBrush
+        {
+            get
+            {
+                var p = GetPalette();
+                var c = ParseColor(p.Surface);
+                bool isLight = (0.2126 * c.R + 0.7152 * c.G + 0.0722 * c.B) > 128;
+                int delta = isLight ? -18 : 22;
+                c = Color.FromArgb(
+                    (byte)Math.Clamp((int)(255 * Math.Min(0.98, OpacityFactor + 0.08)), 0, 255),
+                    (byte)Math.Clamp(c.R + delta, 0, 255),
+                    (byte)Math.Clamp(c.G + delta, 0, 255),
+                    (byte)Math.Clamp(c.B + delta, 0, 255));
+                var b = new SolidColorBrush(c);
+                b.Freeze();
+                return b;
+            }
+        }
+
+        public static SolidColorBrush TextBrush
+        {
+            get
+            {
+                var bg = GetEffectiveBackgroundColor();
+                var pref = ParseColor(GetPalette().Text);
+                var c = EnsureContrastColor(bg, pref, isSecondary: false);
+                var b = new SolidColorBrush(c);
+                b.Freeze();
+                return b;
+            }
+        }
+
+        public static SolidColorBrush TextSecondaryBrush
+        {
+            get
+            {
+                var bg = GetEffectiveBackgroundColor();
+                var pref = ParseColor(GetPalette().TextSecondary);
+                var c = EnsureContrastColor(bg, pref, isSecondary: true);
+                var b = new SolidColorBrush(c);
+                b.Freeze();
+                return b;
+            }
+        }
+
+        public static Color GetEffectiveBackgroundColor()
+        {
+            Color baseCol;
+            if (ConfigService.Current.EnableAiAbstractBg && AiBackgroundGeneratorService.LastAiBaseColor.HasValue)
+            {
+                baseCol = AiBackgroundGeneratorService.LastAiBaseColor.Value;
+            }
+            else if (!UseCustomColors && CurrentTheme.Equals("Pastel Dream", StringComparison.OrdinalIgnoreCase))
+            {
+                baseCol = AiBackgroundGeneratorService.PastelEffectiveBg;
+            }
+            else
+            {
+                baseCol = ParseColor(GetPalette().Bg);
+            }
+
+            var tint = GetPictureTintColor();
+            if (tint.HasValue && BackgroundImageBlendPercent > 0)
+            {
+                double t = Math.Clamp(BackgroundImageBlendPercent / 100.0, 0.0, 0.85);
+                baseCol = Color.FromRgb(
+                    (byte)Math.Clamp(baseCol.R + (tint.Value.R - baseCol.R) * t, 0, 255),
+                    (byte)Math.Clamp(baseCol.G + (tint.Value.G - baseCol.G) * t, 0, 255),
+                    (byte)Math.Clamp(baseCol.B + (tint.Value.B - baseCol.B) * t, 0, 255));
+            }
+            return baseCol;
+        }
+
+        private static double RelativeLuminance(Color c)
+        {
+            static double Lin(byte ch)
+            {
+                double s = ch / 255.0;
+                return s <= 0.03928 ? s / 12.92 : Math.Pow((s + 0.055) / 1.055, 2.4);
+            }
+            return 0.2126 * Lin(c.R) + 0.7152 * Lin(c.G) + 0.0722 * Lin(c.B);
+        }
+
+        private static double ContrastRatio(Color a, Color b)
+        {
+            double l1 = RelativeLuminance(a);
+            double l2 = RelativeLuminance(b);
+            if (l1 < l2) (l1, l2) = (l2, l1);
+            return (l1 + 0.05) / (l2 + 0.05);
+        }
+
+        private static Color EnsureContrastColor(Color bg, Color preferred, bool isSecondary)
+        {
+            bool bgIsLight = RelativeLuminance(bg) > 0.34;
+            bool prefIsLight = RelativeLuminance(preferred) > 0.45;
+            double minRatio = isSecondary ? 3.8 : 5.0;
+
+            if (bgIsLight != prefIsLight && ContrastRatio(bg, preferred) >= minRatio)
+                return preferred;
+
+            if (bgIsLight)
+                return isSecondary ? Color.FromRgb(51, 65, 85) : Color.FromRgb(15, 23, 42);
+            else
+                return isSecondary ? Color.FromRgb(203, 213, 225) : Color.FromRgb(248, 250, 252);
+        }
+        public static SolidColorBrush BorderBrush => BrushFromHex(GetPalette().Border, 0.75);
+        public static SolidColorBrush AccentBrush => BrushFromHex(AccentHex);
+        public static SolidColorBrush SuccessBrush => BrushFromHex(GetPalette().Success);
+        public static SolidColorBrush DangerBrush => BrushFromHex(GetPalette().Danger);
+        public static SolidColorBrush WarningBrush => BrushFromHex(GetPalette().Warning);
+
+        public static Brush AccentOrThemeGradientBrush
+        {
+            get
+            {
+                if (CurrentTheme == "Pride")
+                {
+                    var lg = new LinearGradientBrush
+                    {
+                        StartPoint = new System.Windows.Point(0, 0),
+                        EndPoint = new System.Windows.Point(1, 0)
+                    };
+                    lg.GradientStops.Add(new GradientStop(ParseColor("#E40303"), 0.0));
+                    lg.GradientStops.Add(new GradientStop(ParseColor("#FF8C00"), 0.2));
+                    lg.GradientStops.Add(new GradientStop(ParseColor("#FFED00"), 0.4));
+                    lg.GradientStops.Add(new GradientStop(ParseColor("#008026"), 0.6));
+                    lg.GradientStops.Add(new GradientStop(ParseColor("#24408E"), 0.8));
+                    lg.GradientStops.Add(new GradientStop(ParseColor("#732982"), 1.0));
+                    lg.Freeze();
+                    return lg;
+                }
+                if (CurrentTheme == "Trans Pride")
+                {
+                    var lg = new LinearGradientBrush
+                    {
+                        StartPoint = new System.Windows.Point(0, 0),
+                        EndPoint = new System.Windows.Point(1, 0)
+                    };
+                    lg.GradientStops.Add(new GradientStop(ParseColor("#5BCEFA"), 0.0));
+                    lg.GradientStops.Add(new GradientStop(ParseColor("#F5A9B8"), 0.25));
+                    lg.GradientStops.Add(new GradientStop(ParseColor("#FFFFFF"), 0.5));
+                    lg.GradientStops.Add(new GradientStop(ParseColor("#F5A9B8"), 0.75));
+                    lg.GradientStops.Add(new GradientStop(ParseColor("#5BCEFA"), 1.0));
+                    lg.Freeze();
+                    return lg;
+                }
+                return AccentBrush;
+            }
+        }
+
+        public static SolidColorBrush ContrastOnAccentBrush
+        {
+            get
+            {
+                var c = ParseColor(AccentHex);
+                return RelativeLuminance(c) > 0.35
+                    ? new SolidColorBrush(Color.FromRgb(15, 23, 42))
+                    : new SolidColorBrush(Color.FromRgb(248, 250, 252));
+            }
+        }
+
+        #region DWM Glass / Acrylic Backdrop
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct ACCENTPOLICY
+        {
+            public int AccentState;
+            public int AccentFlags;
+            public uint GradientColor;
+            public int AnimationId;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct WINCOMPATTRDATA
+        {
+            public int Attribute;
+            public IntPtr Data;
+            public int SizeOfData;
+        }
+
+        [DllImport("dwmapi.dll", PreserveSig = true)]
+        private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+        [DllImport("user32.dll")]
+        private static extern int SetWindowCompositionAttribute(IntPtr hwnd, ref WINCOMPATTRDATA data);
+
+        public static void ApplyGlassBackdrop(Window window, bool rounded = true)
+        {
+            try
+            {
+                IntPtr hwnd = new WindowInteropHelper(window).Handle;
+                if (hwnd == IntPtr.Zero) return;
+
+                var p = GetPalette();
+                var bgCol = ParseColor(p.Bg);
+                bool isLight = (0.2126 * bgCol.R + 0.7152 * bgCol.G + 0.0722 * bgCol.B) > 128;
+
+                int dark = isLight ? 0 : 1;
+                DwmSetWindowAttribute(hwnd, 20, ref dark, sizeof(int));
+
+                int corner = rounded ? 2 : 1;
+                DwmSetWindowAttribute(hwnd, 33, ref corner, sizeof(int));
+
+                // Ensure any previous DWM accent policy is cleared so WPF AllowsTransparency
+                // renders true per-pixel alpha transparency without opaque DWM backing.
+                var accent = new ACCENTPOLICY { AccentState = 0, AccentFlags = 0, GradientColor = 0, AnimationId = 0 };
+                int size = Marshal.SizeOf(accent);
+                IntPtr ptr = Marshal.AllocHGlobal(size);
+                try
+                {
+                    Marshal.StructureToPtr(accent, ptr, false);
+                    var data = new WINCOMPATTRDATA { Attribute = 19, Data = ptr, SizeOfData = size };
+                    SetWindowCompositionAttribute(hwnd, ref data);
+                }
+                finally
+                {
+                    Marshal.FreeHGlobal(ptr);
+                }
+            }
+            catch { }
+        }
+
+        #endregion
+    }
+}

@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net11.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AssemblyName>GrouvyaDesktop</AssemblyName>
+    <RootNamespace>GrouvyaDesktop</RootNamespace>
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+    <Product>Smart DE</Product>
+    <Title>Smart DE</Title>
+    <Version>18.9.0</Version>
+    <AssemblyVersion>18.9.0.0</AssemblyVersion>
+    <FileVersion>18.9.0.0</FileVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Assets\app.png" />
+    <EmbeddedResource Include="Assets\settings.png" />
+  </ItemGroup>
+
+</Project>

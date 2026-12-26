@@ -1,0 +1,164 @@
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Windows.Media;
+using System.Windows.Threading;
+
+namespace GrouvyaDesktop.Services
+{
+    /// <summary>
+    /// Applies Smart DE's visual layout & theme styling (rounded corners, themed titlebar caption,
+    /// text color, and active accent / inactive border colors) to all open Windows application windows
+    /// via Windows 11 DwmSetWindowAttribute.
+    /// </summary>
+    public static class WindowStylingService
+    {
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+        private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
+        private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+        private const int DWMWA_BORDER_COLOR = 34;
+        private const int DWMWA_CAPTION_COLOR = 35;
+        private const int DWMWA_TEXT_COLOR = 36;
+        private const int DWMWA_SYSTEMBACKDROP_TYPE = 38;
+
+        private const int DWMWCP_DEFAULT = 0;
+        private const int DWMWCP_ROUND = 2;
+        private const int DWMWA_COLOR_DEFAULT = unchecked((int)0xFFFFFFFF);
+
+        private static readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(1500) };
+        private static bool _started = false;
+        private static readonly HashSet<IntPtr> _styledHandles = new();
+        private static IntPtr _lastActiveHwnd = IntPtr.Zero;
+
+        public static void Start()
+        {
+            if (_started) return;
+            _started = true;
+            ThemeEngine.ThemeChanged += () => ApplyToAllWindows(force: true);
+            _timer.Tick += (_, _) =>
+            {
+                if (ConfigService.Current.StyleWindowsWithTheme)
+                    ApplyToAllWindows(force: false);
+            };
+            _timer.Start();
+            if (ConfigService.Current.StyleWindowsWithTheme)
+                ApplyToAllWindows(force: true);
+        }
+
+        public static void SetEnabled(bool enabled)
+        {
+            ConfigService.Current.StyleWindowsWithTheme = enabled;
+            ConfigService.Save();
+            if (enabled) ApplyToAllWindows(force: true);
+            else ResetAllWindowsToDefault();
+        }
+
+        public static void ApplyToAllWindows(bool force)
+        {
+            if (!ConfigService.Current.StyleWindowsWithTheme) return;
+
+            try
+            {
+                Color bgCol = ThemeEngine.BgBrush is SolidColorBrush sbBg ? sbBg.Color : Color.FromRgb(30, 30, 45);
+                Color textCol = ThemeEngine.TextBrush is SolidColorBrush sbTxt ? sbTxt.Color : Colors.White;
+                Color borderCol = ThemeEngine.BorderBrush is SolidColorBrush sbBdr ? sbBdr.Color : Color.FromRgb(61, 61, 61);
+                Color accentCol = ThemeEngine.AccentBrush is SolidColorBrush sbAcc ? sbAcc.Color : Color.FromRgb(98, 0, 234);
+
+                // Blend UI Picture tint into window titlebar & border when Picture Blend is active
+                var picTint = ThemeEngine.GetPictureTintColor();
+                if (picTint.HasValue && ThemeEngine.BackgroundImageBlendPercent > 0)
+                {
+                    double t = Math.Clamp(ThemeEngine.BackgroundImageBlendPercent / 100.0, 0.0, 0.85);
+                    bgCol = BlendColor(bgCol, picTint.Value, t * 0.65);
+                    borderCol = BlendColor(borderCol, picTint.Value, t * 0.5);
+                }
+
+                int captionRef = ToColorRef(bgCol);
+                int textRef = ToColorRef(textCol);
+                int borderRef = ToColorRef(borderCol);
+                int accentRef = ToColorRef(accentCol);
+                int darkMode = (bgCol.R * 0.299 + bgCol.G * 0.587 + bgCol.B * 0.114) < 140 ? 1 : 0;
+                int cornerPref = DWMWCP_ROUND;
+
+                int backdrop = ResolveBackdropType(darkMode);
+
+                var open = Win32ShellService.GetOpenWindows();
+                var openSet = new HashSet<IntPtr>(open.Count);
+                foreach (var w in open) openSet.Add(w.Hwnd);
+                _styledHandles.RemoveWhere(h => !openSet.Contains(h));
+
+                IntPtr currentActive = IntPtr.Zero;
+                foreach (var win in open)
+                {
+                    if (win.Hwnd == IntPtr.Zero) continue;
+                    if (win.IsActive) currentActive = win.Hwnd;
+
+                    bool wasLastActive = win.Hwnd == _lastActiveHwnd && !win.IsActive;
+                    if (!force && !win.IsActive && !wasLastActive && _styledHandles.Contains(win.Hwnd)) continue;
+
+                    _styledHandles.Add(win.Hwnd);
+                    int bColor = win.IsActive ? accentRef : borderRef;
+
+                    DwmSetWindowAttribute(win.Hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref darkMode, sizeof(int));
+                    DwmSetWindowAttribute(win.Hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref cornerPref, sizeof(int));
+                    DwmSetWindowAttribute(win.Hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref backdrop, sizeof(int));
+                    DwmSetWindowAttribute(win.Hwnd, DWMWA_CAPTION_COLOR, ref captionRef, sizeof(int));
+                    DwmSetWindowAttribute(win.Hwnd, DWMWA_TEXT_COLOR, ref textRef, sizeof(int));
+                    DwmSetWindowAttribute(win.Hwnd, DWMWA_BORDER_COLOR, ref bColor, sizeof(int));
+                }
+                _lastActiveHwnd = currentActive;
+            }
+            catch { }
+        }
+
+        public static void ResetAllWindowsToDefault()
+        {
+            try
+            {
+                int defColor = DWMWA_COLOR_DEFAULT;
+                int defCorner = DWMWCP_DEFAULT;
+                int defBackdrop = 0; // DWMSBT_AUTO
+                foreach (var win in Win32ShellService.GetOpenWindows())
+                {
+                    if (win.Hwnd == IntPtr.Zero) continue;
+                    DwmSetWindowAttribute(win.Hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref defCorner, sizeof(int));
+                    DwmSetWindowAttribute(win.Hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref defBackdrop, sizeof(int));
+                    DwmSetWindowAttribute(win.Hwnd, DWMWA_CAPTION_COLOR, ref defColor, sizeof(int));
+                    DwmSetWindowAttribute(win.Hwnd, DWMWA_TEXT_COLOR, ref defColor, sizeof(int));
+                    DwmSetWindowAttribute(win.Hwnd, DWMWA_BORDER_COLOR, ref defColor, sizeof(int));
+                }
+                _styledHandles.Clear();
+            }
+            catch { }
+        }
+
+        private static int ResolveBackdropType(int darkMode)
+        {
+            string style = ConfigService.Current.WindowBackdropStyle;
+            if (style.Equals("Mica", StringComparison.OrdinalIgnoreCase)) return 2;
+            if (style.Equals("Acrylic Glass", StringComparison.OrdinalIgnoreCase)) return 3;
+            if (style.Equals("Tabbed Mica", StringComparison.OrdinalIgnoreCase)) return 4;
+            if (style.Equals("Solid Theme", StringComparison.OrdinalIgnoreCase)) return 1;
+
+            // Auto (By Theme): map Billtracker themes & custom colours
+            if (ThemeEngine.UseCustomColors)
+                return darkMode == 1 ? 3 : 2;
+
+            return ThemeEngine.CurrentTheme switch
+            {
+                "Light" => 2,                               // Mica
+                "Neon Night" or "Cyberpunk" or "Sunset" => 4, // Tabbed Mica
+                _ => 3                                      // Acrylic Glass
+            };
+        }
+
+        private static Color BlendColor(Color a, Color b, double t) => Color.FromRgb(
+            (byte)Math.Clamp(a.R + (b.R - a.R) * t, 0, 255),
+            (byte)Math.Clamp(a.G + (b.G - a.G) * t, 0, 255),
+            (byte)Math.Clamp(a.B + (b.B - a.B) * t, 0, 255));
+
+        private static int ToColorRef(Color c) => c.R | (c.G << 8) | (c.B << 16);
+    }
+}

@@ -1,0 +1,112 @@
+using System;
+using System.Collections.Generic;
+using System.Net.Http;
+using System.Text.Json;
+using System.Threading.Tasks;
+
+namespace GrouvyaDesktop.Services
+{
+    public class WeatherDayForecast
+    {
+        public string DateLabel { get; set; } = "";
+        public string Condition { get; set; } = "";
+        public double MaxTempC { get; set; }
+        public double MinTempC { get; set; }
+    }
+
+    public class WeatherSnapshot
+    {
+        public string Location { get; set; } = "Local";
+        public double TempC { get; set; }
+        public string Condition { get; set; } = "Clear";
+        public string IconGlyph { get; set; } = "☀";
+        public List<WeatherDayForecast> Forecast { get; set; } = new();
+        public bool IsLoaded { get; set; }
+    }
+
+    public static class WeatherService
+    {
+        private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(5) };
+        public static WeatherSnapshot Current { get; private set; } = new();
+
+        public static async Task<WeatherSnapshot> RefreshAsync()
+        {
+            try
+            {
+                double lat = 51.5074;
+                double lon = -0.1278;
+                string city = "Local";
+
+                try
+                {
+                    string geoJson = await Http.GetStringAsync("https://ipwho.is/");
+                    using var geoDoc = JsonDocument.Parse(geoJson);
+                    if (geoDoc.RootElement.TryGetProperty("latitude", out var latEl) &&
+                        geoDoc.RootElement.TryGetProperty("longitude", out var lonEl))
+                    {
+                        lat = latEl.GetDouble();
+                        lon = lonEl.GetDouble();
+                    }
+                    if (geoDoc.RootElement.TryGetProperty("city", out var cityEl))
+                    {
+                        city = cityEl.GetString() ?? "Local";
+                    }
+                }
+                catch { }
+
+                string url = $"https://api.open-meteo.com/v1/forecast?latitude={lat.ToString(System.Globalization.CultureInfo.InvariantCulture)}&longitude={lon.ToString(System.Globalization.CultureInfo.InvariantCulture)}&current=temperature_2m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=5";
+                string json = await Http.GetStringAsync(url);
+                using var doc = JsonDocument.Parse(json);
+
+                var snap = new WeatherSnapshot { Location = city, IsLoaded = true };
+                if (doc.RootElement.TryGetProperty("current", out var cur))
+                {
+                    snap.TempC = cur.GetProperty("temperature_2m").GetDouble();
+                    int code = cur.GetProperty("weather_code").GetInt32();
+                    (snap.Condition, snap.IconGlyph) = MapWmoCode(code);
+                }
+
+                if (doc.RootElement.TryGetProperty("daily", out var daily))
+                {
+                    var times = daily.GetProperty("time");
+                    var codes = daily.GetProperty("weather_code");
+                    var maxT = daily.GetProperty("temperature_2m_max");
+                    var minT = daily.GetProperty("temperature_2m_min");
+                    for (int i = 0; i < times.GetArrayLength(); i++)
+                    {
+                        string dtStr = times[i].GetString() ?? "";
+                        string lbl = DateTime.TryParse(dtStr, out var dt) ? dt.ToString("ddd, MMM d") : dtStr;
+                        var (cond, glyph) = MapWmoCode(codes[i].GetInt32());
+                        snap.Forecast.Add(new WeatherDayForecast
+                        {
+                            DateLabel = lbl,
+                            Condition = $"{glyph} {cond}",
+                            MaxTempC = maxT[i].GetDouble(),
+                            MinTempC = minT[i].GetDouble()
+                        });
+                    }
+                }
+
+                Current = snap;
+                return snap;
+            }
+            catch
+            {
+                return Current;
+            }
+        }
+
+        private static (string Cond, string Glyph) MapWmoCode(int code) => code switch
+        {
+            0 => ("Clear", "☀"),
+            1 or 2 => ("Partly Cloudy", "⛅"),
+            3 => ("Overcast", "☁"),
+            45 or 48 => ("Fog", "🌫"),
+            51 or 53 or 55 or 61 or 63 or 65 => ("Rain", "🌧"),
+            71 or 73 or 75 or 77 => ("Snow", "❄"),
+            80 or 81 or 82 => ("Showers", "🌦"),
+            95 or 96 or 99 => ("Thunderstorm", "⛈"),
+            _ => ("Cloudy", "☁")
+        };
+    }
+}

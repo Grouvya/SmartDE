@@ -1,0 +1,12 @@
+bin/
+obj/
+publish/
+dist/
+*.user
+*.suo
+.vs/
+.vscode/
+!installer.iss
+!package_release.ps1
+!publish.ps1
+!create_shortcut.ps1

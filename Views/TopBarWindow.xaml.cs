@@ -1,0 +1,3362 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using GrouvyaDesktop.Models;
+using GrouvyaDesktop.Services;
+
+namespace GrouvyaDesktop.Views
+{
+    public partial class TopBarWindow : Window
+    {
+        public event Action? StartMenuRequested;
+        public event Action? SearchRequested;
+        public event Action? ResourceMonitorRequested;
+        public event Action? SettingsRequested;
+        public event Action? TerminalRequested;
+        public event Action? DevicesChanged;
+        public event Action? PowerOverlayRequested;
+        public event Action<bool>? FocusModeToggled;
+        public event Action? ScreenshotRequested;
+        public event Action? ColorPickerRequested;
+        public event Action<int>? WorkspaceChanged;
+        public event Action? FlipperLoginRequested;
+
+        private NightLightOverlayWindow? _nightLight;
+        private readonly DispatcherTimer _hotCornerTimer;
+        private DateTime _lastHotCornerUtc = DateTime.MinValue;
+
+        private readonly DispatcherTimer _clockTimer;
+        private readonly DispatcherTimer _statusTimer;
+        private int _workspaceIndex = 1;
+        private QuickFlyoutWindow? _activeFlyout;
+        private List<TrayAppItem> _trayItems = new();
+        private string _lastTraySignature = "";
+        private RunningWindowInfo? _activeWindow;
+        private bool _trayRefreshInFlight = false;
+        private bool _statusUpdateInFlight = false;
+        private int _statusTickCount = 0;
+        private Point _trayDragStart;
+
+        public TopBarWindow()
+        {
+            InitializeComponent();
+            Closing += (_, e) => { if (!App.IsShuttingDown) e.Cancel = true; };
+            SourceInitialized += (_, _) =>
+            {
+                Win32ShellService.PinToAllWorkspaces(this);
+                Win32ShellService.RegisterAppBar(this, Win32ShellService.ABE_TOP, 40);
+                ThemeEngine.ApplyGlassBackdrop(this, rounded: true);
+                ClipboardService.Attach(this);
+                var hwndSrc = System.Windows.Interop.HwndSource.FromHwnd(new System.Windows.Interop.WindowInteropHelper(this).Handle);
+                hwndSrc?.AddHook(WndProc);
+            };
+            Loaded += (_, _) =>
+            {
+                var bounds = System.Windows.Forms.Screen.PrimaryScreen?.Bounds
+                    ?? new System.Drawing.Rectangle(0, 0, 1920, 1080);
+                var source = PresentationSource.FromVisual(this);
+                double scaleX = source?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
+                double scaleY = source?.CompositionTarget?.TransformToDevice.M22 ?? 1.0;
+                Left = bounds.Left / scaleX;
+                Top = bounds.Top / scaleY;
+                Width = bounds.Width / scaleX;
+            };
+
+            LoadUserInfo();
+            ApplyTheme();
+            ThemeEngine.ThemeChanged += () => Dispatcher.Invoke(() =>
+            {
+                ApplyTheme();
+                ThemeEngine.ApplyGlassBackdrop(this, rounded: false);
+            });
+
+            _clockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            _clockTimer.Tick += (_, _) => UpdateClock();
+            _clockTimer.Start();
+            UpdateClock();
+
+            _statusTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) };
+            _statusTimer.Tick += (_, _) => UpdateLiveStatus();
+            _statusTimer.Start();
+            UpdateLiveStatus();
+
+            NotificationService.NotificationsChanged += () => Dispatcher.BeginInvoke(UpdateNotificationBadge);
+            FocusTimerService.Updated += () => Dispatcher.BeginInvoke(UpdateClock);
+            AutoTilingService.TilingStateChanged += on => Dispatcher.BeginInvoke(() =>
+            {
+                BtnWsTile.Background = on ? ThemeEngine.AccentBrush : Brushes.Transparent;
+                BtnWsTile.Foreground = on ? ThemeEngine.ContrastOnAccentBrush : ThemeEngine.TextBrush;
+            });
+            FocusTimerService.FocusDndSyncRequested += dnd => Dispatcher.BeginInvoke(() =>
+            {
+                NotificationService.IsFocusMode = dnd;
+                BtnFocusMode.Background = dnd ? ThemeEngine.AccentBrush : Brushes.Transparent;
+                BtnFocusMode.Foreground = dnd ? ThemeEngine.ContrastOnAccentBrush : ThemeEngine.TextBrush;
+            });
+            _ = System.Threading.Tasks.Task.Run(() => NotificationService.Start());
+            UpdateNotificationBadge();
+            _ = RefreshWeatherAsync();
+
+            if (ConfigService.Current.NightLightPercent > 0)
+            {
+                _nightLight = new NightLightOverlayWindow();
+                _nightLight.SetLevel(ConfigService.Current.NightLightPercent);
+            }
+
+            _hotCornerTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(320) };
+            _hotCornerTimer.Tick += (_, _) => CheckHotCorners();
+            _hotCornerTimer.Start();
+            RenderTopBarQuickApps();
+        }
+
+        public void RenderTopBarQuickApps()
+        {
+            TopBarQuickPanel.Children.Clear();
+            foreach (var app in ConfigService.Current.TopBarQuickApps.Take(4).ToList())
+            {
+                var captured = app;
+                var btn = new Button
+                {
+                    Padding = new Thickness(4, 3, 4, 3),
+                    Margin = new Thickness(0, 0, 1, 0),
+                    Background = Brushes.Transparent,
+                    BorderThickness = new Thickness(0),
+                    Cursor = System.Windows.Input.Cursors.Hand,
+                    ToolTip = $"{captured.Name} (Right-click to unpin from TopBar)"
+                };
+                var icon = IconHelper.GetIconForPath(captured.ExecutablePath);
+                if (icon != null)
+                {
+                    var img = new Image { Source = icon, Width = 15, Height = 15, VerticalAlignment = VerticalAlignment.Center };
+                    RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+                    btn.Content = img;
+                }
+                else
+                {
+                    btn.Content = new TextBlock { Text = captured.Name.Length > 0 ? captured.Name[..1].ToUpperInvariant() : "•", FontSize = 11, FontWeight = FontWeights.Bold, Foreground = ThemeEngine.TextBrush };
+                }
+                btn.Click += (_, _) => Win32ShellService.Launch(captured.ExecutablePath, captured.Arguments);
+                btn.MouseRightButtonUp += (_, _) =>
+                {
+                    ConfigService.Current.TopBarQuickApps.RemoveAll(a => a.ExecutablePath.Equals(captured.ExecutablePath, StringComparison.OrdinalIgnoreCase));
+                    ConfigService.Save();
+                    RenderTopBarQuickApps();
+                };
+                TopBarQuickPanel.Children.Add(btn);
+            }
+        }
+
+        private void CheckHotCorners()
+        {
+            if (!ConfigService.Current.EnableHotCorners) return;
+            if ((DateTime.UtcNow - _lastHotCornerUtc).TotalSeconds < 1.8) return;
+
+            var pt = System.Windows.Forms.Cursor.Position;
+            var bounds = System.Windows.Forms.Screen.PrimaryScreen?.Bounds
+                ?? new System.Drawing.Rectangle(0, 0, 1920, 1080);
+
+            string action = "None";
+            if (pt.X <= bounds.Left + 2 && pt.Y <= bounds.Top + 2) action = ConfigService.Current.HotCornerTopLeft;
+            else if (pt.X >= bounds.Right - 3 && pt.Y <= bounds.Top + 2) action = ConfigService.Current.HotCornerTopRight;
+            else if (pt.X <= bounds.Left + 2 && pt.Y >= bounds.Bottom - 3) action = ConfigService.Current.HotCornerBottomLeft;
+            else if (pt.X >= bounds.Right - 3 && pt.Y >= bounds.Bottom - 3) action = ConfigService.Current.HotCornerBottomRight;
+
+            if (string.IsNullOrEmpty(action) || action == "None") return;
+            _lastHotCornerUtc = DateTime.UtcNow;
+
+            switch (action)
+            {
+                case "StartMenu": StartMenuRequested?.Invoke(); break;
+                case "Notifications": BtnNotifications_Click(this, new RoutedEventArgs()); break;
+                case "QuickSettings": BtnQuickSettings_Click(this, new RoutedEventArgs()); break;
+                case "Terminal": TerminalRequested?.Invoke(); break;
+                case "PrivacyMode": TogglePrivacyMode(); break;
+            }
+        }
+
+        private async System.Threading.Tasks.Task RefreshWeatherAsync()
+        {
+            var snap = await WeatherService.RefreshAsync();
+            if (snap.IsLoaded)
+            {
+                TxtWeather.Text = $"{snap.IconGlyph} {snap.TempC:F0}°C";
+                BtnWeather.ToolTip = $"{snap.Location}: {snap.Condition} ({snap.TempC:F1}°C)";
+            }
+        }
+
+        private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            const int WM_DEVICECHANGE = 0x0219;
+            if (msg == WM_DEVICECHANGE)
+            {
+                Dispatcher.BeginInvoke(() =>
+                {
+                    UpdateDeviceCountBadgeAsync();
+                    DevicesChanged?.Invoke();
+                });
+            }
+            return IntPtr.Zero;
+        }
+
+        private bool _deviceBadgeInFlight = false;
+
+        private async void UpdateDeviceCountBadgeAsync()
+        {
+            if (_deviceBadgeInFlight) return;
+            _deviceBadgeInFlight = true;
+            try
+            {
+                int total = await System.Threading.Tasks.Task.Run(() =>
+                {
+                    var drives = DeviceService.GetRemovableDrives();
+                    var usbDevs = DeviceService.GetPluggedUsbDevices();
+                    return drives.Count + usbDevs.Count(d => d.IsRemovable);
+                });
+                TxtUsbCount.Text = total > 0 ? total.ToString() : "";
+            }
+            catch { }
+            finally
+            {
+                _deviceBadgeInFlight = false;
+            }
+        }
+
+        private void LoadUserInfo()
+        {
+            var (user, avatarPath) = Win32ShellService.GetWindowsUserInfo();
+            TxtUserName.Text = user;
+            TxtAvatarInitial.Text = string.IsNullOrEmpty(user) ? "U" : user.Substring(0, 1).ToUpperInvariant();
+            if (!string.IsNullOrEmpty(avatarPath) && File.Exists(avatarPath))
+            {
+                try
+                {
+                    var bmp = new BitmapImage();
+                    bmp.BeginInit();
+                    bmp.UriSource = new Uri(avatarPath, UriKind.Absolute);
+                    bmp.CacheOption = BitmapCacheOption.OnLoad;
+                    bmp.DecodePixelWidth = 64;
+                    bmp.EndInit();
+                    bmp.Freeze();
+                    ImgAvatar.Source = bmp;
+                    ImgAvatar.Visibility = Visibility.Visible;
+                    TxtAvatarInitial.Visibility = Visibility.Collapsed;
+                }
+                catch { }
+            }
+        }
+
+        public void ApplyTheme()
+        {
+            BarRoot.Background = ThemeEngine.BlendedBgBrush;
+            BarRoot.BorderBrush = ThemeEngine.BorderBrush;
+
+            var fg = ThemeEngine.TextBrush;
+            var fgSec = ThemeEngine.TextSecondaryBrush;
+            var surf = ThemeEngine.SurfaceBrush;
+            var border = ThemeEngine.BorderBrush;
+
+            foreach (var btn in new[] { BtnStart, BtnSearch, BtnWsPrev, BtnWsLabel, BtnWsNext, BtnWsNew, BtnWsTile,
+                BtnWindowStacker, BtnCloseActiveApp, BtnTerminal, BtnClock, BtnWeather, BtnMediaInfo, BtnMediaPrev, BtnMediaPlay, BtnMediaNext,
+                BtnTray, BtnUsb, BtnLang, BtnBluetooth, BtnNetwork, BtnVolume, BtnScreenshot, BtnColorPicker, BtnClipboard, BtnDropShelf, BtnScratchpad, BtnFlipperLogin, BtnQuickSettings, BtnFocusMode, BtnNotifications })
+            {
+                btn.Background = Brushes.Transparent;
+                btn.Foreground = fg;
+            }
+            BtnCloseActiveApp.Foreground = ThemeEngine.DangerBrush;
+
+            MediaPill.Background = surf;
+            MediaPill.BorderBrush = border;
+            ActiveAppPill.Background = surf;
+            ActiveAppPill.BorderBrush = border;
+            WorkspacePill.Background = surf;
+            WorkspacePill.BorderBrush = border;
+            SystemCapsule.Background = surf;
+            SystemCapsule.BorderBrush = border;
+            ToolsCapsule.Background = surf;
+            ToolsCapsule.BorderBrush = border;
+            BtnStats.Background = surf;
+            BtnStats.BorderBrush = border;
+            BtnStats.Foreground = fg;
+            BtnTaskManager.Background = surf;
+            BtnTaskManager.BorderBrush = border;
+            BtnTaskManager.Foreground = fg;
+            BtnUser.Background = surf;
+            BtnUser.BorderBrush = border;
+            BtnUser.Foreground = fg;
+            AvatarCircle.Background = ThemeEngine.AccentOrThemeGradientBrush;
+            TxtAvatarInitial.Foreground = ThemeEngine.ContrastOnAccentBrush;
+            TxtActiveWindow.Foreground = fgSec;
+
+            ImgTopMenu.Source = ColorfulIconHelper.GetAppLogo();
+            ImgTopSearch.Source = ColorfulIconHelper.GetIcon("search");
+            ImgTopTerminal.Source = ColorfulIconHelper.GetIcon("terminal");
+            ImgTopTaskMgr.Source = ColorfulIconHelper.GetIcon("taskmgr");
+            ImgTopUsb.Source = ColorfulIconHelper.GetIcon("usb");
+            ImgTopBluetooth.Source = ColorfulIconHelper.GetIcon("bluetooth");
+            ImgTopNet.Source = ColorfulIconHelper.GetIcon("network");
+            ImgTopVol.Source = ColorfulIconHelper.GetIcon("volume");
+            ImgTopScreenshot.Source = ColorfulIconHelper.GetIcon("screenshot");
+            ImgTopColorPicker.Source = ColorfulIconHelper.GetIcon("colorpicker");
+            ImgTopClipboard.Source = ColorfulIconHelper.GetIcon("clipboard");
+            ImgTopQuickSet.Source = ColorfulIconHelper.GetIcon("quicksettings");
+            ImgTopFocus.Source = ColorfulIconHelper.GetIcon("focus");
+            ImgTopNotif.Source = ColorfulIconHelper.GetIcon("notifications");
+
+            foreach (var vb in new[] { VizBar1, VizBar2, VizBar3, VizBar4 })
+                vb.Background = ThemeEngine.AccentBrush;
+
+            BtnWsTile.Background = AutoTilingService.IsEnabled ? ThemeEngine.AccentBrush : Brushes.Transparent;
+            BtnWsTile.Foreground = AutoTilingService.IsEnabled ? ThemeEngine.ContrastOnAccentBrush : fg;
+        }
+
+        private DateTime _lastLowBatteryAlertUtc = DateTime.MinValue;
+        private DateTime _lastHighRamAlertUtc = DateTime.MinValue;
+
+        private void CheckSystemHealthAlerts(double ramPercent)
+        {
+            var now = DateTime.UtcNow;
+            if (ramPercent >= 92 && (now - _lastHighRamAlertUtc).TotalMinutes >= 5)
+            {
+                _lastHighRamAlertUtc = now;
+                NotificationService.AddToast("System Health", $"High RAM Usage ({ramPercent:F0}%)", "Consider closing unused apps or cleaning temp files.");
+            }
+
+            try
+            {
+                var ps = System.Windows.Forms.SystemInformation.PowerStatus;
+                if (ps.BatteryChargeStatus != System.Windows.Forms.BatteryChargeStatus.NoSystemBattery &&
+                    ps.PowerLineStatus == System.Windows.Forms.PowerLineStatus.Offline &&
+                    ps.BatteryLifePercent <= 0.20f &&
+                    (now - _lastLowBatteryAlertUtc).TotalMinutes >= 5)
+                {
+                    _lastLowBatteryAlertUtc = now;
+                    int pct = (int)Math.Round(ps.BatteryLifePercent * 100);
+                    NotificationService.AddToast("Battery Low", $"Battery at {pct}%", "Plug in your charger or switch to Power Saver.");
+                }
+            }
+            catch { }
+        }
+
+        private void UpdateClock()
+        {
+            string baseClock = DateTime.Now.ToString("HH:mm  ddd d");
+            if (FocusTimerService.IsRunning)
+                TxtClock.Text = $"{baseClock}  ⏱ {FocusTimerService.FormatRemaining()}";
+            else
+                TxtClock.Text = baseClock;
+        }
+
+        private async void UpdateLiveStatus()
+        {
+            if (_statusUpdateInFlight) return;
+            _statusUpdateInFlight = true;
+            try
+            {
+                var snap = await System.Threading.Tasks.Task.Run(() =>
+                {
+                    var stats = SystemMonitorService.CaptureLite();
+                    var volInfo = AudioService.GetMasterVolume();
+                    var langs = Win32ShellService.GetInputLanguages();
+                    var net = SystemMonitorService.GetNetworkSummary();
+                    var openWins = Win32ShellService.GetOpenWindows();
+                    var fgWin = openWins.FirstOrDefault(w => w.IsActive);
+                    var media = MediaService.GetNowPlayingInfo();
+                    if (ConfigService.Current.FlipperLockOnUnplug)
+                        FlipperLoginService.TickLockOnUnplug(true);
+                    return (stats, volInfo, langs, net, fgWin, media);
+                });
+
+                TxtMiniStats.Text = $"CPU {snap.stats.CpuPercent:F0}%  RAM {snap.stats.RamPercent:F0}%";
+                CheckSystemHealthAlerts(snap.stats.RamPercent);
+                if (ConfigService.Current.EnableAutoThemeSchedule && _statusTickCount % 20 == 1)
+                {
+                    int hr = DateTime.Now.Hour;
+                    bool isDay = hr >= ConfigService.Current.DayStartHour && hr < ConfigService.Current.NightStartHour;
+                    string desiredTheme = isDay ? ConfigService.Current.DayThemeName : ConfigService.Current.NightThemeName;
+                    if (!string.IsNullOrEmpty(desiredTheme) &&
+                        !ConfigService.Current.ThemeName.Equals(desiredTheme, StringComparison.OrdinalIgnoreCase) &&
+                        ThemeEngine.Palettes.ContainsKey(desiredTheme))
+                    {
+                        ThemeEngine.SetTheme(desiredTheme);
+                    }
+                }
+                TxtVolPct.Text = snap.volInfo.IsMuted ? "Mute" : $"{snap.volInfo.Percent}%";
+
+                var cur = snap.langs.FirstOrDefault(l => l.IsCurrent) ?? snap.langs.FirstOrDefault();
+                if (cur != null) TxtLang.Text = cur.ShortCode;
+
+                _statusTickCount++;
+                if (_statusTickCount == 1 || _statusTickCount % 4 == 0)
+                    UpdateDeviceCountBadgeAsync();
+
+                BtnNetwork.ToolTip = snap.net.IsWifiConnected ? "Wi-Fi Connected" : (snap.net.HasEthernet ? "Ethernet Connected" : "Disconnected");
+
+                _activeWindow = snap.fgWin;
+                if (snap.fgWin != null)
+                {
+                    TxtActiveWindow.Text = $"{snap.fgWin.ProcessName}: {snap.fgWin.Title}";
+                    BtnCloseActiveApp.Visibility = Visibility.Visible;
+                    if (snap.fgWin.Icon != null)
+                    {
+                        ImgActiveApp.Source = snap.fgWin.Icon;
+                        ImgActiveApp.Visibility = Visibility.Visible;
+                        TxtActiveIconFallback.Visibility = Visibility.Collapsed;
+                    }
+                    else
+                    {
+                        ImgActiveApp.Visibility = Visibility.Collapsed;
+                        TxtActiveIconFallback.Visibility = Visibility.Visible;
+                    }
+                }
+                else
+                {
+                    TxtActiveWindow.Text = "Desktop";
+                    BtnCloseActiveApp.Visibility = Visibility.Collapsed;
+                    ImgActiveApp.Visibility = Visibility.Collapsed;
+                    TxtActiveIconFallback.Visibility = Visibility.Visible;
+                }
+
+                if (snap.media.HasMedia)
+                {
+                    TxtMediaNowPlaying.Text = snap.media.Label;
+                    var rng = Random.Shared;
+                    VizBar1.Height = rng.Next(4, 13);
+                    VizBar2.Height = rng.Next(5, 14);
+                    VizBar3.Height = rng.Next(4, 13);
+                    VizBar4.Height = rng.Next(5, 14);
+                    if (snap.media.Icon != null)
+                    {
+                        ImgMediaApp.Source = snap.media.Icon;
+                        ImgMediaApp.Visibility = Visibility.Visible;
+                    }
+                    else
+                    {
+                        ImgMediaApp.Visibility = Visibility.Collapsed;
+                    }
+                    BtnMediaInfo.Visibility = Visibility.Visible;
+                }
+                else
+                {
+                    BtnMediaInfo.Visibility = Visibility.Collapsed;
+                }
+
+                if (_statusTickCount == 1 || _statusTickCount % 3 == 0)
+                    RefreshTrayIconsAsync();
+            }
+            catch { }
+            finally
+            {
+                _statusUpdateInFlight = false;
+            }
+        }
+
+        private void UpdateNotificationBadge()
+        {
+            int c = NotificationService.UnreadCount;
+            TxtNotifCount.Text = c > 0 ? c.ToString() : "";
+            TxtNotifCount.Foreground = ThemeEngine.AccentBrush;
+        }
+
+        private async void RefreshTrayIconsAsync()
+        {
+            if (_trayRefreshInFlight) return;
+            _trayRefreshInFlight = true;
+            try
+            {
+                var items = await System.Threading.Tasks.Task.Run(() => TrayIconService.GetActiveTrayIcons());
+                _trayItems = SortTrayItemsByConfig(items);
+                var hidden = new HashSet<string>(ConfigService.Current.HiddenTrayIcons, StringComparer.OrdinalIgnoreCase);
+
+                var visible = _trayItems
+                    .Where(t => !hidden.Contains(t.ExecutablePath) &&
+                                (t.IsPromoted || ConfigService.Current.TrayIconOrder.Contains(t.ExecutablePath, StringComparer.OrdinalIgnoreCase)))
+                    .ToList();
+                if (visible.Count == 0 && hidden.Count < _trayItems.Count)
+                    visible = _trayItems.Where(t => !hidden.Contains(t.ExecutablePath)).Take(4).ToList();
+
+                string sig = string.Join("|", visible.Select(v => v.ExecutablePath));
+                if (sig == _lastTraySignature) return;
+                _lastTraySignature = sig;
+
+                TrayIconsPanel.Children.Clear();
+                foreach (var item in visible)
+                {
+                    var tile = new Border
+                    {
+                        Width = 26,
+                        Height = 26,
+                        CornerRadius = new CornerRadius(7),
+                        Padding = new Thickness(3),
+                        Margin = new Thickness(1, 0, 1, 0),
+                        Background = Brushes.Transparent,
+                        Cursor = System.Windows.Input.Cursors.Hand,
+                        ToolTip = $"{item.Tooltip}\n(Drag to reorder • Drag to ^ or off bar to hide)",
+                        AllowDrop = true,
+                        Tag = item
+                    };
+                    if (item.Icon != null)
+                    {
+                        var img = new Image { Source = item.Icon, Width = 16, Height = 16, IsHitTestVisible = false };
+                        RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+                        tile.Child = img;
+                    }
+                    else
+                    {
+                        tile.Child = new TextBlock
+                        {
+                            Text = item.Name.Substring(0, 1),
+                            Foreground = ThemeEngine.TextBrush,
+                            FontSize = 11,
+                            HorizontalAlignment = HorizontalAlignment.Center,
+                            VerticalAlignment = VerticalAlignment.Center,
+                            IsHitTestVisible = false
+                        };
+                    }
+
+                    bool didDrag = false;
+                    tile.MouseEnter += (_, _) => tile.Background = ThemeEngine.SurfaceBrush;
+                    tile.MouseLeave += (_, _) => tile.Background = Brushes.Transparent;
+                    tile.MouseLeftButtonDown += (_, e) =>
+                    {
+                        didDrag = false;
+                        _trayDragStart = e.GetPosition(this);
+                    };
+                    tile.MouseMove += (_, e) =>
+                    {
+                        if (e.LeftButton == System.Windows.Input.MouseButtonState.Pressed && !didDrag)
+                        {
+                            var pos = e.GetPosition(this);
+                            if (Math.Abs(pos.X - _trayDragStart.X) > 5 || Math.Abs(pos.Y - _trayDragStart.Y) > 5)
+                            {
+                                didDrag = true;
+                                var data = new DataObject();
+                                data.SetData("GrouvyaTrayIcon", item);
+                                var effect = DragDrop.DoDragDrop(tile, data, DragDropEffects.Move);
+                                if (effect == DragDropEffects.None && GetCursorPos(out var cur))
+                                {
+                                    var src = PresentationSource.FromVisual(this);
+                                    double scaleY = src?.CompositionTarget?.TransformToDevice.M22 ?? 1.0;
+                                    if ((cur.Y / scaleY) > (Top + ActualHeight + 10))
+                                    {
+                                        ToggleTrayIconHidden(item.ExecutablePath, hide: true);
+                                    }
+                                }
+                            }
+                        }
+                    };
+                    tile.DragOver += (_, e) =>
+                    {
+                        if (e.Data.GetDataPresent("GrouvyaTrayIcon"))
+                        {
+                            e.Effects = DragDropEffects.Move;
+                            tile.Background = ThemeEngine.AccentBrush;
+                            e.Handled = true;
+                        }
+                    };
+                    tile.DragLeave += (_, _) => tile.Background = Brushes.Transparent;
+                    tile.Drop += (_, e) =>
+                    {
+                        tile.Background = Brushes.Transparent;
+                        if (e.Data.GetDataPresent("GrouvyaTrayIcon") &&
+                            e.Data.GetData("GrouvyaTrayIcon") is TrayAppItem dragged &&
+                            !dragged.ExecutablePath.Equals(item.ExecutablePath, StringComparison.OrdinalIgnoreCase))
+                        {
+                            ReorderTrayIcon(dragged.ExecutablePath, item.ExecutablePath);
+                        }
+                    };
+
+                    tile.MouseLeftButtonUp += (_, _) =>
+                    {
+                        if (!didDrag) ActivateTrayItem(item);
+                    };
+                    tile.MouseRightButtonUp += (_, _) =>
+                    {
+                        var menu = new ContextMenu();
+                        var miOpen = new MenuItem { Header = $"Open {item.Name}" };
+                        miOpen.Click += (_, _) => ActivateTrayItem(item);
+                        menu.Items.Add(miOpen);
+
+                        menu.Items.Add(new Separator());
+
+                        var miLeft = new MenuItem { Header = "Move Left" };
+                        miLeft.Click += (_, _) => MoveTrayIconByOffset(item.ExecutablePath, -1);
+                        menu.Items.Add(miLeft);
+
+                        var miRight = new MenuItem { Header = "Move Right" };
+                        miRight.Click += (_, _) => MoveTrayIconByOffset(item.ExecutablePath, +1);
+                        menu.Items.Add(miRight);
+
+                        var miHide = new MenuItem { Header = "Hide from Top Bar" };
+                        miHide.Click += (_, _) => ToggleTrayIconHidden(item.ExecutablePath, hide: true);
+                        menu.Items.Add(miHide);
+
+                        menu.Items.Add(new Separator());
+                        var miLoc = new MenuItem { Header = "Open File Location" };
+                        miLoc.Click += (_, _) => Win32ShellService.Launch("explorer.exe", $"/select,\"{item.ExecutablePath}\"");
+                        menu.Items.Add(miLoc);
+
+                        var miSmartSettings = new MenuItem { Header = "Smart DE Tray Settings..." };
+                        miSmartSettings.Click += (_, _) => SettingsRequested?.Invoke();
+                        menu.Items.Add(miSmartSettings);
+
+                        tile.ContextMenu = menu;
+                        menu.IsOpen = true;
+                    };
+                    TrayIconsPanel.Children.Add(tile);
+                }
+            }
+            catch { }
+            finally
+            {
+                _trayRefreshInFlight = false;
+            }
+        }
+
+        private static List<TrayAppItem> SortTrayItemsByConfig(List<TrayAppItem> items)
+        {
+            var order = ConfigService.Current.TrayIconOrder;
+            if (order.Count == 0) return items;
+            return items.OrderBy(i =>
+            {
+                int idx = order.FindIndex(p => p.Equals(i.ExecutablePath, StringComparison.OrdinalIgnoreCase));
+                return idx >= 0 ? idx : int.MaxValue;
+            }).ThenByDescending(i => i.IsPromoted).ToList();
+        }
+
+        private void EnsureTrayOrderInitialized()
+        {
+            foreach (var t in _trayItems)
+            {
+                if (!ConfigService.Current.TrayIconOrder.Any(p => p.Equals(t.ExecutablePath, StringComparison.OrdinalIgnoreCase)))
+                    ConfigService.Current.TrayIconOrder.Add(t.ExecutablePath);
+            }
+        }
+
+        private void ReorderTrayIcon(string sourceExe, string targetExe)
+        {
+            EnsureTrayOrderInitialized();
+            var order = ConfigService.Current.TrayIconOrder;
+            int srcIdx = order.FindIndex(p => p.Equals(sourceExe, StringComparison.OrdinalIgnoreCase));
+            int dstIdx = order.FindIndex(p => p.Equals(targetExe, StringComparison.OrdinalIgnoreCase));
+            if (srcIdx < 0 || dstIdx < 0 || srcIdx == dstIdx) return;
+
+            string item = order[srcIdx];
+            order.RemoveAt(srcIdx);
+            order.Insert(dstIdx, item);
+            ConfigService.Save();
+            _lastTraySignature = "";
+            RefreshTrayIconsAsync();
+        }
+
+        private void MoveTrayIconByOffset(string exe, int delta)
+        {
+            EnsureTrayOrderInitialized();
+            var order = ConfigService.Current.TrayIconOrder;
+            int idx = order.FindIndex(p => p.Equals(exe, StringComparison.OrdinalIgnoreCase));
+            if (idx < 0) return;
+            int newIdx = Math.Clamp(idx + delta, 0, order.Count - 1);
+            if (newIdx == idx) return;
+
+            string item = order[idx];
+            order.RemoveAt(idx);
+            order.Insert(newIdx, item);
+            ConfigService.Save();
+            _lastTraySignature = "";
+            RefreshTrayIconsAsync();
+        }
+
+        public void ReloadTrayIconsFromSettings()
+        {
+            _lastTraySignature = "";
+            RefreshTrayIconsAsync();
+        }
+
+        private void ToggleTrayIconHidden(string exe, bool hide)
+        {
+            ConfigService.Current.HiddenTrayIcons.RemoveAll(p => p.Equals(exe, StringComparison.OrdinalIgnoreCase));
+            if (hide)
+            {
+                ConfigService.Current.HiddenTrayIcons.Add(exe);
+            }
+            else if (!ConfigService.Current.TrayIconOrder.Any(p => p.Equals(exe, StringComparison.OrdinalIgnoreCase)))
+            {
+                ConfigService.Current.TrayIconOrder.Add(exe);
+            }
+            ConfigService.Save();
+            _lastTraySignature = "";
+            RefreshTrayIconsAsync();
+        }
+
+        private void TrayScroll_PreviewMouseWheel(object sender, System.Windows.Input.MouseWheelEventArgs e)
+        {
+            TrayScroll.ScrollToHorizontalOffset(TrayScroll.HorizontalOffset - e.Delta * 0.4);
+            e.Handled = true;
+        }
+
+        private void TrayIconsPanel_DragOver(object sender, DragEventArgs e)
+        {
+            if (e.Data.GetDataPresent("GrouvyaTrayIcon"))
+            {
+                e.Effects = DragDropEffects.Move;
+                e.Handled = true;
+            }
+        }
+
+        private void TrayIconsPanel_Drop(object sender, DragEventArgs e)
+        {
+            if (e.Data.GetDataPresent("GrouvyaTrayIcon") &&
+                e.Data.GetData("GrouvyaTrayIcon") is TrayAppItem dragged)
+            {
+                ToggleTrayIconHidden(dragged.ExecutablePath, hide: false);
+            }
+        }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern bool GetCursorPos(out System.Drawing.Point lpPoint);
+
+        private void BtnTray_DragOver(object sender, DragEventArgs e)
+        {
+            if (e.Data.GetDataPresent("GrouvyaTrayIcon"))
+            {
+                e.Effects = DragDropEffects.Move;
+                BtnTray.Background = ThemeEngine.AccentBrush;
+                e.Handled = true;
+            }
+        }
+
+        private void BtnTray_DragLeave(object sender, DragEventArgs e)
+        {
+            BtnTray.Background = Brushes.Transparent;
+        }
+
+        private void BtnTray_Drop(object sender, DragEventArgs e)
+        {
+            BtnTray.Background = Brushes.Transparent;
+            if (e.Data.GetDataPresent("GrouvyaTrayIcon") &&
+                e.Data.GetData("GrouvyaTrayIcon") is TrayAppItem dragged)
+            {
+                ToggleTrayIconHidden(dragged.ExecutablePath, hide: true);
+            }
+        }
+        private static void ActivateTrayItem(TrayAppItem item)
+        {
+            if (item.Hwnd != IntPtr.Zero)
+                Win32ShellService.FocusWindow(item.Hwnd);
+            else if (!string.IsNullOrEmpty(item.ExecutablePath))
+                Win32ShellService.Launch(item.ExecutablePath);
+        }
+
+        private void ShowFlyout(UIElement content, double width, double rightMargin = 12)
+        {
+            _activeFlyout?.CloseSafe();
+            _activeFlyout = new QuickFlyoutWindow(content, width);
+            _activeFlyout.ShowNearTopRight(rightMargin, 46);
+        }
+
+        private void ShowFlyoutLeft(UIElement content, double width, double left)
+        {
+            _activeFlyout?.CloseSafe();
+            _activeFlyout = new QuickFlyoutWindow(content, width);
+            _activeFlyout.ShowAt(left, 46);
+        }
+
+        private void BtnStart_Click(object sender, RoutedEventArgs e) => StartMenuRequested?.Invoke();
+        private void BtnSearch_Click(object sender, RoutedEventArgs e) => SearchRequested?.Invoke();
+        private void BtnStats_Click(object sender, RoutedEventArgs e) => ResourceMonitorRequested?.Invoke();
+        private void BtnTaskManager_Click(object sender, RoutedEventArgs e) => Win32ShellService.OpenTaskManager();
+        private void BtnTerminal_Click(object sender, RoutedEventArgs e) => TerminalRequested?.Invoke();
+
+        private string GetWorkspaceLabel(int index)
+        {
+            return ConfigService.Current.WorkspaceNames.TryGetValue(index, out var name) && !string.IsNullOrWhiteSpace(name)
+                ? name
+                : $"WS {index}";
+        }
+
+        private void ApplyWorkspaceThemeProfile(int index)
+        {
+            if (ConfigService.Current.WorkspaceThemes.TryGetValue(index, out var themeName) &&
+                ThemeEngine.Palettes.ContainsKey(themeName))
+            {
+                ConfigService.Current.UseCustomColors = false;
+                ConfigService.Current.ThemeName = themeName;
+                ConfigService.Save();
+                ThemeEngine.SetCustomColors(false);
+                ThemeEngine.SetTheme(themeName);
+            }
+        }
+
+        private void BtnWsPrev_Click(object sender, RoutedEventArgs e)
+        {
+            if (_workspaceIndex > 1) _workspaceIndex--;
+            TxtWorkspace.Text = GetWorkspaceLabel(_workspaceIndex);
+            UiAnimationHelper.AnimateWorkspaceSwitch(TxtWorkspace, -1);
+            ApplyWorkspaceThemeProfile(_workspaceIndex);
+            WorkspaceChanged?.Invoke(_workspaceIndex);
+            Win32ShellService.SwitchWorkspaceLeft();
+        }
+
+        private void BtnWsNext_Click(object sender, RoutedEventArgs e)
+        {
+            _workspaceIndex++;
+            TxtWorkspace.Text = GetWorkspaceLabel(_workspaceIndex);
+            UiAnimationHelper.AnimateWorkspaceSwitch(TxtWorkspace, 1);
+            ApplyWorkspaceThemeProfile(_workspaceIndex);
+            WorkspaceChanged?.Invoke(_workspaceIndex);
+            Win32ShellService.SwitchWorkspaceRight();
+        }
+
+        private void BtnWsTile_Click(object sender, RoutedEventArgs e) => AutoTilingService.Toggle();
+
+        private void BtnWsNew_Click(object sender, RoutedEventArgs e)
+        {
+            _workspaceIndex++;
+            TxtWorkspace.Text = GetWorkspaceLabel(_workspaceIndex);
+            UiAnimationHelper.AnimateWorkspaceSwitch(TxtWorkspace, 1);
+            ApplyWorkspaceThemeProfile(_workspaceIndex);
+            WorkspaceChanged?.Invoke(_workspaceIndex);
+            Win32ShellService.CreateWorkspace();
+        }
+
+        private void BtnTaskView_Click(object sender, RoutedEventArgs e)
+        {
+            var stack = new StackPanel();
+            stack.Children.Add(MakeFlyoutHeader($"Workspace {_workspaceIndex}: {GetWorkspaceLabel(_workspaceIndex)}"));
+
+            var nameBox = new TextBox
+            {
+                Text = GetWorkspaceLabel(_workspaceIndex),
+                Background = ThemeEngine.SurfaceBrush,
+                Foreground = ThemeEngine.TextBrush,
+                BorderBrush = ThemeEngine.BorderBrush,
+                Padding = new Thickness(8, 5, 8, 5),
+                Margin = new Thickness(0, 0, 0, 8)
+            };
+            stack.Children.Add(nameBox);
+
+            stack.Children.Add(new TextBlock
+            {
+                Text = "Workspace Theme Profile:",
+                FontSize = 11.5,
+                Foreground = ThemeEngine.TextSecondaryBrush,
+                Margin = new Thickness(0, 0, 0, 4)
+            });
+            var themeCmb = new ComboBox { Margin = new Thickness(0, 0, 0, 8) };
+            themeCmb.Items.Add("(Keep Current)");
+            foreach (var k in ThemeEngine.Palettes.Keys) themeCmb.Items.Add(k);
+            themeCmb.SelectedItem = ConfigService.Current.WorkspaceThemes.TryGetValue(_workspaceIndex, out var wt) ? wt : "(Keep Current)";
+            stack.Children.Add(themeCmb);
+
+            var row = new UniformGrid { Columns = 2 };
+            row.Children.Add(MakeActionButton("Save Profile", () =>
+            {
+                if (!string.IsNullOrWhiteSpace(nameBox.Text))
+                {
+                    ConfigService.Current.WorkspaceNames[_workspaceIndex] = nameBox.Text.Trim();
+                    TxtWorkspace.Text = GetWorkspaceLabel(_workspaceIndex);
+                }
+                if (themeCmb.SelectedItem is string sel && sel != "(Keep Current)")
+                {
+                    ConfigService.Current.WorkspaceThemes[_workspaceIndex] = sel;
+                    ApplyWorkspaceThemeProfile(_workspaceIndex);
+                }
+                else
+                {
+                    ConfigService.Current.WorkspaceThemes.Remove(_workspaceIndex);
+                }
+                ConfigService.Save();
+                _activeFlyout?.CloseSafe();
+            }));
+            row.Children.Add(MakeActionButton("Windows Task View", () =>
+            {
+                _activeFlyout?.CloseSafe();
+                Win32ShellService.OpenTaskView();
+            }));
+            stack.Children.Add(row);
+
+            // Workspace Snapshots (Save & Restore open window layouts)
+            stack.Children.Add(new TextBlock
+            {
+                Text = "Workspace Snapshots:",
+                FontSize = 11.5,
+                Foreground = ThemeEngine.TextSecondaryBrush,
+                Margin = new Thickness(0, 10, 0, 4)
+            });
+            stack.Children.Add(MakeActionButton("📸 Save Current Layout", () =>
+            {
+                string snapName = string.IsNullOrWhiteSpace(nameBox.Text) ? $"Layout {ConfigService.Current.WorkspaceSnapshots.Count + 1}" : nameBox.Text.Trim();
+                var entries = new List<SnapshotWindowEntry>();
+                foreach (var w in Win32ShellService.GetOpenWindows())
+                {
+                    if (w.ProcessName.Equals("GrouvyaDesktop", StringComparison.OrdinalIgnoreCase)) continue;
+                    var bounds = Win32ShellService.GetWindowBounds(w.Hwnd);
+                    if (bounds == null) continue;
+                    string exe = "";
+                    try { exe = System.Diagnostics.Process.GetProcessById((int)w.ProcessId).MainModule?.FileName ?? ""; } catch { }
+                    if (string.IsNullOrEmpty(exe)) continue;
+                    entries.Add(new SnapshotWindowEntry
+                    {
+                        ProcessName = w.ProcessName,
+                        ExecutablePath = exe,
+                        X = bounds.Value.X,
+                        Y = bounds.Value.Y,
+                        Width = bounds.Value.Width,
+                        Height = bounds.Value.Height
+                    });
+                }
+                ConfigService.Current.WorkspaceSnapshots.RemoveAll(s => s.Name.Equals(snapName, StringComparison.OrdinalIgnoreCase));
+                ConfigService.Current.WorkspaceSnapshots.Add(new WorkspaceSnapshot { Name = snapName, Windows = entries });
+                ConfigService.Save();
+                _activeFlyout?.CloseSafe();
+            }));
+
+            foreach (var snap in ConfigService.Current.WorkspaceSnapshots.Take(5).ToList())
+            {
+                var snapRow = new Grid { Margin = new Thickness(0, 3, 0, 0) };
+                snapRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                snapRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var restoreBtn = MakeActionButton($"▶ {snap.Name} ({snap.Windows.Count})", () =>
+                {
+                    _activeFlyout?.CloseSafe();
+                    _ = System.Threading.Tasks.Task.Run(async () =>
+                    {
+                        var open = Win32ShellService.GetOpenWindows();
+                        foreach (var entry in snap.Windows)
+                        {
+                            var match = open.FirstOrDefault(o => o.ProcessName.Equals(entry.ProcessName, StringComparison.OrdinalIgnoreCase));
+                            if (match != null)
+                            {
+                                Win32ShellService.MoveResizeWindow(match.Hwnd, entry.X, entry.Y, entry.Width, entry.Height);
+                            }
+                            else if (!string.IsNullOrEmpty(entry.ExecutablePath) && File.Exists(entry.ExecutablePath))
+                            {
+                                Win32ShellService.Launch(entry.ExecutablePath);
+                                await System.Threading.Tasks.Task.Delay(900);
+                                var refreshed = Win32ShellService.GetOpenWindows()
+                                    .FirstOrDefault(o => o.ProcessName.Equals(entry.ProcessName, StringComparison.OrdinalIgnoreCase));
+                                if (refreshed != null)
+                                    Win32ShellService.MoveResizeWindow(refreshed.Hwnd, entry.X, entry.Y, entry.Width, entry.Height);
+                            }
+                        }
+                    });
+                });
+                Grid.SetColumn(restoreBtn, 0);
+
+                var delBtn = MakeMiniIconButton("\uE74D", "Delete Snapshot", () =>
+                {
+                    ConfigService.Current.WorkspaceSnapshots.RemoveAll(s => s.Name == snap.Name);
+                    ConfigService.Save();
+                    _activeFlyout?.CloseSafe();
+                });
+                Grid.SetColumn(delBtn, 1);
+
+                snapRow.Children.Add(restoreBtn);
+                snapRow.Children.Add(delBtn);
+                stack.Children.Add(snapRow);
+            }
+
+            ShowFlyoutLeft(stack, 290, 120);
+        }
+
+        private void BtnMediaPrev_Click(object sender, RoutedEventArgs e) => MediaService.PrevTrack();
+        private void BtnMediaPlay_Click(object sender, RoutedEventArgs e)
+        {
+            MediaService.PlayPause();
+            BtnMediaPlay.ToolTip = MediaService.GetNowPlayingLabel();
+        }
+        private void BtnMediaNext_Click(object sender, RoutedEventArgs e) => MediaService.NextTrack();
+
+        private void BtnMediaInfo_Click(object sender, RoutedEventArgs e)
+        {
+            var info = MediaService.GetNowPlayingInfo();
+            var stack = new StackPanel();
+            stack.Children.Add(MakeFlyoutHeader("Now Playing"));
+
+            var card = new Border
+            {
+                Background = ThemeEngine.SurfaceBrush,
+                BorderBrush = ThemeEngine.BorderBrush,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(10),
+                Margin = new Thickness(0, 0, 0, 10)
+            };
+            var row = new Grid();
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            if (info.Icon != null)
+            {
+                var img = new Image { Source = info.Icon, Width = 36, Height = 36, Margin = new Thickness(0, 0, 10, 0) };
+                Grid.SetColumn(img, 0);
+                row.Children.Add(img);
+            }
+            var txt = new TextBlock
+            {
+                Text = info.Label,
+                FontSize = 13,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ThemeEngine.TextBrush,
+                TextWrapping = TextWrapping.Wrap,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(txt, 1);
+            row.Children.Add(txt);
+            card.Child = row;
+            stack.Children.Add(card);
+
+            var controls = new UniformGrid { Columns = 3, Margin = new Thickness(0, 0, 0, 8) };
+            controls.Children.Add(MakeActionButton("⏮ Prev", () => MediaService.PrevTrack()));
+            controls.Children.Add(MakeActionButton("⏯ Play/Pause", () => MediaService.PlayPause()));
+            controls.Children.Add(MakeActionButton("⏭ Next", () => MediaService.NextTrack()));
+            stack.Children.Add(controls);
+
+            if (info.Hwnd != IntPtr.Zero)
+            {
+                stack.Children.Add(MakeActionButton("Focus Media App", () =>
+                {
+                    _activeFlyout?.CloseSafe();
+                    Win32ShellService.FocusWindow(info.Hwnd);
+                }));
+            }
+
+            var pt = MediaPill.TransformToAncestor(this).Transform(new Point(0, 0));
+            ShowFlyoutLeft(stack, 310, pt.X);
+        }
+
+        private void BtnCloseActiveApp_Click(object sender, RoutedEventArgs e)
+        {
+            if (_activeWindow != null)
+            {
+                Win32ShellService.CloseWindow(_activeWindow.Hwnd);
+            }
+        }
+
+        private void BtnWindowStacker_Click(object sender, RoutedEventArgs e)
+        {
+            var stack = new StackPanel();
+            if (_activeWindow != null)
+            {
+                stack.Children.Add(MakeFlyoutHeader($"Active App: {_activeWindow.ProcessName}"));
+                var infoCard = new Border
+                {
+                    Background = ThemeEngine.SurfaceBrush,
+                    BorderBrush = ThemeEngine.BorderBrush,
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(10),
+                    Padding = new Thickness(10),
+                    Margin = new Thickness(0, 0, 0, 10)
+                };
+                var infoStack = new StackPanel();
+                infoStack.Children.Add(new TextBlock { Text = _activeWindow.Title, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextBrush, TextWrapping = TextWrapping.Wrap });
+
+                string memText = "";
+                try
+                {
+                    using var proc = System.Diagnostics.Process.GetProcessById((int)_activeWindow.ProcessId);
+                    memText = $"PID: {_activeWindow.ProcessId}   RAM: {proc.WorkingSet64 / (1024.0 * 1024):F1} MB   Threads: {proc.Threads.Count}";
+                }
+                catch { memText = $"PID: {_activeWindow.ProcessId}"; }
+
+                infoStack.Children.Add(new TextBlock { Text = memText, FontSize = 11, Foreground = ThemeEngine.TextSecondaryBrush, Margin = new Thickness(0, 4, 0, 2) });
+                if (!string.IsNullOrEmpty(_activeWindow.ExecutablePath))
+                {
+                    infoStack.Children.Add(new TextBlock { Text = _activeWindow.ExecutablePath, FontSize = 10.5, Foreground = ThemeEngine.TextSecondaryBrush, TextTrimming = TextTrimming.CharacterEllipsis });
+                }
+
+                var appOps = new UniformGrid { Columns = 3, Margin = new Thickness(0, 8, 0, 0) };
+                var targetWin = _activeWindow;
+                appOps.Children.Add(MakeActionButton("Minimize", () => { Win32ShellService.MinimizeWindow(targetWin.Hwnd); _activeFlyout?.CloseSafe(); }));
+                appOps.Children.Add(MakeActionButton("Maximize", () => { Win32ShellService.MaximizeOrRestoreWindow(targetWin.Hwnd); _activeFlyout?.CloseSafe(); }));
+                appOps.Children.Add(MakeActionButton("Close App", () => { Win32ShellService.CloseWindow(targetWin.Hwnd); _activeFlyout?.CloseSafe(); }));
+                infoStack.Children.Add(appOps);
+
+                bool isTop = Win32ShellService.IsWindowTopMost(targetWin.Hwnd);
+                var winExtras = new UniformGrid { Columns = 4, Margin = new Thickness(0, 4, 0, 0) };
+                winExtras.Children.Add(MakeActionButton(isTop ? "Unpin Top" : "Pin Top", () => { Win32ShellService.ToggleAlwaysOnTop(targetWin.Hwnd); _activeFlyout?.CloseSafe(); }));
+                winExtras.Children.Add(MakeActionButton("100% Op.", () => { Win32ShellService.SetWindowOpacity(targetWin.Hwnd, 100); _activeFlyout?.CloseSafe(); }));
+                winExtras.Children.Add(MakeActionButton("80% Op.", () => { Win32ShellService.SetWindowOpacity(targetWin.Hwnd, 80); _activeFlyout?.CloseSafe(); }));
+                winExtras.Children.Add(MakeActionButton("60% Op.", () => { Win32ShellService.SetWindowOpacity(targetWin.Hwnd, 60); _activeFlyout?.CloseSafe(); }));
+                infoStack.Children.Add(winExtras);
+
+                var snapOps = new UniformGrid { Columns = 3, Margin = new Thickness(0, 4, 0, 0) };
+                snapOps.Children.Add(MakeActionButton("Snap 1/2 L", () => { Win32ShellService.SnapWindowLeft(targetWin.Hwnd); _activeFlyout?.CloseSafe(); }));
+                snapOps.Children.Add(MakeActionButton("Snap 1/2 R", () => { Win32ShellService.SnapWindowRight(targetWin.Hwnd); _activeFlyout?.CloseSafe(); }));
+                snapOps.Children.Add(MakeActionButton("Snap 1/3 L", () => { Win32ShellService.SnapWindowZone(targetWin.Hwnd, 0, 0, 0.34, 1.0); _activeFlyout?.CloseSafe(); }));
+                snapOps.Children.Add(MakeActionButton("Snap 2/3 R", () => { Win32ShellService.SnapWindowZone(targetWin.Hwnd, 0.34, 0, 0.66, 1.0); _activeFlyout?.CloseSafe(); }));
+                snapOps.Children.Add(MakeActionButton("Top-Left", () => { Win32ShellService.SnapWindowZone(targetWin.Hwnd, 0, 0, 0.5, 0.5); _activeFlyout?.CloseSafe(); }));
+                snapOps.Children.Add(MakeActionButton("Top-Right", () => { Win32ShellService.SnapWindowZone(targetWin.Hwnd, 0.5, 0, 0.5, 0.5); _activeFlyout?.CloseSafe(); }));
+                infoStack.Children.Add(snapOps);
+
+                if (!string.IsNullOrEmpty(targetWin.ExecutablePath))
+                {
+                    infoStack.Children.Add(MakeActionButton("Open App Location", () =>
+                    {
+                        Win32ShellService.Launch("explorer.exe", $"/select,\"{targetWin.ExecutablePath}\"");
+                        _activeFlyout?.CloseSafe();
+                    }));
+                }
+
+                infoCard.Child = infoStack;
+                stack.Children.Add(infoCard);
+            }
+
+            stack.Children.Add(MakeFlyoutHeader("Window Stacker & Manager"));
+
+            var btnRow = new UniformGrid { Columns = 2, Margin = new Thickness(0, 6, 0, 6) };
+            btnRow.Children.Add(MakeActionButton("Cascade Stack", () =>
+            {
+                Win32ShellService.CascadeStackWindows(Win32ShellService.GetOpenWindows());
+                _activeFlyout?.CloseSafe();
+            }));
+            btnRow.Children.Add(MakeActionButton("Tile Vertical", () =>
+            {
+                Win32ShellService.TileWindowsVertical(Win32ShellService.GetOpenWindows());
+                _activeFlyout?.CloseSafe();
+            }));
+            btnRow.Children.Add(MakeActionButton("50/50 Split Pair", () =>
+            {
+                var wins = Win32ShellService.GetOpenWindows().Where(w => !w.ProcessName.Equals("GrouvyaDesktop", StringComparison.OrdinalIgnoreCase)).Take(2).ToList();
+                if (wins.Count >= 1) Win32ShellService.SnapWindowLeft(wins[0].Hwnd);
+                if (wins.Count >= 2) Win32ShellService.SnapWindowRight(wins[1].Hwnd);
+                _activeFlyout?.CloseSafe();
+            }));
+            btnRow.Children.Add(MakeActionButton("70/30 Focus Pair", () =>
+            {
+                var wins = Win32ShellService.GetOpenWindows().Where(w => !w.ProcessName.Equals("GrouvyaDesktop", StringComparison.OrdinalIgnoreCase)).Take(2).ToList();
+                if (wins.Count >= 1) Win32ShellService.SnapWindowZone(wins[0].Hwnd, 0, 0, 0.70, 1.0);
+                if (wins.Count >= 2) Win32ShellService.SnapWindowZone(wins[1].Hwnd, 0.70, 0, 0.30, 1.0);
+                _activeFlyout?.CloseSafe();
+            }));
+            stack.Children.Add(btnRow);
+
+            var privacyBtn = MakeActionButton(_privacyModeActive ? "🔓 Exit Privacy Mode" : "🛡 Privacy / Boss Mode", () =>
+            {
+                TogglePrivacyMode();
+                _activeFlyout?.CloseSafe();
+            });
+            privacyBtn.Margin = new Thickness(0, 0, 0, 6);
+            stack.Children.Add(privacyBtn);
+            btnRow.Children.Add(MakeActionButton("Grid Stack", () =>
+            {
+                Win32ShellService.TileWindowsGrid(Win32ShellService.GetOpenWindows());
+                _activeFlyout?.CloseSafe();
+            }));
+            btnRow.Children.Add(MakeActionButton("Show Desktop", () =>
+            {
+                Win32ShellService.MinimizeAllWindows();
+                _activeFlyout?.CloseSafe();
+            }));
+            stack.Children.Add(btnRow);
+
+            var windows = Win32ShellService.GetOpenWindows();
+            var scroll = new ScrollViewer { MaxHeight = 280, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+            var winList = new StackPanel();
+            foreach (var w in windows)
+            {
+                var row = new Grid { Margin = new Thickness(0, 2, 0, 2) };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var focusBtn = MakeActionButton(w.Title, () =>
+                {
+                    Win32ShellService.FocusWindow(w.Hwnd);
+                    _activeFlyout?.CloseSafe();
+                });
+                Grid.SetColumn(focusBtn, 0);
+
+                var ops = new StackPanel { Orientation = Orientation.Horizontal };
+                ops.Children.Add(MakeMiniIconButton("\uE949", "Snap Left", () => Win32ShellService.SnapWindowLeft(w.Hwnd)));
+                ops.Children.Add(MakeMiniIconButton("\uE948", "Snap Right", () => Win32ShellService.SnapWindowRight(w.Hwnd)));
+                ops.Children.Add(MakeMiniIconButton("\uE8BB", "Close", () =>
+                {
+                    Win32ShellService.CloseWindow(w.Hwnd);
+                    _activeFlyout?.CloseSafe();
+                }));
+                Grid.SetColumn(ops, 1);
+
+                row.Children.Add(focusBtn);
+                row.Children.Add(ops);
+                winList.Children.Add(row);
+            }
+            if (windows.Count == 0)
+            {
+                winList.Children.Add(new TextBlock
+                {
+                    Text = "No open windows",
+                    Foreground = ThemeEngine.TextSecondaryBrush,
+                    Margin = new Thickness(4)
+                });
+            }
+            scroll.Content = winList;
+            stack.Children.Add(scroll);
+
+            ShowFlyoutLeft(stack, 370, 240);
+        }
+
+        private async void BtnWeather_Click(object sender, RoutedEventArgs e)
+        {
+            var snap = WeatherService.Current;
+            if (!snap.IsLoaded) snap = await WeatherService.RefreshAsync();
+
+            var stack = new StackPanel();
+            stack.Children.Add(MakeFlyoutHeader($"Weather — {snap.Location}"));
+            if (!snap.IsLoaded)
+            {
+                stack.Children.Add(new TextBlock
+                {
+                    Text = "Unable to fetch live weather (offline or blocked).",
+                    Foreground = ThemeEngine.TextSecondaryBrush,
+                    Margin = new Thickness(0, 4, 0, 8)
+                });
+            }
+            else
+            {
+                stack.Children.Add(new TextBlock
+                {
+                    Text = $"{snap.IconGlyph}  {snap.TempC:F1}°C  •  {snap.Condition}",
+                    FontSize = 18,
+                    FontWeight = FontWeights.Bold,
+                    Foreground = ThemeEngine.AccentBrush,
+                    Margin = new Thickness(0, 0, 0, 10)
+                });
+
+                var forecastStrip = new UniformGrid { Columns = Math.Max(1, Math.Min(5, snap.Forecast.Count)), Margin = new Thickness(0, 0, 0, 10) };
+                foreach (var day in snap.Forecast.Take(5))
+                {
+                    var card = new Border
+                    {
+                        Background = ThemeEngine.SurfaceBrush,
+                        BorderBrush = ThemeEngine.BorderBrush,
+                        BorderThickness = new Thickness(1),
+                        CornerRadius = new CornerRadius(10),
+                        Padding = new Thickness(6, 8, 6, 8),
+                        Margin = new Thickness(2)
+                    };
+                    var sp = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
+                    sp.Children.Add(new TextBlock { Text = day.DateLabel, Foreground = ThemeEngine.TextSecondaryBrush, FontSize = 10.5, HorizontalAlignment = HorizontalAlignment.Center });
+                    sp.Children.Add(new TextBlock { Text = $"{day.MaxTempC:F0}°", Foreground = ThemeEngine.AccentBrush, FontWeight = FontWeights.Bold, FontSize = 14, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 4, 0, 2) });
+                    sp.Children.Add(new TextBlock { Text = $"{day.MinTempC:F0}°", Foreground = ThemeEngine.TextSecondaryBrush, FontSize = 10.5, HorizontalAlignment = HorizontalAlignment.Center });
+                    sp.Children.Add(new TextBlock { Text = day.Condition, Foreground = ThemeEngine.TextBrush, FontSize = 9.5, TextTrimming = TextTrimming.CharacterEllipsis, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 4, 0, 0) });
+                    card.Child = sp;
+                    forecastStrip.Children.Add(card);
+                }
+                stack.Children.Add(forecastStrip);
+            }
+
+            stack.Children.Add(MakeActionButton("Refresh Forecast", async () =>
+            {
+                await RefreshWeatherAsync();
+                _activeFlyout?.CloseSafe();
+            }));
+
+            var pt = BtnWeather.TransformToAncestor(this).Transform(new Point(0, 0));
+            ShowFlyoutLeft(stack, 330, pt.X - 110);
+        }
+
+        private void BtnClipboard_Click(object sender, RoutedEventArgs e)
+        {
+            var stack = new StackPanel();
+            var header = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+            header.Children.Add(new TextBlock
+            {
+                Text = "Clipboard History & Pins",
+                FontSize = 14,
+                FontWeight = FontWeights.Bold,
+                Foreground = ThemeEngine.TextBrush,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            var clearBtn = MakeActionButton("Clear", () => { ClipboardService.ClearHistory(); _activeFlyout?.CloseSafe(); });
+            clearBtn.HorizontalAlignment = HorizontalAlignment.Right;
+            clearBtn.Padding = new Thickness(8, 3, 8, 3);
+            header.Children.Add(clearBtn);
+            stack.Children.Add(header);
+
+            var qrContainer = new Border
+            {
+                Background = Brushes.White,
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(8),
+                Margin = new Thickness(0, 0, 0, 8),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Visibility = Visibility.Collapsed
+            };
+            var qrImg = new Image { Width = 156, Height = 156 };
+            qrContainer.Child = qrImg;
+            stack.Children.Add(qrContainer);
+
+            var scroll = new ScrollViewer { MaxHeight = 330, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+            var list = new StackPanel();
+
+            var searchBox = new TextBox
+            {
+                Background = ThemeEngine.SurfaceBrush,
+                Foreground = ThemeEngine.TextBrush,
+                BorderBrush = ThemeEngine.BorderBrush,
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(8, 5, 8, 5),
+                Margin = new Thickness(0, 0, 0, 8),
+                ToolTip = "Filter clipboard history & pins"
+            };
+            stack.Children.Add(searchBox);
+
+            void PopulateClipboard(string filter)
+            {
+                list.Children.Clear();
+                string q = filter.Trim();
+                var pinned = ClipboardService.GetPinnedItems()
+                    .Where(t => string.IsNullOrEmpty(q) || t.Contains(q, StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+                if (pinned.Count > 0)
+                {
+                    list.Children.Add(new TextBlock
+                    {
+                        Text = "Pinned Snippets",
+                        FontSize = 11,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = ThemeEngine.AccentBrush,
+                        Margin = new Thickness(2, 0, 0, 4)
+                    });
+                    foreach (var pText in pinned)
+                    {
+                        list.Children.Add(BuildClipboardRow(pText, null, "Pinned", true, qrContainer, qrImg));
+                    }
+                    list.Children.Add(new Separator { Margin = new Thickness(0, 4, 0, 6) });
+                }
+
+                var history = ClipboardService.GetHistory()
+                    .Where(entry => string.IsNullOrEmpty(q) || (!entry.IsImage && entry.Text.Contains(q, StringComparison.OrdinalIgnoreCase)))
+                    .ToList();
+                foreach (var entry in history)
+                {
+                    list.Children.Add(BuildClipboardRow(entry.Text, entry.Image, entry.CopiedAt.ToString("HH:mm:ss"), ClipboardService.IsPinned(entry.Text), qrContainer, qrImg));
+                }
+                if (history.Count == 0 && pinned.Count == 0)
+                {
+                    list.Children.Add(new TextBlock { Text = "Clipboard history is empty.", Foreground = ThemeEngine.TextSecondaryBrush, Margin = new Thickness(4) });
+                }
+            }
+
+            searchBox.TextChanged += (_, _) => PopulateClipboard(searchBox.Text);
+            PopulateClipboard("");
+            scroll.Content = list;
+            stack.Children.Add(scroll);
+            ShowFlyout(stack, 360, 80);
+        }
+
+        private UIElement BuildClipboardRow(string text, BitmapSource? img, string sub, bool isPinned, Border qrContainer, Image qrImg)
+        {
+            var card = new Border
+            {
+                Background = ThemeEngine.SurfaceBrush,
+                BorderBrush = ThemeEngine.BorderBrush,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(8, 6, 8, 6),
+                Margin = new Thickness(0, 0, 0, 5)
+            };
+            var row = new Grid();
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var mainBtn = new Button
+            {
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                HorizontalContentAlignment = HorizontalAlignment.Left,
+                Cursor = System.Windows.Input.Cursors.Hand,
+                Padding = new Thickness(0)
+            };
+            if (img != null)
+            {
+                var sp = new StackPanel { Orientation = Orientation.Horizontal };
+                sp.Children.Add(new Image { Source = img, Width = 44, Height = 32, Stretch = Stretch.Uniform, Margin = new Thickness(0, 0, 8, 0) });
+                sp.Children.Add(new TextBlock { Text = $"{text}\n({sub})", Foreground = ThemeEngine.TextBrush, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center });
+                mainBtn.Content = sp;
+                mainBtn.Click += (_, _) => { ClipboardService.CopyImageToClipboard(img); _activeFlyout?.CloseSafe(); };
+
+                var ocrBtn = MakeActionButton("OCR", async () =>
+                {
+                    string extracted = await OcrService.ExtractTextFromImageAsync(img);
+                    if (!string.IsNullOrWhiteSpace(extracted))
+                    {
+                        ClipboardService.CopyToClipboard(extracted);
+                        NotificationService.AddToast("OCR Text Extracted", "Copied to Clipboard", extracted.Length > 80 ? extracted[..80] + "…" : extracted);
+                    }
+                    else
+                    {
+                        NotificationService.AddToast("OCR", "No text detected", "Try a clearer screenshot.");
+                    }
+                    _activeFlyout?.CloseSafe();
+                });
+                ocrBtn.Padding = new Thickness(8, 3, 8, 3);
+                ocrBtn.VerticalAlignment = VerticalAlignment.Center;
+                Grid.SetColumn(ocrBtn, 1);
+                row.Children.Add(ocrBtn);
+            }
+            else
+            {
+                string preview = text.Replace("\r", " ").Replace("\n", " ").Trim();
+                if (preview.Length > 70) preview = preview.Substring(0, 70) + "...";
+                mainBtn.Content = new TextBlock { Text = $"{preview}\n({sub})", Foreground = ThemeEngine.TextBrush, FontSize = 11.5, TextWrapping = TextWrapping.Wrap };
+                mainBtn.Click += (_, _) => { ClipboardService.CopyToClipboard(text); _activeFlyout?.CloseSafe(); };
+            }
+            Grid.SetColumn(mainBtn, 0);
+            row.Children.Add(mainBtn);
+
+            if (img == null)
+            {
+                var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
+                var txBtn = MakeActionButton("Aa", () => { });
+                txBtn.Padding = new Thickness(6, 3, 6, 3);
+                txBtn.Margin = new Thickness(0, 0, 3, 0);
+                txBtn.ToolTip = "Transform & Copy Text";
+                txBtn.Click += (_, _) =>
+                {
+                    var m = new ContextMenu();
+                    void AddTx(string title, Func<string, string> fn)
+                    {
+                        var mi = new MenuItem { Header = title };
+                        mi.Click += (_, _) =>
+                        {
+                            ClipboardService.CopyToClipboard(fn(text));
+                            _activeFlyout?.CloseSafe();
+                        };
+                        m.Items.Add(mi);
+                    }
+                    AddTx("UPPERCASE", s => s.ToUpperInvariant());
+                    AddTx("lowercase", s => s.ToLowerInvariant());
+                    AddTx("Title Case", s => System.Globalization.CultureInfo.CurrentCulture.TextInfo.ToTitleCase(s.ToLower()));
+                    AddTx("Trim Whitespace", s => s.Trim());
+                    AddTx("URL Encode", Uri.EscapeDataString);
+                    AddTx("URL Decode", Uri.UnescapeDataString);
+                    txBtn.ContextMenu = m;
+                    m.IsOpen = true;
+                };
+                actions.Children.Add(txBtn);
+
+                var pinBtn = MakeActionButton(isPinned ? "Unpin" : "Pin", () =>
+                {
+                    ClipboardService.TogglePin(text);
+                    _activeFlyout?.CloseSafe();
+                    BtnClipboard_Click(this, new RoutedEventArgs());
+                });
+                pinBtn.Padding = new Thickness(6, 3, 6, 3);
+                pinBtn.Margin = new Thickness(0, 0, 4, 0);
+                actions.Children.Add(pinBtn);
+
+                var qrBtn = MakeActionButton("QR", () =>
+                {
+                    var qr = QrCodeHelper.GenerateQr(text, 160);
+                    if (qr != null)
+                    {
+                        qrImg.Source = qr;
+                        qrContainer.Visibility = Visibility.Visible;
+                    }
+                });
+                qrBtn.Padding = new Thickness(6, 3, 6, 3);
+                actions.Children.Add(qrBtn);
+
+                Grid.SetColumn(actions, 1);
+                row.Children.Add(actions);
+            }
+
+            card.Child = row;
+            return card;
+        }
+
+        private void BtnClock_Click(object sender, RoutedEventArgs e)
+        {
+            var stack = new StackPanel();
+            stack.Children.Add(MakeFlyoutHeader(DateTime.Now.ToString("dddd, MMMM dd, yyyy")));
+
+            var liveClock = new TextBlock
+            {
+                Text = DateTime.Now.ToString("HH:mm:ss"),
+                FontSize = 24,
+                FontWeight = FontWeights.Bold,
+                Foreground = ThemeEngine.AccentBrush,
+                Margin = new Thickness(0, 0, 0, 8)
+            };
+            stack.Children.Add(liveClock);
+
+            var cal = new Calendar
+            {
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Background = Brushes.Transparent,
+                SelectedDate = DateTime.Today
+            };
+            stack.Children.Add(cal);
+
+            // Pomodoro Focus Timer Card
+            var focusCard = new Border
+            {
+                Background = ThemeEngine.SurfaceBrush,
+                BorderBrush = ThemeEngine.BorderBrush,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(10),
+                Margin = new Thickness(0, 8, 0, 8)
+            };
+            var focusStack = new StackPanel();
+            var focusHeader = new Grid();
+            var focusStatus = new TextBlock
+            {
+                Text = $"Focus Timer ({FocusTimerService.StatusLabel})",
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ThemeEngine.TextBrush,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            var focusClock = new TextBlock
+            {
+                Text = FocusTimerService.FormatRemaining(),
+                FontSize = 16,
+                FontWeight = FontWeights.Bold,
+                Foreground = ThemeEngine.AccentBrush,
+                HorizontalAlignment = HorizontalAlignment.Right
+            };
+            focusHeader.Children.Add(focusStatus);
+            focusHeader.Children.Add(focusClock);
+            focusStack.Children.Add(focusHeader);
+
+            var presetRow = new UniformGrid { Columns = 3, Margin = new Thickness(0, 6, 0, 4) };
+            presetRow.Children.Add(MakeActionButton("25 / 5m", () => FocusTimerService.Configure(25, 5)));
+            presetRow.Children.Add(MakeActionButton("50 / 10m", () => FocusTimerService.Configure(50, 10)));
+            presetRow.Children.Add(MakeActionButton("15m Quick", () => FocusTimerService.Configure(15, 3)));
+            focusStack.Children.Add(presetRow);
+
+            var ctrlRow = new UniformGrid { Columns = 2, Margin = new Thickness(0, 2, 0, 4) };
+            var btnToggle = MakeActionButton(FocusTimerService.IsRunning ? "Pause" : "Start Focus", () =>
+            {
+                if (FocusTimerService.IsRunning) FocusTimerService.Pause();
+                else FocusTimerService.StartOrResume();
+            });
+            ctrlRow.Children.Add(btnToggle);
+            ctrlRow.Children.Add(MakeActionButton("Reset", FocusTimerService.Reset));
+            focusStack.Children.Add(ctrlRow);
+
+            var chkDnd = new CheckBox
+            {
+                Content = "Silence notifications (DND) while focusing",
+                IsChecked = ConfigService.Current.SyncDndWithPomodoro,
+                Foreground = ThemeEngine.TextSecondaryBrush,
+                FontSize = 11,
+                Margin = new Thickness(0, 2, 0, 0)
+            };
+            chkDnd.Checked += (_, _) => { ConfigService.Current.SyncDndWithPomodoro = true; ConfigService.Save(); };
+            chkDnd.Unchecked += (_, _) => { ConfigService.Current.SyncDndWithPomodoro = false; ConfigService.Save(); };
+            focusStack.Children.Add(chkDnd);
+
+            focusCard.Child = focusStack;
+            stack.Children.Add(focusCard);
+
+            // Quick Reminders for selected date
+            stack.Children.Add(new TextBlock
+            {
+                Text = "Reminders",
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ThemeEngine.TextBrush,
+                Margin = new Thickness(0, 2, 0, 4)
+            });
+
+            var remListPanel = new StackPanel { Margin = new Thickness(0, 0, 0, 6) };
+            void RebuildReminders()
+            {
+                remListPanel.Children.Clear();
+                string dateKey = (cal.SelectedDate ?? DateTime.Today).ToString("yyyy-MM-dd");
+                var items = ConfigService.Current.Reminders.Where(r => r.Date == dateKey).ToList();
+                if (items.Count == 0)
+                {
+                    remListPanel.Children.Add(new TextBlock
+                    {
+                        Text = $"No reminders for {dateKey}",
+                        FontSize = 11,
+                        Foreground = ThemeEngine.TextSecondaryBrush
+                    });
+                    return;
+                }
+                foreach (var item in items)
+                {
+                    var rGrid = new Grid { Margin = new Thickness(0, 2, 0, 2) };
+                    rGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    rGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    var chk = new CheckBox
+                    {
+                        Content = item.Title,
+                        IsChecked = item.Done,
+                        Foreground = item.Done ? ThemeEngine.TextSecondaryBrush : ThemeEngine.TextBrush,
+                        FontSize = 11.5
+                    };
+                    chk.Checked += (_, _) => { item.Done = true; ConfigService.Save(); RebuildReminders(); };
+                    chk.Unchecked += (_, _) => { item.Done = false; ConfigService.Save(); RebuildReminders(); };
+                    Grid.SetColumn(chk, 0);
+                    rGrid.Children.Add(chk);
+
+                    var delBtn = new Button
+                    {
+                        Content = "✕",
+                        Background = Brushes.Transparent,
+                        Foreground = ThemeEngine.DangerBrush,
+                        BorderThickness = new Thickness(0),
+                        Padding = new Thickness(6, 1, 6, 1),
+                        Cursor = System.Windows.Input.Cursors.Hand
+                    };
+                    delBtn.Click += (_, _) => { ConfigService.Current.Reminders.Remove(item); ConfigService.Save(); RebuildReminders(); };
+                    Grid.SetColumn(delBtn, 1);
+                    rGrid.Children.Add(delBtn);
+                    remListPanel.Children.Add(rGrid);
+                }
+            }
+            cal.SelectedDatesChanged += (_, _) => RebuildReminders();
+            RebuildReminders();
+            stack.Children.Add(remListPanel);
+
+            var addRow = new Grid();
+            addRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            addRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var remBox = new TextBox
+            {
+                Background = ThemeEngine.SurfaceBrush,
+                Foreground = ThemeEngine.TextBrush,
+                BorderBrush = ThemeEngine.BorderBrush,
+                Padding = new Thickness(8, 5, 8, 5),
+                Margin = new Thickness(0, 0, 6, 0)
+            };
+            Grid.SetColumn(remBox, 0);
+            addRow.Children.Add(remBox);
+            var addBtn = MakeActionButton("Add", () =>
+            {
+                if (string.IsNullOrWhiteSpace(remBox.Text)) return;
+                ConfigService.Current.Reminders.Add(new ReminderItem
+                {
+                    Title = remBox.Text.Trim(),
+                    Date = (cal.SelectedDate ?? DateTime.Today).ToString("yyyy-MM-dd")
+                });
+                ConfigService.Save();
+                remBox.Clear();
+                RebuildReminders();
+            });
+            Grid.SetColumn(addBtn, 1);
+            addRow.Children.Add(addBtn);
+            stack.Children.Add(addRow);
+
+            var flyoutClockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            flyoutClockTimer.Tick += (_, _) =>
+            {
+                liveClock.Text = DateTime.Now.ToString("HH:mm:ss");
+                focusStatus.Text = $"Focus Timer ({FocusTimerService.StatusLabel})";
+                focusClock.Text = FocusTimerService.FormatRemaining();
+                btnToggle.Content = FocusTimerService.IsRunning ? "Pause" : "Start Focus";
+            };
+            flyoutClockTimer.Start();
+
+            var pt = BtnClock.TransformToAncestor(this).Transform(new Point(0, 0));
+            ShowFlyoutLeft(stack, 330, pt.X - 80);
+            if (_activeFlyout != null)
+                _activeFlyout.Closed += (_, _) => flyoutClockTimer.Stop();
+        }
+
+        private void BtnTray_Click(object sender, RoutedEventArgs e)
+        {
+            var stack = new StackPanel();
+            stack.Children.Add(MakeFlyoutHeader($"Windows System Tray ({_trayItems.Count}) — Drag to Top Bar"));
+
+            var bulkRow = new UniformGrid { Columns = 2, Margin = new Thickness(0, 0, 0, 6) };
+            bulkRow.Children.Add(MakeActionButton("Show All on Top Bar", () =>
+            {
+                ConfigService.Current.HiddenTrayIcons.Clear();
+                foreach (var t in _trayItems)
+                {
+                    if (!ConfigService.Current.TrayIconOrder.Any(p => p.Equals(t.ExecutablePath, StringComparison.OrdinalIgnoreCase)))
+                        ConfigService.Current.TrayIconOrder.Add(t.ExecutablePath);
+                }
+                ConfigService.Save();
+                ReloadTrayIconsFromSettings();
+                _activeFlyout?.CloseSafe();
+            }));
+            bulkRow.Children.Add(MakeActionButton("Hide All from Top Bar", () =>
+            {
+                ConfigService.Current.HiddenTrayIcons = _trayItems
+                    .Select(t => t.ExecutablePath)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                ConfigService.Save();
+                ReloadTrayIconsFromSettings();
+                _activeFlyout?.CloseSafe();
+            }));
+            stack.Children.Add(bulkRow);
+
+            var scroll = new ScrollViewer
+            {
+                MaxHeight = 300,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                AllowDrop = true,
+                Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0))
+            };
+            scroll.DragOver += (_, args) =>
+            {
+                if (args.Data.GetDataPresent("GrouvyaTrayIcon"))
+                {
+                    args.Effects = DragDropEffects.Move;
+                    args.Handled = true;
+                }
+            };
+            scroll.Drop += (_, args) =>
+            {
+                if (args.Data.GetDataPresent("GrouvyaTrayIcon") &&
+                    args.Data.GetData("GrouvyaTrayIcon") is TrayAppItem dragged)
+                {
+                    ToggleTrayIconHidden(dragged.ExecutablePath, hide: true);
+                    _activeFlyout?.CloseSafe();
+                }
+            };
+
+            var list = new StackPanel();
+            var hidden = new HashSet<string>(ConfigService.Current.HiddenTrayIcons, StringComparer.OrdinalIgnoreCase);
+            foreach (var item in _trayItems)
+            {
+                bool isHidden = hidden.Contains(item.ExecutablePath);
+                var rowGrid = new Grid { Margin = new Thickness(2) };
+                rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var tile = new Border
+                {
+                    Padding = new Thickness(8, 6, 8, 6),
+                    CornerRadius = new CornerRadius(8),
+                    Background = ThemeEngine.SurfaceBrush,
+                    BorderBrush = ThemeEngine.BorderBrush,
+                    BorderThickness = new Thickness(1),
+                    Cursor = System.Windows.Input.Cursors.Hand,
+                    ToolTip = "Drag onto Top Bar to show • Click to open"
+                };
+                var row = new StackPanel { Orientation = Orientation.Horizontal, IsHitTestVisible = false };
+                if (item.Icon != null)
+                {
+                    var img = new Image { Source = item.Icon, Width = 18, Height = 18, Margin = new Thickness(0, 0, 8, 0) };
+                    RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+                    row.Children.Add(img);
+                }
+                row.Children.Add(new TextBlock
+                {
+                    Text = item.Tooltip.Replace("\r", " ").Replace("\n", " — "),
+                    Foreground = ThemeEngine.TextBrush,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    MaxWidth = 195
+                });
+                tile.Child = row;
+
+                Point dragStart = default;
+                bool didDrag = false;
+                tile.MouseEnter += (_, _) => tile.Background = ThemeEngine.SurfaceHoverBrush;
+                tile.MouseLeave += (_, _) => tile.Background = ThemeEngine.SurfaceBrush;
+                tile.MouseLeftButtonDown += (_, args) =>
+                {
+                    didDrag = false;
+                    dragStart = args.GetPosition(tile);
+                };
+                tile.MouseMove += (_, args) =>
+                {
+                    if (args.LeftButton == System.Windows.Input.MouseButtonState.Pressed && !didDrag)
+                    {
+                        var pos = args.GetPosition(tile);
+                        if (Math.Abs(pos.X - dragStart.X) > 6 || Math.Abs(pos.Y - dragStart.Y) > 6)
+                        {
+                            didDrag = true;
+                            var data = new DataObject();
+                            data.SetData("GrouvyaTrayIcon", item);
+                            DragDrop.DoDragDrop(tile, data, DragDropEffects.Move);
+                        }
+                    }
+                };
+                tile.MouseLeftButtonUp += (_, _) =>
+                {
+                    if (!didDrag)
+                    {
+                        ActivateTrayItem(item);
+                        _activeFlyout?.CloseSafe();
+                    }
+                };
+                Grid.SetColumn(tile, 0);
+
+                var visBtn = MakeActionButton(isHidden ? "Show" : "Hide", () =>
+                {
+                    ToggleTrayIconHidden(item.ExecutablePath, !isHidden);
+                    _activeFlyout?.CloseSafe();
+                });
+                visBtn.Margin = new Thickness(4, 0, 0, 0);
+                visBtn.Padding = new Thickness(8, 6, 8, 6);
+                Grid.SetColumn(visBtn, 1);
+
+                rowGrid.Children.Add(tile);
+                rowGrid.Children.Add(visBtn);
+                list.Children.Add(rowGrid);
+            }
+            if (_trayItems.Count == 0)
+            {
+                list.Children.Add(new TextBlock { Text = "No active tray apps detected.", Foreground = ThemeEngine.TextSecondaryBrush });
+            }
+            scroll.Content = list;
+            stack.Children.Add(scroll);
+
+            stack.Children.Add(new Separator { Margin = new Thickness(0, 6, 0, 6) });
+            stack.Children.Add(MakeActionButton("Taskbar Tray Settings", () =>
+            {
+                Win32ShellService.OpenWindowsSettings("ms-settings:taskbar");
+                _activeFlyout?.CloseSafe();
+            }));
+            ShowFlyout(stack, 310, 180);
+        }
+
+        private void BtnUsb_Click(object sender, RoutedEventArgs e)
+        {
+            var stack = new StackPanel();
+            stack.Children.Add(MakeFlyoutHeader("Removable Drives & Plugged Devices"));
+
+            var scroll = new ScrollViewer { MaxHeight = 360, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+            var content = new StackPanel();
+
+            var drives = DeviceService.GetRemovableDrives();
+            content.Children.Add(new TextBlock
+            {
+                Text = $"Drives ({drives.Count})",
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ThemeEngine.AccentBrush,
+                Margin = new Thickness(0, 2, 0, 4)
+            });
+
+            if (drives.Count == 0)
+            {
+                content.Children.Add(new TextBlock
+                {
+                    Text = "No removable drives connected.",
+                    Foreground = ThemeEngine.TextSecondaryBrush,
+                    FontSize = 11.5,
+                    Margin = new Thickness(2, 2, 0, 8)
+                });
+            }
+            else
+            {
+                foreach (var d in drives)
+                {
+                    var card = new Border
+                    {
+                        Background = ThemeEngine.SurfaceBrush,
+                        BorderBrush = ThemeEngine.BorderBrush,
+                        BorderThickness = new Thickness(1),
+                        CornerRadius = new CornerRadius(10),
+                        Padding = new Thickness(10),
+                        Margin = new Thickness(0, 3, 0, 4)
+                    };
+                    var sp = new StackPanel();
+                    sp.Children.Add(new TextBlock
+                    {
+                        Text = $"{d.Label} ({d.DriveLetter})  •  {d.DriveTypeLabel}",
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = ThemeEngine.TextBrush
+                    });
+                    sp.Children.Add(new TextBlock
+                    {
+                        Text = d.SizeText,
+                        FontSize = 11,
+                        Foreground = ThemeEngine.TextSecondaryBrush,
+                        Margin = new Thickness(0, 2, 0, 4)
+                    });
+                    sp.Children.Add(new ProgressBar
+                    {
+                        Minimum = 0,
+                        Maximum = 100,
+                        Value = d.UsedPercent,
+                        Height = 5,
+                        Background = ThemeEngine.BgBrush,
+                        Foreground = d.UsedPercent > 88 ? ThemeEngine.DangerBrush : ThemeEngine.AccentBrush,
+                        Margin = new Thickness(0, 0, 0, 6)
+                    });
+
+                    var btns = new UniformGrid { Columns = 2 };
+                    string dl = d.DriveLetter;
+                    btns.Children.Add(MakeActionButton("See Content", () =>
+                    {
+                        DeviceService.OpenDriveContent(dl);
+                        _activeFlyout?.CloseSafe();
+                    }));
+                    btns.Children.Add(MakeActionButton("Safely Remove", () =>
+                    {
+                        var (ok, msg) = DeviceService.SafelyRemoveDrive(dl);
+                        _statusTickCount++;
+                        if (_statusTickCount == 1 || _statusTickCount % 4 == 0)
+            {
+                UpdateDeviceCountBadgeAsync();
+            }
+                        MessageBox.Show(msg, ok ? "Safe to Remove" : "Cannot Remove",
+                            MessageBoxButton.OK, ok ? MessageBoxImage.Information : MessageBoxImage.Warning);
+                        _activeFlyout?.CloseSafe();
+                    }));
+                    sp.Children.Add(btns);
+                    card.Child = sp;
+                    content.Children.Add(card);
+                }
+            }
+
+            var usbDevices = DeviceService.GetPluggedUsbDevices();
+            content.Children.Add(new TextBlock
+            {
+                Text = $"Plugged-in USB Hardware ({usbDevices.Count})",
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ThemeEngine.AccentBrush,
+                Margin = new Thickness(0, 8, 0, 4)
+            });
+
+            if (usbDevices.Count == 0)
+            {
+                content.Children.Add(new TextBlock
+                {
+                    Text = "No external USB devices detected.",
+                    Foreground = ThemeEngine.TextSecondaryBrush,
+                    FontSize = 11.5,
+                    Margin = new Thickness(2, 2, 0, 6)
+                });
+            }
+            else
+            {
+                foreach (var dev in usbDevices)
+                {
+                    var card = new Border
+                    {
+                        Background = ThemeEngine.SurfaceBrush,
+                        BorderBrush = ThemeEngine.BorderBrush,
+                        BorderThickness = new Thickness(1),
+                        CornerRadius = new CornerRadius(10),
+                        Padding = new Thickness(9),
+                        Margin = new Thickness(0, 3, 0, 3)
+                    };
+                    var g = new Grid();
+                    g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                    var info = new StackPanel();
+                    info.Children.Add(new TextBlock
+                    {
+                        Text = dev.Name,
+                        FontWeight = FontWeights.SemiBold,
+                        FontSize = 12,
+                        Foreground = ThemeEngine.TextBrush,
+                        TextTrimming = TextTrimming.CharacterEllipsis
+                    });
+                    info.Children.Add(new TextBlock
+                    {
+                        Text = dev.Category + (dev.IsRemovable ? " • Ejectable" : ""),
+                        FontSize = 10.5,
+                        Foreground = ThemeEngine.TextSecondaryBrush
+                    });
+                    Grid.SetColumn(info, 0);
+                    g.Children.Add(info);
+
+                    if (dev.IsRemovable)
+                    {
+                        uint devInst = dev.DevInst;
+                        var ejectBtn = MakeActionButton("Safely Remove", () =>
+                        {
+                            var (ok, msg) = DeviceService.SafelyEjectHardware(devInst);
+                            _statusTickCount++;
+                            if (_statusTickCount == 1 || _statusTickCount % 4 == 0)
+                            {
+                                UpdateDeviceCountBadgeAsync();
+                            }
+                            MessageBox.Show(msg, ok ? "Hardware Removed" : "Cannot Remove",
+                                MessageBoxButton.OK, ok ? MessageBoxImage.Information : MessageBoxImage.Warning);
+                            _activeFlyout?.CloseSafe();
+                        });
+                        ejectBtn.Padding = new Thickness(8, 4, 8, 4);
+                        Grid.SetColumn(ejectBtn, 1);
+                        g.Children.Add(ejectBtn);
+                    }
+
+                    card.Child = g;
+                    content.Children.Add(card);
+                }
+            }
+
+            scroll.Content = content;
+            stack.Children.Add(scroll);
+
+            stack.Children.Add(new Separator { Margin = new Thickness(0, 6, 0, 6) });
+            var footer = new UniformGrid { Columns = 2 };
+            footer.Children.Add(MakeActionButton("Device Manager", () =>
+            {
+                Win32ShellService.Launch("devmgmt.msc");
+                _activeFlyout?.CloseSafe();
+            }));
+            footer.Children.Add(MakeActionButton("USB & Devices Settings", () =>
+            {
+                Win32ShellService.OpenWindowsSettings("ms-settings:usb");
+                _activeFlyout?.CloseSafe();
+            }));
+            stack.Children.Add(footer);
+
+            ShowFlyout(stack, 380, 140);
+        }
+
+        private void BtnLang_Click(object sender, RoutedEventArgs e)
+        {
+            var stack = new StackPanel();
+            stack.Children.Add(MakeFlyoutHeader("Keyboard Layout"));
+            foreach (var lang in Win32ShellService.GetInputLanguages())
+            {
+                string prefix = lang.IsCurrent ? "● " : "   ";
+                stack.Children.Add(MakeActionButton($"{prefix}{lang.ShortCode} — {lang.DisplayName}", () =>
+                {
+                    Win32ShellService.SwitchInputLanguage(lang.Hkl);
+                    TxtLang.Text = lang.ShortCode;
+                    _activeFlyout?.CloseSafe();
+                }));
+            }
+            stack.Children.Add(MakeActionButton("Language Settings", () =>
+            {
+                Win32ShellService.OpenWindowsSettings("ms-settings:regionlanguage");
+                _activeFlyout?.CloseSafe();
+            }));
+            ShowFlyout(stack, 280, 120);
+        }
+
+        private void BtnBluetooth_Click(object sender, RoutedEventArgs e)
+        {
+            var stack = new StackPanel();
+            stack.Children.Add(MakeFlyoutHeader("Bluetooth"));
+            bool present = SystemMonitorService.IsBluetoothPresent();
+            stack.Children.Add(new TextBlock
+            {
+                Text = present ? "Bluetooth adapter detected" : "Manage Bluetooth devices in Windows Settings",
+                Foreground = ThemeEngine.TextSecondaryBrush,
+                Margin = new Thickness(0, 4, 0, 10)
+            });
+            stack.Children.Add(MakeActionButton("Open Bluetooth & Devices", () =>
+            {
+                Win32ShellService.OpenWindowsSettings("ms-settings:bluetooth");
+                _activeFlyout?.CloseSafe();
+            }));
+            ShowFlyout(stack, 290, 90);
+        }
+
+        private void BtnNetwork_Click(object sender, RoutedEventArgs e)
+        {
+            var stack = new StackPanel();
+            stack.Children.Add(MakeFlyoutHeader("Wi-Fi & Network Diagnostics"));
+            var net = SystemMonitorService.GetNetworkSummary();
+            string status = net.IsWifiConnected ? $"Wi-Fi Connected: {net.SsidOrAdapter}"
+                : (net.HasEthernet ? $"Ethernet Connected: {net.SsidOrAdapter}" : "Disconnected");
+            stack.Children.Add(new TextBlock
+            {
+                Text = status,
+                Foreground = ThemeEngine.TextBrush,
+                FontWeight = FontWeights.SemiBold,
+                Margin = new Thickness(0, 4, 0, 6)
+            });
+
+            try
+            {
+                var nic = System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()
+                    .FirstOrDefault(n => n.OperationalStatus == System.Net.NetworkInformation.OperationalStatus.Up &&
+                                         n.NetworkInterfaceType != System.Net.NetworkInformation.NetworkInterfaceType.Loopback);
+                if (nic != null)
+                {
+                    var ipProps = nic.GetIPProperties();
+                    string ipv4 = ipProps.UnicastAddresses.FirstOrDefault(a => a.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)?.Address.ToString() ?? "—";
+                    string gw = ipProps.GatewayAddresses.FirstOrDefault(g => g.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)?.Address.ToString() ?? "—";
+                    string dns = ipProps.DnsAddresses.FirstOrDefault(d => d.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)?.ToString() ?? "—";
+                    var stats = nic.GetIPv4Statistics();
+                    stack.Children.Add(new TextBlock
+                    {
+                        Text = $"IP: {ipv4}  •  GW: {gw}\nDNS: {dns}  •  Rx: {stats.BytesReceived / (1024 * 1024):N0} MB  Tx: {stats.BytesSent / (1024 * 1024):N0} MB",
+                        FontSize = 11,
+                        Foreground = ThemeEngine.TextSecondaryBrush,
+                        Margin = new Thickness(0, 0, 0, 10)
+                    });
+                }
+            }
+            catch { }
+
+            stack.Children.Add(MakeActionButton("Flush DNS Cache", () =>
+            {
+                try
+                {
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ipconfig.exe", "/flushdns")
+                    {
+                        UseShellExecute = false,
+                        CreateNoWindow = true
+                    });
+                    NotificationService.AddToast("Network", "DNS Cache Flushed", "Resolver cache cleared.");
+                }
+                catch { }
+                _activeFlyout?.CloseSafe();
+            }));
+            stack.Children.Add(MakeActionButton("Open Wi-Fi Settings", () =>
+            {
+                Win32ShellService.OpenWindowsSettings("ms-settings:network-wifi");
+                _activeFlyout?.CloseSafe();
+            }));
+            stack.Children.Add(MakeActionButton("Open Network & Internet", () =>
+            {
+                Win32ShellService.OpenWindowsSettings("ms-settings:network");
+                _activeFlyout?.CloseSafe();
+            }));
+            ShowFlyout(stack, 315, 60);
+        }
+
+        private void BtnVolume_Click(object sender, RoutedEventArgs e)
+        {
+            var (vol, muted) = AudioService.GetMasterVolume();
+            var stack = new StackPanel();
+            stack.Children.Add(MakeFlyoutHeader("Master Volume"));
+
+            var row = new Grid { Margin = new Thickness(0, 8, 0, 10) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var lblPct = new TextBlock
+            {
+                Text = $"{vol}%",
+                Width = 42,
+                TextAlignment = TextAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Center,
+                Foreground = ThemeEngine.TextBrush,
+                FontWeight = FontWeights.SemiBold
+            };
+
+            var muteBtn = MakeActionButton(muted ? "Unmute" : "Mute", () => { });
+            muteBtn.Margin = new Thickness(0, 0, 8, 0);
+            muteBtn.Click += (_, _) =>
+            {
+                muted = !muted;
+                AudioService.SetMute(muted);
+                muteBtn.Content = muted ? "Unmute" : "Mute";
+                UpdateLiveStatus();
+            };
+
+            var slider = new Slider
+            {
+                Minimum = 0,
+                Maximum = 100,
+                Value = vol,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            slider.ValueChanged += (_, args) =>
+            {
+                int v = (int)Math.Round(args.NewValue);
+                AudioService.SetMasterVolume(v);
+                lblPct.Text = $"{v}%";
+                UpdateLiveStatus();
+            };
+
+            Grid.SetColumn(muteBtn, 0);
+            Grid.SetColumn(slider, 1);
+            Grid.SetColumn(lblPct, 2);
+            row.Children.Add(muteBtn);
+            row.Children.Add(slider);
+            row.Children.Add(lblPct);
+            stack.Children.Add(row);
+
+            var outDevs = AudioService.GetOutputDevices();
+            bool micMuted = AudioService.GetMicMute();
+            var micBtn = MakeActionButton(micMuted ? "🎙 Mic: MUTED (Click to Unmute)" : "🎙 Mic: Active (Click to Mute)", () => { });
+            micBtn.Click += (_, _) =>
+            {
+                micMuted = !micMuted;
+                AudioService.SetMicMute(micMuted);
+                micBtn.Content = micMuted ? "🎙 Mic: MUTED (Click to Unmute)" : "🎙 Mic: Active (Click to Mute)";
+            };
+            stack.Children.Add(micBtn);
+
+            if (outDevs.Count > 0)
+            {
+                stack.Children.Add(new Separator { Margin = new Thickness(0, 4, 0, 6) });
+                stack.Children.Add(MakeFlyoutHeader("Output Devices"));
+                var currentDefId = outDevs.FirstOrDefault(d => d.IsDefault)?.Id;
+                foreach (var dev in outDevs)
+                {
+                    string label = (dev.IsDefault ? "✓ " : "   ") + dev.Name;
+                    var devId = dev.Id;
+                    var dBtn = MakeActionButton(label, () =>
+                    {
+                        if (!string.IsNullOrEmpty(currentDefId))
+                            ConfigService.Current.DeviceVolumes[currentDefId] = AudioService.GetMasterVolume().Percent;
+                        AudioService.SetDefaultOutputDevice(devId);
+                        if (ConfigService.Current.DeviceVolumes.TryGetValue(devId, out int savedVol))
+                            AudioService.SetMasterVolume(savedVol);
+                        ConfigService.Save();
+                        _activeFlyout?.CloseSafe();
+                        UpdateLiveStatus();
+                    });
+                    if (dev.IsDefault)
+                    {
+                        dBtn.BorderBrush = ThemeEngine.AccentBrush;
+                        dBtn.BorderThickness = new Thickness(1.5);
+                    }
+                    stack.Children.Add(dBtn);
+                }
+            }
+
+            stack.Children.Add(new Separator { Margin = new Thickness(0, 4, 0, 8) });
+            stack.Children.Add(MakeFlyoutHeader("Windows Sound Mixer"));
+
+            var sessions = AudioService.GetAudioSessions();
+            var mixerScroll = new ScrollViewer { MaxHeight = 240, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+            var mixerList = new StackPanel();
+
+            foreach (var sess in sessions)
+            {
+                var card = new Border
+                {
+                    Background = ThemeEngine.SurfaceBrush,
+                    BorderBrush = ThemeEngine.BorderBrush,
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(10),
+                    Padding = new Thickness(8),
+                    Margin = new Thickness(0, 2, 0, 4)
+                };
+                var sp = new StackPanel();
+
+                var topRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 4) };
+                if (sess.Icon != null)
+                {
+                    var img = new Image { Source = sess.Icon, Width = 16, Height = 16, Margin = new Thickness(0, 0, 6, 0) };
+                    RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+                    topRow.Children.Add(img);
+                }
+                topRow.Children.Add(new TextBlock
+                {
+                    Text = sess.DisplayName,
+                    FontSize = 12,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = ThemeEngine.TextBrush,
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                });
+                sp.Children.Add(topRow);
+
+                var ctrlRow = new Grid();
+                ctrlRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                ctrlRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                ctrlRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                uint pid = sess.ProcessId;
+                bool sMuted = sess.IsMuted;
+                var sMuteBtn = MakeActionButton(sMuted ? "Unmute" : "Mute", () => { });
+                sMuteBtn.Padding = new Thickness(6, 3, 6, 3);
+                sMuteBtn.Margin = new Thickness(0, 0, 6, 0);
+                sMuteBtn.Click += (_, _) =>
+                {
+                    sMuted = !sMuted;
+                    AudioService.SetSessionMute(pid, sMuted);
+                    sMuteBtn.Content = sMuted ? "Unmute" : "Mute";
+                };
+                Grid.SetColumn(sMuteBtn, 0);
+
+                var sPctLbl = new TextBlock
+                {
+                    Text = $"{sess.VolumePercent}%",
+                    Width = 36,
+                    TextAlignment = TextAlignment.Right,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Foreground = ThemeEngine.TextSecondaryBrush,
+                    FontSize = 11.5
+                };
+                Grid.SetColumn(sPctLbl, 2);
+
+                var sSlider = new Slider
+                {
+                    Minimum = 0,
+                    Maximum = 100,
+                    Value = sess.VolumePercent,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                sSlider.ValueChanged += (_, args) =>
+                {
+                    int v = (int)Math.Round(args.NewValue);
+                    AudioService.SetSessionVolume(pid, v);
+                    sPctLbl.Text = $"{v}%";
+                };
+                Grid.SetColumn(sSlider, 1);
+
+                ctrlRow.Children.Add(sMuteBtn);
+                ctrlRow.Children.Add(sSlider);
+                ctrlRow.Children.Add(sPctLbl);
+                sp.Children.Add(ctrlRow);
+
+                card.Child = sp;
+                mixerList.Children.Add(card);
+            }
+
+            if (sessions.Count == 0)
+            {
+                mixerList.Children.Add(new TextBlock
+                {
+                    Text = "No active audio sessions.",
+                    Foreground = ThemeEngine.TextSecondaryBrush,
+                    FontSize = 11.5
+                });
+            }
+            mixerScroll.Content = mixerList;
+            stack.Children.Add(mixerScroll);
+
+            var footer = new UniformGrid { Columns = 2, Margin = new Thickness(0, 8, 0, 0) };
+            footer.Children.Add(MakeActionButton("Sound Settings", () =>
+            {
+                Win32ShellService.OpenWindowsSettings("ms-settings:sound");
+                _activeFlyout?.CloseSafe();
+            }));
+            footer.Children.Add(MakeActionButton("Classic Mixer", () =>
+            {
+                Win32ShellService.Launch("sndvol.exe");
+                _activeFlyout?.CloseSafe();
+            }));
+            stack.Children.Add(footer);
+
+            ShowFlyout(stack, 350, 30);
+        }
+
+        private int _quickSettingsPage = 0;
+
+        private void BtnQuickSettings_Click(object sender, RoutedEventArgs e)
+        {
+            var stack = new StackPanel();
+            var headerGrid = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+            headerGrid.Children.Add(new TextBlock
+            {
+                Text = "Windows Quick Settings",
+                FontSize = 14,
+                FontWeight = FontWeights.Bold,
+                Foreground = ThemeEngine.TextBrush,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+
+            var pageBtns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+            var btnP1 = MakeMiniIconButton("\uE70E", "Page 1 (Connectivity & Accessibility)", () => { });
+            var btnP2 = MakeMiniIconButton("\uE70D", "Page 2 (Display, Sharing & Hotspot)", () => { });
+            pageBtns.Children.Add(btnP1);
+            pageBtns.Children.Add(btnP2);
+            headerGrid.Children.Add(pageBtns);
+            stack.Children.Add(headerGrid);
+
+            var grid = new UniformGrid { Columns = 3, Margin = new Thickness(0, 2, 0, 10) };
+
+            void RenderPage()
+            {
+                grid.Children.Clear();
+                if (_quickSettingsPage == 0)
+                {
+                    var net = SystemMonitorService.GetNetworkSummary();
+                    var wifiTile = MakeQuickTile("\uE701", net.IsWifiConnected ? "Wi-Fi" : "Available", net.IsWifiConnected, () =>
+                    {
+                        QuickSettingsService.OpenWifiSettings();
+                        _activeFlyout?.CloseSafe();
+                    });
+
+                    bool btPresent = SystemMonitorService.IsBluetoothPresent();
+                    string btLabel = QuickSettingsService.GetBluetoothLabel();
+                    var btTile = MakeQuickTile("\uE702", btLabel, btPresent || btLabel != "Bluetooth", () =>
+                    {
+                        QuickSettingsService.OpenBluetoothSettings();
+                        _activeFlyout?.CloseSafe();
+                    });
+
+                    bool flightOn = QuickSettingsService.IsFlightModeEnabled();
+                    var flightTile = MakeQuickTile("\uE709", "Flight mode", flightOn, () =>
+                    {
+                        QuickSettingsService.OpenFlightModeSettings();
+                        _activeFlyout?.CloseSafe();
+                    });
+
+                    var accessTile = MakeQuickTile("\uE776", "Accessibility", false, () =>
+                    {
+                        QuickSettingsService.OpenAccessibilitySettings();
+                        _activeFlyout?.CloseSafe();
+                    });
+
+                    var powerTile = MakeQuickTile("\uE83F", "Power", false, () =>
+                    {
+                        QuickSettingsService.OpenPowerSettings();
+                        _activeFlyout?.CloseSafe();
+                    });
+
+                    var captionsTile = MakeQuickTile("\uED1E", "Live captions", false, () =>
+                    {
+                        _activeFlyout?.CloseSafe();
+                        QuickSettingsService.ToggleLiveCaptions();
+                    });
+
+                    grid.Children.Add(wifiTile);
+                    grid.Children.Add(btTile);
+                    grid.Children.Add(flightTile);
+                    grid.Children.Add(accessTile);
+                    grid.Children.Add(powerTile);
+                    grid.Children.Add(captionsTile);
+                }
+                else
+                {
+                    bool nightOn = QuickSettingsService.IsNightLightEnabled();
+                    var nightTile = MakeQuickTile("\uE708", "Night light", nightOn, () => { });
+                    nightTile.Click += (_, _) =>
+                    {
+                        nightOn = QuickSettingsService.ToggleNightLight();
+                        StyleQuickTile(nightTile, nightOn);
+                    };
+                    nightTile.MouseRightButtonUp += (_, _) => { Win32ShellService.OpenWindowsSettings("ms-settings:nightlight"); _activeFlyout?.CloseSafe(); };
+
+                    var hotspotTile = MakeQuickTile("\uE704", "Mobile hotspot", false, () =>
+                    {
+                        QuickSettingsService.OpenMobileHotspot();
+                        _activeFlyout?.CloseSafe();
+                    });
+
+                    bool nearOn = QuickSettingsService.IsNearbySharingEnabled();
+                    var nearTile = MakeQuickTile("\uE72D", "Nearby sharing", nearOn, () => { });
+                    nearTile.Click += (_, _) =>
+                    {
+                        nearOn = QuickSettingsService.ToggleNearbySharing();
+                        StyleQuickTile(nearTile, nearOn);
+                    };
+                    nearTile.MouseRightButtonUp += (_, _) => { Win32ShellService.OpenWindowsSettings("ms-settings:crossdevice"); _activeFlyout?.CloseSafe(); };
+
+                    var wiredTile = MakeQuickTile("\uEC15", "Wired display", false, () =>
+                    {
+                        _activeFlyout?.CloseSafe();
+                        QuickSettingsService.OpenWiredDisplayCast();
+                    });
+
+                    var projectTile = MakeQuickTile("\uE7F4", "Project", false, () =>
+                    {
+                        _activeFlyout?.CloseSafe();
+                        QuickSettingsService.OpenProjectPanel();
+                    });
+
+                    var sharedAudioTile = MakeQuickTile("\uE90B", "Shared audio", false, () =>
+                    {
+                        QuickSettingsService.OpenSharedAudio();
+                        _activeFlyout?.CloseSafe();
+                    });
+
+                    grid.Children.Add(nightTile);
+                    grid.Children.Add(hotspotTile);
+                    grid.Children.Add(nearTile);
+                    grid.Children.Add(wiredTile);
+                    grid.Children.Add(projectTile);
+                    grid.Children.Add(sharedAudioTile);
+                }
+
+                btnP1.Background = _quickSettingsPage == 0 ? ThemeEngine.AccentBrush : ThemeEngine.SurfaceBrush;
+                btnP1.Foreground = _quickSettingsPage == 0 ? ThemeEngine.ContrastOnAccentBrush : ThemeEngine.TextBrush;
+                btnP2.Background = _quickSettingsPage == 1 ? ThemeEngine.AccentBrush : ThemeEngine.SurfaceBrush;
+                btnP2.Foreground = _quickSettingsPage == 1 ? ThemeEngine.ContrastOnAccentBrush : ThemeEngine.TextBrush;
+            }
+
+            btnP1.Click += (_, _) => { _quickSettingsPage = 0; RenderPage(); };
+            btnP2.Click += (_, _) => { _quickSettingsPage = 1; RenderPage(); };
+            RenderPage();
+            stack.Children.Add(grid);
+
+            // Volume slider row matching Windows 11 Quick Settings
+            var (vol, muted) = AudioService.GetMasterVolume();
+            var volRow = new Grid { Margin = new Thickness(0, 4, 0, 10) };
+            volRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            volRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            volRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var volIconBtn = MakeMiniIconButton(muted ? "\uE74F" : "\uE767", "Mute / Unmute", () => { });
+            volIconBtn.Click += (_, _) =>
+            {
+                muted = !muted;
+                AudioService.SetMute(muted);
+                volIconBtn.Content = muted ? "\uE74F" : "\uE767";
+                UpdateLiveStatus();
+            };
+            Grid.SetColumn(volIconBtn, 0);
+
+            var volSlider = new Slider { Minimum = 0, Maximum = 100, Value = vol, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 6, 0) };
+            volSlider.ValueChanged += (_, args) =>
+            {
+                AudioService.SetMasterVolume((int)Math.Round(args.NewValue));
+                UpdateLiveStatus();
+            };
+            Grid.SetColumn(volSlider, 1);
+
+            var mixerBtn = MakeMiniIconButton("\uE9E9", "Open Sound Mixer", () =>
+            {
+                _activeFlyout?.CloseSafe();
+                BtnVolume_Click(sender, e);
+            });
+            Grid.SetColumn(mixerBtn, 2);
+
+            volRow.Children.Add(volIconBtn);
+            volRow.Children.Add(volSlider);
+            volRow.Children.Add(mixerBtn);
+            stack.Children.Add(volRow);
+
+            // Night Light Warmth / Screen Dimmer slider
+            var nlRow = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+            nlRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            nlRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            nlRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            nlRow.Children.Add(new TextBlock
+            {
+                Text = "🌙",
+                FontSize = 13,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(4, 0, 8, 0),
+                ToolTip = "Night Light Warmth"
+            });
+            var nlPct = new TextBlock
+            {
+                Text = $"{ConfigService.Current.NightLightPercent}%",
+                FontSize = 11,
+                Width = 34,
+                TextAlignment = TextAlignment.Right,
+                Foreground = ThemeEngine.TextSecondaryBrush,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            var nlSlider = new Slider { Minimum = 0, Maximum = 70, Value = ConfigService.Current.NightLightPercent, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) };
+            nlSlider.ValueChanged += (_, args) =>
+            {
+                int lv = (int)Math.Round(args.NewValue);
+                ConfigService.Current.NightLightPercent = lv;
+                ConfigService.Save();
+                nlPct.Text = $"{lv}%";
+                _nightLight ??= new NightLightOverlayWindow();
+                _nightLight.SetLevel(lv);
+            };
+            Grid.SetColumn(nlSlider, 1);
+            Grid.SetColumn(nlPct, 2);
+            nlRow.Children.Add(nlSlider);
+            nlRow.Children.Add(nlPct);
+            stack.Children.Add(nlRow);
+
+            // Quick Theme & Accent Switcher row
+            var themeCard = new Border
+            {
+                CornerRadius = new CornerRadius(10),
+                Background = ThemeEngine.SurfaceBrush,
+                BorderBrush = ThemeEngine.BorderBrush,
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(8, 6, 8, 6),
+                Margin = new Thickness(0, 0, 0, 8)
+            };
+            var themeRow = new Grid();
+            themeRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            themeRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var themePills = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            string currentTheme = ConfigService.Current.ThemeName;
+            foreach (var (tName, tLabel) in new[] { ("Dark", "Dark"), ("Light", "Light"), ("Shattered Glass", "Glass"), ("Pastel Dream", "Pastel") })
+            {
+                bool activeTheme = currentTheme.Equals(tName, StringComparison.OrdinalIgnoreCase);
+                var pill = new Button
+                {
+                    Content = tLabel,
+                    FontSize = 10.5,
+                    FontWeight = activeTheme ? FontWeights.Bold : FontWeights.SemiBold,
+                    Padding = new Thickness(7, 3, 7, 3),
+                    Margin = new Thickness(0, 0, 4, 0),
+                    BorderThickness = new Thickness(1),
+                    Background = activeTheme ? ThemeEngine.AccentBrush : ThemeEngine.BgBrush,
+                    Foreground = activeTheme ? ThemeEngine.ContrastOnAccentBrush : ThemeEngine.TextBrush,
+                    BorderBrush = activeTheme ? ThemeEngine.AccentBrush : ThemeEngine.BorderBrush,
+                    Cursor = System.Windows.Input.Cursors.Hand,
+                    ToolTip = $"Switch to {tName} theme"
+                };
+                pill.Click += (_, _) =>
+                {
+                    ThemeEngine.SetTheme(tName);
+                    _activeFlyout?.CloseSafe();
+                };
+                themePills.Children.Add(pill);
+            }
+            Grid.SetColumn(themePills, 0);
+
+            var accentDots = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            foreach (var hex in new[] { "#38BDF8", "#8B5CF6", "#10B981", "#F43F5E", "#F59E0B" })
+            {
+                bool activeAccent = ConfigService.Current.AccentColor.Equals(hex, StringComparison.OrdinalIgnoreCase);
+                var dotBtn = new Button
+                {
+                    Width = 16,
+                    Height = 16,
+                    Margin = new Thickness(3, 0, 0, 0),
+                    Padding = new Thickness(0),
+                    Background = ThemeEngine.BrushFromHex(hex),
+                    BorderBrush = activeAccent ? ThemeEngine.TextBrush : ThemeEngine.BorderBrush,
+                    BorderThickness = new Thickness(activeAccent ? 2 : 1),
+                    Cursor = System.Windows.Input.Cursors.Hand,
+                    ToolTip = $"Accent {hex}"
+                };
+                dotBtn.Resources.Add(typeof(Border), new Style(typeof(Border))
+                {
+                    Setters = { new Setter(Border.CornerRadiusProperty, new CornerRadius(8)) }
+                });
+                dotBtn.Click += (_, _) =>
+                {
+                    ThemeEngine.SetTheme(ConfigService.Current.ThemeName, hex);
+                    _activeFlyout?.CloseSafe();
+                };
+                accentDots.Children.Add(dotBtn);
+            }
+            Grid.SetColumn(accentDots, 1);
+
+            themeRow.Children.Add(themePills);
+            themeRow.Children.Add(accentDots);
+            themeCard.Child = themeRow;
+            stack.Children.Add(themeCard);
+
+            // Power Plan, Game Mode & Display Switcher
+            var powerCard = new Border
+            {
+                CornerRadius = new CornerRadius(10),
+                Background = ThemeEngine.SurfaceBrush,
+                BorderBrush = ThemeEngine.BorderBrush,
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(8, 6, 8, 6),
+                Margin = new Thickness(0, 0, 0, 8)
+            };
+            var powerStack = new StackPanel();
+
+            var powerTop = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 5) };
+            bool gameOn = PowerPlanService.IsGameModeActive;
+            var gameBtn = new Button
+            {
+                Content = gameOn ? "🎮 Game Mode: ON" : "🎮 Game Mode",
+                FontSize = 10.5,
+                FontWeight = FontWeights.SemiBold,
+                Padding = new Thickness(8, 3, 8, 3),
+                Margin = new Thickness(0, 0, 4, 2),
+                BorderThickness = new Thickness(1),
+                Background = gameOn ? ThemeEngine.AccentBrush : ThemeEngine.BgBrush,
+                Foreground = gameOn ? ThemeEngine.ContrastOnAccentBrush : ThemeEngine.TextBrush,
+                BorderBrush = gameOn ? ThemeEngine.AccentBrush : ThemeEngine.BorderBrush,
+                Cursor = System.Windows.Input.Cursors.Hand,
+                ToolTip = "Boost power plan & enable Focus/DND"
+            };
+            gameBtn.Click += (_, _) =>
+            {
+                bool nowOn = PowerPlanService.ToggleGameMode();
+                NotificationService.IsFocusMode = nowOn;
+                BtnFocusMode.Background = nowOn ? ThemeEngine.AccentBrush : Brushes.Transparent;
+                BtnFocusMode.Foreground = nowOn ? ThemeEngine.ContrastOnAccentBrush : ThemeEngine.TextBrush;
+                _activeFlyout?.CloseSafe();
+            };
+            powerTop.Children.Add(gameBtn);
+
+            foreach (var plan in PowerPlanService.GetPowerPlans().Take(3))
+            {
+                string shortName = plan.Name.Contains("High", StringComparison.OrdinalIgnoreCase) ? "Perf"
+                    : plan.Name.Contains("Saver", StringComparison.OrdinalIgnoreCase) ? "Saver"
+                    : "Balanced";
+                var pBtn = new Button
+                {
+                    Content = shortName,
+                    FontSize = 10.5,
+                    FontWeight = plan.IsActive ? FontWeights.Bold : FontWeights.Normal,
+                    Padding = new Thickness(7, 3, 7, 3),
+                    Margin = new Thickness(0, 0, 4, 2),
+                    BorderThickness = new Thickness(1),
+                    Background = plan.IsActive ? ThemeEngine.AccentBrush : ThemeEngine.BgBrush,
+                    Foreground = plan.IsActive ? ThemeEngine.ContrastOnAccentBrush : ThemeEngine.TextBrush,
+                    BorderBrush = plan.IsActive ? ThemeEngine.AccentBrush : ThemeEngine.BorderBrush,
+                    Cursor = System.Windows.Input.Cursors.Hand,
+                    ToolTip = $"Activate {plan.Name}"
+                };
+                string guidCopy = plan.Guid;
+                pBtn.Click += (_, _) =>
+                {
+                    PowerPlanService.SetActivePlan(guidCopy);
+                    _activeFlyout?.CloseSafe();
+                };
+                powerTop.Children.Add(pBtn);
+            }
+            powerStack.Children.Add(powerTop);
+
+            var dispRow = new WrapPanel { Orientation = Orientation.Horizontal };
+            dispRow.Children.Add(new TextBlock
+            {
+                Text = "Display:",
+                FontSize = 10.5,
+                Foreground = ThemeEngine.TextSecondaryBrush,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 6, 0)
+            });
+            foreach (var (lbl, arg) in new[] { ("PC", "/internal"), ("Dup", "/clone"), ("Extend", "/extend"), ("2nd", "/external") })
+            {
+                var dBtn = new Button
+                {
+                    Content = lbl,
+                    FontSize = 10.5,
+                    Padding = new Thickness(7, 2, 7, 2),
+                    Margin = new Thickness(0, 0, 4, 0),
+                    BorderThickness = new Thickness(1),
+                    Background = ThemeEngine.BgBrush,
+                    Foreground = ThemeEngine.TextBrush,
+                    BorderBrush = ThemeEngine.BorderBrush,
+                    Cursor = System.Windows.Input.Cursors.Hand
+                };
+                string argCopy = arg;
+                dBtn.Click += (_, _) =>
+                {
+                    PowerPlanService.SwitchDisplayMode(argCopy);
+                    _activeFlyout?.CloseSafe();
+                };
+                dispRow.Children.Add(dBtn);
+            }
+            powerStack.Children.Add(dispRow);
+            powerCard.Child = powerStack;
+            stack.Children.Add(powerCard);
+
+            var footer = new Grid();
+            var winSettingsBtn = MakeMiniIconButton("\uE713", "Windows Settings", () =>
+            {
+                Win32ShellService.OpenWindowsSettings();
+                _activeFlyout?.CloseSafe();
+            });
+            winSettingsBtn.HorizontalAlignment = HorizontalAlignment.Right;
+            footer.Children.Add(winSettingsBtn);
+            stack.Children.Add(footer);
+
+            ShowFlyout(stack, 360, 40);
+        }
+
+        private Button MakeQuickTile(string glyph, string label, bool isActive, Action onClick)
+        {
+            var btn = new Button
+            {
+                Margin = new Thickness(4),
+                Padding = new Thickness(6, 10, 6, 10),
+                BorderThickness = new Thickness(isActive ? 1.5 : 1),
+                BorderBrush = isActive ? ThemeEngine.AccentBrush : ThemeEngine.BorderBrush,
+                Cursor = System.Windows.Input.Cursors.Hand
+            };
+            var sp = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
+            if (isActive)
+            {
+                sp.Children.Add(new Border
+                {
+                    Width = 14,
+                    Height = 3,
+                    CornerRadius = new CornerRadius(1.5),
+                    Background = ThemeEngine.ContrastOnAccentBrush,
+                    Opacity = 0.85,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    Margin = new Thickness(0, 0, 0, 4)
+                });
+            }
+            sp.Children.Add(new TextBlock
+            {
+                Text = glyph,
+                FontFamily = (FontFamily)Application.Current.Resources["IconFont"],
+                FontSize = 16,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 0, 0, 6)
+            });
+            sp.Children.Add(new TextBlock
+            {
+                Text = label,
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
+                TextAlignment = TextAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+            btn.Content = sp;
+            StyleQuickTile(btn, isActive);
+            btn.Click += (_, _) => onClick();
+            return btn;
+        }
+
+        private static void StyleQuickTile(Button btn, bool active)
+        {
+            btn.Background = active ? ThemeEngine.AccentBrush : ThemeEngine.SurfaceBrush;
+            btn.Foreground = active ? ThemeEngine.ContrastOnAccentBrush : ThemeEngine.TextBrush;
+            btn.BorderBrush = active ? ThemeEngine.AccentBrush : ThemeEngine.BorderBrush;
+        }
+
+        private readonly List<string> _dropShelfFiles = new();
+
+        private void UpdateDropShelfBadge()
+        {
+            TxtDropCount.Text = _dropShelfFiles.Count > 0 ? _dropShelfFiles.Count.ToString() : "";
+            TxtDropCount.Visibility = _dropShelfFiles.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private void BtnDropShelf_DragOver(object sender, DragEventArgs e)
+        {
+            if (e.Data.GetDataPresent(DataFormats.FileDrop))
+            {
+                e.Effects = DragDropEffects.Copy;
+                e.Handled = true;
+            }
+        }
+
+        private void BtnDropShelf_Drop(object sender, DragEventArgs e)
+        {
+            if (e.Data.GetDataPresent(DataFormats.FileDrop) &&
+                e.Data.GetData(DataFormats.FileDrop) is string[] files)
+            {
+                foreach (var f in files)
+                {
+                    if (!_dropShelfFiles.Contains(f, StringComparer.OrdinalIgnoreCase))
+                        _dropShelfFiles.Add(f);
+                }
+                UpdateDropShelfBadge();
+                e.Handled = true;
+            }
+        }
+
+        private void BtnDropShelf_Click(object sender, RoutedEventArgs e)
+        {
+            var stack = new StackPanel();
+            stack.Children.Add(MakeFlyoutHeader($"File Drop Shelf ({_dropShelfFiles.Count})"));
+
+            var dropZone = new Border
+            {
+                CornerRadius = new CornerRadius(10),
+                Background = ThemeEngine.SurfaceBrush,
+                BorderBrush = ThemeEngine.AccentBrush,
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(10, 8, 10, 8),
+                Margin = new Thickness(0, 0, 0, 8),
+                AllowDrop = true,
+                Child = new TextBlock
+                {
+                    Text = "Drop files here to hold across workspaces.\nDrag items below out into any app.",
+                    FontSize = 11,
+                    Foreground = ThemeEngine.TextSecondaryBrush,
+                    TextAlignment = TextAlignment.Center
+                }
+            };
+            dropZone.DragOver += (_, ev) =>
+            {
+                if (ev.Data.GetDataPresent(DataFormats.FileDrop)) { ev.Effects = DragDropEffects.Copy; ev.Handled = true; }
+            };
+            dropZone.Drop += (_, ev) =>
+            {
+                BtnDropShelf_Drop(sender, ev);
+                _activeFlyout?.CloseSafe();
+                BtnDropShelf_Click(sender, e);
+            };
+            stack.Children.Add(dropZone);
+
+            var scroll = new ScrollViewer { MaxHeight = 220, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+            var list = new StackPanel();
+            foreach (var f in _dropShelfFiles.ToList())
+            {
+                string fileCopy = f;
+                var row = new Border
+                {
+                    Background = ThemeEngine.SurfaceBrush,
+                    BorderBrush = ThemeEngine.BorderBrush,
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(8),
+                    Padding = new Thickness(8, 5, 8, 5),
+                    Margin = new Thickness(0, 2, 0, 2),
+                    Cursor = System.Windows.Input.Cursors.Hand,
+                    ToolTip = $"{fileCopy}\nDrag to another app"
+                };
+                var g = new Grid();
+                g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                g.Children.Add(new TextBlock
+                {
+                    Text = Path.GetFileName(fileCopy),
+                    FontSize = 11.5,
+                    Foreground = ThemeEngine.TextBrush,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+                var rmBtn = new Button
+                {
+                    Content = "✕",
+                    FontSize = 10,
+                    Background = Brushes.Transparent,
+                    Foreground = ThemeEngine.TextSecondaryBrush,
+                    BorderThickness = new Thickness(0),
+                    Cursor = System.Windows.Input.Cursors.Hand
+                };
+                rmBtn.Click += (_, ev) =>
+                {
+                    ev.Handled = true;
+                    _dropShelfFiles.Remove(fileCopy);
+                    UpdateDropShelfBadge();
+                    _activeFlyout?.CloseSafe();
+                    BtnDropShelf_Click(sender, e);
+                };
+                Grid.SetColumn(rmBtn, 1);
+                g.Children.Add(rmBtn);
+                row.Child = g;
+
+                Point dragStart = default;
+                row.MouseLeftButtonDown += (_, ev) => dragStart = ev.GetPosition(row);
+                row.MouseMove += (_, ev) =>
+                {
+                    if (ev.LeftButton == System.Windows.Input.MouseButtonState.Pressed)
+                    {
+                        var pos = ev.GetPosition(row);
+                        if (Math.Abs(pos.X - dragStart.X) > 6 || Math.Abs(pos.Y - dragStart.Y) > 6)
+                        {
+                            var data = new DataObject(DataFormats.FileDrop, new[] { fileCopy });
+                            DragDrop.DoDragDrop(row, data, DragDropEffects.Copy | DragDropEffects.Move);
+                        }
+                    }
+                };
+                list.Children.Add(row);
+            }
+            if (_dropShelfFiles.Count == 0)
+            {
+                list.Children.Add(new TextBlock { Text = "Shelf is empty.", FontSize = 11.5, Foreground = ThemeEngine.TextSecondaryBrush, Margin = new Thickness(4) });
+            }
+            scroll.Content = list;
+            stack.Children.Add(scroll);
+
+            if (_dropShelfFiles.Count > 0)
+            {
+                var actions = new UniformGrid { Columns = 3, Margin = new Thickness(0, 8, 0, 0) };
+                actions.Children.Add(MakeActionButton("Drag All", () =>
+                {
+                    var data = new DataObject(DataFormats.FileDrop, _dropShelfFiles.ToArray());
+                    DragDrop.DoDragDrop(BtnDropShelf, data, DragDropEffects.Copy);
+                }));
+                actions.Children.Add(MakeActionButton("Zip to Desktop", () =>
+                {
+                    try
+                    {
+                        string dest = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+                            $"DropShelf-{DateTime.Now:yyyyMMdd-HHmmss}.zip");
+                        using var archive = System.IO.Compression.ZipFile.Open(dest, System.IO.Compression.ZipArchiveMode.Create);
+                        foreach (var file in _dropShelfFiles.Where(File.Exists))
+                        {
+                            var entry = archive.CreateEntry(Path.GetFileName(file));
+                            using var es = entry.Open();
+                            using var fs = File.OpenRead(file);
+                            fs.CopyTo(es);
+                        }
+                        NotificationService.AddToast("Drop Shelf", "Archive Created", Path.GetFileName(dest));
+                    }
+                    catch { }
+                    _activeFlyout?.CloseSafe();
+                }));
+                actions.Children.Add(MakeActionButton("Clear", () =>
+                {
+                    _dropShelfFiles.Clear();
+                    UpdateDropShelfBadge();
+                    _activeFlyout?.CloseSafe();
+                }));
+                stack.Children.Add(actions);
+            }
+
+            ShowFlyout(stack, 330, 75);
+        }
+
+        private void BtnScratchpad_Click(object sender, RoutedEventArgs e)
+        {
+            var stack = new StackPanel();
+            stack.Children.Add(MakeFlyoutHeader("Quick Scratchpad & Checklist"));
+
+            var notesBox = new TextBox
+            {
+                Text = ConfigService.Current.ScratchpadNotes,
+                AcceptsReturn = true,
+                TextWrapping = TextWrapping.Wrap,
+                Height = 110,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Background = ThemeEngine.SurfaceBrush,
+                Foreground = ThemeEngine.TextBrush,
+                BorderBrush = ThemeEngine.BorderBrush,
+                Padding = new Thickness(8, 6, 8, 6),
+                Margin = new Thickness(0, 0, 0, 8)
+            };
+            notesBox.TextChanged += (_, _) =>
+            {
+                ConfigService.Current.ScratchpadNotes = notesBox.Text;
+                ConfigService.Save();
+            };
+            stack.Children.Add(notesBox);
+
+            var todoList = new StackPanel();
+            void RenderTodos()
+            {
+                todoList.Children.Clear();
+                foreach (var todo in ConfigService.Current.ScratchpadTodos.ToList())
+                {
+                    var itemCopy = todo;
+                    var row = new Grid { Margin = new Thickness(0, 2, 0, 2) };
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                    var cb = new CheckBox
+                    {
+                        Content = itemCopy.Text,
+                        IsChecked = itemCopy.Done,
+                        Foreground = itemCopy.Done ? ThemeEngine.TextSecondaryBrush : ThemeEngine.TextBrush,
+                        VerticalAlignment = VerticalAlignment.Center
+                    };
+                    cb.Checked += (_, _) => { itemCopy.Done = true; ConfigService.Save(); RenderTodos(); };
+                    cb.Unchecked += (_, _) => { itemCopy.Done = false; ConfigService.Save(); RenderTodos(); };
+
+                    var del = new Button
+                    {
+                        Content = "✕",
+                        FontSize = 10,
+                        Background = Brushes.Transparent,
+                        Foreground = ThemeEngine.TextSecondaryBrush,
+                        BorderThickness = new Thickness(0),
+                        Cursor = System.Windows.Input.Cursors.Hand
+                    };
+                    del.Click += (_, _) =>
+                    {
+                        ConfigService.Current.ScratchpadTodos.Remove(itemCopy);
+                        ConfigService.Save();
+                        RenderTodos();
+                    };
+                    Grid.SetColumn(del, 1);
+
+                    row.Children.Add(cb);
+                    row.Children.Add(del);
+                    todoList.Children.Add(row);
+                }
+            }
+            RenderTodos();
+
+            var todoScroll = new ScrollViewer { MaxHeight = 140, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = todoList };
+            stack.Children.Add(todoScroll);
+
+            var addRow = new Grid { Margin = new Thickness(0, 6, 0, 6) };
+            addRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            addRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var addTb = new TextBox
+            {
+                Background = ThemeEngine.SurfaceBrush,
+                Foreground = ThemeEngine.TextBrush,
+                BorderBrush = ThemeEngine.BorderBrush,
+                Padding = new Thickness(8, 4, 8, 4),
+                Margin = new Thickness(0, 0, 4, 0)
+            };
+            void AddTodo()
+            {
+                string txt = addTb.Text.Trim();
+                if (string.IsNullOrEmpty(txt)) return;
+                ConfigService.Current.ScratchpadTodos.Add(new ScratchpadTodoItem { Text = txt, Done = false });
+                ConfigService.Save();
+                addTb.Text = "";
+                RenderTodos();
+            }
+            addTb.KeyDown += (_, ev) => { if (ev.Key == System.Windows.Input.Key.Enter) AddTodo(); };
+            var addBtn = MakeActionButton("+ Task", AddTodo);
+            addBtn.Padding = new Thickness(10, 4, 10, 4);
+            Grid.SetColumn(addBtn, 1);
+            addRow.Children.Add(addTb);
+            addRow.Children.Add(addBtn);
+            stack.Children.Add(addRow);
+
+            stack.Children.Add(MakeActionButton("💾 Save to Desktop (.md)", () =>
+            {
+                try
+                {
+                    var sb = new System.Text.StringBuilder();
+                    sb.AppendLine("# Smart DE Scratchpad");
+                    sb.AppendLine();
+                    if (!string.IsNullOrWhiteSpace(ConfigService.Current.ScratchpadNotes))
+                    {
+                        sb.AppendLine(ConfigService.Current.ScratchpadNotes);
+                        sb.AppendLine();
+                    }
+                    if (ConfigService.Current.ScratchpadTodos.Count > 0)
+                    {
+                        sb.AppendLine("## Checklist");
+                        foreach (var t in ConfigService.Current.ScratchpadTodos)
+                            sb.AppendLine($"- [{(t.Done ? "x" : " ")}] {t.Text}");
+                    }
+                    string dest = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+                        $"Scratchpad-{DateTime.Now:yyyyMMdd-HHmm}.md");
+                    File.WriteAllText(dest, sb.ToString());
+                    NotificationService.AddToast("Scratchpad", "Saved to Desktop", Path.GetFileName(dest));
+                }
+                catch { }
+                _activeFlyout?.CloseSafe();
+            }));
+
+            ShowFlyout(stack, 330, 55);
+        }
+
+        private bool _privacyModeActive = false;
+        private bool _privacyPrevMuted = false;
+
+        private void TogglePrivacyMode()
+        {
+            _privacyModeActive = !_privacyModeActive;
+            if (_privacyModeActive)
+            {
+                _privacyPrevMuted = AudioService.GetMasterVolume().IsMuted;
+                AudioService.SetMute(true);
+                foreach (var w in Win32ShellService.GetOpenWindows())
+                {
+                    if (!w.ProcessName.Equals("GrouvyaDesktop", StringComparison.OrdinalIgnoreCase))
+                        Win32ShellService.MinimizeWindow(w.Hwnd);
+                }
+                NotificationService.AddToast("Privacy Mode", "Privacy Mode Enabled", "Audio muted and windows minimized.");
+            }
+            else
+            {
+                AudioService.SetMute(_privacyPrevMuted);
+                NotificationService.AddToast("Privacy Mode", "Privacy Mode Disabled", "Audio mute state restored.");
+            }
+            UpdateLiveStatus();
+        }
+
+        private void BtnFlipperLogin_Click(object sender, RoutedEventArgs e) => FlipperLoginRequested?.Invoke();
+
+        private void BtnScreenshot_Click(object sender, RoutedEventArgs e) => ScreenshotRequested?.Invoke();
+
+        private void BtnColorPicker_Click(object sender, RoutedEventArgs e) => ColorPickerRequested?.Invoke();
+
+        private void BtnFocusMode_Click(object sender, RoutedEventArgs e)
+        {
+            NotificationService.IsFocusMode = !NotificationService.IsFocusMode;
+            bool on = NotificationService.IsFocusMode;
+            BtnFocusMode.Background = on ? ThemeEngine.AccentBrush : Brushes.Transparent;
+            BtnFocusMode.Foreground = on ? ThemeEngine.ContrastOnAccentBrush : ThemeEngine.TextBrush;
+            FocusModeToggled?.Invoke(on);
+        }
+
+        private void BtnNotifications_Click(object sender, RoutedEventArgs e)
+        {
+            NotificationService.MarkAllRead();
+            NotificationService.LoadFromWindowsDatabase();
+
+            var stack = new StackPanel();
+            var headerGrid = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+            headerGrid.Children.Add(new TextBlock
+            {
+                Text = "Notification Center",
+                FontSize = 14,
+                FontWeight = FontWeights.Bold,
+                Foreground = ThemeEngine.TextBrush,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            var clearBtn = MakeActionButton("Clear", () =>
+            {
+                NotificationService.ClearAll();
+                _activeFlyout?.CloseSafe();
+            });
+            clearBtn.HorizontalAlignment = HorizontalAlignment.Right;
+            clearBtn.Padding = new Thickness(8, 3, 8, 3);
+            headerGrid.Children.Add(clearBtn);
+            stack.Children.Add(headerGrid);
+
+            var items = NotificationService.GetNotifications();
+            var scroll = new ScrollViewer { MaxHeight = 320, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+            var list = new StackPanel();
+            foreach (var n in items)
+            {
+                var card = new Border
+                {
+                    Background = ThemeEngine.SurfaceBrush,
+                    BorderBrush = ThemeEngine.BorderBrush,
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(10),
+                    Padding = new Thickness(10),
+                    Margin = new Thickness(0, 3, 0, 3)
+                };
+                var sp = new StackPanel();
+                var topRow = new Grid();
+                var appBadge = new Border
+                {
+                    Background = ThemeEngine.AccentBrush,
+                    CornerRadius = new CornerRadius(6),
+                    Padding = new Thickness(6, 2, 6, 2),
+                    HorizontalAlignment = HorizontalAlignment.Left
+                };
+                appBadge.Child = new TextBlock
+                {
+                    Text = $"{n.AppName}  •  {n.Timestamp:HH:mm}",
+                    FontSize = 10,
+                    Foreground = ThemeEngine.ContrastOnAccentBrush,
+                    FontWeight = FontWeights.Bold
+                };
+                topRow.Children.Add(appBadge);
+
+                var dismissBtn = new Button
+                {
+                    Content = "✕",
+                    Background = Brushes.Transparent,
+                    Foreground = ThemeEngine.DangerBrush,
+                    BorderThickness = new Thickness(0),
+                    Padding = new Thickness(5, 1, 5, 1),
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    Cursor = System.Windows.Input.Cursors.Hand,
+                    Visibility = Visibility.Collapsed
+                };
+                var capturedCard = card;
+                var capturedNotif = n;
+                dismissBtn.Click += (_, _) =>
+                {
+                    NotificationService.RemoveNotification(capturedNotif);
+                    list.Children.Remove(capturedCard);
+                };
+                card.MouseEnter += (_, _) => dismissBtn.Visibility = Visibility.Visible;
+                card.MouseLeave += (_, _) => dismissBtn.Visibility = Visibility.Collapsed;
+                topRow.Children.Add(dismissBtn);
+
+                sp.Children.Add(topRow);
+                sp.Children.Add(new TextBlock
+                {
+                    Text = n.Title,
+                    FontSize = 12.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = ThemeEngine.TextBrush,
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, 2, 0, 0)
+                });
+                if (!string.IsNullOrWhiteSpace(n.Body))
+                {
+                    sp.Children.Add(new TextBlock
+                    {
+                        Text = n.Body,
+                        FontSize = 11.5,
+                        Foreground = ThemeEngine.TextSecondaryBrush,
+                        TextWrapping = TextWrapping.Wrap,
+                        Margin = new Thickness(0, 2, 0, 0)
+                    });
+                }
+                card.Child = sp;
+                list.Children.Add(card);
+            }
+            if (items.Count == 0)
+            {
+                list.Children.Add(new TextBlock
+                {
+                    Text = "No new Windows notifications.",
+                    Foreground = ThemeEngine.TextSecondaryBrush,
+                    Margin = new Thickness(4, 10, 4, 10)
+                });
+            }
+            scroll.Content = list;
+            stack.Children.Add(scroll);
+
+            var footer = new UniformGrid { Columns = 2, Margin = new Thickness(0, 8, 0, 0) };
+            footer.Children.Add(MakeActionButton("Windows Action Center", () =>
+            {
+                _activeFlyout?.CloseSafe();
+                NotificationService.OpenWindowsNotificationCenter();
+            }));
+            footer.Children.Add(MakeActionButton("Notification Settings", () =>
+            {
+                Win32ShellService.OpenWindowsSettings("ms-settings:notifications");
+                _activeFlyout?.CloseSafe();
+            }));
+            stack.Children.Add(footer);
+
+            ShowFlyout(stack, 350, 20);
+        }
+
+        private void BtnUser_Click(object sender, RoutedEventArgs e)
+        {
+            var stack = new StackPanel();
+            stack.Children.Add(MakeFlyoutHeader($"Signed in as {TxtUserName.Text}"));
+
+            stack.Children.Add(MakeActionButton("User Folder", () => { Win32ShellService.OpenUserFolder(); _activeFlyout?.CloseSafe(); }));
+            stack.Children.Add(MakeActionButton("Windows Settings", () => { Win32ShellService.OpenWindowsSettings(); _activeFlyout?.CloseSafe(); }));
+            stack.Children.Add(MakeActionButton("Control Panel", () => { Win32ShellService.OpenControlPanel(); _activeFlyout?.CloseSafe(); }));
+            stack.Children.Add(MakeActionButton("God Mode", () => { Win32ShellService.OpenGodMode(); _activeFlyout?.CloseSafe(); }));
+            stack.Children.Add(MakeActionButton("Desktop Environment Themes & Settings", () =>
+            {
+                _activeFlyout?.CloseSafe();
+                SettingsRequested?.Invoke();
+            }));
+
+            stack.Children.Add(new Separator { Margin = new Thickness(0, 6, 0, 6) });
+
+            var powerGrid = new UniformGrid { Columns = 2 };
+            powerGrid.Children.Add(MakeActionButton("Lock", () => { _activeFlyout?.CloseSafe(); Win32ShellService.LockScreen(); }));
+            powerGrid.Children.Add(MakeActionButton("Sign Out", () => { _activeFlyout?.CloseSafe(); Win32ShellService.SignOut(); }));
+            powerGrid.Children.Add(MakeActionButton("Sleep", () => { _activeFlyout?.CloseSafe(); Win32ShellService.Sleep(); }));
+            powerGrid.Children.Add(MakeActionButton("Restart", () => { _activeFlyout?.CloseSafe(); Win32ShellService.Restart(); }));
+            stack.Children.Add(powerGrid);
+
+            stack.Children.Add(MakeActionButton("Power & Session Overlay...", () =>
+            {
+                _activeFlyout?.CloseSafe();
+                PowerOverlayRequested?.Invoke();
+            }));
+            if (ConfigService.Current.RunAsWindowsShellService)
+            {
+                var disabledBtn = MakeActionButton("Restore Taskbar Disabled (Shell Service Mode)", () => { });
+                disabledBtn.IsEnabled = false;
+                disabledBtn.Opacity = 0.5;
+                disabledBtn.ToolTip = "Standard Windows taskbar restore is disabled in Shell Service Mode. Use Rollback in Settings.";
+                stack.Children.Add(disabledBtn);
+            }
+            else
+            {
+                stack.Children.Add(MakeActionButton("Exit & Restore Windows Taskbar", () =>
+                {
+                    _activeFlyout?.CloseSafe();
+                    App.RequestShutdown();
+                }));
+            }
+
+            ShowFlyout(stack, 290, 10);
+        }
+
+        private TextBlock MakeFlyoutHeader(string title) => new()
+        {
+            Text = title,
+            FontSize = 14,
+            FontWeight = FontWeights.Bold,
+            Foreground = ThemeEngine.TextBrush,
+            Margin = new Thickness(0, 0, 0, 8)
+        };
+
+        private Button MakeActionButton(string text, Action onClick)
+        {
+            var b = new Button
+            {
+                Content = text,
+                HorizontalContentAlignment = HorizontalAlignment.Left,
+                Padding = new Thickness(10, 7, 10, 7),
+                Margin = new Thickness(2),
+                Background = ThemeEngine.SurfaceBrush,
+                Foreground = ThemeEngine.TextBrush,
+                BorderBrush = ThemeEngine.BorderBrush,
+                BorderThickness = new Thickness(1),
+                Cursor = System.Windows.Input.Cursors.Hand
+            };
+            b.Click += (_, _) => onClick();
+            return b;
+        }
+
+        private Button MakeMiniIconButton(string glyph, string tip, Action onClick)
+        {
+            var b = new Button
+            {
+                Content = glyph,
+                FontFamily = (FontFamily)Application.Current.Resources["IconFont"],
+                ToolTip = tip,
+                Padding = new Thickness(7, 5, 7, 5),
+                Margin = new Thickness(2),
+                Background = ThemeEngine.SurfaceBrush,
+                Foreground = ThemeEngine.TextBrush,
+                BorderBrush = ThemeEngine.BorderBrush,
+                BorderThickness = new Thickness(1),
+                Cursor = System.Windows.Input.Cursors.Hand
+            };
+            b.Click += (_, _) => onClick();
+            return b;
+        }
+    }
+}

@@ -1,0 +1,50 @@
+<Window x:Class="GrouvyaDesktop.Views.WindowSwitcherWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ResizeMode="CanResizeWithGrip"
+        MinWidth="520"
+        MinHeight="300"
+        Width="860"
+        Height="520"
+        WindowStartupLocation="CenterScreen"
+        KeyDown="Window_KeyDown">
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="0" ResizeBorderThickness="6" GlassFrameThickness="0" UseAeroCaptionButtons="False"/>
+    </WindowChrome.WindowChrome>
+    <Border x:Name="RootBorder" CornerRadius="18" BorderThickness="1" Padding="18" Margin="8">
+        <Border.Effect>
+            <DropShadowEffect Color="Black" BlurRadius="24" ShadowDepth="6" Opacity="0.48"/>
+        </Border.Effect>
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+
+            <Grid Grid.Row="0" Margin="0,0,0,12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="TxtTitle" Text="Window Switcher (Alt+W)" FontSize="15" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                <TextBox x:Name="TxtSwitchFilter" Grid.Column="1" MaxWidth="260" Padding="8,4" Margin="0,0,12,0"
+                         VerticalAlignment="Center" TextChanged="TxtSwitchFilter_TextChanged" ToolTip="Type to filter windows • Enter: Focus • Del: Close"/>
+                <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button x:Name="BtnCascade" Click="BtnCascade_Click" Content="Cascade All" Padding="9,4" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand"/>
+                    <Button x:Name="BtnTile" Click="BtnTile_Click" Content="Grid Tile" Padding="9,4" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand"/>
+                    <Button x:Name="BtnClose" Click="BtnClose_Click" Content="&#xE8BB;" FontFamily="{StaticResource IconFont}" Padding="8,4" BorderThickness="1" Cursor="Hand"/>
+                </StackPanel>
+            </Grid>
+
+            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                <WrapPanel x:Name="CardsPanel" Orientation="Horizontal" HorizontalAlignment="Center"/>
+            </ScrollViewer>
+        </Grid>
+    </Border>
+</Window>

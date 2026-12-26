@@ -1,0 +1,19 @@
+<Window x:Class="GrouvyaDesktop.Views.DesktopIconsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        ShowInTaskbar="False"
+        ResizeMode="NoResize"
+        AllowDrop="True"
+        DragOver="DesktopCanvas_DragOver"
+        Drop="DesktopCanvas_Drop">
+    <Grid>
+        <Image x:Name="WallpaperImage" Stretch="UniformToFill" Visibility="Collapsed" IsHitTestVisible="False"/>
+        <MediaElement x:Name="WallpaperVideo" LoadedBehavior="Manual" UnloadedBehavior="Stop"
+                      Stretch="UniformToFill" IsMuted="True" Visibility="Collapsed" IsHitTestVisible="False"
+                      MediaEnded="WallpaperVideo_MediaEnded" MediaFailed="WallpaperVideo_MediaFailed"/>
+        <Canvas x:Name="DesktopCanvas" Background="#01000000" MouseRightButtonUp="DesktopCanvas_MouseRightButtonUp"/>
+    </Grid>
+</Window>
