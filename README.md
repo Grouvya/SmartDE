@@ -29,9 +29,6 @@
 ### Top Bar Detail (Workspaces, Tray Icons, System Capsule & User Profile)
 ![Smart DE Top Bar](docs/screenshots/topbar.png)
 
-### Settings, Themes & Classic/Modern Layouts
-![Smart DE Settings and Themes](docs/screenshots/settings-themes.jpg)
-
 ---
 
 ## App Functions & Features
