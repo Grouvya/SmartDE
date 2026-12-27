@@ -7,8 +7,9 @@
         Topmost="True"
         ShowInTaskbar="False"
         ResizeMode="NoResize"
-        Width="480"
-        Height="340"
+        Width="540"
+        MinWidth="460"
+        SizeToContent="Height"
         WindowStartupLocation="CenterScreen"
         KeyDown="Window_KeyDown">
     <Border x:Name="RootBorder" CornerRadius="20" BorderThickness="1" Padding="24" Margin="8">
@@ -67,16 +68,16 @@
                 </Button>
             </UniformGrid>
 
-            <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,14,0,0">
+            <WrapPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,14,0,0">
                 <Button x:Name="BtnHibernate" Click="BtnHibernate_Click" Content="Hibernate"
-                        Padding="12,7" Margin="0,0,8,0" BorderThickness="1" Cursor="Hand"/>
+                        Padding="12,7" Margin="4,3" BorderThickness="1" Cursor="Hand"/>
                 <Button x:Name="BtnTimerShutdown" Click="BtnTimerShutdown_Click" Content="Shutdown in 30m"
-                        Padding="12,7" Margin="0,0,8,0" BorderThickness="1" Cursor="Hand"/>
+                        Padding="12,7" Margin="4,3" BorderThickness="1" Cursor="Hand"/>
                 <Button x:Name="BtnTimerCancel" Click="BtnTimerCancel_Click" Content="Cancel Timer"
-                        Padding="12,7" Margin="0,0,8,0" BorderThickness="1" Cursor="Hand"/>
+                        Padding="12,7" Margin="4,3" BorderThickness="1" Cursor="Hand"/>
                 <Button x:Name="BtnCancel" Click="BtnCancel_Click" Content="Cancel (Esc)"
-                        Padding="18,7" BorderThickness="1" Cursor="Hand"/>
-            </StackPanel>
+                        Padding="18,7" Margin="4,3" BorderThickness="1" Cursor="Hand"/>
+            </WrapPanel>
         </Grid>
     </Border>
 </Window>

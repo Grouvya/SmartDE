@@ -186,7 +186,7 @@ namespace GrouvyaDesktop.Services
             {
                 string explorer = Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
-                Process.Start(new ProcessStartInfo(explorer, $"\"shell:AppsFolder\\{appUserModelId}\"")
+                using var _ = Process.Start(new ProcessStartInfo(explorer, $"\"shell:AppsFolder\\{appUserModelId}\"")
                 {
                     UseShellExecute = false
                 });

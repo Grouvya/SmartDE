@@ -59,6 +59,7 @@ namespace GrouvyaDesktop.Views
         public StartMenuWindow()
         {
             InitializeComponent();
+            ContentAwareWindowHelper.Attach(this, preferredWidth: 740, preferredHeight: 620);
             _searchDebounce = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(30) };
             _searchDebounce.Tick += (_, _) =>
             {
@@ -77,6 +78,57 @@ namespace GrouvyaDesktop.Views
                 ApplyTheme();
                 RenderApps();
             });
+            AppDiscoveryService.AppsUpdated += (allApps, _) => Dispatcher.BeginInvoke(() =>
+            {
+                _allApps = WithBuiltInSmartDeApps(allApps);
+                if (IsVisible) FilterApps(TxtSearch.Text);
+            });
+        }
+
+        private static List<AppEntry> WithBuiltInSmartDeApps(List<AppEntry> list)
+        {
+            var copy = new List<AppEntry>(list);
+            if (!copy.Any(a => a.TargetPath == "smartde://emoji-folder-icon"))
+            {
+                copy.Insert(0, new AppEntry
+                {
+                    Name = "Emoji Folder Icon",
+                    TargetPath = "smartde://emoji-folder-icon",
+                    Category = "Utilities & Tools",
+                    Icon = ColorfulIconHelper.GetIcon("folder")
+                });
+            }
+            if (!copy.Any(a => a.TargetPath == "smartde://batch-rename"))
+            {
+                copy.Insert(1, new AppEntry
+                {
+                    Name = "Batch File Renamer",
+                    TargetPath = "smartde://batch-rename",
+                    Category = "Utilities & Tools",
+                    Icon = ColorfulIconHelper.GetIcon("clipboard")
+                });
+            }
+            if (!copy.Any(a => a.TargetPath == "smartde://command-palette"))
+            {
+                copy.Insert(0, new AppEntry
+                {
+                    Name = "Command Palette",
+                    TargetPath = "smartde://command-palette",
+                    Category = "Utilities & Tools",
+                    Icon = ColorfulIconHelper.GetIcon("search")
+                });
+            }
+            if (!copy.Any(a => a.TargetPath == "smartde://run-dialog"))
+            {
+                copy.Insert(1, new AppEntry
+                {
+                    Name = "Run...",
+                    TargetPath = "smartde://run-dialog",
+                    Category = "System & Admin",
+                    Icon = ColorfulIconHelper.GetIcon("terminal")
+                });
+            }
+            return copy;
         }
 
         public void OpenMenu(bool focusSearch)
@@ -86,59 +138,38 @@ namespace GrouvyaDesktop.Views
                 Hide();
                 return;
             }
-            _allApps = AppDiscoveryService.GetAllApps();
-            if (!_allApps.Any(a => a.TargetPath == "smartde://emoji-folder-icon"))
+            var cached = AppDiscoveryService.TryGetCachedApps();
+            if (cached != null)
             {
-                _allApps.Insert(0, new AppEntry
-                {
-                    Name = "Emoji Folder Icon",
-                    TargetPath = "smartde://emoji-folder-icon",
-                    Category = "Utilities & Tools",
-                    Icon = ColorfulIconHelper.GetIcon("folder")
-                });
+                _allApps = WithBuiltInSmartDeApps(cached);
             }
-            if (!_allApps.Any(a => a.TargetPath == "smartde://batch-rename"))
+            else
             {
-                _allApps.Insert(1, new AppEntry
+                _allApps = WithBuiltInSmartDeApps(new List<AppEntry>());
+                _ = System.Threading.Tasks.Task.Run(() => AppDiscoveryService.GetAllApps()).ContinueWith(t =>
                 {
-                    Name = "Batch File Renamer",
-                    TargetPath = "smartde://batch-rename",
-                    Category = "Utilities & Tools",
-                    Icon = ColorfulIconHelper.GetIcon("clipboard")
-                });
-            }
-            if (!_allApps.Any(a => a.TargetPath == "smartde://command-palette"))
-            {
-                _allApps.Insert(0, new AppEntry
-                {
-                    Name = "Command Palette",
-                    TargetPath = "smartde://command-palette",
-                    Category = "Utilities & Tools",
-                    Icon = ColorfulIconHelper.GetIcon("search")
-                });
-            }
-            if (!_allApps.Any(a => a.TargetPath == "smartde://run-dialog"))
-            {
-                _allApps.Insert(1, new AppEntry
-                {
-                    Name = "Run...",
-                    TargetPath = "smartde://run-dialog",
-                    Category = "System & Admin",
-                    Icon = ColorfulIconHelper.GetIcon("terminal")
+                    if (t.IsCompletedSuccessfully)
+                    {
+                        Dispatcher.BeginInvoke(() =>
+                        {
+                            _allApps = WithBuiltInSmartDeApps(t.Result);
+                            FilterApps(TxtSearch.Text);
+                        });
+                    }
                 });
             }
             _selectedCategory = "All";
             TxtSearch.Text = "";
             FilterApps("");
 
-            var wa = System.Windows.Forms.Screen.PrimaryScreen?.Bounds
-                ?? new System.Drawing.Rectangle(0, 0, 1920, 1080);
-            var source = PresentationSource.FromVisual(Application.Current.MainWindow);
-            double scaleX = source?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
-            double scaleY = source?.CompositionTarget?.TransformToDevice.M22 ?? 1.0;
-
-            Left = (wa.Left / scaleX) + 16;
-            Top = (wa.Top / scaleY) + 46;
+            var wa = ContentAwareWindowHelper.GetWorkAreaDip(this);
+            MaxWidth = Math.Max(500, wa.Width - 20);
+            MaxHeight = Math.Max(380, wa.Height - 20);
+            Width = Math.Clamp(Width, MinWidth, MaxWidth);
+            double topY = Math.Max(wa.Top + 4, Win32ShellService.CurrentTopBarHeightDip + 4);
+            Height = Math.Clamp(Height, MinHeight, Math.Max(MinHeight, wa.Bottom - topY - 12));
+            Left = Math.Clamp(wa.Left + 16, wa.Left + 8, Math.Max(wa.Left + 8, wa.Right - Width - 8));
+            Top = topY;
 
             UiAnimationHelper.AnimateFlyoutIn(this);
             Show();
@@ -513,14 +544,25 @@ namespace GrouvyaDesktop.Views
             }
             else if (_spotlightAction.IsKillProcess && !string.IsNullOrWhiteSpace(_spotlightAction.TargetProcessName))
             {
-                foreach (var p in System.Diagnostics.Process.GetProcesses())
+                var procs = System.Diagnostics.Process.GetProcesses();
+                try
                 {
-                    try
+                    foreach (var p in procs)
                     {
-                        if (p.ProcessName.Contains(_spotlightAction.TargetProcessName, StringComparison.OrdinalIgnoreCase))
-                            p.Kill(entireProcessTree: true);
+                        try
+                        {
+                            if (p.ProcessName.Contains(_spotlightAction.TargetProcessName, StringComparison.OrdinalIgnoreCase))
+                                p.Kill(entireProcessTree: true);
+                        }
+                        catch { }
                     }
-                    catch { }
+                }
+                finally
+                {
+                    foreach (var p in procs)
+                    {
+                        try { p.Dispose(); } catch { }
+                    }
                 }
             }
             else if (!string.IsNullOrEmpty(_spotlightAction.ActionTarget))
@@ -634,7 +676,7 @@ namespace GrouvyaDesktop.Views
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .OrderBy(c => GetCategoryPriority(c))
                 .ThenBy(c => c, StringComparer.OrdinalIgnoreCase)
-                .Take(7)
+                .Take(12)
                 .ToList();
             cats.Insert(0, "All");
 
@@ -759,6 +801,7 @@ namespace GrouvyaDesktop.Views
             "Media & Creative" => 3,
             "Utilities & Tools" => 4,
             "Games" => 5,
+            "WSL Linux Apps" => 6,
             "Applications" => 99,
             _ => 10
         };
@@ -767,8 +810,8 @@ namespace GrouvyaDesktop.Views
         {
             var card = new Border
             {
-                Width = 100,
-                Height = 88,
+                Width = 106,
+                MinHeight = 88,
                 Margin = new Thickness(4),
                 Padding = new Thickness(6),
                 CornerRadius = new CornerRadius(10),
@@ -798,7 +841,7 @@ namespace GrouvyaDesktop.Views
                 TextAlignment = TextAlignment.Center,
                 TextWrapping = TextWrapping.Wrap,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxHeight = 30,
+                MaxHeight = 34,
                 Margin = new Thickness(0, 6, 0, 0)
             };
 
@@ -819,26 +862,17 @@ namespace GrouvyaDesktop.Views
                     Margin = new Thickness(0, 2, 0, 0)
                 });
             }
-            else if (!string.IsNullOrEmpty(app.TargetPath) &&
-                     !app.TargetPath.StartsWith("smartde://", StringComparison.OrdinalIgnoreCase) &&
-                     System.IO.File.Exists(app.TargetPath))
+            else if (app.IsNew)
             {
-                try
+                stack.Children.Add(new TextBlock
                 {
-                    if ((DateTime.UtcNow - System.IO.File.GetCreationTimeUtc(app.TargetPath)).TotalDays <= 7)
-                    {
-                        stack.Children.Add(new TextBlock
-                        {
-                            Text = "NEW",
-                            Foreground = ThemeEngine.AccentBrush,
-                            FontSize = 8.5,
-                            FontWeight = FontWeights.Bold,
-                            TextAlignment = TextAlignment.Center,
-                            Margin = new Thickness(0, 2, 0, 0)
-                        });
-                    }
-                }
-                catch { }
+                    Text = "NEW",
+                    Foreground = ThemeEngine.AccentBrush,
+                    FontSize = 8.5,
+                    FontWeight = FontWeights.Bold,
+                    TextAlignment = TextAlignment.Center,
+                    Margin = new Thickness(0, 2, 0, 0)
+                });
             }
             card.Child = stack;
             _renderedAppTiles.Add((card, app));
@@ -986,7 +1020,9 @@ namespace GrouvyaDesktop.Views
                     };
                     menu.Items.Add(miDesk);
 
-                    var miAdmin = new MenuItem { Header = "Run as Administrator" };
+                    bool isWslApp = app.TargetPath.StartsWith("wsl-app://", StringComparison.OrdinalIgnoreCase) ||
+                                    app.TargetPath.StartsWith("wsl-term://", StringComparison.OrdinalIgnoreCase);
+                    var miAdmin = new MenuItem { Header = isWslApp ? "Run with sudo (WSL Password)..." : "Run as Administrator" };
                     miAdmin.Click += (_, _) => { Win32ShellService.Launch(app.TargetPath, app.Arguments, true, app.Name); Hide(); };
                     menu.Items.Add(miAdmin);
 

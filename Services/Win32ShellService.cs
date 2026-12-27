@@ -22,6 +22,9 @@ namespace GrouvyaDesktop.Services
         private static extern bool EnumWindows(EnumWindowsProc enumProc, IntPtr lParam);
 
         [DllImport("user32.dll")]
+        private static extern bool IsWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
         private static extern bool IsWindowVisible(IntPtr hWnd);
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
@@ -128,6 +131,7 @@ namespace GrouvyaDesktop.Services
         private const int GWL_EXSTYLE = -20;
         private const int WS_EX_TOOLWINDOW = 0x00000080;
         private const int WS_EX_APPWINDOW = 0x00040000;
+        private const int WS_EX_LAYERED = 0x00080000;
         private const uint GW_OWNER = 4;
         private const int DWMWA_CLOAKED = 14;
         private const int SW_HIDE = 0;
@@ -143,7 +147,9 @@ namespace GrouvyaDesktop.Services
         private const int WS_MINIMIZEBOX = 0x00020000;
         private const int WS_MAXIMIZEBOX = 0x00010000;
         private const int WS_SYSMENU = 0x00080000;
+        private const int WS_CAPTION = 0x00C00000;
         private const int WS_CHILD = 0x40000000;
+        private const int WS_POPUP = unchecked((int)0x80000000);
         private const uint SWP_NOSIZE = 0x0001;
         private const uint SWP_NOMOVE = 0x0002;
         private const uint SWP_NOZORDER = 0x0004;
@@ -625,11 +631,92 @@ namespace GrouvyaDesktop.Services
             }
         }
 
+        public static bool IsValidWindow(IntPtr hwnd) => hwnd != IntPtr.Zero && IsWindow(hwnd);
+
         public static void FocusWindow(IntPtr hwnd)
         {
             if (hwnd == IntPtr.Zero) return;
+            if (!IsWindowVisible(hwnd)) ShowWindow(hwnd, SW_SHOW);
             if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
             SetForegroundWindow(hwnd);
+        }
+
+        public static IntPtr FindBestWindowForProcess(string processName, int preferredPid = 0)
+        {
+            if (string.IsNullOrWhiteSpace(processName) && preferredPid <= 0) return IntPtr.Zero;
+            try
+            {
+                var open = GetOpenWindows(forceRefresh: true);
+                if (preferredPid > 0)
+                {
+                    var byPid = open.FirstOrDefault(w => w.ProcessId == (uint)preferredPid && IsValidWindow(w.Hwnd));
+                    if (byPid != null) return byPid.Hwnd;
+                }
+                if (!string.IsNullOrWhiteSpace(processName))
+                {
+                    var byName = open.FirstOrDefault(w =>
+                        w.ProcessName.Equals(processName, StringComparison.OrdinalIgnoreCase) && IsValidWindow(w.Hwnd));
+                    if (byName != null) return byName.Hwnd;
+                }
+
+                var pids = new HashSet<uint>();
+                if (preferredPid > 0) pids.Add((uint)preferredPid);
+                if (!string.IsNullOrWhiteSpace(processName))
+                {
+                    var procs = Process.GetProcessesByName(processName);
+                    try
+                    {
+                        foreach (var p in procs)
+                        {
+                            try
+                            {
+                                pids.Add((uint)p.Id);
+                                IntPtr mh = p.MainWindowHandle;
+                                if (IsValidWindow(mh)) return mh;
+                            }
+                            catch { }
+                        }
+                    }
+                    finally
+                    {
+                        foreach (var p in procs) try { p.Dispose(); } catch { }
+                    }
+                }
+
+                if (pids.Count == 0) return IntPtr.Zero;
+
+                IntPtr visibleFallback = IntPtr.Zero;
+                IntPtr hiddenFallback = IntPtr.Zero;
+                EnumWindows((hwnd, _) =>
+                {
+                    GetWindowThreadProcessId(hwnd, out uint pid);
+                    if (!pids.Contains(pid)) return true;
+
+                    int exStyle = GetWindowLong(hwnd, GWL_EXSTYLE);
+                    if ((exStyle & WS_EX_TOOLWINDOW) != 0 && (exStyle & WS_EX_APPWINDOW) == 0)
+                        return true;
+                    if (GetWindow(hwnd, GW_OWNER) != IntPtr.Zero && (exStyle & WS_EX_APPWINDOW) == 0)
+                        return true;
+
+                    int len = GetWindowTextLength(hwnd);
+                    if (len <= 0) return true;
+
+                    if (IsWindowVisible(hwnd))
+                    {
+                        visibleFallback = hwnd;
+                        return false;
+                    }
+                    if (hiddenFallback == IntPtr.Zero)
+                        hiddenFallback = hwnd;
+                    return true;
+                }, IntPtr.Zero);
+
+                return visibleFallback != IntPtr.Zero ? visibleFallback : hiddenFallback;
+            }
+            catch
+            {
+                return IntPtr.Zero;
+            }
         }
 
         public static void MinimizeWindow(IntPtr hwnd) => ShowWindow(hwnd, SW_MINIMIZE);
@@ -712,7 +799,15 @@ namespace GrouvyaDesktop.Services
             try
             {
                 int style = GetWindowLong(hwnd, GWL_STYLE);
-                if ((style & WS_CHILD) != 0) return;
+                int exStyle = GetWindowLong(hwnd, GWL_EXSTYLE);
+                // WSLg RAIL_WINDOWs are WS_POPUP | WS_EX_LAYERED per-pixel alpha surfaces managed by msrdc.exe + Weston.
+                // Injecting WS_THICKFRAME / SWP_FRAMECHANGED on layered or popup RAIL_WINDOWs corrupts WM_NCCALCSIZE
+                // and desyncs RDP RAIL hit-testing/geometry.
+                if ((style & WS_CHILD) != 0 || (style & WS_POPUP) != 0 || (exStyle & WS_EX_LAYERED) != 0)
+                    return;
+                if ((style & WS_CAPTION) != WS_CAPTION)
+                    return;
+
                 int desired = style | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU;
                 if (desired != style)
                 {
@@ -1102,7 +1197,7 @@ namespace GrouvyaDesktop.Services
                 {
                     string distro = rest.Substring(0, slash);
                     string exec = rest.Substring(slash + 1);
-                    WslService.LaunchWslApp(distro, exec, isTerm);
+                    WslService.LaunchWslApp(distro, exec, isTerm, forceSudo: asAdmin, displayName: displayName);
                 }
                 else
                 {
@@ -1321,7 +1416,7 @@ namespace GrouvyaDesktop.Services
                 // Settings Home.
                 try
                 {
-                    Process.Start(new ProcessStartInfo(uri) { UseShellExecute = true });
+                    using var _ = Process.Start(new ProcessStartInfo(uri) { UseShellExecute = true });
                     return true;
                 }
                 catch (Exception ex) { LogLaunchFailure(uri, "", ex); }
@@ -1330,7 +1425,7 @@ namespace GrouvyaDesktop.Services
                 {
                     string explorer = Path.Combine(
                         Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
-                    Process.Start(new ProcessStartInfo(explorer, $"\"{uri}\"")
+                    using var _ = Process.Start(new ProcessStartInfo(explorer, $"\"{uri}\"")
                     {
                         UseShellExecute = false
                     });
@@ -1377,7 +1472,7 @@ namespace GrouvyaDesktop.Services
                 {
                     string explorer = Path.Combine(
                         Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
-                    Process.Start(new ProcessStartInfo(explorer, $"\"{target}\"")
+                    using var _ = Process.Start(new ProcessStartInfo(explorer, $"\"{target}\"")
                     {
                         UseShellExecute = false
                     });

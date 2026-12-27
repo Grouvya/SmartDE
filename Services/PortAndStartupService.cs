@@ -32,20 +32,43 @@ namespace GrouvyaDesktop.Services
             var result = new List<PortEntry>();
             try
             {
-                var procMap = Process.GetProcesses().ToDictionary(p => p.Id, p =>
+                var procMap = new Dictionary<int, string>();
+                var allProcs = Process.GetProcesses();
+                try
                 {
-                    try { return p.ProcessName; } catch { return "System"; }
-                });
+                    foreach (var p in allProcs)
+                    {
+                        try { procMap[p.Id] = p.ProcessName; }
+                        catch { }
+                    }
+                }
+                finally
+                {
+                    foreach (var p in allProcs)
+                    {
+                        try { p.Dispose(); } catch { }
+                    }
+                }
 
                 var psi = new ProcessStartInfo("netstat", "-ano")
                 {
                     RedirectStandardOutput = true,
+                    RedirectStandardError = true,
                     UseShellExecute = false,
                     CreateNoWindow = true
                 };
                 using var proc = Process.Start(psi);
-                string output = proc?.StandardOutput.ReadToEnd() ?? "";
-                proc?.WaitForExit(2000);
+                string output = "";
+                if (proc != null)
+                {
+                    var outTask = proc.StandardOutput.ReadToEndAsync();
+                    _ = proc.StandardError.ReadToEndAsync();
+                    if (!proc.WaitForExit(3000))
+                    {
+                        try { proc.Kill(entireProcessTree: true); } catch { }
+                    }
+                    output = outTask.Wait(1000) ? outTask.Result : "";
+                }
 
                 var rx = new Regex(@"^\s*(TCP|UDP)\s+(\S+):(\d+)\s+\S+\s+(LISTENING)?\s*(\d+)\s*$", RegexOptions.IgnoreCase);
                 foreach (var rawLine in output.Split('\n'))

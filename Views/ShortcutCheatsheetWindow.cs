@@ -24,6 +24,7 @@ namespace GrouvyaDesktop.Views
             Topmost = true;
             ShowInTaskbar = false;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            ContentAwareWindowHelper.Attach(this);
 
             var root = new Border
             {

@@ -41,6 +41,7 @@ namespace GrouvyaDesktop.Views
             Closing += (_, e) => { if (!App.IsShuttingDown) e.Cancel = true; };
             SourceInitialized += (_, _) =>
             {
+                GpuAccelerationService.AttachWindow(this);
                 Win32ShellService.PinToAllWorkspaces(this);
                 PositionToWorkArea();
                 SendToBottom();
@@ -68,6 +69,8 @@ namespace GrouvyaDesktop.Views
                 }
             };
             ThemeEngine.ThemeChanged += () => Dispatcher.BeginInvoke(RefreshIcons);
+            GpuAccelerationService.SettingsChanged += () => Dispatcher.BeginInvoke(() =>
+                GpuAccelerationService.ApplyStaticSurfaceCache(WallpaperImage));
             ApplyDesktopWallpaper();
             RefreshIcons();
         }
@@ -94,8 +97,10 @@ namespace GrouvyaDesktop.Views
                     bi.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
                     bi.UriSource = new Uri(src, UriKind.Absolute);
                     bi.EndInit();
+                    bi.Freeze();
                     WallpaperImage.Source = bi;
                     WallpaperImage.Visibility = Visibility.Visible;
+                    GpuAccelerationService.ApplyStaticSurfaceCache(WallpaperImage);
                 }
                 catch { }
             }
@@ -571,39 +576,41 @@ namespace GrouvyaDesktop.Views
                 {
                     if (!dragged)
                     {
-                        Win32ShellService.Launch(item.FullPath, displayName: item.Name);
+                        OpenDesktopItemNative(item);
                         _stackMenu?.CloseSafe();
                     }
                 };
-                // 19.9.1: fences render in Stacks mode too, and this is
-                // how an icon joins one here (a stack has no free tile
-                // to drag): right-click a row → Add to Fence ▸ pick the
-                // fence. Dragging the row onto a fence also works — the
-                // fence accepts this drag's Copy effect (see the fence
-                // DragOver). Drives/shares can't be fenced, as in free
-                // mode.
-                if (!item.IsDriveOrShare && ConfigService.Current.DesktopFences.Count > 0)
+                row.MouseRightButtonUp += (_, args) =>
                 {
-                    var rowMenu = new ContextMenu();
-                    var miAdd = new MenuItem
+                    args.Handled = true;
+                    if (!item.FullPath.StartsWith("shell:", StringComparison.OrdinalIgnoreCase))
                     {
-                        Header = "Add to Fence",
-                        IsEnabled = !ConfigService.Current.FencesLocked
-                    };
-                    foreach (var f in ConfigService.Current.DesktopFences)
-                    {
-                        var capturedFence = f;
-                        var miFence = new MenuItem { Header = f.Title };
-                        miFence.Click += (_, _) =>
+                        var clickPt = NativeShellContextMenuService.GetCurrentCursorPos();
+                        _stackMenu?.CloseSafe();
+                        Dispatcher.BeginInvoke(() =>
                         {
-                            AddIconToFence(capturedFence, item.FullPath);
-                            _stackMenu?.CloseSafe();
-                        };
-                        miAdd.Items.Add(miFence);
+                            var extras = BuildSmartDeItemNativeExtras(item, fromStackMenu: true);
+                            if (NativeShellContextMenuService.ShowForItems(this, new[] { item.FullPath }, extras, clickPt))
+                            {
+                                RefreshIcons();
+                                return;
+                            }
+                            var fallbackMenu = BuildDesktopItemContextMenu(item, fromStackMenu: false);
+                            fallbackMenu.IsOpen = true;
+                        });
+                        return;
                     }
-                    rowMenu.Items.Add(miAdd);
+                    var rowMenu = BuildDesktopItemContextMenu(item, fromStackMenu: true);
+                    if (_stackMenu != null)
+                    {
+                        var flyout = _stackMenu;
+                        flyout.SuppressCloseOnDeactivate = true;
+                        rowMenu.Closed += (_, _) => flyout.SuppressCloseOnDeactivate = false;
+                    }
                     row.ContextMenu = rowMenu;
-                }
+                    rowMenu.PlacementTarget = row;
+                    rowMenu.IsOpen = true;
+                };
                 list.Children.Add(row);
             }
             scroll.Content = list;
@@ -760,7 +767,7 @@ namespace GrouvyaDesktop.Views
                 // click is ClickCount==1 and now just drags.
                 if (e.ClickCount == 2)
                 {
-                    Win32ShellService.Launch(item.FullPath, displayName: item.Name);
+                    OpenDesktopItemNative(item);
                     _lastClickedPath = "";
                 }
             };
@@ -801,49 +808,379 @@ namespace GrouvyaDesktop.Views
             card.MouseRightButtonUp += (_, e) =>
             {
                 e.Handled = true;
-                var menu = new ContextMenu();
-                var miOpen = new MenuItem { Header = "Open" };
-                miOpen.Click += (_, _) => Win32ShellService.Launch(item.FullPath, displayName: item.Name);
-                menu.Items.Add(miOpen);
-
-                if (Directory.Exists(item.FullPath))
+                if (!item.FullPath.StartsWith("shell:", StringComparison.OrdinalIgnoreCase))
                 {
-                    var miEmoji = new MenuItem { Header = "Set Emoji Folder Icon..." };
-                    miEmoji.Click += (_, _) => EmojiFolderIconRequested?.Invoke(item.FullPath);
-                    menu.Items.Add(miEmoji);
-                }
-                else if (File.Exists(item.FullPath))
-                {
-                    bool isEncrypted = item.FullPath.EndsWith(".sde", StringComparison.OrdinalIgnoreCase);
-                    var miCrypto = new MenuItem { Header = isEncrypted ? "🔓 Decrypt .sde File..." : "🔒 Encrypt File (AES-256)..." };
-                    miCrypto.Click += (_, _) => PromptFileCrypto(item.FullPath, decrypt: isEncrypted);
-                    menu.Items.Add(miCrypto);
-                }
-
-                bool isShellItem = item.FullPath.StartsWith("shell:", StringComparison.OrdinalIgnoreCase);
-                if (!isShellItem)
-                {
-                    var miQuickLook = new MenuItem { Header = "Quick Look (Space)" };
-                    miQuickLook.Click += (_, _) => QuickLookRequested?.Invoke(item.FullPath);
-                    menu.Items.Add(miQuickLook);
+                    var clickPt = NativeShellContextMenuService.GetCurrentCursorPos();
+                    Dispatcher.BeginInvoke(() =>
+                    {
+                        var extras = BuildSmartDeItemNativeExtras(item, fromStackMenu: false);
+                        if (NativeShellContextMenuService.ShowForItems(this, new[] { item.FullPath }, extras, clickPt))
+                        {
+                            RefreshIcons();
+                            return;
+                        }
+                        var fallback = BuildDesktopItemContextMenu(item, fromStackMenu: false);
+                        card.ContextMenu = fallback;
+                        fallback.PlacementTarget = card;
+                        fallback.IsOpen = true;
+                    });
+                    return;
                 }
 
-                var miPin = new MenuItem { Header = "Pin to Dock" };
-                miPin.Click += (_, _) => PinToDockRequested?.Invoke(item.Name, item.TargetPath, item.Arguments);
-                menu.Items.Add(miPin);
-
-                if (!isShellItem)
-                {
-                    var miExplorer = new MenuItem { Header = "Show in Explorer" };
-                    miExplorer.Click += (_, _) => Win32ShellService.RevealInFileManager(item.FullPath);
-                    menu.Items.Add(miExplorer);
-                }
-
+                var menu = BuildDesktopItemContextMenu(item, fromStackMenu: false);
                 card.ContextMenu = menu;
+                menu.PlacementTarget = card;
                 menu.IsOpen = true;
             };
 
             return card;
+        }
+
+        private void OpenDesktopItemNative(DesktopIconItem item)
+        {
+            if (Directory.Exists(item.FullPath) && ConfigService.Current.ReplaceWindowsExplorer)
+            {
+                Win32ShellService.OpenFolder(item.FullPath);
+                return;
+            }
+            NativeShellContextMenuService.InvokeDefaultVerb(this, item.FullPath, item.Name);
+        }
+
+        private ContextMenu BuildDesktopItemContextMenu(DesktopIconItem item, bool fromStackMenu)
+        {
+            static MenuItem Mk(string header, Action action)
+            {
+                var mi = new MenuItem { Header = header };
+                mi.Click += (_, _) => action();
+                return mi;
+            }
+
+            void CloseStackIfNeeded() { if (fromStackMenu) _stackMenu?.CloseSafe(); }
+
+            var menu = new ContextMenu();
+            bool isShellItem = item.FullPath.StartsWith("shell:", StringComparison.OrdinalIgnoreCase);
+            bool isDir = !isShellItem && Directory.Exists(item.FullPath);
+            bool isFile = !isShellItem && !isDir && File.Exists(item.FullPath);
+
+            menu.Items.Add(Mk("Open", () => { CloseStackIfNeeded(); OpenDesktopItemNative(item); }));
+
+            if (isDir)
+            {
+                menu.Items.Add(Mk("Open in Smart DE Files", () => { CloseStackIfNeeded(); Win32ShellService.OpenFolder(item.FullPath, forceBuiltIn: true); }));
+                menu.Items.Add(Mk("Open in Terminal", () =>
+                {
+                    CloseStackIfNeeded();
+                    try { using var _ = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("wt.exe", $"-d \"{item.FullPath}\"") { UseShellExecute = true }); }
+                    catch { Win32ShellService.Launch("powershell.exe", $"-NoExit -Command \"Set-Location -LiteralPath '{item.FullPath.Replace("'", "''")}'\""); }
+                }));
+                if (ConfigService.Current.EnableWslDesktopIntegration)
+                {
+                    menu.Items.Add(Mk("Open in WSL Terminal", () => { CloseStackIfNeeded(); WslService.LaunchWslTerminalInFolder(item.FullPath); }));
+                    menu.Items.Add(Mk("Link Folder into WSL (~)", async () =>
+                    {
+                        CloseStackIfNeeded();
+                        try
+                        {
+                            var (ok, msg) = await System.Threading.Tasks.Task.Run(() =>
+                            {
+                                var distros = WslService.GetDistros().Where(d => !d.Name.StartsWith("docker-desktop", StringComparison.OrdinalIgnoreCase)).ToList();
+                                string? target = distros.FirstOrDefault(d => d.IsDefault)?.Name ?? distros.FirstOrDefault()?.Name;
+                                if (string.IsNullOrWhiteSpace(target)) return (false, "No WSL distro found.");
+                                return WslService.CreateWslSymlink(target, item.FullPath);
+                            });
+                            NotificationService.AddToast("WSL Symlink", ok ? "Folder Linked" : "Link Failed", msg);
+                        }
+                        catch (Exception ex)
+                        {
+                            NotificationService.AddToast("WSL Symlink", "Link Failed", ex.Message);
+                        }
+                    }));
+                }
+                menu.Items.Add(Mk("Set Emoji Folder Icon...", () => { CloseStackIfNeeded(); EmojiFolderIconRequested?.Invoke(item.FullPath); }));
+            }
+            else if (isFile)
+            {
+                menu.Items.Add(Mk("Open With...", () =>
+                {
+                    CloseStackIfNeeded();
+                    try { using var _ = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("rundll32.exe", $"shell32.dll,OpenAs_RunDLL \"{item.FullPath}\"") { UseShellExecute = true }); }
+                    catch { }
+                }));
+                menu.Items.Add(Mk("Run as Administrator", () => { CloseStackIfNeeded(); Win32ShellService.Launch(item.FullPath, asAdmin: true, displayName: item.Name); }));
+                menu.Items.Add(Mk("Edit in Notepad", () => { CloseStackIfNeeded(); Win32ShellService.Launch("notepad.exe", $"\"{item.FullPath}\""); }));
+
+                if (ConfigService.Current.EnableWslDesktopIntegration)
+                {
+                    var wslOpenMenu = new MenuItem { Header = "Open in WSL Linux App" };
+                    wslOpenMenu.Items.Add(new MenuItem { Header = "Loading WSL apps...", IsEnabled = false });
+                    bool wslAppsLoaded = false;
+                    wslOpenMenu.SubmenuOpened += async (_, _) =>
+                    {
+                        if (wslAppsLoaded) return;
+                        wslAppsLoaded = true;
+                        try
+                        {
+                            var wslApps = await System.Threading.Tasks.Task.Run(() =>
+                                WslService.GetAllWslApps().Where(a => !a.IsTerminal).Take(12).ToList());
+                            wslOpenMenu.Items.Clear();
+                            if (wslApps.Count == 0)
+                            {
+                                wslOpenMenu.Items.Add(new MenuItem { Header = "(No WSL GUI apps found)", IsEnabled = false });
+                            }
+                            else
+                            {
+                                foreach (var wa in wslApps)
+                                {
+                                    var captured = wa;
+                                    wslOpenMenu.Items.Add(Mk($"{captured.Name} ({captured.Distro})", () =>
+                                    {
+                                        CloseStackIfNeeded();
+                                        var (_, wslFile) = WslService.WindowsPathToWsl(item.FullPath);
+                                        WslService.LaunchWslApp(captured.Distro, $"{captured.Exec} \"{wslFile}\"", isTerminal: false);
+                                    }));
+                                }
+                            }
+                        }
+                        catch
+                        {
+                            wslOpenMenu.Items.Clear();
+                            wslOpenMenu.Items.Add(new MenuItem { Header = "(Failed to load WSL apps)", IsEnabled = false });
+                        }
+                    };
+                    menu.Items.Add(wslOpenMenu);
+                }
+
+                bool isEncrypted = item.FullPath.EndsWith(".sde", StringComparison.OrdinalIgnoreCase);
+                menu.Items.Add(Mk(isEncrypted ? "🔓 Decrypt .sde File..." : "🔒 Encrypt File (AES-256)...", () =>
+                {
+                    CloseStackIfNeeded();
+                    PromptFileCrypto(item.FullPath, decrypt: isEncrypted);
+                }));
+            }
+
+            if (!isShellItem)
+            {
+                menu.Items.Add(Mk("Quick Look (Space)", () => { CloseStackIfNeeded(); QuickLookRequested?.Invoke(item.FullPath); }));
+                menu.Items.Add(Mk("Open in VS Code", () =>
+                {
+                    CloseStackIfNeeded();
+                    try { using var _ = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("code", $"\"{item.FullPath}\"") { UseShellExecute = true }); }
+                    catch (Exception ex) { NotificationService.AddToast("VS Code", "Launch Failed", ex.Message); }
+                }));
+            }
+
+            menu.Items.Add(new Separator());
+            menu.Items.Add(Mk("Pin to Dock", () => { CloseStackIfNeeded(); PinToDockRequested?.Invoke(item.Name, item.TargetPath, item.Arguments); }));
+
+            if (!isShellItem && !item.IsDriveOrShare)
+            {
+                bool isPinnedQa = ConfigService.Current.FileManagerBookmarks.Any(b => string.Equals(b, item.FullPath, StringComparison.OrdinalIgnoreCase));
+                menu.Items.Add(Mk(isPinnedQa ? "Unpin from Quick Access" : "Pin to Quick Access", () =>
+                {
+                    CloseStackIfNeeded();
+                    if (isPinnedQa) ConfigService.Current.FileManagerBookmarks.RemoveAll(b => string.Equals(b, item.FullPath, StringComparison.OrdinalIgnoreCase));
+                    else ConfigService.Current.FileManagerBookmarks.Add(item.FullPath);
+                    ConfigService.Save();
+                    NotificationService.AddToast("Quick Access", isPinnedQa ? "Unpinned" : "Pinned", item.Name);
+                }));
+
+                if (ConfigService.Current.DesktopFences.Count > 0)
+                {
+                    var miAddFence = new MenuItem { Header = "Add to Fence", IsEnabled = !ConfigService.Current.FencesLocked };
+                    foreach (var f in ConfigService.Current.DesktopFences)
+                    {
+                        var capturedFence = f;
+                        miAddFence.Items.Add(Mk(f.Title, () => { AddIconToFence(capturedFence, item.FullPath); CloseStackIfNeeded(); }));
+                    }
+                    menu.Items.Add(miAddFence);
+                }
+            }
+
+            if (!isShellItem && !item.IsDriveOrShare && (isDir || isFile))
+            {
+                menu.Items.Add(new Separator());
+                menu.Items.Add(Mk("Cut", () => { SetDesktopClipboardFiles(new[] { item.FullPath }, cut: true); CloseStackIfNeeded(); }));
+                menu.Items.Add(Mk("Copy", () => { SetDesktopClipboardFiles(new[] { item.FullPath }, cut: false); CloseStackIfNeeded(); }));
+                menu.Items.Add(Mk("Copy as Path", () =>
+                {
+                    ClipboardService.CopyToClipboard($"\"{item.FullPath}\"");
+                    NotificationService.AddToast("Desktop", "Path Copied", item.FullPath);
+                    CloseStackIfNeeded();
+                }));
+
+                if (isFile)
+                {
+                    menu.Items.Add(Mk("Compute SHA-256 Hash", () =>
+                    {
+                        CloseStackIfNeeded();
+                        string p = item.FullPath;
+                        _ = System.Threading.Tasks.Task.Run(() =>
+                        {
+                            try
+                            {
+                                using var fs = File.OpenRead(p);
+                                string hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(fs)).ToLowerInvariant();
+                                Dispatcher.BeginInvoke(() =>
+                                {
+                                    ClipboardService.CopyToClipboard(hash);
+                                    NotificationService.AddToast("SHA-256 Copied", Path.GetFileName(p), hash[..Math.Min(16, hash.Length)] + "…");
+                                });
+                            }
+                            catch (Exception ex)
+                            {
+                                Dispatcher.BeginInvoke(() => NotificationService.AddToast("SHA-256 Failed", Path.GetFileName(p), ex.Message));
+                            }
+                        });
+                    }));
+                }
+
+                bool isZip = isFile && item.FullPath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase);
+                menu.Items.Add(Mk(isZip ? "Extract Here" : "Compress to ZIP", () =>
+                {
+                    CloseStackIfNeeded();
+                    string src = item.FullPath;
+                    _ = System.Threading.Tasks.Task.Run(() =>
+                    {
+                        try
+                        {
+                            string parent = Path.GetDirectoryName(src) ?? Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+                            if (isZip)
+                            {
+                                string destDir = Path.Combine(parent, Path.GetFileNameWithoutExtension(src));
+                                System.IO.Compression.ZipFile.ExtractToDirectory(src, destDir, overwriteFiles: true);
+                                Dispatcher.BeginInvoke(() => { RefreshIcons(); NotificationService.AddToast("ZIP", "Extracted", Path.GetFileName(destDir)); });
+                            }
+                            else
+                            {
+                                string zipPath = Path.Combine(parent, Path.GetFileNameWithoutExtension(src) + ".zip");
+                                if (File.Exists(zipPath)) File.Delete(zipPath);
+                                if (Directory.Exists(src)) System.IO.Compression.ZipFile.CreateFromDirectory(src, zipPath);
+                                else
+                                {
+                                    using var za = System.IO.Compression.ZipFile.Open(zipPath, System.IO.Compression.ZipArchiveMode.Create);
+                                    using var fs = File.OpenRead(src);
+                                    var entry = za.CreateEntry(Path.GetFileName(src));
+                                    using var es = entry.Open();
+                                    fs.CopyTo(es);
+                                }
+                                Dispatcher.BeginInvoke(() => { RefreshIcons(); NotificationService.AddToast("ZIP", "Compressed", Path.GetFileName(zipPath)); });
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            Dispatcher.BeginInvoke(() => NotificationService.AddToast("ZIP Failed", item.Name, ex.Message));
+                        }
+                    });
+                }));
+
+                menu.Items.Add(Mk("Rename...", () => { CloseStackIfNeeded(); PromptRenameDesktopItem(item); }));
+                menu.Items.Add(Mk("Delete to Recycle Bin", () =>
+                {
+                    CloseStackIfNeeded();
+                    try
+                    {
+                        if (isDir) Microsoft.VisualBasic.FileIO.FileSystem.DeleteDirectory(item.FullPath, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
+                        else Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(item.FullPath, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
+                        RefreshIcons();
+                    }
+                    catch (Exception ex) { NotificationService.AddToast("Delete Failed", item.Name, ex.Message); }
+                }));
+            }
+
+            if (!isShellItem)
+            {
+                menu.Items.Add(new Separator());
+                menu.Items.Add(Mk("Show in Smart DE Files", () => { CloseStackIfNeeded(); Win32ShellService.RevealInFileManager(item.FullPath); }));
+                menu.Items.Add(Mk("Reveal in Windows Explorer", () => { CloseStackIfNeeded(); Win32ShellService.Launch("explorer.exe", $"/select,\"{item.FullPath}\""); }));
+                menu.Items.Add(Mk("Windows Native Menu (Shift+Right-Click)...", () =>
+                {
+                    CloseStackIfNeeded();
+                    Dispatcher.BeginInvoke(() =>
+                    {
+                        if (NativeShellContextMenuService.ShowForItems(this, new[] { item.FullPath }))
+                            RefreshIcons();
+                    });
+                }));
+                menu.Items.Add(Mk("Properties", () => { CloseStackIfNeeded(); Win32ShellService.ShowFileProperties(item.FullPath); }));
+            }
+
+            return menu;
+        }
+
+        private static void SetDesktopClipboardFiles(IEnumerable<string> paths, bool cut)
+        {
+            try
+            {
+                var sc = new System.Collections.Specialized.StringCollection();
+                foreach (var p in paths) sc.Add(p);
+                var data = new DataObject();
+                data.SetFileDropList(sc);
+                var ms = new MemoryStream(BitConverter.GetBytes(cut ? 2 : 5));
+                data.SetData("Preferred DropEffect", ms);
+                Clipboard.SetDataObject(data, true);
+            }
+            catch { }
+        }
+
+        private void PromptRenameDesktopItem(DesktopIconItem item)
+        {
+            string oldName = Path.GetFileName(item.FullPath.TrimEnd('\\'));
+            var win = new Window
+            {
+                Title = "Rename",
+                Width = 360,
+                Height = 155,
+                WindowStartupLocation = WindowStartupLocation.CenterScreen,
+                WindowStyle = WindowStyle.None,
+                AllowsTransparency = true,
+                Background = Brushes.Transparent,
+                Topmost = true
+            };
+            var root = new Border
+            {
+                CornerRadius = new CornerRadius(12),
+                Background = ThemeEngine.PanelBgBrush,
+                BorderBrush = ThemeEngine.BorderBrush,
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(16)
+            };
+            var sp = new StackPanel();
+            sp.Children.Add(new TextBlock { Text = $"Rename \"{oldName}\"", FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextBrush, Margin = new Thickness(0, 0, 0, 8) });
+            var tb = new TextBox { Text = oldName, Background = ThemeEngine.SurfaceBrush, Foreground = ThemeEngine.TextBrush, CaretBrush = ThemeEngine.TextBrush, BorderBrush = ThemeEngine.BorderBrush, Padding = new Thickness(6, 4, 6, 4) };
+            sp.Children.Add(tb);
+            var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
+            var btnCancel = new Button { Content = "Cancel", Padding = new Thickness(12, 4, 12, 4), Margin = new Thickness(0, 0, 8, 0), Background = ThemeEngine.SurfaceBrush, Foreground = ThemeEngine.TextBrush, BorderBrush = ThemeEngine.BorderBrush };
+            btnCancel.Click += (_, _) => win.Close();
+            var btnOk = new Button { Content = "Rename", Padding = new Thickness(12, 4, 12, 4), Background = ThemeEngine.AccentBrush, Foreground = ThemeEngine.ContrastOnAccentBrush, BorderThickness = new Thickness(0) };
+            void Commit()
+            {
+                string next = tb.Text.Trim();
+                if (string.IsNullOrWhiteSpace(next) || next == oldName) { win.Close(); return; }
+                if (next.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+                {
+                    NotificationService.AddToast("Rename Failed", oldName, "File name contains invalid characters.");
+                    return;
+                }
+                try
+                {
+                    string parent = Path.GetDirectoryName(item.FullPath.TrimEnd('\\')) ?? Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+                    string dest = Path.Combine(parent, next);
+                    if (Directory.Exists(item.FullPath)) Directory.Move(item.FullPath, dest);
+                    else if (File.Exists(item.FullPath)) File.Move(item.FullPath, dest);
+                    RefreshIcons();
+                    win.Close();
+                }
+                catch (Exception ex) { NotificationService.AddToast("Rename Failed", oldName, ex.Message); }
+            }
+            btnOk.Click += (_, _) => Commit();
+            tb.KeyDown += (_, ke) => { if (ke.Key == Key.Enter) Commit(); else if (ke.Key == Key.Escape) win.Close(); };
+            btns.Children.Add(btnCancel);
+            btns.Children.Add(btnOk);
+            sp.Children.Add(btns);
+            root.Child = sp;
+            win.Content = root;
+            win.Loaded += (_, _) => { tb.Focus(); tb.SelectAll(); };
+            win.ShowDialog();
         }
 
         // ── 19.9.0 (item E): desktop fences ─────────────────────────────
@@ -1409,9 +1746,255 @@ namespace GrouvyaDesktop.Views
             };
         }
 
+        private List<NativeMenuExtraItem> BuildSmartDeItemNativeExtras(DesktopIconItem item, bool fromStackMenu)
+        {
+            void CloseStackIfNeeded() { if (fromStackMenu) _stackMenu?.CloseSafe(); }
+            bool isDir = Directory.Exists(item.FullPath);
+            bool isFile = !isDir && File.Exists(item.FullPath);
+
+            var top = new List<NativeMenuExtraItem>();
+            var tools = new List<NativeMenuExtraItem>();
+
+            // Quick 1-click Smart DE items directly in the native menu
+            if (isDir)
+                top.Add(NativeMenuExtraItem.Item("Open in Smart DE Files", () => { CloseStackIfNeeded(); Win32ShellService.OpenFolder(item.FullPath, forceBuiltIn: true); }));
+            else
+                top.Add(NativeMenuExtraItem.Item("Quick Look Preview (Space)", () => { CloseStackIfNeeded(); QuickLookRequested?.Invoke(item.FullPath); }));
+
+            if (ConfigService.Current.EnableWslDesktopIntegration && isDir)
+                top.Add(NativeMenuExtraItem.Item("Open in WSL Terminal", () => { CloseStackIfNeeded(); WslService.LaunchWslTerminalInFolder(item.FullPath); }));
+
+            top.Add(NativeMenuExtraItem.Item("Pin to Smart DE Dock", () => { CloseStackIfNeeded(); PinToDockRequested?.Invoke(item.Name, item.TargetPath, item.Arguments); }));
+
+            // Smart DE Tools submenu with every custom feature
+            if (isDir)
+            {
+                tools.Add(NativeMenuExtraItem.Item("Quick Look Preview (Space)", () => { CloseStackIfNeeded(); QuickLookRequested?.Invoke(item.FullPath); }));
+                tools.Add(NativeMenuExtraItem.Item("Set Emoji Folder Icon...", () => { CloseStackIfNeeded(); EmojiFolderIconRequested?.Invoke(item.FullPath); }));
+                if (ConfigService.Current.EnableWslDesktopIntegration)
+                {
+                    tools.Add(NativeMenuExtraItem.Item("Link Folder into WSL (~)", async () =>
+                    {
+                        CloseStackIfNeeded();
+                        try
+                        {
+                            var (ok, msg) = await System.Threading.Tasks.Task.Run(() =>
+                            {
+                                var distros = WslService.GetDistros().Where(d => !d.Name.StartsWith("docker-desktop", StringComparison.OrdinalIgnoreCase)).ToList();
+                                string? target = distros.FirstOrDefault(d => d.IsDefault)?.Name ?? distros.FirstOrDefault()?.Name;
+                                if (string.IsNullOrWhiteSpace(target)) return (false, "No WSL distro found.");
+                                return WslService.CreateWslSymlink(target, item.FullPath);
+                            });
+                            NotificationService.AddToast("WSL Symlink", ok ? "Folder Linked" : "Link Failed", msg);
+                        }
+                        catch (Exception ex) { NotificationService.AddToast("WSL Symlink", "Link Failed", ex.Message); }
+                    }));
+                }
+            }
+            else if (isFile)
+            {
+                if (ConfigService.Current.EnableWslDesktopIntegration)
+                {
+                    var wslApps = WslService.GetAllWslApps().Where(a => !a.IsTerminal).Take(12).ToList();
+                    if (wslApps.Count > 0)
+                    {
+                        var wslSub = new List<NativeMenuExtraItem>();
+                        foreach (var wa in wslApps)
+                        {
+                            var captured = wa;
+                            wslSub.Add(NativeMenuExtraItem.Item($"{captured.Name} ({captured.Distro})", () =>
+                            {
+                                CloseStackIfNeeded();
+                                var (_, wslFile) = WslService.WindowsPathToWsl(item.FullPath);
+                                WslService.LaunchWslApp(captured.Distro, $"{captured.Exec} \"{wslFile}\"", isTerminal: false);
+                            }));
+                        }
+                        tools.Add(NativeMenuExtraItem.Submenu("Open in WSL Linux App", wslSub));
+                    }
+                }
+
+                bool isEncrypted = item.FullPath.EndsWith(".sde", StringComparison.OrdinalIgnoreCase);
+                tools.Add(NativeMenuExtraItem.Item(isEncrypted ? "Decrypt .sde File..." : "Encrypt File (AES-256)...", () =>
+                {
+                    CloseStackIfNeeded();
+                    PromptFileCrypto(item.FullPath, decrypt: isEncrypted);
+                }));
+                tools.Add(NativeMenuExtraItem.Item("Compute SHA-256 Hash", () =>
+                {
+                    CloseStackIfNeeded();
+                    string p = item.FullPath;
+                    _ = System.Threading.Tasks.Task.Run(() =>
+                    {
+                        try
+                        {
+                            using var fs = File.OpenRead(p);
+                            string hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(fs)).ToLowerInvariant();
+                            Dispatcher.BeginInvoke(() =>
+                            {
+                                ClipboardService.CopyToClipboard(hash);
+                                NotificationService.AddToast("SHA-256 Copied", Path.GetFileName(p), hash[..Math.Min(16, hash.Length)] + "…");
+                            });
+                        }
+                        catch (Exception ex) { Dispatcher.BeginInvoke(() => NotificationService.AddToast("SHA-256 Failed", Path.GetFileName(p), ex.Message)); }
+                    });
+                }));
+            }
+
+            if (!item.IsDriveOrShare)
+            {
+                bool isPinnedQa = ConfigService.Current.FileManagerBookmarks.Any(b => string.Equals(b, item.FullPath, StringComparison.OrdinalIgnoreCase));
+                tools.Add(NativeMenuExtraItem.Item(isPinnedQa ? "Unpin from Quick Access" : "Pin to Quick Access", () =>
+                {
+                    CloseStackIfNeeded();
+                    if (isPinnedQa) ConfigService.Current.FileManagerBookmarks.RemoveAll(b => string.Equals(b, item.FullPath, StringComparison.OrdinalIgnoreCase));
+                    else ConfigService.Current.FileManagerBookmarks.Add(item.FullPath);
+                    ConfigService.Save();
+                    NotificationService.AddToast("Quick Access", isPinnedQa ? "Unpinned" : "Pinned", item.Name);
+                }));
+
+                if (ConfigService.Current.DesktopFences.Count > 0)
+                {
+                    var fenceSub = ConfigService.Current.DesktopFences
+                        .Select(f => { var cf = f; return NativeMenuExtraItem.Item(f.Title, () => { AddIconToFence(cf, item.FullPath); CloseStackIfNeeded(); }); })
+                        .ToList();
+                    tools.Add(NativeMenuExtraItem.Submenu("Add to Desktop Fence", fenceSub, disabled: ConfigService.Current.FencesLocked));
+                }
+            }
+
+            tools.Add(NativeMenuExtraItem.Separator());
+            tools.Add(NativeMenuExtraItem.Item("Show in Smart DE Files", () => { CloseStackIfNeeded(); Win32ShellService.RevealInFileManager(item.FullPath); }));
+            tools.Add(NativeMenuExtraItem.Item("Open in VS Code", () =>
+            {
+                CloseStackIfNeeded();
+                try { using var _ = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("code", $"\"{item.FullPath}\"") { UseShellExecute = true }); }
+                catch (Exception ex) { NotificationService.AddToast("VS Code", "Launch Failed", ex.Message); }
+            }));
+            tools.Add(NativeMenuExtraItem.Item("Copy as Path", () =>
+            {
+                ClipboardService.CopyToClipboard($"\"{item.FullPath}\"");
+                NotificationService.AddToast("Desktop", "Path Copied", item.FullPath);
+                CloseStackIfNeeded();
+            }));
+
+            top.Add(NativeMenuExtraItem.Submenu("Smart DE Tools", tools));
+            return top;
+        }
+
+        private List<NativeMenuExtraItem> BuildSmartDeDesktopNativeExtras(string desktopDir)
+        {
+            var top = new List<NativeMenuExtraItem>();
+            top.Add(NativeMenuExtraItem.Item("New Desktop Fence", () => CreateNewFence(), disabled: ConfigService.Current.FencesLocked));
+            top.Add(NativeMenuExtraItem.Item("Smart DE Themes & Settings...", () => ThemesSettingsRequested?.Invoke()));
+            if (ConfigService.Current.EnableWslDesktopIntegration)
+                top.Add(NativeMenuExtraItem.Item("Open Desktop in WSL Terminal", () => WslService.LaunchWslTerminalInFolder(desktopDir)));
+
+            var sortSub = new List<NativeMenuExtraItem>
+            {
+                NativeMenuExtraItem.Item("Name", () => { ConfigService.Current.DesktopSortBy = "Name"; ConfigService.Save(); RefreshIcons(); }, isChecked: ConfigService.Current.DesktopSortBy == "Name"),
+                NativeMenuExtraItem.Item("Type", () => { ConfigService.Current.DesktopSortBy = "Type"; ConfigService.Save(); RefreshIcons(); }, isChecked: ConfigService.Current.DesktopSortBy == "Type"),
+                NativeMenuExtraItem.Item("Size", () => { ConfigService.Current.DesktopSortBy = "Size"; ConfigService.Save(); RefreshIcons(); }, isChecked: ConfigService.Current.DesktopSortBy == "Size"),
+                NativeMenuExtraItem.Item("Last Used", () => { ConfigService.Current.DesktopSortBy = "LastUsed"; ConfigService.Save(); RefreshIcons(); }, isChecked: ConfigService.Current.DesktopSortBy == "LastUsed"),
+                NativeMenuExtraItem.Item("Creation Date", () => { ConfigService.Current.DesktopSortBy = "CreationDate"; ConfigService.Save(); RefreshIcons(); }, isChecked: ConfigService.Current.DesktopSortBy == "CreationDate")
+            };
+
+            var presetsSub = WebWallpaperPresets.PresetNames.Select(presetName =>
+            {
+                string captured = presetName;
+                return NativeMenuExtraItem.Item(captured, () =>
+                {
+                    ConfigService.Current.DesktopWallpaperType = "Webpage";
+                    ConfigService.Current.DesktopWallpaperSource = $"preset:{captured}";
+                    ConfigService.Save();
+                    DesktopWallpaperChanged?.Invoke();
+                });
+            }).ToList();
+
+            var bgSub = new List<NativeMenuExtraItem>
+            {
+                NativeMenuExtraItem.Item("Choose Picture...", () => PickDesktopBackground("Picture", "Images (*.png;*.jpg;*.jpeg;*.bmp;*.webp)|*.png;*.jpg;*.jpeg;*.bmp;*.webp|All Files (*.*)|*.*")),
+                NativeMenuExtraItem.Item("Choose Video...", () => PickDesktopBackground("Video", "Videos (*.mp4;*.webm;*.mkv;*.mov;*.wmv;*.avi)|*.mp4;*.webm;*.mkv;*.mov;*.wmv;*.avi|All Files (*.*)|*.*")),
+                NativeMenuExtraItem.Item("Choose HTML File...", () => PickDesktopBackground("Html", "HTML Files (*.html;*.htm)|*.html;*.htm|All Files (*.*)|*.*")),
+                NativeMenuExtraItem.Item("Enter Web URL...", () => PromptWebUrlBackground()),
+                NativeMenuExtraItem.Submenu("Live Canvas Presets", presetsSub),
+                NativeMenuExtraItem.Separator(),
+                NativeMenuExtraItem.Item("Clear / Default Windows Wallpaper", () =>
+                {
+                    ConfigService.Current.DesktopWallpaperType = "None";
+                    ConfigService.Current.DesktopWallpaperSource = "";
+                    ConfigService.Save();
+                    DesktopWallpaperChanged?.Invoke();
+                })
+            };
+
+            var smartSub = new List<NativeMenuExtraItem>
+            {
+                NativeMenuExtraItem.Item("Smart Category Stacks", () => { ConfigService.Current.UseSmartDesktopCategories = !ConfigService.Current.UseSmartDesktopCategories; ConfigService.Save(); RefreshIcons(); }, isChecked: ConfigService.Current.UseSmartDesktopCategories),
+                NativeMenuExtraItem.Item("Stack Icons to Grid", () => AlignAllToGrid()),
+                NativeMenuExtraItem.Item("Auto-Snap to Grid", () => { ConfigService.Current.SnapDesktopToGrid = !ConfigService.Current.SnapDesktopToGrid; ConfigService.Save(); RefreshIcons(); }, isChecked: ConfigService.Current.SnapDesktopToGrid),
+                NativeMenuExtraItem.Submenu("Sort Desktop Icons", sortSub),
+                NativeMenuExtraItem.Item("Lock Fences", () => { ConfigService.Current.FencesLocked = !ConfigService.Current.FencesLocked; ConfigService.Save(); RefreshIcons(); }, isChecked: ConfigService.Current.FencesLocked),
+                NativeMenuExtraItem.Item("Refresh Desktop Icons", () => RefreshIcons()),
+                NativeMenuExtraItem.Separator(),
+                NativeMenuExtraItem.Submenu("Desktop Background (Video / Live)", bgSub),
+                NativeMenuExtraItem.Item("Open Smart DE Files", () => Win32ShellService.OpenFolder(desktopDir, forceBuiltIn: true)),
+                NativeMenuExtraItem.Item("Open Terminal Here", () => Win32ShellService.Launch("wt.exe", $"-d \"{desktopDir}\"")),
+                NativeMenuExtraItem.Item("Run...", () => RunDialogRequested?.Invoke()),
+                NativeMenuExtraItem.Separator(),
+                NativeMenuExtraItem.Item("Open User Folder", () => Win32ShellService.OpenUserFolder()),
+                NativeMenuExtraItem.Item("Control Panel", () => Win32ShellService.OpenControlPanel()),
+                NativeMenuExtraItem.Item("God Mode", () => Win32ShellService.OpenGodMode())
+            };
+
+            if (Clipboard.ContainsFileDropList() || Clipboard.ContainsText() || Clipboard.ContainsImage())
+                smartSub.Insert(0, NativeMenuExtraItem.Item("Paste to Desktop (Smart DE)", () => PasteClipboardToDesktop(desktopDir)));
+
+            top.Add(NativeMenuExtraItem.Submenu("Smart DE Desktop", smartSub));
+            return top;
+        }
+
         private void DesktopCanvas_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
         {
+            string desktopDir = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+            e.Handled = true;
+            var clickPt = NativeShellContextMenuService.GetCurrentCursorPos();
+            Dispatcher.BeginInvoke(() =>
+            {
+                var extras = BuildSmartDeDesktopNativeExtras(desktopDir);
+                if (NativeShellContextMenuService.ShowForFolderBackground(this, desktopDir, extras, isTrueDesktop: true, screenPt: clickPt))
+                {
+                    RefreshIcons();
+                    return;
+                }
+                ShowFallbackDesktopCanvasMenu(desktopDir);
+            });
+        }
+
+        private void ShowFallbackDesktopCanvasMenu(string desktopDir)
+        {
             var menu = new ContextMenu();
+            var miNew = new MenuItem { Header = "New" };
+            var miNewFolder = new MenuItem { Header = "Folder" };
+            miNewFolder.Click += (_, _) => CreateNewDesktopItem(desktopDir, isFolder: true, defaultName: "New Folder", content: null);
+            miNew.Items.Add(miNewFolder);
+            var miNewTxt = new MenuItem { Header = "Text Document (.txt)" };
+            miNewTxt.Click += (_, _) => CreateNewDesktopItem(desktopDir, isFolder: false, defaultName: "New Text Document.txt", content: "");
+            miNew.Items.Add(miNewTxt);
+            var miNewMd = new MenuItem { Header = "Markdown Note (.md)" };
+            miNewMd.Click += (_, _) => CreateNewDesktopItem(desktopDir, isFolder: false, defaultName: "New Note.md", content: "# Note\n\n");
+            miNew.Items.Add(miNewMd);
+            var miNewPs1 = new MenuItem { Header = "PowerShell Script (.ps1)" };
+            miNewPs1.Click += (_, _) => CreateNewDesktopItem(desktopDir, isFolder: false, defaultName: "script.ps1", content: "# PowerShell script\n");
+            miNew.Items.Add(miNewPs1);
+            menu.Items.Add(miNew);
+
+            if (Clipboard.ContainsFileDropList() || Clipboard.ContainsText() || Clipboard.ContainsImage())
+            {
+                var miPaste = new MenuItem { Header = "Paste to Desktop" };
+                miPaste.Click += (_, _) => PasteClipboardToDesktop(desktopDir);
+                menu.Items.Add(miPaste);
+            }
+
+            menu.Items.Add(new Separator());
             var miSmart = new MenuItem
             {
                 Header = "Smart Category Stacks",
@@ -1483,8 +2066,15 @@ namespace GrouvyaDesktop.Views
 
             var miTerminalHere = new MenuItem { Header = "Open Terminal Here" };
             miTerminalHere.Click += (_, _) => Win32ShellService.Launch("wt.exe",
-                $"-d \"{Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory)}\"");
+                $"-d \"{desktopDir}\"");
             menu.Items.Add(miTerminalHere);
+
+            if (ConfigService.Current.EnableWslDesktopIntegration)
+            {
+                var miWslHere = new MenuItem { Header = "Open Desktop in WSL Terminal" };
+                miWslHere.Click += (_, _) => WslService.LaunchWslTerminalInFolder(desktopDir);
+                menu.Items.Add(miWslHere);
+            }
 
             var miThemes = new MenuItem { Header = "Billtracker Themes & Settings" };
             miThemes.Click += (_, _) => ThemesSettingsRequested?.Invoke();
@@ -1568,8 +2158,113 @@ namespace GrouvyaDesktop.Views
             miDisplay.Click += (_, _) => Win32ShellService.OpenWindowsSettings("ms-settings:display");
             menu.Items.Add(miDisplay);
 
+            menu.Items.Add(new Separator());
+            var miNativeBg = new MenuItem { Header = "Windows Native Desktop Menu (Shift+Right-Click)..." };
+            miNativeBg.Click += (_, _) =>
+            {
+                Dispatcher.BeginInvoke(() =>
+                {
+                    if (NativeShellContextMenuService.ShowForFolderBackground(this, desktopDir))
+                        RefreshIcons();
+                });
+            };
+            menu.Items.Add(miNativeBg);
+
             DesktopCanvas.ContextMenu = menu;
             menu.IsOpen = true;
+        }
+
+        private void CreateNewDesktopItem(string desktopDir, bool isFolder, string defaultName, string? content)
+        {
+            try
+            {
+                string baseName = isFolder ? defaultName : Path.GetFileNameWithoutExtension(defaultName);
+                string ext = isFolder ? "" : Path.GetExtension(defaultName);
+                string dest = Path.Combine(desktopDir, defaultName);
+                int idx = 2;
+                while (Directory.Exists(dest) || File.Exists(dest))
+                    dest = Path.Combine(desktopDir, $"{baseName} ({idx++}){ext}");
+                if (isFolder) Directory.CreateDirectory(dest);
+                else File.WriteAllText(dest, content ?? "");
+                RefreshIcons();
+            }
+            catch (Exception ex) { NotificationService.AddToast("Desktop", "Create Failed", ex.Message); }
+        }
+
+        private void PasteClipboardToDesktop(string desktopDir)
+        {
+            try
+            {
+                if (Clipboard.ContainsFileDropList())
+                {
+                    var files = Clipboard.GetFileDropList().Cast<string>().Where(s => !string.IsNullOrWhiteSpace(s)).ToList();
+                    bool isMove = false;
+                    if (Clipboard.GetDataObject()?.GetData("Preferred DropEffect") is MemoryStream ms && ms.Length >= 4)
+                    {
+                        byte[] buf = new byte[4];
+                        ms.Position = 0;
+                        if (ms.Read(buf, 0, 4) == 4 && (BitConverter.ToInt32(buf, 0) & 2) != 0) isMove = true;
+                    }
+                    _ = System.Threading.Tasks.Task.Run(() =>
+                    {
+                        try
+                        {
+                            string destRootFull = Path.GetFullPath(desktopDir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                            foreach (string src in files)
+                            {
+                                string srcFull = Path.GetFullPath(src.TrimEnd('\\'));
+                                string name = Path.GetFileName(srcFull);
+                                if (string.IsNullOrWhiteSpace(name)) continue;
+                                if (Directory.Exists(srcFull) && destRootFull.StartsWith(srcFull + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                                    continue;
+
+                                string dest = Path.Combine(desktopDir, name);
+                                int n = 2;
+                                while (File.Exists(dest) || Directory.Exists(dest))
+                                    dest = Path.Combine(desktopDir, $"{Path.GetFileNameWithoutExtension(name)} ({n++}){Path.GetExtension(name)}");
+                                if (Directory.Exists(srcFull))
+                                {
+                                    if (isMove) Microsoft.VisualBasic.FileIO.FileSystem.MoveDirectory(srcFull, dest);
+                                    else Microsoft.VisualBasic.FileIO.FileSystem.CopyDirectory(srcFull, dest);
+                                }
+                                else if (File.Exists(srcFull))
+                                {
+                                    if (isMove) File.Move(srcFull, dest);
+                                    else File.Copy(srcFull, dest);
+                                }
+                            }
+                            Dispatcher.BeginInvoke(RefreshIcons);
+                        }
+                        catch (Exception ex)
+                        {
+                            Dispatcher.BeginInvoke(() => NotificationService.AddToast("Desktop Paste", "Paste Failed", ex.Message));
+                        }
+                    });
+                }
+                else if (Clipboard.ContainsImage())
+                {
+                    var img = Clipboard.GetImage();
+                    if (img != null)
+                    {
+                        string dest = Path.Combine(desktopDir, $"Pasted_{DateTime.Now:yyyyMMdd_HHmmss}.png");
+                        var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                        enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(img));
+                        using var fs = File.Create(dest);
+                        enc.Save(fs);
+                        RefreshIcons();
+                    }
+                }
+                else if (Clipboard.ContainsText())
+                {
+                    string txt = Clipboard.GetText();
+                    if (!string.IsNullOrWhiteSpace(txt))
+                    {
+                        CreateDesktopUrlOrNote(txt.Trim());
+                        RefreshIcons();
+                    }
+                }
+            }
+            catch (Exception ex) { NotificationService.AddToast("Desktop Paste", "Paste Failed", ex.Message); }
         }
 
         private void PromptFileCrypto(string filePath, bool decrypt)

@@ -31,6 +31,8 @@ namespace GrouvyaDesktop
         /// </summary>
         public static bool IsServiceModeActive() => false;
         private static System.Threading.Mutex? _singleInstanceMutex;
+        private bool _isShellSession;
+        private int _cleanedUp;
 
         private TopBarWindow? _topBar;
         private DockWindow? _dock;
@@ -115,6 +117,7 @@ namespace GrouvyaDesktop
             {
                 base.OnStartup(e);
                 ConfigService.Load();
+                GpuAccelerationService.InitializeOnStartup();
                 ThemeEngine.SetTheme(
                     ConfigService.Current.ThemeName,
                     ConfigService.Current.AccentColor,
@@ -170,17 +173,23 @@ namespace GrouvyaDesktop
                 _singleInstanceMutex = new System.Threading.Mutex(true, @"Local\GrouvyaDesktop_SingleInstance_Mutex", out bool createdNew);
                 if (!createdNew)
                 {
-                    // By design (a second launch hands off to the running
-                    // instance) — but until 19.8.5 it was a SILENT exit:
-                    // if the first instance is alive but windowless, every
-                    // double-click looks like "nothing happens". The
-                    // marker in startup-crash.txt now proves this path.
-                    StartupCrashLog.WriteEvent("SILENT EXIT: the single-instance mutex is already held — another GrouvyaDesktop instance is running (possibly without visible windows). This instance exits by design.");
-                    Environment.Exit(0);
-                    return;
+                    bool acquired = false;
+                    try { acquired = _singleInstanceMutex.WaitOne(TimeSpan.FromMilliseconds(2500)); }
+                    catch (System.Threading.AbandonedMutexException) { acquired = true; }
+                    catch { acquired = false; }
+
+                    if (!acquired)
+                    {
+                        StartupCrashLog.WriteEvent("SILENT EXIT: the single-instance mutex is already held — another GrouvyaDesktop instance is running (possibly without visible windows). This instance exits by design.");
+                        try { _singleInstanceMutex.Dispose(); } catch { }
+                        _singleInstanceMutex = null;
+                        Environment.Exit(0);
+                        return;
+                    }
                 }
             }
 
+            _isShellSession = true;
             base.OnStartup(e);
             var ver = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "1.1.0";
             Log($"Starting Smart DE v{ver}...");
@@ -198,6 +207,7 @@ namespace GrouvyaDesktop
             };
 
             ConfigService.Load();
+            GpuAccelerationService.InitializeOnStartup();
 
             // 19.8.4 safety restore — must run BEFORE anything reads the
             // legacy shell/service-mode state below: if an older version
@@ -376,6 +386,7 @@ namespace GrouvyaDesktop
                 {
                     try
                     {
+                        GpuAccelerationService.RefreshMonitorRefreshRate();
                         _topBar?.ApplyCompactMode(); // re-asserts the TopBar AppBar at the current size
                         _dock?.ApplyDockAppBar();    // re-registers the Dock AppBar for the new display layout
                     }
@@ -452,8 +463,12 @@ namespace GrouvyaDesktop
             Log("All shell windows shown successfully.");
             StartupCrashLog.WriteEvent("App.OnStartup completed — all shell windows shown.");
 
-            // Pre-warm Start Menu app discovery in background so Menu/Search opens instantly
-            _ = System.Threading.Tasks.Task.Run(() => AppDiscoveryService.GetAllApps());
+            // Pre-warm Start Menu app discovery in background and start live Windows + WSL install watcher
+            _ = System.Threading.Tasks.Task.Run(() =>
+            {
+                AppDiscoveryService.GetAllApps();
+                AppDiscoveryService.StartAutoDiscovery();
+            });
 
             NotificationService.ToastAdded += item => Dispatcher.BeginInvoke(() => ToastBannerWindow.ShowToast(item));
 
@@ -627,17 +642,21 @@ namespace GrouvyaDesktop
 
         public void OpenQuickLook(string path)
         {
-            Dispatcher.Invoke(() => _quickLook?.PreviewPath(path));
+            void Run() => _quickLook?.PreviewPath(path);
+            if (Dispatcher.CheckAccess()) Run();
+            else Dispatcher.BeginInvoke(Run);
         }
 
         public void OpenBatchRename()
         {
-            Dispatcher.Invoke(() => _batchRename?.OpenWindow());
+            void Run() => _batchRename?.OpenWindow();
+            if (Dispatcher.CheckAccess()) Run();
+            else Dispatcher.BeginInvoke(Run);
         }
 
         public void OpenFileManager(string? path = null)
         {
-            Dispatcher.Invoke(() =>
+            void Run()
             {
                 _fileManager ??= new FileManagerWindow(path, standalone: false);
                 if (string.IsNullOrWhiteSpace(path))
@@ -654,7 +673,9 @@ namespace GrouvyaDesktop
                 {
                     _fileManager.OpenPath(path, newTab: false);
                 }
-            });
+            }
+            if (Dispatcher.CheckAccess()) Run();
+            else Dispatcher.BeginInvoke(Run);
         }
 
         public static void RequestShutdown()
@@ -742,9 +763,13 @@ namespace GrouvyaDesktop
 
         private void CleanupShell()
         {
+            if (!_isShellSession) return;
+            if (System.Threading.Interlocked.Exchange(ref _cleanedUp, 1) != 0) return;
+
             try
             {
                 AmbientSoundService.Stop();
+                AppDiscoveryService.StopAutoDiscovery();
                 Win32ShellService.RestoreAllGhostWindows();
                 var openExes = Win32ShellService.GetOpenWindows()
                     .Where(w => !w.ProcessName.Equals("GrouvyaDesktop", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(w.ExecutablePath) && File.Exists(w.ExecutablePath))
@@ -763,9 +788,6 @@ namespace GrouvyaDesktop
                 ShellCompatService.Stop();
                 WinKeyBlockService.Stop();
                 HotkeyService.UnregisterAll();
-                // (taskbar restore happens at the end of CleanupShell —
-                //  unconditional since 19.8.4, with the single 19.8.6
-                //  exception: skipped while the service is installed)
                 if (_topBar != null) Win32ShellService.UnregisterAppBar(_topBar);
                 if (_dock != null)
                 {
@@ -778,14 +800,12 @@ namespace GrouvyaDesktop
                 WslAppHostService.DetachAll();
             }
             catch { }
-            // Exiting Smart DE restores the Windows taskbar — with ONE
-            // exception since 19.8.6 (Nia's rule): while the
-            // GrouvyaSmartDE service is INSTALLED, exit must not
-            // restore the taskbar through this path either; the
-            // restore returns when the service is uninstalled. This
-            // deliberately carves an exception into the 19.8.4
-            // "exit always restores" rule (§13.1) for exactly the
-            // service-installed case. Both branches are logged.
+            finally
+            {
+                try { _singleInstanceMutex?.ReleaseMutex(); } catch { }
+                try { _singleInstanceMutex?.Dispose(); } catch { }
+                _singleInstanceMutex = null;
+            }
             if (IsRestoreTaskbarExitBlocked())
             {
                 Log("Exit cleanup: Windows taskbar restore SKIPPED — the Smart DE service is installed (19.8.6 rule).");

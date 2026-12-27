@@ -16,11 +16,17 @@ namespace GrouvyaDesktop.Views
         private readonly List<double> _cpuHist = new();
         private readonly List<double> _gpuHist = new();
         private readonly List<double> _ramHist = new();
+        private List<PortEntry> _cachedPorts = new();
+        private List<StartupEntry> _cachedStartup = new();
+        private bool _portsLoading;
+        private bool _startupLoading;
+        private bool _topProcsInFlight;
         private const int MaxPoints = 30;
 
         public ResourceMonitorWindow()
         {
             InitializeComponent();
+            ContentAwareWindowHelper.Attach(this, preferredWidth: 640, preferredHeight: 590);
             SourceInitialized += (_, _) => { Win32ShellService.PinToAllWorkspaces(this); ThemeEngine.ApplyGlassBackdrop(this, rounded: true); };
             Closing += (_, e) => { if (!App.IsShuttingDown) { e.Cancel = true; Hide(); } };
             MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed) try { DragMove(); } catch { } };
@@ -46,14 +52,14 @@ namespace GrouvyaDesktop.Views
 
         public void OpenNearTopRight()
         {
-            var wa = System.Windows.Forms.Screen.PrimaryScreen?.Bounds
-                ?? new System.Drawing.Rectangle(0, 0, 1920, 1080);
-            var source = PresentationSource.FromVisual(Application.Current.MainWindow);
-            double scaleX = source?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
-            double scaleY = source?.CompositionTarget?.TransformToDevice.M22 ?? 1.0;
-
-            Left = (wa.Right / scaleX) - Width - 16;
-            Top = (wa.Top / scaleY) + 46;
+            var wa = ContentAwareWindowHelper.GetWorkAreaDip(this);
+            MaxWidth = Math.Max(420, wa.Width - 20);
+            MaxHeight = Math.Max(360, wa.Height - 20);
+            Width = Math.Clamp(Width, MinWidth, MaxWidth);
+            double topY = Math.Max(wa.Top + 4, Win32ShellService.CurrentTopBarHeightDip + 4);
+            Height = Math.Clamp(Height, MinHeight, Math.Max(MinHeight, wa.Bottom - topY - 12));
+            Left = Math.Max(wa.Left + 8, wa.Right - Width - 16);
+            Top = topY;
             Show();
             Activate();
         }
@@ -292,18 +298,39 @@ namespace GrouvyaDesktop.Views
             TxtCleanupStatus.Text = ok ? "Recycle Bin emptied." : "Recycle Bin already empty or permission denied.";
         }
 
-        private void BtnRefreshPorts_Click(object sender, RoutedEventArgs e) => RefreshPortsList();
+        private void BtnRefreshPorts_Click(object sender, RoutedEventArgs e) => RefreshPortsList(reload: true);
         private void TxtPortFilter_TextChanged(object sender, TextChangedEventArgs e)
         {
             TxtPortFilterPlaceholder.Visibility = string.IsNullOrEmpty(TxtPortFilter.Text) ? Visibility.Visible : Visibility.Collapsed;
-            RefreshPortsList();
+            RenderPortsList();
         }
 
-        private void RefreshPortsList()
+        private async void RefreshPortsList(bool reload = true)
+        {
+            try
+            {
+                if (reload && !_portsLoading)
+                {
+                    _portsLoading = true;
+                    try
+                    {
+                        _cachedPorts = await System.Threading.Tasks.Task.Run(() => PortAndStartupService.GetListeningPorts());
+                    }
+                    finally
+                    {
+                        _portsLoading = false;
+                    }
+                }
+                RenderPortsList();
+            }
+            catch { }
+        }
+
+        private void RenderPortsList()
         {
             PortsListPanel.Children.Clear();
             string filter = TxtPortFilter.Text.Trim();
-            var ports = PortAndStartupService.GetListeningPorts();
+            var ports = _cachedPorts;
             if (!string.IsNullOrEmpty(filter))
             {
                 ports = ports.Where(p =>
@@ -388,11 +415,11 @@ namespace GrouvyaDesktop.Views
             }
         }
 
-        private void BtnRefreshStartup_Click(object sender, RoutedEventArgs e) => RefreshStartupList();
+        private void BtnRefreshStartup_Click(object sender, RoutedEventArgs e) => RefreshStartupList(reload: true);
         private void TxtStartupFilter_TextChanged(object sender, TextChangedEventArgs e)
         {
             TxtStartupFilterPlaceholder.Visibility = string.IsNullOrEmpty(TxtStartupFilter.Text) ? Visibility.Visible : Visibility.Collapsed;
-            RefreshStartupList();
+            RenderStartupList();
         }
         private void BtnOpenStartupFolder_Click(object sender, RoutedEventArgs e)
         {
@@ -404,11 +431,32 @@ namespace GrouvyaDesktop.Views
             catch { }
         }
 
-        private void RefreshStartupList()
+        private async void RefreshStartupList(bool reload = true)
+        {
+            try
+            {
+                if (reload && !_startupLoading)
+                {
+                    _startupLoading = true;
+                    try
+                    {
+                        _cachedStartup = await System.Threading.Tasks.Task.Run(() => PortAndStartupService.GetStartupEntries());
+                    }
+                    finally
+                    {
+                        _startupLoading = false;
+                    }
+                }
+                RenderStartupList();
+            }
+            catch { }
+        }
+
+        private void RenderStartupList()
         {
             StartupListPanel.Children.Clear();
             string filter = TxtStartupFilter.Text?.Trim() ?? "";
-            var items = PortAndStartupService.GetStartupEntries()
+            var items = _cachedStartup
                 .Where(x => string.IsNullOrEmpty(filter)
                          || x.Name.Contains(filter, StringComparison.OrdinalIgnoreCase)
                          || x.Command.Contains(filter, StringComparison.OrdinalIgnoreCase));
@@ -503,7 +551,10 @@ namespace GrouvyaDesktop.Views
             ProgCpu.Value = s.CpuPercent;
 
             TxtGpuVal.Text = $"{s.GpuPercent:F1}%";
-            TxtGpuName.Text = s.GpuName;
+            string gpuModeTag = GpuAccelerationService.IsCurrentlyHardwareAccelerated
+                ? $"Tier {GpuAccelerationService.HardwareTier} HW • {GpuAccelerationService.TargetFrameRate}Hz"
+                : "Software";
+            TxtGpuName.Text = $"{s.GpuName}  ({gpuModeTag})";
             ProgGpu.Value = s.GpuPercent;
 
             TxtRamVal.Text = $"{s.RamPercent:F0}%";
@@ -575,16 +626,46 @@ namespace GrouvyaDesktop.Views
                 DisksPanel.Children.Add(card);
             }
 
-            TopProcsPanel.Children.Clear();
+            RefreshTopProcsAsync();
+        }
+
+        private static List<(int Pid, long Mem, string Name)> CaptureTopProcesses(int count)
+        {
+            var list = new List<(int Pid, long Mem, string Name)>();
+            var all = System.Diagnostics.Process.GetProcesses();
             try
             {
-                var topProcs = System.Diagnostics.Process.GetProcesses()
-                    .Select(p => { try { return (Proc: p, Mem: p.WorkingSet64, Name: p.ProcessName); } catch { return (Proc: (System.Diagnostics.Process?)null, Mem: 0L, Name: ""); } })
-                    .Where(x => x.Proc != null && x.Mem > 0)
-                    .OrderByDescending(x => x.Mem)
-                    .Take(5)
-                    .ToList();
+                foreach (var p in all)
+                {
+                    try
+                    {
+                        long mem = p.WorkingSet64;
+                        if (mem > 0)
+                            list.Add((p.Id, mem, p.ProcessName));
+                    }
+                    catch { }
+                }
+            }
+            finally
+            {
+                foreach (var p in all)
+                {
+                    try { p.Dispose(); } catch { }
+                }
+            }
+            return list.OrderByDescending(x => x.Mem).Take(count).ToList();
+        }
 
+        private async void RefreshTopProcsAsync()
+        {
+            if (_topProcsInFlight) return;
+            _topProcsInFlight = true;
+            try
+            {
+                var topProcs = await System.Threading.Tasks.Task.Run(() => CaptureTopProcesses(5));
+                if (!IsVisible) return;
+
+                TopProcsPanel.Children.Clear();
                 foreach (var tp in topProcs)
                 {
                     var row = new Grid { Margin = new Thickness(0, 2, 0, 2) };
@@ -610,7 +691,7 @@ namespace GrouvyaDesktop.Views
                     };
                     Grid.SetColumn(memTb, 1);
                     row.Children.Add(memTb);
-                    int pid = tp.Proc!.Id;
+                    int pid = tp.Pid;
                     string pName = tp.Name;
                     var actRow = new StackPanel { Orientation = Orientation.Horizontal };
                     var locBtn = new Button
@@ -630,7 +711,8 @@ namespace GrouvyaDesktop.Views
                     {
                         try
                         {
-                            string? exePath = System.Diagnostics.Process.GetProcessById(pid).MainModule?.FileName;
+                            using var pr = System.Diagnostics.Process.GetProcessById(pid);
+                            string? exePath = pr.MainModule?.FileName;
                             if (!string.IsNullOrEmpty(exePath))
                                 Win32ShellService.Launch("explorer.exe", $"/select,\"{exePath}\"");
                         }
@@ -649,7 +731,12 @@ namespace GrouvyaDesktop.Views
                     };
                     endBtn.Click += (_, _) =>
                     {
-                        try { System.Diagnostics.Process.GetProcessById(pid).Kill(); row.Visibility = Visibility.Collapsed; }
+                        try
+                        {
+                            using var pr = System.Diagnostics.Process.GetProcessById(pid);
+                            pr.Kill();
+                            row.Visibility = Visibility.Collapsed;
+                        }
                         catch { NotificationService.AddToast("Task Manager", "Cannot End Process", $"Access denied for {pName}."); }
                     };
                     actRow.Children.Add(locBtn);
@@ -660,6 +747,10 @@ namespace GrouvyaDesktop.Views
                 }
             }
             catch { }
+            finally
+            {
+                _topProcsInFlight = false;
+            }
         }
 
         private static void PushPoint(List<double> list, double v)
@@ -695,11 +786,8 @@ namespace GrouvyaDesktop.Views
         {
             try
             {
-                var top5 = System.Diagnostics.Process.GetProcesses()
-                    .Select(p => { try { return (Name: p.ProcessName, Mem: p.WorkingSet64); } catch { return (Name: "", Mem: 0L); } })
-                    .Where(x => x.Mem > 0 && !string.IsNullOrEmpty(x.Name))
-                    .OrderByDescending(x => x.Mem)
-                    .Take(5)
+                var top5 = CaptureTopProcesses(5)
+                    .Where(x => !string.IsNullOrEmpty(x.Name))
                     .Select(x => $"{x.Name}: {x.Mem / (1024.0 * 1024):F0} MB");
                 string text = string.Join(Environment.NewLine, top5);
                 ClipboardService.CopyToClipboard(text);

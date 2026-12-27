@@ -14,6 +14,7 @@ namespace GrouvyaDesktop.Views
         public FlipperLoginWindow()
         {
             InitializeComponent();
+            ContentAwareWindowHelper.Attach(this);
             SourceInitialized += (_, _) => { Win32ShellService.PinToAllWorkspaces(this); ThemeEngine.ApplyGlassBackdrop(this, rounded: true); };
             Closing += (_, e) => { if (!App.IsShuttingDown) { e.Cancel = true; Hide(); } };
             MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed) try { DragMove(); } catch { } };

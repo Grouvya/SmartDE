@@ -20,9 +20,12 @@
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <Product>Smart DE</Product>
     <Title>Smart DE</Title>
-    <Version>19.9.92</Version>
-    <AssemblyVersion>19.9.92.0</AssemblyVersion>
-    <FileVersion>19.9.92.0</FileVersion>
+    <Version>19.9.99</Version>
+    <AssemblyVersion>19.9.99.0</AssemblyVersion>
+    <FileVersion>19.9.99.0</FileVersion>
+    <!-- Required for WPF single-file publish so mixed-mode C++/CLI DirectWriteForwarder.dll extracts cleanly -->
+    <IncludeAllContentForSelfExtract>true</IncludeAllContentForSelfExtract>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
   </PropertyGroup>
 
   <ItemGroup>

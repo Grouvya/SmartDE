@@ -1,13 +1,13 @@
-; Inno Setup Script for Smart DE v19.9.92
+; Inno Setup Script for Smart DE v19.9.99
 [Setup]
 AppName=Smart DE
-AppVersion=19.9.92
+AppVersion=19.9.99
 AppPublisher=Grouvya
 PrivilegesRequired=admin
 DefaultDirName={autopf}\Smart DE
 DefaultGroupName=Smart DE
 OutputDir=dist
-OutputBaseFilename=SmartDE-v19.9.92-Setup
+OutputBaseFilename=SmartDE-v19.9.99-Setup
 SetupIconFile=Assets\app.ico
 Compression=lzma2
 SolidCompression=yes
@@ -18,7 +18,7 @@ AppMutex=Local\GrouvyaDesktop_SingleInstance_Mutex
 CloseApplications=yes
 
 [Files]
-Source: "publish\win-x64-v19.9.92\GrouvyaDesktop.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "publish\win-x64-v19.9.99\GrouvyaDesktop.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "Assets\WslConnector\*"; DestDir: "{app}\Assets\WslConnector"; Flags: ignoreversion
 
 [Icons]

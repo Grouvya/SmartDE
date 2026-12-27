@@ -2,13 +2,18 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="WSL Control Center"
-        Width="580" Height="680"
+        Width="660" Height="700"
+        MinWidth="500" MinHeight="440"
+        ResizeMode="CanResizeWithGrip"
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"
         Topmost="True"
         ShowInTaskbar="False">
-    <Border x:Name="RootBorder" CornerRadius="14" BorderThickness="1.5" Padding="16">
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="0" ResizeBorderThickness="6" GlassFrameThickness="0" UseAeroCaptionButtons="False"/>
+    </WindowChrome.WindowChrome>
+    <Border x:Name="RootBorder" CornerRadius="14" BorderThickness="1.5" Padding="16" Margin="6">
         <Grid>
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
@@ -18,15 +23,19 @@
 
             <!-- Header -->
             <Grid Grid.Row="0" Margin="0,0,0,10">
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0">
                     <TextBlock Text="&#xE756;" FontFamily="{StaticResource IconFont}" FontSize="16" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                    <TextBlock x:Name="TxtHeader" Text="WSL Control Center" FontSize="15" FontWeight="Bold" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="TxtHeader" Text="WSL Control Center" FontSize="15" FontWeight="Bold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                 </StackPanel>
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                    <Button x:Name="BtnRefreshAll" Click="BtnRefreshAll_Click" Content="Refresh" Padding="9,4" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand"/>
-                    <Button x:Name="BtnShutdownAll" Click="BtnShutdownAll_Click" Content="Restart WSLg" Padding="9,4" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand"/>
-                    <Button x:Name="BtnClose" Click="BtnClose_Click" Content="✕" Padding="8,4" BorderThickness="1" Cursor="Hand"/>
-                </StackPanel>
+                <WrapPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button x:Name="BtnRefreshAll" Click="BtnRefreshAll_Click" Content="Refresh" Padding="9,4" Margin="0,0,6,2" BorderThickness="1" Cursor="Hand"/>
+                    <Button x:Name="BtnShutdownAll" Click="BtnShutdownAll_Click" Content="Restart WSLg" Padding="9,4" Margin="0,0,6,2" BorderThickness="1" Cursor="Hand"/>
+                    <Button x:Name="BtnClose" Click="BtnClose_Click" Content="✕" Padding="8,4" Margin="0,0,0,2" BorderThickness="1" Cursor="Hand"/>
+                </WrapPanel>
             </Grid>
 
             <!-- Distro Selector + Quick Package Installer + Tools -->
@@ -47,7 +56,7 @@
                         <Button x:Name="BtnMoveDistro" Click="BtnMoveDistro_Click" Content="Move Drive" Padding="8,3" Margin="0,0,5,4" BorderThickness="1" Cursor="Hand"/>
                         <Button x:Name="BtnUnregDistro" Click="BtnUnregDistro_Click" Content="Unregister" Padding="8,3" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand"/>
                     </WrapPanel>
-                    <TextBlock x:Name="TxtDiag" Text="Checking WSLg GPU / Audio / Disk..." FontSize="11.5" Margin="0,0,0,8"/>
+                    <TextBlock x:Name="TxtDiag" Text="Checking WSLg GPU / Audio / Disk..." FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,8"/>
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
@@ -93,10 +102,10 @@
                     <StackPanel x:Name="UsbPanel" Margin="0,0,0,10"/>
 
                     <TextBlock x:Name="LblInstallDistro" Text="Install New WSL Distro" FontSize="12.5" FontWeight="Bold" Margin="0,0,0,4"/>
-                    <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
-                        <ComboBox x:Name="CmbOnlineDistro" Width="210" Height="28" Margin="0,0,8,0"/>
-                        <Button x:Name="BtnInstallDistro" Click="BtnInstallDistro_Click" Content="Install Distro" Padding="10,3" BorderThickness="1" Cursor="Hand"/>
-                    </StackPanel>
+                    <WrapPanel Orientation="Horizontal" Margin="0,0,0,10">
+                        <ComboBox x:Name="CmbOnlineDistro" Width="210" Height="28" Margin="0,0,8,4"/>
+                        <Button x:Name="BtnInstallDistro" Click="BtnInstallDistro_Click" Content="Install Distro" Padding="10,4" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand"/>
+                    </WrapPanel>
 
                     <TextBlock x:Name="LblStartup" Text="WSL Startup Commands (Auto-run on Smart DE start)" FontSize="12.5" FontWeight="Bold" Margin="0,0,0,4"/>
                     <Grid Margin="0,0,0,4">
@@ -124,10 +133,10 @@
                     <StackPanel x:Name="EnvPanel" Margin="0,0,0,10"/>
 
                     <TextBlock x:Name="LblUser" Text="Default Distro User &amp; Cron Jobs" FontSize="12.5" FontWeight="Bold" Margin="0,0,0,4"/>
-                    <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
-                        <TextBox x:Name="TxtDefaultUser" Width="160" Padding="6,4" Margin="0,0,8,0" BorderThickness="1" FontSize="11.5" ToolTip="Linux username (e.g. root or grouvya)"/>
-                        <Button x:Name="BtnSetDefaultUser" Click="BtnSetDefaultUser_Click" Content="Set Default User" Padding="10,4" BorderThickness="1" Cursor="Hand"/>
-                    </StackPanel>
+                    <WrapPanel Orientation="Horizontal" Margin="0,0,0,6">
+                        <TextBox x:Name="TxtDefaultUser" Width="160" Padding="6,4" Margin="0,0,8,4" BorderThickness="1" FontSize="11.5" ToolTip="Linux username (e.g. root or grouvya)"/>
+                        <Button x:Name="BtnSetDefaultUser" Click="BtnSetDefaultUser_Click" Content="Set Default User" Padding="10,4" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand"/>
+                    </WrapPanel>
                     <StackPanel x:Name="CronPanel" Margin="0,0,0,10"/>
 
                     <TextBlock x:Name="LblProcs" Text="Top Linux Processes" FontSize="12.5" FontWeight="Bold" Margin="0,0,0,4"/>

@@ -353,6 +353,7 @@ namespace GrouvyaDesktop.Services
                 GetWindowThreadProcessId(hwnd, out uint pid);
                 if (pid == (uint)Environment.ProcessId) return; // our own shell windows
                 if (WslAppHostService.IsHosted(hwnd)) return; // guarded via WslAppHostWindow
+                if (Win32ShellService.IsWslgWindow(hwnd)) return; // WSLg Weston tracks workArea via ClientSysparam; direct SetWindowPos fights RAIL_WINDOW geometry
 
                 long style = GetWindowLongPtr(hwnd, GWL_STYLE).ToInt64();
                 long exStyle = GetWindowLongPtr(hwnd, GWL_EXSTYLE).ToInt64();
@@ -686,7 +687,7 @@ namespace GrouvyaDesktop.Services
                 }
                 catch { }
                 string process = "";
-                try { process = Process.GetProcessById((int)pid).ProcessName; } catch { }
+                try { using var pr = Process.GetProcessById((int)pid); process = pr.ProcessName; } catch { }
                 string dir = Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GrouvyaDesktop");
                 Directory.CreateDirectory(dir);

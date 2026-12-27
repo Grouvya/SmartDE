@@ -1,0 +1,113 @@
+<Window x:Class="GrouvyaDesktop.Views.WslSudoPromptWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="WSL Sudo Authentication"
+        Width="520"
+        MinWidth="420"
+        SizeToContent="Height"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ResizeMode="NoResize"
+        WindowStartupLocation="CenterScreen"
+        KeyDown="Window_KeyDown">
+    <Border x:Name="RootBorder" CornerRadius="16" BorderThickness="1.2" Padding="18" Margin="10">
+        <Border.Effect>
+            <DropShadowEffect Color="Black" BlurRadius="26" ShadowDepth="6" Opacity="0.52"/>
+        </Border.Effect>
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+
+            <!-- Top accent hairline -->
+            <Border Grid.Row="0" Height="1" VerticalAlignment="Top" Margin="10,-17,10,0" Background="#28FFFFFF" IsHitTestVisible="False"/>
+
+            <!-- Header -->
+            <Grid Grid.Row="0" Margin="0,0,0,10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <Border x:Name="IconBadge" Grid.Column="0" Width="32" Height="32" CornerRadius="10" Margin="0,0,10,0" VerticalAlignment="Center">
+                    <TextBlock x:Name="TxtLockGlyph" Text="&#xE72E;" FontFamily="{StaticResource IconFont}" FontSize="15"
+                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Border>
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <TextBlock x:Name="TxtTitle" Text="WSL Sudo Authentication" FontSize="14.5" FontWeight="Bold" TextWrapping="Wrap"/>
+                    <TextBlock x:Name="TxtSubtitle" Text="Administrator privileges (sudo) are required to run this Linux app."
+                               FontSize="11.5" Opacity="0.8" TextWrapping="Wrap"/>
+                </StackPanel>
+                <Border x:Name="DistroBadge" Grid.Column="2" CornerRadius="8" Padding="9,4" Margin="8,0,6,0" VerticalAlignment="Center" BorderThickness="1">
+                    <TextBlock x:Name="TxtDistro" Text="WSL" FontSize="11" FontWeight="Bold"/>
+                </Border>
+                <Button x:Name="BtnClose" Grid.Column="3" Click="BtnCancel_Click" Content="&#xE8BB;" FontFamily="{StaticResource IconFont}"
+                        Padding="8,5" BorderThickness="1" Cursor="Hand" VerticalAlignment="Center" ToolTip="Cancel (Esc)"/>
+            </Grid>
+
+            <!-- App & Command Info Card -->
+            <Border x:Name="CmdCard" Grid.Row="1" CornerRadius="10" BorderThickness="1" Padding="11,8" Margin="0,0,0,12">
+                <StackPanel>
+                    <TextBlock x:Name="TxtAppName" Text="Linux Application" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                    <TextBlock x:Name="TxtCommand" Text="sudo ..." FontFamily="{StaticResource MonoFont}" FontSize="11.5"
+                               Opacity="0.82" Margin="0,3,0,0" TextWrapping="Wrap"/>
+                </StackPanel>
+            </Border>
+
+            <!-- Password Prompt Bar -->
+            <Border x:Name="InputBar" Grid.Row="2" CornerRadius="11" BorderThickness="1.2" Padding="10,7" Margin="0,0,0,8">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="TxtPromptLabel" Grid.Column="0" Text="[sudo] password:"
+                               FontFamily="{StaticResource MonoFont}" FontSize="12" FontWeight="SemiBold"
+                               VerticalAlignment="Center" Margin="0,0,10,0"/>
+                    <Grid Grid.Column="1" VerticalAlignment="Center">
+                        <PasswordBox x:Name="PwdBox" Background="Transparent" BorderThickness="0"
+                                     FontFamily="{StaticResource MonoFont}" FontSize="13" VerticalContentAlignment="Center"
+                                     PasswordChar="●" KeyDown="PwdInput_KeyDown" PasswordChanged="PwdBox_PasswordChanged"/>
+                        <TextBox x:Name="TxtVisiblePwd" Background="Transparent" BorderThickness="0" Padding="0"
+                                 FontFamily="{StaticResource MonoFont}" FontSize="13" VerticalContentAlignment="Center"
+                                 Visibility="Collapsed" KeyDown="PwdInput_KeyDown" TextChanged="TxtVisiblePwd_TextChanged"/>
+                        <TextBlock x:Name="TxtPwdPlaceholder" Text="Enter WSL Linux password..."
+                                   FontSize="12" Opacity="0.5" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                    </Grid>
+                    <Button x:Name="BtnToggleShow" Grid.Column="2" Click="BtnToggleShow_Click" Content="Show"
+                            FontSize="11" Padding="8,3" Margin="8,0,0,0" BorderThickness="1" Cursor="Hand"
+                            ToolTip="Show / hide password"/>
+                </Grid>
+            </Border>
+
+            <!-- Status / Error Message -->
+            <TextBlock x:Name="TxtError" Grid.Row="3" Text="" FontSize="11.5" FontWeight="SemiBold"
+                       TextWrapping="Wrap" Margin="2,0,2,8" Visibility="Collapsed"/>
+
+            <!-- Footer Actions -->
+            <Grid Grid.Row="4" Margin="0,4,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="TxtHint" Grid.Column="0" Text="Press Enter to authenticate • Esc to cancel"
+                           FontSize="11" Opacity="0.72" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,10,0"/>
+                <WrapPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button x:Name="BtnCancel" Click="BtnCancel_Click" Content="Cancel"
+                            Padding="12,7" Margin="0,0,8,0" BorderThickness="1" Cursor="Hand"/>
+                    <Button x:Name="BtnAuth" Click="BtnAuth_Click" Content="Authenticate &amp; Launch"
+                            Padding="14,7" FontWeight="SemiBold" BorderThickness="0" Cursor="Hand"/>
+                </WrapPanel>
+            </Grid>
+        </Grid>
+    </Border>
+</Window>

@@ -9,8 +9,8 @@
         ResizeMode="CanResizeWithGrip"
         MinWidth="560"
         MinHeight="420"
-        Width="660"
-        Height="580">
+        Width="740"
+        Height="620">
     <WindowChrome.WindowChrome>
         <WindowChrome CaptionHeight="0" ResizeBorderThickness="6" GlassFrameThickness="0" UseAeroCaptionButtons="False"/>
     </WindowChrome.WindowChrome>
@@ -66,44 +66,44 @@
                     <Button x:Name="BtnSysUser" Click="BtnSysUser_Click" Margin="2" Padding="4,7" Cursor="Hand" BorderThickness="1">
                         <StackPanel>
                             <Image x:Name="ImgSysUser" Width="22" Height="22" HorizontalAlignment="Center"/>
-                            <TextBlock Text="User Folder" FontSize="10" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+                            <TextBlock Text="User Folder" FontSize="10" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Margin="0,4,0,0"/>
                         </StackPanel>
                     </Button>
                     <Button x:Name="BtnSysSettings" Click="BtnSysSettings_Click" Margin="2" Padding="4,7" Cursor="Hand" BorderThickness="1">
                         <StackPanel>
                             <Image x:Name="ImgSysSettings" Width="22" Height="22" HorizontalAlignment="Center"/>
-                            <TextBlock Text="Win Settings" FontSize="10" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+                            <TextBlock Text="Win Settings" FontSize="10" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Margin="0,4,0,0"/>
                         </StackPanel>
                     </Button>
                     <Button x:Name="BtnSysControl" Click="BtnSysControl_Click" Margin="2" Padding="4,7" Cursor="Hand" BorderThickness="1">
                         <StackPanel>
                             <Image x:Name="ImgSysControl" Width="22" Height="22" HorizontalAlignment="Center"/>
-                            <TextBlock Text="Control Panel" FontSize="10" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+                            <TextBlock Text="Control Panel" FontSize="10" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Margin="0,4,0,0"/>
                         </StackPanel>
                     </Button>
                     <Button x:Name="BtnSysAdminTools" Click="BtnSysAdminTools_Click" MouseRightButtonUp="BtnSysAdminTools_RightClick" Margin="2" Padding="4,7" Cursor="Hand" BorderThickness="1"
                             ToolTip="Windows Administrator Tools (Left-click: Folder, Right-click: Quick Tools)">
                         <StackPanel>
                             <Image x:Name="ImgSysAdminTools" Width="22" Height="22" HorizontalAlignment="Center"/>
-                            <TextBlock Text="Admin Tools" FontSize="10" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+                            <TextBlock Text="Admin Tools" FontSize="10" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Margin="0,4,0,0"/>
                         </StackPanel>
                     </Button>
                     <Button x:Name="BtnSysGodMode" Click="BtnSysGodMode_Click" Margin="2" Padding="4,7" Cursor="Hand" BorderThickness="1">
                         <StackPanel>
                             <Image x:Name="ImgSysGodMode" Width="22" Height="22" HorizontalAlignment="Center"/>
-                            <TextBlock Text="God Mode" FontSize="10" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+                            <TextBlock Text="God Mode" FontSize="10" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Margin="0,4,0,0"/>
                         </StackPanel>
                     </Button>
                     <Button x:Name="BtnSysStats" Click="BtnSysStats_Click" Margin="2" Padding="4,7" Cursor="Hand" BorderThickness="1">
                         <StackPanel>
                             <Image x:Name="ImgSysStats" Width="22" Height="22" HorizontalAlignment="Center"/>
-                            <TextBlock Text="Resources" FontSize="10" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+                            <TextBlock Text="Resources" FontSize="10" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Margin="0,4,0,0"/>
                         </StackPanel>
                     </Button>
                     <Button x:Name="BtnSysThemes" Click="BtnSysThemes_Click" Margin="2" Padding="4,7" Cursor="Hand" BorderThickness="1">
                         <StackPanel>
                             <Image x:Name="ImgSysThemes" Width="22" Height="22" HorizontalAlignment="Center"/>
-                            <TextBlock Text="Settings" FontSize="10" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+                            <TextBlock Text="Settings" FontSize="10" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Margin="0,4,0,0"/>
                         </StackPanel>
                     </Button>
                 </UniformGrid>
@@ -146,7 +146,11 @@
             <!-- Footer: User & Power -->
             <Border x:Name="FooterBorder" Grid.Row="4" BorderThickness="0,1,0,0" Padding="0,10,0,0" Margin="0,10,0,0">
                 <Grid>
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0">
                         <Border x:Name="FooterAvatarBorder" Width="26" Height="26" CornerRadius="13" ClipToBounds="True" Margin="0,0,9,0" BorderThickness="1">
                             <Grid>
                                 <TextBlock x:Name="TxtFooterInitial" Text="U" FontSize="12" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
@@ -155,13 +159,13 @@
                         </Border>
                         <TextBlock x:Name="TxtFooterUser" Text="User" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
                     </StackPanel>
-                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                        <Button x:Name="BtnPowerLock" Click="BtnPowerLock_Click" Content="Lock" Padding="10,5" Margin="3,0" BorderThickness="1" Cursor="Hand"/>
-                        <Button x:Name="BtnPowerSleep" Click="BtnPowerSleep_Click" Content="Sleep" Padding="10,5" Margin="3,0" BorderThickness="1" Cursor="Hand"/>
-                        <Button x:Name="BtnPowerSignOut" Click="BtnPowerSignOut_Click" Content="Sign Out" Padding="10,5" Margin="3,0" BorderThickness="1" Cursor="Hand"/>
-                        <Button x:Name="BtnPowerRestart" Click="BtnPowerRestart_Click" Content="Restart" Padding="10,5" Margin="3,0" BorderThickness="1" Cursor="Hand"/>
-                        <Button x:Name="BtnPowerShutdown" Click="BtnPowerShutdown_Click" Content="Shut Down" Padding="10,5" Margin="3,0" BorderThickness="1" Cursor="Hand"/>
-                    </StackPanel>
+                    <WrapPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <Button x:Name="BtnPowerLock" Click="BtnPowerLock_Click" Content="Lock" Padding="10,5" Margin="3,2" BorderThickness="1" Cursor="Hand"/>
+                        <Button x:Name="BtnPowerSleep" Click="BtnPowerSleep_Click" Content="Sleep" Padding="10,5" Margin="3,2" BorderThickness="1" Cursor="Hand"/>
+                        <Button x:Name="BtnPowerSignOut" Click="BtnPowerSignOut_Click" Content="Sign Out" Padding="10,5" Margin="3,2" BorderThickness="1" Cursor="Hand"/>
+                        <Button x:Name="BtnPowerRestart" Click="BtnPowerRestart_Click" Content="Restart" Padding="10,5" Margin="3,2" BorderThickness="1" Cursor="Hand"/>
+                        <Button x:Name="BtnPowerShutdown" Click="BtnPowerShutdown_Click" Content="Shut Down" Padding="10,5" Margin="3,2" BorderThickness="1" Cursor="Hand"/>
+                    </WrapPanel>
                 </Grid>
             </Border>
         </Grid>

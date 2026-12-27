@@ -594,6 +594,7 @@ namespace GrouvyaDesktop.Services
                 group.Children.Add(new GeometryDrawing(imgBrush, null, new RectangleGeometry(bgRect)));
 
                 var db = new DrawingBrush(group) { Stretch = Stretch.UniformToFill };
+                GpuAccelerationService.ConfigureBrushCaching(db);
                 return db;
             }
         }
@@ -892,6 +893,7 @@ namespace GrouvyaDesktop.Services
         {
             try
             {
+                GpuAccelerationService.AttachWindow(window);
                 IntPtr hwnd = new WindowInteropHelper(window).Handle;
                 if (hwnd == IntPtr.Zero) return;
 

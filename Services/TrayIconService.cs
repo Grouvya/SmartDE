@@ -19,7 +19,7 @@ namespace GrouvyaDesktop.Services
         public static List<TrayAppItem> GetActiveTrayIcons()
         {
             var result = new List<TrayAppItem>();
-            var candidates = new List<(string ExePath, string FileNameNoExt, string Tooltip, bool IsPromoted)>();
+            var candidates = new List<(string ExePath, string FileNameNoExt, string Tooltip, bool IsPromoted, byte[]? Snapshot)>();
 
             try
             {
@@ -50,8 +50,9 @@ namespace GrouvyaDesktop.Services
                         string tooltip = sub.GetValue("InitialTooltip")?.ToString()?.Trim() ?? "";
                         if (string.IsNullOrWhiteSpace(tooltip)) tooltip = fileNameNoExt;
                         bool promoted = sub.GetValue("IsPromoted") is int iv && iv == 1;
+                        byte[]? snapshot = sub.GetValue("IconSnapshot") as byte[];
 
-                        candidates.Add((exePath, fileNameNoExt, tooltip, promoted));
+                        candidates.Add((exePath, fileNameNoExt, tooltip, promoted, snapshot));
                     }
                     catch { }
                 }
@@ -61,7 +62,7 @@ namespace GrouvyaDesktop.Services
             if (candidates.Count == 0) return result;
 
             var candidateNames = new HashSet<string>(candidates.Select(c => c.FileNameNoExt), StringComparer.OrdinalIgnoreCase);
-            var runningByName = new Dictionary<string, Process>(StringComparer.OrdinalIgnoreCase);
+            var runningByName = new Dictionary<string, (int Pid, IntPtr Hwnd, string ProcessName)>(StringComparer.OrdinalIgnoreCase);
             var allProcs = Process.GetProcesses();
             try
             {
@@ -69,8 +70,14 @@ namespace GrouvyaDesktop.Services
                 {
                     try
                     {
-                        if (candidateNames.Contains(p.ProcessName))
-                            runningByName.TryAdd(p.ProcessName, p);
+                        if (!candidateNames.Contains(p.ProcessName)) continue;
+                        IntPtr mh = IntPtr.Zero;
+                        try { mh = p.MainWindowHandle; } catch { }
+                        if (!runningByName.TryGetValue(p.ProcessName, out var existing) ||
+                            (existing.Hwnd == IntPtr.Zero && mh != IntPtr.Zero))
+                        {
+                            runningByName[p.ProcessName] = (p.Id, mh, p.ProcessName);
+                        }
                     }
                     catch { }
                 }
@@ -79,19 +86,18 @@ namespace GrouvyaDesktop.Services
                 {
                     try
                     {
-                        if (!runningByName.TryGetValue(c.FileNameNoExt, out var matchedProc)) continue;
-                        IntPtr hwnd = IntPtr.Zero;
-                        try { hwnd = matchedProc.MainWindowHandle; } catch { }
+                        if (!runningByName.TryGetValue(c.FileNameNoExt, out var matched)) continue;
+                        var icon = IconHelper.GetIconForPath(c.ExePath) ?? DecodeSnapshotIcon(c.Snapshot);
                         result.Add(new TrayAppItem
                         {
                             Name = c.FileNameNoExt,
                             Tooltip = c.Tooltip,
-                            ProcessName = matchedProc.ProcessName,
+                            ProcessName = matched.ProcessName,
                             ExecutablePath = c.ExePath,
                             IsPromoted = c.IsPromoted,
-                            ProcessId = matchedProc.Id,
-                            Hwnd = hwnd,
-                            Icon = IconHelper.GetIconForPath(c.ExePath)
+                            ProcessId = matched.Pid,
+                            Hwnd = matched.Hwnd,
+                            Icon = icon
                         });
                     }
                     catch { }
@@ -109,6 +115,23 @@ namespace GrouvyaDesktop.Services
                 .OrderByDescending(t => t.IsPromoted)
                 .ThenBy(t => t.Name, StringComparer.OrdinalIgnoreCase)
                 .ToList();
+        }
+
+        private static System.Windows.Media.ImageSource? DecodeSnapshotIcon(byte[]? pngBytes)
+        {
+            if (pngBytes == null || pngBytes.Length < 16) return null;
+            try
+            {
+                using var ms = new MemoryStream(pngBytes);
+                var bi = new System.Windows.Media.Imaging.BitmapImage();
+                bi.BeginInit();
+                bi.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+                bi.StreamSource = ms;
+                bi.EndInit();
+                bi.Freeze();
+                return bi;
+            }
+            catch { return null; }
         }
 
         private static string ResolveKnownFolderPath(string path)

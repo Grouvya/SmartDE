@@ -28,6 +28,7 @@ namespace GrouvyaDesktop.Views
         public EmojiFolderIconWindow()
         {
             InitializeComponent();
+            ContentAwareWindowHelper.Attach(this, preferredWidth: 700, preferredHeight: 580);
             SourceInitialized += (_, _) => { Win32ShellService.PinToAllWorkspaces(this); ThemeEngine.ApplyGlassBackdrop(this, rounded: true); };
             Closing += (_, e) => { if (!App.IsShuttingDown) { e.Cancel = true; Hide(); } };
             MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed) try { DragMove(); } catch { } };

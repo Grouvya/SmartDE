@@ -15,6 +15,195 @@ namespace GrouvyaDesktop.Services
         private static bool _cacheIncludesStoreApps;
         private static bool _cacheIncludesWslApps;
 
+        // Live auto-discovery watchers for Windows Start Menu, Store/MSIX packages, and WSL .desktop apps
+        private static readonly object _watchLock = new();
+        private static readonly List<FileSystemWatcher> _watchers = new();
+        private static System.Threading.Timer? _debounceTimer;
+        private static System.Threading.Timer? _wslPollTimer;
+        private static bool _autoDiscoveryStarted;
+        private static bool _pendingStoreRefresh;
+        private static bool _pendingWslRefresh;
+        private static int _refreshInFlight;
+        private static string? _lastWslDesktopSignature;
+        private static HashSet<string>? _knownAppNames;
+
+        /// <summary>
+        /// Fired whenever installed Windows or WSL apps change. Args: (allApps, newlyAddedApps).
+        /// </summary>
+        public static event Action<List<AppEntry>, List<AppEntry>>? AppsUpdated;
+
+        public static void StartAutoDiscovery()
+        {
+            lock (_watchLock)
+            {
+                if (_autoDiscoveryStarted) return;
+                _autoDiscoveryStarted = true;
+
+                TryAddWatcher(Environment.GetFolderPath(Environment.SpecialFolder.CommonStartMenu), "*.lnk", includeSubdirs: true, isStore: false);
+                TryAddWatcher(Environment.GetFolderPath(Environment.SpecialFolder.StartMenu), "*.lnk", includeSubdirs: true, isStore: false);
+
+                // MSIX / Microsoft Store apps install under %LOCALAPPDATA%\Packages
+                string pkgsDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Packages");
+                TryAddWatcher(pkgsDir, "*", includeSubdirs: false, isStore: true);
+
+                _debounceTimer = new System.Threading.Timer(_ => RunDebouncedRefresh(), null,
+                    System.Threading.Timeout.Infinite, System.Threading.Timeout.Infinite);
+
+                // Poll running WSL distros every 12s for newly installed .desktop files (never boots stopped distros)
+                _wslPollTimer = new System.Threading.Timer(_ => PollRunningWslApps(), null,
+                    TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(12));
+            }
+        }
+
+        public static void StopAutoDiscovery()
+        {
+            lock (_watchLock)
+            {
+                _autoDiscoveryStarted = false;
+                try { _debounceTimer?.Dispose(); } catch { }
+                _debounceTimer = null;
+                try { _wslPollTimer?.Dispose(); } catch { }
+                _wslPollTimer = null;
+                foreach (var w in _watchers)
+                {
+                    try { w.EnableRaisingEvents = false; w.Dispose(); } catch { }
+                }
+                _watchers.Clear();
+            }
+        }
+
+        private static void ArmDebounceTimerLocked(int dueMs)
+        {
+            try { _debounceTimer?.Change(dueMs, System.Threading.Timeout.Infinite); }
+            catch (ObjectDisposedException) { }
+        }
+
+        public static void NotifyExternalAppsChanged(bool includeStoreApps = true, bool includeWslApps = true)
+        {
+            lock (_watchLock)
+            {
+                if (includeStoreApps) _pendingStoreRefresh = true;
+                if (includeWslApps) _pendingWslRefresh = true;
+                ArmDebounceTimerLocked(1200);
+            }
+        }
+
+        private static void TryAddWatcher(string dir, string filter, bool includeSubdirs, bool isStore)
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) return;
+                var fsw = new FileSystemWatcher(dir, filter)
+                {
+                    IncludeSubdirectories = includeSubdirs,
+                    InternalBufferSize = 32768,
+                    NotifyFilter = isStore
+                        ? NotifyFilters.DirectoryName
+                        : NotifyFilters.FileName | NotifyFilters.CreationTime | NotifyFilters.LastWrite
+                };
+                void ScheduleChange()
+                {
+                    lock (_watchLock)
+                    {
+                        if (isStore) _pendingStoreRefresh = true;
+                        ArmDebounceTimerLocked(1800);
+                    }
+                }
+                void OnChange(object? s, FileSystemEventArgs e) => ScheduleChange();
+                fsw.Created += OnChange;
+                fsw.Deleted += OnChange;
+                fsw.Renamed += (s, e) => ScheduleChange();
+                fsw.Error += (_, _) => ScheduleChange();
+                if (!isStore) fsw.Changed += OnChange;
+                fsw.EnableRaisingEvents = true;
+                _watchers.Add(fsw);
+            }
+            catch { }
+        }
+
+        private static void PollRunningWslApps()
+        {
+            try
+            {
+                if (!ConfigService.Current.EnableWslDesktopIntegration) return;
+                string sig = WslService.GetRunningWslDesktopSignature();
+                if (string.IsNullOrEmpty(sig)) return;
+
+                bool changed = false;
+                lock (_watchLock)
+                {
+                    if (_lastWslDesktopSignature == null)
+                    {
+                        _lastWslDesktopSignature = sig;
+                    }
+                    else if (!string.Equals(_lastWslDesktopSignature, sig, StringComparison.Ordinal))
+                    {
+                        _lastWslDesktopSignature = sig;
+                        _pendingWslRefresh = true;
+                        changed = true;
+                    }
+                }
+                if (changed)
+                {
+                    lock (_watchLock)
+                        ArmDebounceTimerLocked(1200);
+                }
+            }
+            catch { }
+        }
+
+        private static void RunDebouncedRefresh()
+        {
+            if (System.Threading.Interlocked.Exchange(ref _refreshInFlight, 1) != 0) return;
+            try
+            {
+                bool doStore;
+                bool doWsl;
+                lock (_watchLock)
+                {
+                    doStore = _pendingStoreRefresh;
+                    doWsl = _pendingWslRefresh;
+                    _pendingStoreRefresh = false;
+                    _pendingWslRefresh = false;
+                }
+
+                if (doStore) StoreAppService.InvalidateCache();
+                if (doWsl) WslService.InvalidateAppCache();
+
+                HashSet<string>? prevNames;
+                lock (_cacheLock)
+                {
+                    prevNames = _knownAppNames != null
+                        ? new HashSet<string>(_knownAppNames, StringComparer.OrdinalIgnoreCase)
+                        : (_cachedApps != null ? new HashSet<string>(_cachedApps.Select(a => a.Name), StringComparer.OrdinalIgnoreCase) : null);
+                }
+
+                var fresh = GetAllApps(forceRefresh: true);
+                var added = prevNames == null
+                    ? new List<AppEntry>()
+                    : fresh.Where(a => !prevNames.Contains(a.Name)).ToList();
+
+                lock (_cacheLock)
+                    _knownAppNames = new HashSet<string>(fresh.Select(a => a.Name), StringComparer.OrdinalIgnoreCase);
+
+                if (added.Count > 0)
+                {
+                    string body = added.Count == 1
+                        ? $"Added '{added[0].Name}' to Start Menu."
+                        : $"Added {added.Count} apps to Start Menu: {string.Join(", ", added.Take(3).Select(a => a.Name))}{(added.Count > 3 ? "..." : "")}";
+                    AppLog.Write($"AppDiscovery: {body}");
+                    NotificationService.AddToast("Apps Updated", added.Count == 1 ? "New App Added to Menu" : $"{added.Count} New Apps Added", body);
+                }
+
+                AppsUpdated?.Invoke(fresh, added);
+            }
+            catch { }
+            finally
+            {
+                System.Threading.Interlocked.Exchange(ref _refreshInFlight, 0);
+            }
+        }
+
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
         private struct NETRESOURCE
         {
@@ -37,6 +226,16 @@ namespace GrouvyaDesktop.Services
         [DllImport("mpr.dll")]
         private static extern int WNetCloseEnum(IntPtr hEnum);
 
+        public static List<AppEntry>? TryGetCachedApps()
+        {
+            bool wantStoreApps = ConfigService.Current.ShowStoreApps;
+            bool wantWslApps = ConfigService.Current.EnableWslDesktopIntegration;
+            var snap = _cachedApps;
+            if (snap != null && _cacheIncludesStoreApps == wantStoreApps && _cacheIncludesWslApps == wantWslApps)
+                return new List<AppEntry>(snap);
+            return null;
+        }
+
         public static List<AppEntry> GetAllApps(bool forceRefresh = false)
         {
             lock (_cacheLock)
@@ -44,7 +243,7 @@ namespace GrouvyaDesktop.Services
                 bool wantStoreApps = ConfigService.Current.ShowStoreApps;
                 bool wantWslApps = ConfigService.Current.EnableWslDesktopIntegration;
                 if (_cachedApps != null && !forceRefresh && _cacheIncludesStoreApps == wantStoreApps && _cacheIncludesWslApps == wantWslApps)
-                    return _cachedApps;
+                    return new List<AppEntry>(_cachedApps);
 
                 var apps = new List<AppEntry>();
                 var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -84,14 +283,23 @@ namespace GrouvyaDesktop.Services
 
                         var (target, args) = IconHelper.ResolveShortcut(file);
                         string category = InferCategory(name, file, dir);
+                        string resolvedTarget = string.IsNullOrWhiteSpace(target) ? file : target;
+                        bool isNew = false;
+                        try
+                        {
+                            DateTime createdUtc = File.GetCreationTimeUtc(file);
+                            isNew = (DateTime.UtcNow - createdUtc).TotalDays <= 7;
+                        }
+                        catch { }
                         apps.Add(new AppEntry
                         {
                             Name = name,
-                            TargetPath = string.IsNullOrWhiteSpace(target) ? file : target,
+                            TargetPath = resolvedTarget,
                             Arguments = args,
                             Category = category,
                             Icon = IconHelper.GetIconForPath(file),
-                            IsSystemItem = false
+                            IsSystemItem = false,
+                            IsNew = isNew
                         });
                     }
                 }
@@ -180,7 +388,8 @@ namespace GrouvyaDesktop.Services
                             TargetPath = $"{scheme}://{wslApp.Distro}/{wslApp.Exec}",
                             Category = "WSL Linux Apps",
                             Icon = appIcon,
-                            IsSystemItem = false
+                            IsSystemItem = false,
+                            IsNew = wslApp.IsNew
                         });
                     }
                 }
@@ -193,8 +402,9 @@ namespace GrouvyaDesktop.Services
                     .OrderByDescending(a => a.IsSystemItem)
                     .ThenBy(a => a.Name, StringComparer.OrdinalIgnoreCase)
                     .ToList();
+                _knownAppNames ??= new HashSet<string>(_cachedApps.Select(a => a.Name), StringComparer.OrdinalIgnoreCase);
 
-                return _cachedApps;
+                return new List<AppEntry>(_cachedApps);
             }
         }
 

@@ -253,14 +253,18 @@ namespace GrouvyaDesktop.Views
             }
         }
 
-        private void BtnCapPin_Click(object sender, RoutedEventArgs e)
+        private async void BtnCapPin_Click(object sender, RoutedEventArgs e)
         {
-            ActionBar.Visibility = Visibility.Collapsed;
-            Hide();
-            System.Threading.Thread.Sleep(100);
-            var bmpSrc = CaptureRegion(_pendingRegion.Px, _pendingRegion.Py, _pendingRegion.Pw, _pendingRegion.Ph);
-            if (bmpSrc != null)
-                ShowPinnedCapture(bmpSrc);
+            try
+            {
+                ActionBar.Visibility = Visibility.Collapsed;
+                Hide();
+                await System.Threading.Tasks.Task.Delay(100);
+                var bmpSrc = CaptureRegion(_pendingRegion.Px, _pendingRegion.Py, _pendingRegion.Pw, _pendingRegion.Ph);
+                if (bmpSrc != null)
+                    ShowPinnedCapture(bmpSrc);
+            }
+            catch { }
         }
 
         private void BtnCapRecord_Click(object sender, RoutedEventArgs e)
@@ -288,6 +292,39 @@ namespace GrouvyaDesktop.Views
                     NotificationService.AddToast("Screen Recorder", "ffmpeg not found", "Install ffmpeg on PATH to record video regions.");
                     return;
                 }
+                int stopGuard = 0;
+                void StopRecorder(bool notify)
+                {
+                    if (System.Threading.Interlocked.Exchange(ref stopGuard, 1) != 0) return;
+                    _ = System.Threading.Tasks.Task.Run(() =>
+                    {
+                        try
+                        {
+                            if (!proc.HasExited)
+                            {
+                                try { proc.StandardInput.WriteLine("q"); proc.StandardInput.Flush(); } catch { }
+                                if (!proc.WaitForExit(3000))
+                                {
+                                    try { proc.Kill(entireProcessTree: true); } catch { }
+                                }
+                            }
+                        }
+                        catch
+                        {
+                            try { proc.Kill(entireProcessTree: true); } catch { }
+                        }
+                        finally
+                        {
+                            try { proc.Dispose(); } catch { }
+                        }
+                        if (notify)
+                        {
+                            Application.Current?.Dispatcher?.BeginInvoke(() =>
+                                NotificationService.AddToast("Screen Recorder", "Recording Saved", Path.GetFileName(outFile)));
+                        }
+                    });
+                }
+
                 var stopWin = new Window
                 {
                     Width = 170,
@@ -311,10 +348,10 @@ namespace GrouvyaDesktop.Views
                 };
                 btn.Click += (_, _) =>
                 {
-                    try { proc.StandardInput.WriteLine("q"); proc.WaitForExit(3000); } catch { try { proc.Kill(); } catch { } }
+                    StopRecorder(notify: true);
                     stopWin.Close();
-                    NotificationService.AddToast("Screen Recorder", "Recording Saved", Path.GetFileName(outFile));
                 };
+                stopWin.Closed += (_, _) => StopRecorder(notify: false);
                 stopWin.Content = btn;
                 stopWin.Show();
             }

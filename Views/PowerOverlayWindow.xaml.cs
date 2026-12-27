@@ -9,6 +9,7 @@ namespace GrouvyaDesktop.Views
         public PowerOverlayWindow()
         {
             InitializeComponent();
+            ContentAwareWindowHelper.Attach(this);
             SourceInitialized += (_, _) =>
             {
                 Win32ShellService.PinToAllWorkspaces(this);
@@ -61,14 +62,14 @@ namespace GrouvyaDesktop.Views
         private void BtnHibernate_Click(object sender, RoutedEventArgs e)
         {
             Hide();
-            try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("shutdown.exe", "/h") { CreateNoWindow = true, UseShellExecute = false }); } catch { }
+            try { using var _ = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("shutdown.exe", "/h") { CreateNoWindow = true, UseShellExecute = false }); } catch { }
         }
         private void BtnTimerShutdown_Click(object sender, RoutedEventArgs e)
         {
             Hide();
             try
             {
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("shutdown.exe", "/s /t 1800") { CreateNoWindow = true, UseShellExecute = false });
+                using var _ = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("shutdown.exe", "/s /t 1800") { CreateNoWindow = true, UseShellExecute = false });
                 NotificationService.AddToast("Power Timer", "Shutdown Scheduled", "PC will shut down in 30 minutes.");
             }
             catch { }
@@ -78,7 +79,7 @@ namespace GrouvyaDesktop.Views
             Hide();
             try
             {
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("shutdown.exe", "/a") { CreateNoWindow = true, UseShellExecute = false });
+                using var _ = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("shutdown.exe", "/a") { CreateNoWindow = true, UseShellExecute = false });
                 NotificationService.AddToast("Power Timer", "Timer Cancelled", "Scheduled shutdown cancelled.");
             }
             catch { }

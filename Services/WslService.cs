@@ -27,6 +27,7 @@ namespace GrouvyaDesktop.Services
         public string Distro { get; set; } = "";
         public string Categories { get; set; } = "";
         public bool IsTerminal { get; set; }
+        public bool IsNew { get; set; }
     }
 
     public static class WslService
@@ -151,6 +152,47 @@ namespace GrouvyaDesktop.Services
             }
         }
 
+        private static (bool Exited, int ExitCode, string StdOut, string StdErr) RunProcessCapture(
+            ProcessStartInfo psi, int timeoutMs, string? stdinText = null)
+        {
+            using var p = Process.Start(psi);
+            if (p == null) return (false, -1, "", "Failed to start process.");
+
+            var outTask = psi.RedirectStandardOutput
+                ? p.StandardOutput.ReadToEndAsync()
+                : System.Threading.Tasks.Task.FromResult("");
+            var errTask = psi.RedirectStandardError
+                ? p.StandardError.ReadToEndAsync()
+                : System.Threading.Tasks.Task.FromResult("");
+
+            if (psi.RedirectStandardInput)
+            {
+                try
+                {
+                    if (!string.IsNullOrEmpty(stdinText))
+                        p.StandardInput.WriteLine(stdinText);
+                    p.StandardInput.Close();
+                }
+                catch { }
+            }
+
+            bool exited = p.WaitForExit(timeoutMs);
+            if (!exited)
+            {
+                try { p.Kill(entireProcessTree: true); } catch { }
+                try { p.WaitForExit(1000); } catch { }
+                string partialOut = outTask.Wait(250) ? outTask.Result : "";
+                string partialErr = errTask.Wait(250) ? errTask.Result : "Process timed out.";
+                return (false, -1, partialOut, partialErr);
+            }
+
+            string stdOut = outTask.Wait(1000) ? outTask.Result : "";
+            string stdErr = errTask.Wait(1000) ? errTask.Result : "";
+            int code = -1;
+            try { code = p.ExitCode; } catch { }
+            return (true, code, stdOut, stdErr);
+        }
+
         private static readonly object _distroCacheLock = new();
         private static List<WslDistroInfo>? _cachedDistros;
         private static DateTime _cachedDistrosAt = DateTime.MinValue;
@@ -175,11 +217,7 @@ namespace GrouvyaDesktop.Services
                     CreateNoWindow = true,
                     StandardOutputEncoding = Encoding.Unicode
                 };
-                using var proc = Process.Start(psi);
-                if (proc == null) return list;
-                _ = proc.StandardError.ReadToEndAsync();
-                string output = proc.StandardOutput.ReadToEnd();
-                proc.WaitForExit(4000);
+                var (_, _, output, _) = RunProcessCapture(psi, 4000);
 
                 var lines = output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
                 foreach (var raw in lines.Skip(1)) // skip header "NAME STATE VERSION"
@@ -226,33 +264,24 @@ namespace GrouvyaDesktop.Services
 
         private static readonly object _wslAppLock = new();
         private static List<WslDesktopApp>? _cachedWslApps;
+        private static readonly Dictionary<string, List<WslDesktopApp>> _cachedPerDistroApps = new(StringComparer.OrdinalIgnoreCase);
         private static DateTime _cachedWslAppsAt = DateTime.MinValue;
 
-        public static void InvalidateAppCache()
+        public static void InvalidateAppCache(bool clearStoppedDistros = false)
         {
             lock (_wslAppLock)
             {
                 _cachedWslApps = null;
                 _cachedWslAppsAt = DateTime.MinValue;
+                if (clearStoppedDistros)
+                    _cachedPerDistroApps.Clear();
             }
         }
 
         public static string GetWslUncRoot(string distro)
         {
             if (string.IsNullOrWhiteSpace(distro)) return @"\\wsl.localhost";
-            string modern = $@"\\wsl.localhost\{distro}";
-            try
-            {
-                if (Directory.Exists(modern)) return modern;
-            }
-            catch { }
-            string legacy = $@"\\wsl$\{distro}";
-            try
-            {
-                if (Directory.Exists(legacy)) return legacy;
-            }
-            catch { }
-            return modern;
+            return $@"\\wsl.localhost\{distro}";
         }
 
         public static (string? Distro, string WslPath) WindowsPathToWsl(string winPath)
@@ -287,7 +316,7 @@ namespace GrouvyaDesktop.Services
             return (null, "~");
         }
 
-        public static List<WslDesktopApp> GetAllWslApps(bool forceRefresh = false)
+        public static List<WslDesktopApp> GetAllWslApps(bool forceRefresh = false, bool rescanStopped = false)
         {
             lock (_wslAppLock)
             {
@@ -298,14 +327,29 @@ namespace GrouvyaDesktop.Services
             var result = new List<WslDesktopApp>();
             try
             {
-                var distros = GetDistros();
+                var distros = GetDistros(forceRefresh);
                 foreach (var d in distros)
                 {
                     // Skip Docker internal helper distros
                     if (d.Name.StartsWith("docker-desktop", StringComparison.OrdinalIgnoreCase))
                         continue;
 
-                    result.AddRange(GetDistroApps(d.Name));
+                    bool isRunning = d.State.Equals("Running", StringComparison.OrdinalIgnoreCase);
+                    List<WslDesktopApp>? existing;
+                    lock (_wslAppLock)
+                        _cachedPerDistroApps.TryGetValue(d.Name, out existing);
+
+                    // Avoid cold-booting stopped distros on periodic refreshes once we already have their app list
+                    if (!isRunning && !rescanStopped && existing != null)
+                    {
+                        result.AddRange(existing);
+                        continue;
+                    }
+
+                    var distroApps = GetDistroApps(d.Name);
+                    lock (_wslAppLock)
+                        _cachedPerDistroApps[d.Name] = distroApps;
+                    result.AddRange(distroApps);
                 }
             }
             catch { }
@@ -318,34 +362,246 @@ namespace GrouvyaDesktop.Services
             return result;
         }
 
+        public static List<string> GetRunningDistros()
+        {
+            var running = new List<string>();
+            try
+            {
+                var psi = new ProcessStartInfo
+                {
+                    FileName = GetWslExePath(),
+                    Arguments = "--list --running --quiet",
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    StandardOutputEncoding = Encoding.Unicode
+                };
+                var (_, _, output, _) = RunProcessCapture(psi, 3000);
+                foreach (var raw in output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    string clean = new string(raw.Where(c => !char.IsControl(c) && c != '\uFEFF' && c != '\0').ToArray()).Trim();
+                    if (!string.IsNullOrWhiteSpace(clean) &&
+                        !clean.StartsWith("docker-desktop", StringComparison.OrdinalIgnoreCase))
+                    {
+                        running.Add(clean);
+                    }
+                }
+            }
+            catch { }
+            return running;
+        }
+
+        private static List<string> GetDistroApplicationDirs(string uncRoot)
+        {
+            var dirs = new List<string>
+            {
+                Path.Combine(uncRoot, "usr", "share", "applications"),
+                Path.Combine(uncRoot, "usr", "local", "share", "applications"),
+                Path.Combine(uncRoot, "var", "lib", "snapd", "desktop", "applications"),
+                Path.Combine(uncRoot, "var", "lib", "flatpak", "exports", "share", "applications")
+            };
+            try
+            {
+                string homeRoot = Path.Combine(uncRoot, "home");
+                if (Directory.Exists(homeRoot))
+                {
+                    foreach (var userDir in Directory.EnumerateDirectories(homeRoot))
+                    {
+                        dirs.Add(Path.Combine(userDir, ".local", "share", "applications"));
+                    }
+                }
+            }
+            catch { }
+            return dirs;
+        }
+
+        /// <summary>
+        /// Lightweight signature of .desktop files across currently RUNNING WSL distros
+        /// using direct wsl.exe exec (avoids 20s \\wsl.localhost Plan9 stalls when elevated
+        /// and never wakes stopped distros) so newly installed Linux apps are auto-detected.
+        /// </summary>
+        public static string GetRunningWslDesktopSignature()
+        {
+            var sb = new StringBuilder();
+            try
+            {
+                const string sigScript =
+                    "for d in /usr/share/applications /usr/local/share/applications /var/lib/snapd/desktop/applications /var/lib/flatpak/exports/share/applications /home/*/.local/share/applications; do " +
+                    "[ -d \"$d\" ] && printf '%s@%s;' \"$(ls -1 \"$d\"/*.desktop 2>/dev/null | wc -l)\" \"$(stat -c '%Y' \"$d\" 2>/dev/null)\"; done";
+
+                foreach (var distro in GetRunningDistros().OrderBy(n => n, StringComparer.OrdinalIgnoreCase))
+                {
+                    var psi = new ProcessStartInfo
+                    {
+                        FileName = GetWslExePath(),
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
+                        UseShellExecute = false,
+                        CreateNoWindow = true
+                    };
+                    psi.ArgumentList.Add("-d");
+                    psi.ArgumentList.Add(distro);
+                    psi.ArgumentList.Add("--");
+                    psi.ArgumentList.Add("sh");
+                    psi.ArgumentList.Add("-c");
+                    psi.ArgumentList.Add(sigScript);
+                    var (exited, _, outp, _) = RunProcessCapture(psi, 3500);
+                    if (exited && !string.IsNullOrWhiteSpace(outp))
+                        sb.Append(distro).Append(':').Append(outp.Trim()).Append('|');
+                }
+            }
+            catch { }
+            return sb.ToString();
+        }
+
+        private static string GetWslIconCacheDir(string distro)
+        {
+            string safeDistro = System.Text.RegularExpressions.Regex.Replace(distro, @"[^a-zA-Z0-9._-]", "_");
+            string dir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "GrouvyaDesktop", "WslIcons", safeDistro);
+            try { Directory.CreateDirectory(dir); } catch { }
+            return dir;
+        }
+
         public static List<WslDesktopApp> GetDistroApps(string distro)
         {
             var list = new List<WslDesktopApp>();
             if (string.IsNullOrWhiteSpace(distro)) return list;
 
-            string root = GetWslUncRoot(distro);
-            string[] appDirs =
-            {
-                Path.Combine(root, "usr", "share", "applications"),
-                Path.Combine(root, "usr", "local", "share", "applications")
-            };
+            string winIconDir = GetWslIconCacheDir(distro);
+            var (_, wslIconDir) = WindowsPathToWsl(winIconDir);
 
-            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var dir in appDirs)
+            // Single-shot Python3 scanner inside WSL (~80ms vs 20,000ms+ \\wsl.localhost Plan9 timeout).
+            // Copies resolved .png icons once into the local Windows cache via /mnt/<drive> so WPF
+            // renders crisp Linux icons instantaneously without touching \\wsl.localhost.
+            const string pyScanner = @"
+import os, glob, re, shutil, time, sys
+cache_dir = sys.argv[1] if len(sys.argv) > 1 else ''
+dirs = ['/usr/share/applications', '/usr/local/share/applications', '/var/lib/snapd/desktop/applications', '/var/lib/flatpak/exports/share/applications']
+dirs += glob.glob('/home/*/.local/share/applications')
+seen = set()
+now = time.time()
+fc_rx = re.compile(r'\s+%[fFuUdDnNickvm]')
+def find_icon(icon):
+    if not icon: return ''
+    if icon.startswith('/'):
+        return icon if (os.path.isfile(icon) and icon.lower().endswith('.png')) else ''
+    for base in (
+        '/usr/share/icons/hicolor/48x48/apps',
+        '/usr/share/icons/hicolor/64x64/apps',
+        '/usr/share/icons/hicolor/128x128/apps',
+        '/usr/share/icons/hicolor/256x256/apps',
+        '/usr/share/icons/hicolor/32x32/apps',
+        '/usr/share/pixmaps',
+    ):
+        p = os.path.join(base, icon + '.png')
+        if os.path.isfile(p): return p
+    return ''
+for d in dirs:
+    if not os.path.isdir(d): continue
+    for fp in glob.glob(os.path.join(d, '*.desktop')):
+        try:
+            in_main = False
+            typ = name = comment = exe = icon = cats = ''
+            nodisp = hidden = term = False
+            with open(fp, 'r', encoding='utf-8', errors='ignore') as f:
+                for raw in f:
+                    s = raw.strip()
+                    if not s or s.startswith('#'): continue
+                    if s.startswith('[') and s.endswith(']'):
+                        in_main = (s.lower() == '[desktop entry]')
+                        continue
+                    if not in_main or '=' not in s: continue
+                    k, v = s.split('=', 1)
+                    k, v = k.strip(), v.strip()
+                    if k == 'Type': typ = v
+                    elif k == 'Name' and not name: name = v
+                    elif k == 'Comment' and not comment: comment = v
+                    elif k == 'Exec': exe = v
+                    elif k == 'Icon': icon = v
+                    elif k == 'Categories': cats = v
+                    elif k == 'NoDisplay': nodisp = (v.lower() == 'true')
+                    elif k == 'Hidden': hidden = (v.lower() == 'true')
+                    elif k == 'Terminal': term = (v.lower() == 'true')
+            if nodisp or hidden or typ.lower() != 'application' or not name or not exe: continue
+            clean_exe = fc_rx.sub('', exe).strip()
+            if not clean_exe: continue
+            key = name.lower()
+            if key in seen: continue
+            seen.add(key)
+            cached_name = ''
+            src_icon = find_icon(icon)
+            if src_icon and cache_dir:
+                safe = re.sub(r'[^a-zA-Z0-9._-]', '_', icon.lstrip('/')) + '.png'
+                dst = os.path.join(cache_dir, safe)
+                try:
+                    if not os.path.isfile(dst):
+                        shutil.copyfile(src_icon, dst)
+                    cached_name = safe
+                except Exception:
+                    cached_name = ''
+            is_new = '1' if (now - os.path.getmtime(fp)) <= 7*86400 else '0'
+            vals = [name, comment, clean_exe, icon, cached_name, cats, '1' if term else '0', is_new]
+            print('\t'.join(v.replace('\t', ' ').replace('\r', ' ').replace('\n', ' ') for v in vals))
+        except Exception:
+            pass
+";
+
+            try
             {
-                try
+                var psi = new ProcessStartInfo
                 {
-                    if (!Directory.Exists(dir)) continue;
-                    foreach (var file in Directory.EnumerateFiles(dir, "*.desktop"))
+                    FileName = GetWslExePath(),
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    StandardOutputEncoding = Encoding.UTF8
+                };
+                psi.ArgumentList.Add("-d");
+                psi.ArgumentList.Add(distro);
+                psi.ArgumentList.Add("--");
+                psi.ArgumentList.Add("python3");
+                psi.ArgumentList.Add("-c");
+                psi.ArgumentList.Add(pyScanner);
+                psi.ArgumentList.Add(wslIconDir);
+
+                var (exited, exitCode, output, _) = RunProcessCapture(psi, 10000);
+                if (exited && exitCode == 0)
+                {
+                    var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var line in output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
                     {
-                        var app = ParseDesktopFile(file, distro, root);
-                        if (app == null) continue;
-                        if (seen.Add(app.Name))
-                            list.Add(app);
+                        var parts = line.Split('\t');
+                        if (parts.Length < 8) continue;
+                        string name = parts[0].Trim();
+                        string exec = parts[2].Trim();
+                        if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(exec) || !seen.Add(name))
+                            continue;
+
+                        string iconFile = parts[4].Trim();
+                        string? iconPath = !string.IsNullOrEmpty(iconFile) ? Path.Combine(winIconDir, iconFile) : null;
+                        if (iconPath != null && !File.Exists(iconPath)) iconPath = null;
+
+                        list.Add(new WslDesktopApp
+                        {
+                            Name = name,
+                            Comment = parts[1].Trim(),
+                            Exec = exec,
+                            IconName = parts[3].Trim(),
+                            IconPath = iconPath,
+                            Distro = distro,
+                            Categories = parts[5].Trim(),
+                            IsTerminal = parts[6] == "1",
+                            IsNew = parts[7] == "1"
+                        });
                     }
+                    return list;
                 }
-                catch { }
             }
+            catch { }
 
             return list;
         }
@@ -455,11 +711,244 @@ namespace GrouvyaDesktop.Services
             return null;
         }
 
-        public static void LaunchWslApp(string distro, string execCommand, bool isTerminal = false)
+        private static readonly HashSet<string> KnownSudoBinaries = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "synaptic", "synaptic-pkexec", "gparted", "gparted-pkexec",
+            "timeshift", "timeshift-gtk", "timeshift-launcher",
+            "gufw", "gufw-pkexec", "grub-customizer", "bleachbit-root",
+            "wireshark", "zenmap", "unetbootin", "mintstick"
+        };
+
+        public static bool RequiresSudo(string execCommand)
+        {
+            if (string.IsNullOrWhiteSpace(execCommand)) return false;
+            string trimmed = execCommand.Trim();
+            if (trimmed.Contains("pkexec", StringComparison.OrdinalIgnoreCase) ||
+                trimmed.Contains("gksudo", StringComparison.OrdinalIgnoreCase) ||
+                trimmed.Contains("kdesudo", StringComparison.OrdinalIgnoreCase) ||
+                trimmed.Contains("gksu", StringComparison.OrdinalIgnoreCase) ||
+                trimmed.Contains("su-to-root", StringComparison.OrdinalIgnoreCase) ||
+                trimmed.StartsWith("sudo ", StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            string firstToken = trimmed.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries)[0].Trim('"', '\'');
+            if (firstToken.StartsWith("/sbin/", StringComparison.OrdinalIgnoreCase) ||
+                firstToken.StartsWith("/usr/sbin/", StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            string baseName = Path.GetFileName(firstToken);
+            return KnownSudoBinaries.Contains(baseName);
+        }
+
+        public static string StripElevationWrapper(string execCommand)
+        {
+            if (string.IsNullOrWhiteSpace(execCommand)) return "";
+            string s = execCommand.Trim();
+
+            // Strip leading pkexec / sudo / gksudo / kdesudo / gksu tokens & flags
+            string[] prefixes = { "pkexec ", "sudo ", "gksudo ", "kdesudo ", "gksu " };
+            bool stripped;
+            do
+            {
+                stripped = false;
+                foreach (var pfx in prefixes)
+                {
+                    if (s.StartsWith(pfx, StringComparison.OrdinalIgnoreCase))
+                    {
+                        s = s.Substring(pfx.Length).TrimStart();
+                        while (s.StartsWith("-"))
+                        {
+                            int sp = s.IndexOf(' ');
+                            if (sp < 0) { s = ""; break; }
+                            s = s.Substring(sp + 1).TrimStart();
+                        }
+                        stripped = true;
+                    }
+                }
+            } while (stripped);
+
+            // Convert wrapper scripts like synaptic-pkexec / gparted-pkexec to their underlying command
+            var parts = s.Split(new[] { ' ', '\t' }, 2, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length >= 1)
+            {
+                string cmd = parts[0];
+                string rest = parts.Length > 1 ? " " + parts[1] : "";
+                if (cmd.EndsWith("-pkexec", StringComparison.OrdinalIgnoreCase))
+                {
+                    string baseCmd = cmd.Substring(0, cmd.Length - "-pkexec".Length);
+                    if (!string.IsNullOrWhiteSpace(baseCmd))
+                        return baseCmd + rest;
+                }
+            }
+            return s;
+        }
+
+        public static (bool Success, string Error) VerifySudoPassword(string distro, string password)
         {
             try
             {
                 EnsureServiceRunning();
+                string wslExe = GetWslExePath();
+                var psi = new ProcessStartInfo
+                {
+                    FileName = wslExe,
+                    RedirectStandardInput = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                };
+                if (!string.IsNullOrWhiteSpace(distro))
+                {
+                    psi.ArgumentList.Add("-d");
+                    psi.ArgumentList.Add(distro);
+                }
+                psi.ArgumentList.Add("--");
+
+                if (string.IsNullOrEmpty(password))
+                {
+                    // Allow empty password only if user already has NOPASSWD sudo or is root
+                    psi.ArgumentList.Add("sh");
+                    psi.ArgumentList.Add("-c");
+                    psi.ArgumentList.Add("([ \"$(id -u)\" = \"0\" ] || sudo -n true) 2>/dev/null");
+                }
+                else
+                {
+                    psi.ArgumentList.Add("sudo");
+                    psi.ArgumentList.Add("-S");
+                    psi.ArgumentList.Add("-k");
+                    psi.ArgumentList.Add("-p");
+                    psi.ArgumentList.Add("");
+                    psi.ArgumentList.Add("-v");
+                }
+
+                var (exited, exitCode, _, _) = RunProcessCapture(psi, 8000, string.IsNullOrEmpty(password) ? null : password);
+                if (!exited)
+                    return (false, "Timed out verifying sudo password in WSL.");
+                if (exitCode == 0) return (true, "");
+                return (false, string.IsNullOrEmpty(password)
+                    ? $"Password required for sudo in {distro}."
+                    : $"Incorrect sudo password for {distro}.");
+            }
+            catch (Exception ex)
+            {
+                return (false, ex.Message);
+            }
+        }
+
+        private static string BuildWslGpuEnvPrefix()
+        {
+            if (!ConfigService.Current.EnableWslGpuAcceleration)
+                return "LIBGL_ALWAYS_SOFTWARE=1 ";
+            string? adapter = GpuAccelerationService.GetPreferredWslMesaAdapterName();
+            return !string.IsNullOrWhiteSpace(adapter)
+                ? $"MESA_D3D12_DEFAULT_ADAPTER_NAME={adapter} "
+                : "";
+        }
+
+        public static void LaunchWslAppWithSudo(string distro, string execCommand, string password, bool isTerminal = false)
+        {
+            try
+            {
+                EnsureServiceRunning();
+                string wslExe = GetWslExePath();
+                string innerCmd = StripElevationWrapper(execCommand);
+                if (string.IsNullOrWhiteSpace(innerCmd)) innerCmd = execCommand;
+
+                if (isTerminal)
+                {
+                    string escapedCmd = innerCmd.Replace("\"", "\\\"");
+                    string distroArg = string.IsNullOrWhiteSpace(distro) ? "" : $"-d {distro} ";
+                    var psi = new ProcessStartInfo
+                    {
+                        FileName = wslExe,
+                        Arguments = $"{distroArg}--cd ~ -- bash -lc \"sudo -E {escapedCmd}; exec bash\"",
+                        UseShellExecute = true
+                    };
+                    using var _ = Process.Start(psi);
+                    return;
+                }
+
+                // Allow local root X11 connections (needed for GTK/X11 admin tools like synaptic/gparted),
+                // authenticate sudo via stdin, then exec the app with clean /dev/null stdio & WSLg sockets.
+                string gpuEnv = BuildWslGpuEnvPrefix();
+                string authStep = string.IsNullOrEmpty(password)
+                    ? "true"
+                    : "sudo -S -p '' -v";
+                string launchBody =
+                    $"if command -v smartde-wsl-connector >/dev/null 2>&1; then " +
+                    $"exec sudo -n -E env {gpuEnv}DISPLAY=\"${{DISPLAY:-:0}}\" WAYLAND_DISPLAY=\"${{WAYLAND_DISPLAY:-wayland-0}}\" XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir PULSE_SERVER=unix:/mnt/wslg/PulseServer smartde-wsl-connector launch {innerCmd} </dev/null >/dev/null 2>&1; " +
+                    $"else exec sudo -n -E env {gpuEnv}DISPLAY=\"${{DISPLAY:-:0}}\" WAYLAND_DISPLAY=\"${{WAYLAND_DISPLAY:-wayland-0}}\" XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir PULSE_SERVER=unix:/mnt/wslg/PulseServer XDG_CURRENT_DESKTOP=SmartDE _JAVA_AWT_WM_NONREPARENTING=1 {innerCmd} </dev/null >/dev/null 2>&1; fi";
+
+                string shellScript =
+                    $"export PATH=\"$PATH:/usr/sbin:/sbin\"; " +
+                    $"command -v xhost >/dev/null 2>&1 && xhost +SI:localuser:root >/dev/null 2>&1 || true; " +
+                    $"({authStep}) && {{ {launchBody}; }}";
+
+                var psiGui = new ProcessStartInfo
+                {
+                    FileName = wslExe,
+                    RedirectStandardInput = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                };
+                if (!string.IsNullOrWhiteSpace(distro))
+                {
+                    psiGui.ArgumentList.Add("-d");
+                    psiGui.ArgumentList.Add(distro);
+                }
+                psiGui.ArgumentList.Add("--cd");
+                psiGui.ArgumentList.Add("~");
+                psiGui.ArgumentList.Add("--");
+                psiGui.ArgumentList.Add("bash");
+                psiGui.ArgumentList.Add("-lc");
+                psiGui.ArgumentList.Add(shellScript);
+
+                using var proc = Process.Start(psiGui);
+                if (proc != null)
+                {
+                    if (!string.IsNullOrEmpty(password))
+                        proc.StandardInput.WriteLine(password);
+                    proc.StandardInput.Close();
+                }
+            }
+            catch (Exception ex)
+            {
+                AppLog.Write($"LaunchWslAppWithSudo failed ({distro}): {execCommand} -> {ex.Message}");
+            }
+        }
+
+        public static void LaunchWslApp(string distro, string execCommand, bool isTerminal = false, bool forceSudo = false, string? displayName = null)
+        {
+            try
+            {
+                EnsureServiceRunning();
+                string targetDistro = !string.IsNullOrWhiteSpace(distro)
+                    ? distro
+                    : (GetDistros().FirstOrDefault(d => d.IsDefault)?.Name ?? "Ubuntu");
+
+                if (forceSudo || RequiresSudo(execCommand))
+                {
+                    var dispatcher = System.Windows.Application.Current?.Dispatcher;
+                    if (dispatcher != null)
+                    {
+                        dispatcher.BeginInvoke(() =>
+                        {
+                            try
+                            {
+                                var prompt = new Views.WslSudoPromptWindow(targetDistro, execCommand, isTerminal, displayName);
+                                prompt.Show();
+                                prompt.Activate();
+                            }
+                            catch (Exception ex)
+                            {
+                                AppLog.Write($"WslSudoPromptWindow failed: {ex.Message}");
+                            }
+                        });
+                        return;
+                    }
+                }
+
                 string wslExe = GetWslExePath();
                 if (isTerminal)
                 {
@@ -477,13 +966,14 @@ namespace GrouvyaDesktop.Services
                 {
                     // Launch WSLg GUI app with exec (no nohup &), keeping wsl.exe hidden
                     // so the WSLg session/sockets stay alive until the app exits.
-                    string envPrefix = ConfigService.Current.EnableWslSmartDeWindowChrome
-                        ? "XDG_CURRENT_DESKTOP=SmartDE GTK_CSD=0 QT_WAYLAND_DISABLE_WINDOWDECORATION=1 _JAVA_AWT_WM_NONREPARENTING=1 "
-                        : "";
+                    // Redirect stdio to /dev/null so GUI apps launched from WinExe never
+                    // block on stdin or exit with SIGPIPE when writing log output.
+                    string gpuEnv = BuildWslGpuEnvPrefix();
+                    string envPrefix = $"{gpuEnv}XDG_CURRENT_DESKTOP=SmartDE _JAVA_AWT_WM_NONREPARENTING=1 ";
                     string shellScript =
                         $"if command -v smartde-wsl-connector >/dev/null 2>&1; then " +
-                        $"exec smartde-wsl-connector launch {execCommand}; " +
-                        $"else exec {envPrefix}{execCommand}; fi";
+                        $"exec {gpuEnv}smartde-wsl-connector launch {execCommand} </dev/null >/dev/null 2>&1; " +
+                        $"else exec {envPrefix}{execCommand} </dev/null >/dev/null 2>&1; fi";
 
                     var psi = new ProcessStartInfo
                     {
@@ -554,12 +1044,10 @@ namespace GrouvyaDesktop.Services
 
                 if (!string.IsNullOrWhiteSpace(distroName))
                 {
-                    // Open Smart DE Files directly to the distro's Linux root/home and open WSL terminal
+                    // Open Smart DE Files directly to the distro's Linux root and open WSL terminal
                     string uncRoot = GetWslUncRoot(distroName);
-                    string homeDir = Path.Combine(uncRoot, "home");
-                    string openDir = Directory.Exists(homeDir) ? homeDir : uncRoot;
-                    Win32ShellService.OpenFolder(openDir, forceBuiltIn: true);
-                    LaunchWslTerminalInFolder(openDir, distroName);
+                    Win32ShellService.OpenFolder(uncRoot, forceBuiltIn: true);
+                    LaunchWslTerminalInFolder(uncRoot, distroName);
                 }
                 else
                 {
@@ -572,11 +1060,11 @@ namespace GrouvyaDesktop.Services
             }
         }
 
-        public const string ConnectorVersion = "19.9.85";
+        public const string ConnectorVersion = "19.9.96";
 
-        public static string? GetInstalledConnectorVersion(string distro)
+        private static (bool Exited, string? Version) ProbeInstalledConnectorVersion(string distro)
         {
-            if (string.IsNullOrWhiteSpace(distro)) return null;
+            if (string.IsNullOrWhiteSpace(distro)) return (false, null);
             try
             {
                 var psi = new ProcessStartInfo
@@ -594,15 +1082,15 @@ namespace GrouvyaDesktop.Services
                 psi.ArgumentList.Add("--");
                 psi.ArgumentList.Add("smartde-wsl-connector");
                 psi.ArgumentList.Add("--version");
-                using var p = Process.Start(psi);
-                if (p == null) return null;
-                _ = p.StandardError.ReadToEndAsync();
-                string ver = p.StandardOutput.ReadToEnd().Trim();
-                p.WaitForExit(3500);
-                return p.ExitCode == 0 && !string.IsNullOrWhiteSpace(ver) ? ver : null;
+                var (exited, exitCode, stdout, _) = RunProcessCapture(psi, 8000);
+                if (!exited) return (false, null);
+                string ver = stdout.Trim();
+                return (true, exitCode == 0 && !string.IsNullOrWhiteSpace(ver) ? ver : null);
             }
-            catch { return null; }
+            catch { return (false, null); }
         }
+
+        public static string? GetInstalledConnectorVersion(string distro) => ProbeInstalledConnectorVersion(distro).Version;
 
         public static void EnsureConnectorInstalledAndSyncedAll()
         {
@@ -613,7 +1101,9 @@ namespace GrouvyaDesktop.Services
                 {
                     if (d.Name.StartsWith("docker-desktop", StringComparison.OrdinalIgnoreCase))
                         continue;
-                    string? ver = GetInstalledConnectorVersion(d.Name);
+                    var (exited, ver) = ProbeInstalledConnectorVersion(d.Name);
+                    if (!exited)
+                        continue; // Distro busy / cold-booting — do not spuriously reinstall
                     if (ver != ConnectorVersion)
                     {
                         InstallConnectorInDistro(d.Name);
@@ -647,9 +1137,8 @@ namespace GrouvyaDesktop.Services
                 psi.ArgumentList.Add("sh");
                 psi.ArgumentList.Add("-c");
                 psi.ArgumentList.Add("command -v smartde-wsl-connector >/dev/null 2>&1");
-                using var p = Process.Start(psi);
-                p?.WaitForExit(3500);
-                return p?.ExitCode == 0;
+                var (exited, exitCode, _, _) = RunProcessCapture(psi, 3500);
+                return exited && exitCode == 0;
             }
             catch { return false; }
         }
@@ -712,24 +1201,18 @@ namespace GrouvyaDesktop.Services
                 psi.ArgumentList.Add("sh");
                 psi.ArgumentList.Add("-c");
                 psi.ArgumentList.Add(installCmd);
-                using var p = Process.Start(psi);
-                if (p == null) return (false, "Failed to start wsl.exe.");
+                var (exited, exitCode, stdout, stderr) = RunProcessCapture(psi, 30000);
 
-                var stderrTask = p.StandardError.ReadToEndAsync();
-                string stdout = p.StandardOutput.ReadToEnd();
-                p.WaitForExit(30000);
-                string stderr = stderrTask.GetAwaiter().GetResult();
-
-                if (p.ExitCode == 0 || IsConnectorInstalled(distro))
+                if ((exited && exitCode == 0) || IsConnectorInstalled(distro))
                 {
-                    AppLog.Write($"WslConnector: installed in '{distro}' (exit={p.ExitCode}).");
+                    AppLog.Write($"WslConnector: installed in '{distro}' (exit={exitCode}).");
                     ForceWslDefaultDesktopEnvironment(distro);
                     SyncThemeToWsl(distro);
                     return (true, $"Installed Smart DE WSL Connector in {distro}.");
                 }
-                string err = string.IsNullOrWhiteSpace(stderr) ? stdout : stderr;
-                AppLog.Write($"WslConnector: install failed in '{distro}' (exit={p.ExitCode}): {err.Trim()}");
-                return (false, $"Install failed (exit {p.ExitCode}): {err.Trim()}");
+                string err = !exited ? "Timed out installing connector." : (string.IsNullOrWhiteSpace(stderr) ? stdout : stderr);
+                AppLog.Write($"WslConnector: install failed in '{distro}' (exit={exitCode}): {err.Trim()}");
+                return (false, $"Install failed (exit {exitCode}): {err.Trim()}");
             }
             catch (Exception ex)
             {
@@ -748,7 +1231,8 @@ namespace GrouvyaDesktop.Services
                 else
                 {
                     foreach (var d in GetDistros())
-                        if (!d.Name.StartsWith("docker-desktop", StringComparison.OrdinalIgnoreCase))
+                        if (!d.Name.StartsWith("docker-desktop", StringComparison.OrdinalIgnoreCase) &&
+                            d.State.Equals("Running", StringComparison.OrdinalIgnoreCase))
                             targets.Add(d.Name);
                 }
 
@@ -770,7 +1254,7 @@ namespace GrouvyaDesktop.Services
                     psiRoot.ArgumentList.Add("--");
                     psiRoot.ArgumentList.Add("smartde-wsl-connector");
                     psiRoot.ArgumentList.Add("force-default");
-                    using (var pr = Process.Start(psiRoot)) { pr?.WaitForExit(5000); }
+                    RunProcessCapture(psiRoot, 5000);
 
                     AppLog.Write($"WslConnector: forced SmartDE as default desktop environment in '{d}' (root).");
                 }
@@ -794,8 +1278,7 @@ namespace GrouvyaDesktop.Services
                 };
                 psi.ArgumentList.Add("--terminate");
                 psi.ArgumentList.Add(distro);
-                using var p = Process.Start(psi);
-                p?.WaitForExit(5000);
+                RunProcessCapture(psi, 5000);
                 InvalidateAppCache();
             }
             catch { }
@@ -823,10 +1306,8 @@ namespace GrouvyaDesktop.Services
                 psi.ArgumentList.Add("sh");
                 psi.ArgumentList.Add("-c");
                 psi.ArgumentList.Add("ss -tlnpH 2>/dev/null || ss -tlnH 2>/dev/null");
-                using var p = Process.Start(psi);
-                if (p == null) return result;
-                string output = p.StandardOutput.ReadToEnd();
-                p.WaitForExit(3000);
+                var (exited, _, output, _) = RunProcessCapture(psi, 3000);
+                if (!exited) return result;
                 var seen = new HashSet<int>();
                 foreach (var line in output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
                 {
@@ -869,10 +1350,8 @@ namespace GrouvyaDesktop.Services
                 psi.ArgumentList.Add("sh");
                 psi.ArgumentList.Add("-c");
                 psi.ArgumentList.Add("systemctl list-units --type=service --state=running,failed --no-pager --plain --no-legend 2>/dev/null | head -n 25");
-                using var p = Process.Start(psi);
-                if (p == null) return result;
-                string output = p.StandardOutput.ReadToEnd();
-                p.WaitForExit(3000);
+                var (exited, _, output, _) = RunProcessCapture(psi, 3000);
+                if (!exited) return result;
                 foreach (var line in output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
                 {
                     var parts = line.Split(new[] { ' ' }, 5, StringSplitOptions.RemoveEmptyEntries);
@@ -903,9 +1382,8 @@ namespace GrouvyaDesktop.Services
                 psi.ArgumentList.Add("systemctl");
                 psi.ArgumentList.Add(start ? "restart" : "stop");
                 psi.ArgumentList.Add(unit);
-                using var p = Process.Start(psi);
-                p?.WaitForExit(5000);
-                return p?.ExitCode == 0;
+                var (exited, exitCode, _, _) = RunProcessCapture(psi, 5000);
+                return exited && exitCode == 0;
             }
             catch { return false; }
         }
@@ -924,10 +1402,8 @@ namespace GrouvyaDesktop.Services
                     UseShellExecute = false,
                     CreateNoWindow = true
                 };
-                using var p = Process.Start(psi);
-                if (p == null) return result;
-                string output = p.StandardOutput.ReadToEnd();
-                p.WaitForExit(3000);
+                var (exited, _, output, _) = RunProcessCapture(psi, 3000);
+                if (!exited) return result;
                 foreach (var line in output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
                 {
                     var m = System.Text.RegularExpressions.Regex.Match(line.Trim(), @"^(\d+-\d+)\s+\S+\s+(.+?)\s{2,}(.+)$");
@@ -952,11 +1428,9 @@ namespace GrouvyaDesktop.Services
                     UseShellExecute = false,
                     CreateNoWindow = true
                 };
-                using var p = Process.Start(psi);
-                if (p == null) return (false, "usbipd.exe not found.");
-                string err = p.StandardError.ReadToEnd();
-                p.WaitForExit(6000);
-                return p.ExitCode == 0 ? (true, "OK") : (false, err.Trim());
+                var (exited, exitCode, stdout, stderr) = RunProcessCapture(psi, 6000);
+                if (!exited) return (false, "usbipd timed out.");
+                return exitCode == 0 ? (true, "OK") : (false, string.IsNullOrWhiteSpace(stderr) ? stdout.Trim() : stderr.Trim());
             }
             catch (Exception ex) { return (false, ex.Message); }
         }
@@ -975,11 +1449,9 @@ namespace GrouvyaDesktop.Services
                 psi.ArgumentList.Add("--export");
                 psi.ArgumentList.Add(distro);
                 psi.ArgumentList.Add(tarPath);
-                using var p = Process.Start(psi);
-                if (p == null) return (false, "Failed to start wsl.exe.");
-                string err = p.StandardError.ReadToEnd();
-                p.WaitForExit(300000);
-                return p.ExitCode == 0 ? (true, $"Exported {distro} to {tarPath}") : (false, err.Trim());
+                var (exited, exitCode, _, err) = RunProcessCapture(psi, 300000);
+                if (!exited) return (false, $"Export timed out for {distro}.");
+                return exitCode == 0 ? (true, $"Exported {distro} to {tarPath}") : (false, err.Trim());
             }
             catch (Exception ex) { return (false, ex.Message); }
         }
@@ -1003,12 +1475,10 @@ namespace GrouvyaDesktop.Services
                 psi.ArgumentList.Add(newName);
                 psi.ArgumentList.Add(installDir);
                 psi.ArgumentList.Add(tmpTar);
-                using var p = Process.Start(psi);
-                if (p == null) return (false, "Failed to start wsl.exe.");
-                string err = p.StandardError.ReadToEnd();
-                p.WaitForExit(300000);
+                var (exited, exitCode, _, err) = RunProcessCapture(psi, 300000);
                 InvalidateAppCache();
-                return p.ExitCode == 0 ? (true, $"Cloned {sourceDistro} as {newName}") : (false, err.Trim());
+                if (!exited) return (false, $"Clone timed out for {sourceDistro}.");
+                return exitCode == 0 ? (true, $"Cloned {sourceDistro} as {newName}") : (false, err.Trim());
             }
             catch (Exception ex) { return (false, ex.Message); }
             finally
@@ -1077,8 +1547,7 @@ namespace GrouvyaDesktop.Services
                     psi.ArgumentList.Add("sh");
                     psi.ArgumentList.Add("-c");
                     psi.ArgumentList.Add($"printf '[boot]\\nsystemd={(systemdEnabled ? "true" : "false")}\\n' > /etc/wsl.conf");
-                    using var p = Process.Start(psi);
-                    p?.WaitForExit(4000);
+                    RunProcessCapture(psi, 4000);
                 }
             }
             catch { }
@@ -1104,10 +1573,8 @@ namespace GrouvyaDesktop.Services
                 psi.ArgumentList.Add("sh");
                 psi.ArgumentList.Add("-c");
                 psi.ArgumentList.Add("if command -v docker >/dev/null 2>&1; then docker ps -a --format 'docker|{{.ID}}|{{.Names}}|{{.Status}}' 2>/dev/null; elif command -v podman >/dev/null 2>&1; then podman ps -a --format 'podman|{{.ID}}|{{.Names}}|{{.Status}}' 2>/dev/null; fi");
-                using var p = Process.Start(psi);
-                if (p == null) return list;
-                string output = p.StandardOutput.ReadToEnd();
-                p.WaitForExit(4000);
+                var (exited, _, output, _) = RunProcessCapture(psi, 4000);
+                if (!exited) return list;
                 foreach (var line in output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
                 {
                     var parts = line.Split('|');
@@ -1134,9 +1601,8 @@ namespace GrouvyaDesktop.Services
                 psi.ArgumentList.Add(engine);
                 psi.ArgumentList.Add(action);
                 psi.ArgumentList.Add(id);
-                using var p = Process.Start(psi);
-                p?.WaitForExit(10000);
-                return p?.ExitCode == 0;
+                var (exited, exitCode, _, _) = RunProcessCapture(psi, 10000);
+                return exited && exitCode == 0;
             }
             catch { return false; }
         }
@@ -1182,7 +1648,7 @@ namespace GrouvyaDesktop.Services
                 psiTrim.ArgumentList.Add("--");
                 psiTrim.ArgumentList.Add("fstrim");
                 psiTrim.ArgumentList.Add("-av");
-                using (var pt = Process.Start(psiTrim)) { pt?.WaitForExit(15000); }
+                RunProcessCapture(psiTrim, 15000);
 
                 TerminateDistro(distro);
 
@@ -1193,14 +1659,14 @@ namespace GrouvyaDesktop.Services
                     FileName = "diskpart.exe",
                     Arguments = $"/s \"{dpScript}\"",
                     RedirectStandardOutput = true,
+                    RedirectStandardError = true,
                     UseShellExecute = false,
                     CreateNoWindow = true
                 };
-                using var pd = Process.Start(psiDp);
-                pd?.WaitForExit(120000);
+                var (dpExited, dpCode, _, _) = RunProcessCapture(psiDp, 120000);
                 try { File.Delete(dpScript); } catch { }
                 var (_, afterGb) = GetDistroVhdxInfo(distro);
-                return (pd?.ExitCode == 0, $"Compacted {distro}: {beforeGb:F2} GB -> {afterGb:F2} GB");
+                return (dpExited && dpCode == 0, $"Compacted {distro}: {beforeGb:F2} GB -> {afterGb:F2} GB");
             }
             catch (Exception ex) { return (false, ex.Message); }
         }
@@ -1223,10 +1689,8 @@ namespace GrouvyaDesktop.Services
                 psi.ArgumentList.Add("sh");
                 psi.ArgumentList.Add("-c");
                 psi.ArgumentList.Add("GPU=$([ -e /dev/dxg ] && echo OK || echo Off); AUD=$([ -S /mnt/wslg/PulseServer ] && echo OK || echo Off); WLD=$([ -S /mnt/wslg/runtime-dir/wayland-0 ] && echo OK || echo Off); echo \"GPU:$GPU | Audio:$AUD | Wayland:$WLD\"");
-                using var p = Process.Start(psi);
-                if (p == null) return "Unavailable";
-                string s = p.StandardOutput.ReadToEnd().Trim();
-                p.WaitForExit(3500);
+                var (exited, _, outp, _) = RunProcessCapture(psi, 3500);
+                string s = exited ? outp.Trim() : "";
                 return string.IsNullOrWhiteSpace(s) ? "Unavailable" : s;
             }
             catch { return "Unavailable"; }
@@ -1259,9 +1723,8 @@ namespace GrouvyaDesktop.Services
                 psi.ArgumentList.Add("--global");
                 psi.ArgumentList.Add("credential.helper");
                 psi.ArgumentList.Add(wslGcm);
-                using var p = Process.Start(psi);
-                p?.WaitForExit(4000);
-                return p?.ExitCode == 0 ? (true, $"Bridged Windows Git Credential Manager into {distro}.") : (false, "git config failed.");
+                var (exited, exitCode, _, _) = RunProcessCapture(psi, 4000);
+                return exited && exitCode == 0 ? (true, $"Bridged Windows Git Credential Manager into {distro}.") : (false, "git config failed.");
             }
             catch (Exception ex) { return (false, ex.Message); }
         }
@@ -1295,14 +1758,14 @@ namespace GrouvyaDesktop.Services
                 psi.ArgumentList.Add("sh");
                 psi.ArgumentList.Add("-c");
                 psi.ArgumentList.Add(cmd);
-                using var p = Process.Start(psi);
-                if (p == null) return (false, "Failed to start wsl.exe");
-                var errTask = p.StandardError.ReadToEndAsync();
-                string stdout = p.StandardOutput.ReadToEnd();
-                p.WaitForExit(120000);
-                string stderr = errTask.GetAwaiter().GetResult();
+                var (exited, exitCode, stdout, stderr) = RunProcessCapture(psi, 120000);
                 InvalidateAppCache();
-                if (p.ExitCode == 0) return (true, $"Installed {safePkg} in {distro}.");
+                if (exited && exitCode == 0)
+                {
+                    AppDiscoveryService.NotifyExternalAppsChanged(includeStoreApps: false, includeWslApps: true);
+                    return (true, $"Installed {safePkg} in {distro}.");
+                }
+                if (!exited) return (false, $"Timed out installing {safePkg} in {distro}.");
                 return (false, string.IsNullOrWhiteSpace(stderr) ? stdout.Trim() : stderr.Trim());
             }
             catch (Exception ex) { return (false, ex.Message); }
@@ -1326,10 +1789,9 @@ namespace GrouvyaDesktop.Services
                 psi.ArgumentList.Add("sh");
                 psi.ArgumentList.Add("-c");
                 psi.ArgumentList.Add("awk '/MemTotal/{t=$2} /MemAvailable/{a=$2} END{printf \"%.2f|%.2f\", (t-a)/1048576, t/1048576}' /proc/meminfo; printf '|'; cut -d' ' -f1 /proc/loadavg");
-                using var p = Process.Start(psi);
-                if (p == null) return (0, 0, "0.00");
-                string outp = p.StandardOutput.ReadToEnd().Trim();
-                p.WaitForExit(3000);
+                var (exited, _, rawOut, _) = RunProcessCapture(psi, 3000);
+                if (!exited) return (0, 0, "0.00");
+                string outp = rawOut.Trim();
                 var parts = outp.Split('|');
                 if (parts.Length >= 3 &&
                     double.TryParse(parts[0], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double used) &&
@@ -1354,10 +1816,8 @@ namespace GrouvyaDesktop.Services
                     CreateNoWindow = true,
                     StandardOutputEncoding = Encoding.Unicode
                 };
-                using var p = Process.Start(psi);
-                if (p == null) return list;
-                string outp = p.StandardOutput.ReadToEnd();
-                p.WaitForExit(6000);
+                var (exited, _, outp, _) = RunProcessCapture(psi, 6000);
+                if (!exited) return list;
                 bool pastHeader = false;
                 foreach (var raw in outp.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
                 {
@@ -1444,8 +1904,7 @@ namespace GrouvyaDesktop.Services
                     psi.ArgumentList.Add("sh");
                     psi.ArgumentList.Add("-c");
                     psi.ArgumentList.Add($"mkdir -p /etc/environment.d && printf '{content}' > /etc/environment.d/98-smartde-shared.conf");
-                    using var p = Process.Start(psi);
-                    p?.WaitForExit(4000);
+                    RunProcessCapture(psi, 4000);
                 }
             }
             catch { }
@@ -1469,11 +1928,8 @@ namespace GrouvyaDesktop.Services
                 psi.ArgumentList.Add("sh");
                 psi.ArgumentList.Add("-c");
                 psi.ArgumentList.Add("hostname -I 2>/dev/null | awk '{print $1}'");
-                using var p = Process.Start(psi);
-                if (p == null) return "";
-                string ip = p.StandardOutput.ReadToEnd().Trim();
-                p.WaitForExit(3000);
-                return ip;
+                var (exited, _, outp, _) = RunProcessCapture(psi, 3000);
+                return exited ? outp.Trim() : "";
             }
             catch { return ""; }
         }
@@ -1511,11 +1967,9 @@ namespace GrouvyaDesktop.Services
                 psi.ArgumentList.Add(distro);
                 psi.ArgumentList.Add("--set-default-user");
                 psi.ArgumentList.Add(username.Trim());
-                using var p = Process.Start(psi);
-                if (p == null) return (false, "Failed to start wsl.exe.");
-                string err = p.StandardError.ReadToEnd();
-                p.WaitForExit(5000);
-                return p.ExitCode == 0 ? (true, $"Set default user of {distro} to {username.Trim()}.") : (false, err.Trim());
+                var (exited, exitCode, _, err) = RunProcessCapture(psi, 5000);
+                if (!exited) return (false, "Timed out updating default user.");
+                return exitCode == 0 ? (true, $"Set default user of {distro} to {username.Trim()}.") : (false, err.Trim());
             }
             catch (Exception ex) { return (false, ex.Message); }
         }
@@ -1544,14 +1998,14 @@ namespace GrouvyaDesktop.Services
                 psi.ArgumentList.Add("sh");
                 psi.ArgumentList.Add("-c");
                 psi.ArgumentList.Add(cmd);
-                using var p = Process.Start(psi);
-                if (p == null) return (false, "Failed to start wsl.exe.");
-                var errTask = p.StandardError.ReadToEndAsync();
-                string stdout = p.StandardOutput.ReadToEnd();
-                p.WaitForExit(180000);
-                string stderr = errTask.GetAwaiter().GetResult();
+                var (exited, exitCode, stdout, stderr) = RunProcessCapture(psi, 180000);
                 InvalidateAppCache();
-                if (p.ExitCode == 0) return (true, cleanOnly ? $"Cleaned package cache in {distro}." : $"Updated all packages in {distro}.");
+                if (exited && exitCode == 0)
+                {
+                    AppDiscoveryService.NotifyExternalAppsChanged(includeStoreApps: false, includeWslApps: true);
+                    return (true, cleanOnly ? $"Cleaned package cache in {distro}." : $"Updated all packages in {distro}.");
+                }
+                if (!exited) return (false, $"Timed out updating packages in {distro}.");
                 return (false, string.IsNullOrWhiteSpace(stderr) ? stdout.Trim() : stderr.Trim());
             }
             catch (Exception ex) { return (false, ex.Message); }
@@ -1576,10 +2030,8 @@ namespace GrouvyaDesktop.Services
                 psi.ArgumentList.Add("sh");
                 psi.ArgumentList.Add("-c");
                 psi.ArgumentList.Add("crontab -l 2>/dev/null | grep -v '^#' | grep -v '^$'");
-                using var p = Process.Start(psi);
-                if (p == null) return jobs;
-                string outp = p.StandardOutput.ReadToEnd();
-                p.WaitForExit(3000);
+                var (exited, _, outp, _) = RunProcessCapture(psi, 3000);
+                if (!exited) return jobs;
                 foreach (var line in outp.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
                     jobs.Add(line.Trim());
             }
@@ -1606,10 +2058,8 @@ namespace GrouvyaDesktop.Services
                 psi.ArgumentList.Add("sh");
                 psi.ArgumentList.Add("-c");
                 psi.ArgumentList.Add("ps -eo pid,pcpu,pmem,comm --no-headers --sort=-pcpu 2>/dev/null | head -n 10");
-                using var p = Process.Start(psi);
-                if (p == null) return list;
-                string outp = p.StandardOutput.ReadToEnd();
-                p.WaitForExit(3000);
+                var (exited, _, outp, _) = RunProcessCapture(psi, 3000);
+                if (!exited) return list;
                 foreach (var line in outp.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
                 {
                     var parts = line.Split(new[] { ' ', '\t' }, 4, StringSplitOptions.RemoveEmptyEntries);
@@ -1634,9 +2084,8 @@ namespace GrouvyaDesktop.Services
                 psi.ArgumentList.Add("kill");
                 psi.ArgumentList.Add("-9");
                 psi.ArgumentList.Add(pid.ToString());
-                using var p = Process.Start(psi);
-                p?.WaitForExit(3000);
-                return p?.ExitCode == 0;
+                var (exited, exitCode, _, _) = RunProcessCapture(psi, 3000);
+                return exited && exitCode == 0;
             }
             catch { return false; }
         }
@@ -1655,12 +2104,10 @@ namespace GrouvyaDesktop.Services
                 };
                 psi.ArgumentList.Add("--unregister");
                 psi.ArgumentList.Add(distro);
-                using var p = Process.Start(psi);
-                if (p == null) return (false, "Failed to start wsl.exe.");
-                string err = p.StandardError.ReadToEnd();
-                p.WaitForExit(30000);
-                InvalidateAppCache();
-                return p.ExitCode == 0 ? (true, $"Unregistered {distro}.") : (false, err.Trim());
+                var (exited, exitCode, _, err) = RunProcessCapture(psi, 30000);
+                InvalidateAppCache(clearStoppedDistros: true);
+                if (!exited) return (false, $"Timed out unregistering {distro}.");
+                return exitCode == 0 ? (true, $"Unregistered {distro}.") : (false, err.Trim());
             }
             catch (Exception ex) { return (false, ex.Message); }
         }
@@ -1686,12 +2133,10 @@ namespace GrouvyaDesktop.Services
                 psi.ArgumentList.Add(distro);
                 psi.ArgumentList.Add(targetDir);
                 psi.ArgumentList.Add(tmpTar);
-                using var p = Process.Start(psi);
-                if (p == null) return (false, "Failed to start wsl.exe.");
-                string err = p.StandardError.ReadToEnd();
-                p.WaitForExit(300000);
-                InvalidateAppCache();
-                return p.ExitCode == 0 ? (true, $"Moved {distro} to {targetDir}.") : (false, err.Trim());
+                var (exited, exitCode, _, err) = RunProcessCapture(psi, 300000);
+                InvalidateAppCache(clearStoppedDistros: true);
+                if (!exited) return (false, $"Timed out importing {distro}.");
+                return exitCode == 0 ? (true, $"Moved {distro} to {targetDir}.") : (false, err.Trim());
             }
             catch (Exception ex) { return (false, ex.Message); }
             finally
@@ -1708,24 +2153,15 @@ namespace GrouvyaDesktop.Services
                 string name = Path.GetFileName(winFolder.TrimEnd('\\'));
                 if (string.IsNullOrWhiteSpace(name)) name = "winfolder";
                 var psi = new ProcessStartInfo { FileName = GetWslExePath(), UseShellExecute = false, CreateNoWindow = true };
-                psi.ArgumentList.Add("-d");
-                psi.ArgumentList.Add(distro);
-                psi.ArgumentList.Add("--");
-                psi.ArgumentList.Add("ln");
-                psi.ArgumentList.Add("-sfn");
-                psi.ArgumentList.Add(wslPath);
-                psi.ArgumentList.Add($"$HOME/{name}");
                 // Use sh -c so $HOME expands cleanly
-                psi.ArgumentList.Clear();
                 psi.ArgumentList.Add("-d");
                 psi.ArgumentList.Add(distro);
                 psi.ArgumentList.Add("--");
                 psi.ArgumentList.Add("sh");
                 psi.ArgumentList.Add("-c");
                 psi.ArgumentList.Add($"ln -sfn '{wslPath.Replace("'", "'\\''")}' \"$HOME/{name.Replace("\"", "")}\"");
-                using var p = Process.Start(psi);
-                p?.WaitForExit(4000);
-                return p?.ExitCode == 0 ? (true, $"Linked ~/{name} -> {wslPath} in {distro}.") : (false, "ln failed.");
+                var (exited, exitCode, _, _) = RunProcessCapture(psi, 4000);
+                return exited && exitCode == 0 ? (true, $"Linked ~/{name} -> {wslPath} in {distro}.") : (false, "ln failed.");
             }
             catch (Exception ex) { return (false, ex.Message); }
         }
@@ -1750,11 +2186,8 @@ namespace GrouvyaDesktop.Services
                 psi.ArgumentList.Add("sh");
                 psi.ArgumentList.Add("-c");
                 psi.ArgumentList.Add("journalctl -n 25 --no-pager 2>/dev/null || tail -n 25 /var/log/syslog 2>/dev/null || dmesg 2>/dev/null | tail -n 25");
-                using var p = Process.Start(psi);
-                if (p == null) return "";
-                string outp = p.StandardOutput.ReadToEnd().Trim();
-                p.WaitForExit(4000);
-                return outp;
+                var (exited, _, outp, _) = RunProcessCapture(psi, 4000);
+                return exited ? outp.Trim() : "";
             }
             catch { return ""; }
         }
@@ -1788,7 +2221,8 @@ namespace GrouvyaDesktop.Services
                 else
                 {
                     foreach (var d in GetDistros())
-                        if (!d.Name.StartsWith("docker-desktop", StringComparison.OrdinalIgnoreCase))
+                        if (!d.Name.StartsWith("docker-desktop", StringComparison.OrdinalIgnoreCase) &&
+                            d.State.Equals("Running", StringComparison.OrdinalIgnoreCase))
                             targets.Add(d.Name);
                 }
 

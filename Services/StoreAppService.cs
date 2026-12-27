@@ -20,7 +20,13 @@ namespace GrouvyaDesktop.Services
     /// </summary>
     public static class StoreAppService
     {
+        private static readonly object _cacheLock = new();
         private static List<AppEntry>? _cachedApps;
+
+        public static void InvalidateCache()
+        {
+            lock (_cacheLock) _cachedApps = null;
+        }
 
         [ComImport]
         [Guid("BCC18B79-BA16-442F-80C4-8A59C30C463B")]
@@ -48,7 +54,10 @@ namespace GrouvyaDesktop.Services
 
         public static List<AppEntry> GetStoreApps(bool forceRefresh = false)
         {
-            if (_cachedApps != null && !forceRefresh) return _cachedApps;
+            lock (_cacheLock)
+            {
+                if (_cachedApps != null && !forceRefresh) return new List<AppEntry>(_cachedApps);
+            }
 
             // Shell.Application COM wants an STA thread; app discovery is also called
             // from background (MTA) threads, so always enumerate on a dedicated STA thread.
@@ -64,12 +73,17 @@ namespace GrouvyaDesktop.Services
                 thread.IsBackground = true;
                 thread.Start();
                 if (!thread.Join(TimeSpan.FromSeconds(30)))
-                    return _cachedApps ?? new List<AppEntry>();
+                {
+                    lock (_cacheLock) return _cachedApps != null ? new List<AppEntry>(_cachedApps) : new List<AppEntry>();
+                }
             }
             catch { }
 
-            _cachedApps = result;
-            return _cachedApps;
+            lock (_cacheLock)
+            {
+                _cachedApps = result;
+                return new List<AppEntry>(_cachedApps);
+            }
         }
 
         public static List<DesktopIconItem> GetStoreDesktopItems()
@@ -160,40 +174,50 @@ namespace GrouvyaDesktop.Services
                 if (folder == null) return apps;
                 try
                 {
-                    dynamic items = folder.Items();
-                    int count = 0;
-                    try { count = (int)items.Count; } catch { }
-                    for (int i = 0; i < count; i++)
+                    dynamic? items = folder.Items();
+                    try
                     {
-                        dynamic? item = null;
-                        try
+                        int count = 0;
+                        try { count = (int)(items?.Count ?? 0); } catch { }
+                        for (int i = 0; i < count; i++)
                         {
-                            item = items.Item(i);
-                            if (item == null) continue;
-
-                            string name = (item.Name ?? "").ToString().Trim();
-                            string aumid = (item.Path ?? "").ToString().Trim();
-                            if (string.IsNullOrWhiteSpace(name) || !IsPackagedAppId(aumid)) continue;
-                            if (!seenAumids.Add(aumid)) continue;
-
-                            string target = "shell:AppsFolder\\" + aumid;
-                            apps.Add(new AppEntry
+                            dynamic? item = null;
+                            try
                             {
-                                Name = name,
-                                TargetPath = target,
-                                Arguments = "",
-                                Category = AppDiscoveryService.InferCategoryByName(name),
-                                Icon = GetAppsFolderIcon(aumid),
-                                IsSystemItem = false
-                            });
-                        }
-                        catch { }
-                        finally
-                        {
-                            if (item != null)
-                            {
-                                try { Marshal.FinalReleaseComObject(item); } catch { }
+                                item = items!.Item(i);
+                                if (item == null) continue;
+
+                                string name = (item.Name ?? "").ToString().Trim();
+                                string aumid = (item.Path ?? "").ToString().Trim();
+                                if (string.IsNullOrWhiteSpace(name) || !IsPackagedAppId(aumid)) continue;
+                                if (!seenAumids.Add(aumid)) continue;
+
+                                string target = "shell:AppsFolder\\" + aumid;
+                                apps.Add(new AppEntry
+                                {
+                                    Name = name,
+                                    TargetPath = target,
+                                    Arguments = "",
+                                    Category = AppDiscoveryService.InferCategoryByName(name),
+                                    Icon = GetAppsFolderIcon(aumid),
+                                    IsSystemItem = false
+                                });
                             }
+                            catch { }
+                            finally
+                            {
+                                if (item != null)
+                                {
+                                    try { Marshal.FinalReleaseComObject(item); } catch { }
+                                }
+                            }
+                        }
+                    }
+                    finally
+                    {
+                        if (items != null)
+                        {
+                            try { Marshal.FinalReleaseComObject(items); } catch { }
                         }
                     }
                 }

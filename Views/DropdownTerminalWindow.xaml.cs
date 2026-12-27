@@ -58,6 +58,7 @@ namespace GrouvyaDesktop.Views
         public DropdownTerminalWindow()
         {
             InitializeComponent();
+            ContentAwareWindowHelper.Attach(this, preferredWidth: 940, preferredHeight: 500);
             _activeParagraph = new Paragraph();
             TxtOutput.Document.Blocks.Clear();
             TxtOutput.Document.Blocks.Add(_activeParagraph);
@@ -359,6 +360,8 @@ namespace GrouvyaDesktop.Views
                     TxtCommand.Visibility = Visibility.Collapsed;
                     TxtPassword.Visibility = Visibility.Visible;
                     TxtPassword.Password = "";
+                    InputBorder.BorderBrush = ThemeEngine.AccentBrush;
+                    TxtPrompt.Text = "🔒 [sudo] password:";
                     TxtPassword.Focus();
                 }
             }
@@ -369,6 +372,14 @@ namespace GrouvyaDesktop.Views
                     TxtPassword.Password = "";
                     TxtPassword.Visibility = Visibility.Collapsed;
                     TxtCommand.Visibility = Visibility.Visible;
+                    InputBorder.BorderBrush = ThemeEngine.BorderBrush;
+                    TxtPrompt.Text = _currentShell switch
+                    {
+                        ShellKind.PowerShell => "PS >",
+                        ShellKind.Cmd => "CMD >",
+                        ShellKind.Wsl => string.IsNullOrEmpty(_selectedWslDistro) ? "WSL $" : $"{_selectedWslDistro} $",
+                        _ => ">"
+                    };
                     TxtCommand.Focus();
                 }
             }
@@ -1286,11 +1297,18 @@ namespace GrouvyaDesktop.Views
         private async void BtnWslService_Click(object sender, RoutedEventArgs e)
         {
             BtnWslService.IsEnabled = false;
-            bool ok = await Task.Run(() => WslService.EnsureServiceRunning());
-            BtnWslService.IsEnabled = true;
-            LoadWslDistros();
-            if (ok && _currentShell == ShellKind.Wsl) SwitchToActiveSession();
-            TxtCommand.Focus();
+            try
+            {
+                bool ok = await Task.Run(() => WslService.EnsureServiceRunning());
+                LoadWslDistros();
+                if (ok && _currentShell == ShellKind.Wsl) SwitchToActiveSession();
+            }
+            catch { }
+            finally
+            {
+                BtnWslService.IsEnabled = true;
+                TxtCommand.Focus();
+            }
         }
 
         private void BtnRestartSession_Click(object sender, RoutedEventArgs e)

@@ -21,20 +21,35 @@ namespace GrouvyaDesktop.Views
             ShowInTaskbar = false;
             ResizeMode = ResizeMode.NoResize;
             SizeToContent = SizeToContent.Height;
-            Width = width;
-            MaxHeight = maxHeight;
+            var wa = ContentAwareWindowHelper.GetWorkAreaDip();
+            Width = Math.Min(width, Math.Max(260, wa.Width - 24));
+            MaxHeight = Math.Min(maxHeight, Math.Max(220, wa.Height - 64));
 
-            var wrap = new StackPanel();
+            var grid = new Grid();
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
             _topHairline = new Border { Height = 1, Margin = new Thickness(6, 0, 6, 8), IsHitTestVisible = false };
-            wrap.Children.Add(_topHairline);
-            wrap.Children.Add(content);
+            Grid.SetRow(_topHairline, 0);
+            grid.Children.Add(_topHairline);
+
+            UIElement body = content is ScrollViewer
+                ? content
+                : new ScrollViewer
+                {
+                    Content = content,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                    HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+                };
+            Grid.SetRow(body, 1);
+            grid.Children.Add(body);
 
             _rootBorder = new Border
             {
                 CornerRadius = new CornerRadius(16), // CardCornerRadius token
                 BorderThickness = new Thickness(1),
                 Padding = new Thickness(16, 10, 16, 16), // SpacePad16 token
-                Child = wrap,
+                Child = grid,
                 Effect = new System.Windows.Media.Effects.DropShadowEffect
                 {
                     Color = Colors.Black,
@@ -81,27 +96,23 @@ namespace GrouvyaDesktop.Views
 
         public void ShowNearTopRight(double rightMargin = 12, double topOffset = 46)
         {
-            var wa = System.Windows.Forms.Screen.PrimaryScreen?.Bounds
-                ?? new System.Drawing.Rectangle(0, 0, 1920, 1080);
-            var source = PresentationSource.FromVisual(Application.Current.MainWindow);
-            double scaleX = source?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
-            double scaleY = source?.CompositionTarget?.TransformToDevice.M22 ?? 1.0;
-
-            Left = (wa.Right / scaleX) - Width - rightMargin;
-            Top = (wa.Top / scaleY) + topOffset;
+            var wa = ContentAwareWindowHelper.GetWorkAreaDip();
+            double safeTop = Math.Max(wa.Top + 4, topOffset);
+            MaxHeight = Math.Max(220, wa.Bottom - safeTop - 12);
+            Left = Math.Max(wa.Left + 8, wa.Right - Width - rightMargin);
+            Top = safeTop;
             Show();
             Activate();
         }
 
         public void ShowAt(double left, double top)
         {
-            var wa = System.Windows.Forms.Screen.PrimaryScreen?.Bounds
-                ?? new System.Drawing.Rectangle(0, 0, 1920, 1080);
-            var source = PresentationSource.FromVisual(Application.Current.MainWindow);
-            double scaleX = source?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
-            double maxRight = (wa.Right / scaleX) - Width - 8;
-            Left = Math.Clamp(left, 8, Math.Max(8, maxRight));
-            Top = top;
+            var wa = ContentAwareWindowHelper.GetWorkAreaDip();
+            double safeTop = Math.Max(wa.Top + 4, top);
+            MaxHeight = Math.Max(220, wa.Bottom - safeTop - 12);
+            double maxRight = wa.Right - Width - 8;
+            Left = Math.Clamp(left, wa.Left + 8, Math.Max(wa.Left + 8, maxRight));
+            Top = safeTop;
             Show();
             Activate();
         }

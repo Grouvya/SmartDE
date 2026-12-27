@@ -291,8 +291,27 @@ namespace GrouvyaDesktop.Services
             if (q.StartsWith("kill ", StringComparison.OrdinalIgnoreCase) && q.Length > 5)
             {
                 string proc = q.Substring(5).Trim();
-                int count = System.Diagnostics.Process.GetProcesses()
-                    .Count(p => p.ProcessName.Contains(proc, StringComparison.OrdinalIgnoreCase));
+                int count = 0;
+                var all = System.Diagnostics.Process.GetProcesses();
+                try
+                {
+                    foreach (var p in all)
+                    {
+                        try
+                        {
+                            if (p.ProcessName.Contains(proc, StringComparison.OrdinalIgnoreCase))
+                                count++;
+                        }
+                        catch { }
+                    }
+                }
+                finally
+                {
+                    foreach (var p in all)
+                    {
+                        try { p.Dispose(); } catch { }
+                    }
+                }
                 return new SpotlightResult
                 {
                     Title = $"Kill Process: {proc} ({count} running)",
@@ -362,7 +381,7 @@ namespace GrouvyaDesktop.Services
                     "WSL" => ("wsl.exe", $"-- bash -lc \"{command.Replace("\"", "\\\"")}; exec bash\""),
                     _ => ("powershell.exe", $"-NoExit -Command \"{command.Replace("\"", "\\\"")}\"")
                 };
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                using var _ = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
                 {
                     FileName = exe,
                     Arguments = args,

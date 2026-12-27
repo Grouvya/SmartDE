@@ -264,10 +264,21 @@ namespace GrouvyaDesktop.Services
         {
             try
             {
+                Process? found = null;
                 foreach (var p in Process.GetProcessesByName("GrouvyaDesktop"))
                 {
-                    try { if ((uint)p.SessionId == sessionId) return p; } catch { }
+                    try
+                    {
+                        if (found == null && (uint)p.SessionId == sessionId)
+                        {
+                            found = p;
+                            continue;
+                        }
+                    }
+                    catch { }
+                    try { p.Dispose(); } catch { }
                 }
+                return found;
             }
             catch { }
             return null;

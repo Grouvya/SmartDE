@@ -26,6 +26,7 @@ namespace GrouvyaDesktop.Views
         public DesktopWidgetsWindow()
         {
             InitializeComponent();
+            ContentAwareWindowHelper.Attach(this, preferredWidth: 360, preferredHeight: 530);
             Closing += (_, e) => { if (!App.IsShuttingDown) { e.Cancel = true; Hide(); } };
             SourceInitialized += (_, _) =>
             {
@@ -571,8 +572,13 @@ namespace GrouvyaDesktop.Views
                             using var p = System.Diagnostics.Process.Start(psi);
                             if (p != null)
                             {
-                                string stdout = p.StandardOutput.ReadToEnd().Trim();
-                                p.WaitForExit(2500);
+                                var outTask = p.StandardOutput.ReadToEndAsync();
+                                _ = p.StandardError.ReadToEndAsync();
+                                if (!p.WaitForExit(2500))
+                                {
+                                    try { p.Kill(entireProcessTree: true); } catch { }
+                                }
+                                string stdout = (outTask.Wait(500) ? outTask.Result : "").Trim();
                                 if (!string.IsNullOrEmpty(stdout)) outStr = stdout;
                             }
                         }

@@ -28,14 +28,18 @@ namespace GrouvyaDesktop.Views
         public BatchRenameWindow()
         {
             Title = "Batch File Renamer";
-            Width = 580;
-            Height = 520;
+            Width = 640;
+            Height = 540;
+            MinWidth = 480;
+            MinHeight = 380;
+            ResizeMode = ResizeMode.CanResizeWithGrip;
             WindowStyle = WindowStyle.None;
             AllowsTransparency = true;
             Background = Brushes.Transparent;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             ShowInTaskbar = false;
             AllowDrop = true;
+            ContentAwareWindowHelper.Attach(this, preferredWidth: 640, preferredHeight: 540);
 
             var root = new Border
             {
@@ -77,17 +81,17 @@ namespace GrouvyaDesktop.Views
             row2.Children.Add(_txtReplace);
             controls.Children.Add(row2);
 
-            var row3 = new StackPanel { Orientation = Orientation.Horizontal };
-            _chkNumber = new CheckBox { Content = "01, 02...", Foreground = ThemeEngine.TextBrush, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
+            var row3 = new WrapPanel { Orientation = Orientation.Horizontal };
+            _chkNumber = new CheckBox { Content = "01, 02...", Foreground = ThemeEngine.TextBrush, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 2, 10, 4) };
             _chkNumber.Checked += (_, _) => RefreshPreview();
             _chkNumber.Unchecked += (_, _) => RefreshPreview();
-            _chkRegex = new CheckBox { Content = "Use Regex", Foreground = ThemeEngine.TextBrush, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
+            _chkRegex = new CheckBox { Content = "Use Regex", Foreground = ThemeEngine.TextBrush, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 2, 10, 4) };
             _chkRegex.Checked += (_, _) => RefreshPreview();
             _chkRegex.Unchecked += (_, _) => RefreshPreview();
             _cmbCase = new ComboBox
             {
-                Width = 105,
-                Margin = new Thickness(0, 0, 8, 0),
+                Width = 108,
+                Margin = new Thickness(0, 2, 8, 4),
                 Background = ThemeEngine.SurfaceBrush,
                 Foreground = ThemeEngine.TextBrush,
                 BorderBrush = ThemeEngine.BorderBrush,
@@ -97,11 +101,14 @@ namespace GrouvyaDesktop.Views
             _cmbCase.SelectedIndex = 0;
             _cmbCase.SelectionChanged += (_, _) => RefreshPreview();
             var btnAddFiles = MakeBtn("Add Files...", false);
+            btnAddFiles.Margin = new Thickness(0, 2, 6, 4);
             btnAddFiles.Click += (_, _) => PickFiles();
             var btnReverse = MakeBtn("⇅", false);
+            btnReverse.Margin = new Thickness(0, 2, 6, 4);
             btnReverse.ToolTip = "Reverse File Order";
             btnReverse.Click += (_, _) => { _files.Reverse(); RefreshPreview(); };
             var btnClear = MakeBtn("Clear", false);
+            btnClear.Margin = new Thickness(0, 2, 0, 4);
             btnClear.Click += (_, _) => { _files.Clear(); RefreshPreview(); };
             row3.Children.Add(_chkNumber);
             row3.Children.Add(_chkRegex);
@@ -125,8 +132,10 @@ namespace GrouvyaDesktop.Views
             grid.Children.Add(_previewList);
 
             var footer = new Grid { Margin = new Thickness(0, 10, 0, 0) };
-            _txtStatus = new TextBlock { Text = "Drop files or click Add Files...", FontSize = 11.5, Foreground = ThemeEngine.TextSecondaryBrush, VerticalAlignment = VerticalAlignment.Center };
-            var btnRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+            footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            _txtStatus = new TextBlock { Text = "Drop files or click Add Files...", FontSize = 11.5, Foreground = ThemeEngine.TextSecondaryBrush, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 10, 0) };
+            var btnRow = new WrapPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
             _btnUndo = MakeBtn("↩ Undo", false);
             _btnUndo.IsEnabled = false;
             _btnUndo.Click += (_, _) => UndoLastRename();
@@ -134,6 +143,8 @@ namespace GrouvyaDesktop.Views
             btnApply.Click += (_, _) => ApplyRename();
             btnRow.Children.Add(_btnUndo);
             btnRow.Children.Add(btnApply);
+            Grid.SetColumn(_txtStatus, 0);
+            Grid.SetColumn(btnRow, 1);
             footer.Children.Add(_txtStatus);
             footer.Children.Add(btnRow);
             Grid.SetRow(footer, 3);

@@ -30,14 +30,18 @@ namespace GrouvyaDesktop.Views
             _logPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GrouvyaDesktop", "app.log");
 
             Title = "Smart DE Log Viewer";
-            Width = 760;
-            Height = 520;
+            Width = 840;
+            Height = 540;
+            MinWidth = 540;
+            MinHeight = 360;
+            ResizeMode = ResizeMode.CanResizeWithGrip;
             WindowStyle = WindowStyle.None;
             AllowsTransparency = true;
             Background = Brushes.Transparent;
             Topmost = true;
             ShowInTaskbar = false;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            ContentAwareWindowHelper.Attach(this, preferredWidth: 840, preferredHeight: 540);
 
             _root = new Border
             {
@@ -57,16 +61,22 @@ namespace GrouvyaDesktop.Views
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
             var header = new Grid { Margin = new Thickness(0, 0, 0, 10) };
-            header.Children.Add(new TextBlock
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var hdrTitle = new TextBlock
             {
                 Text = "App Diagnostics & Live Log",
                 FontSize = 15,
                 FontWeight = FontWeights.Bold,
                 Foreground = ThemeEngine.TextBrush,
-                VerticalAlignment = VerticalAlignment.Center
-            });
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 12, 0)
+            };
+            Grid.SetColumn(hdrTitle, 0);
+            header.Children.Add(hdrTitle);
 
-            var controls = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+            var controls = new WrapPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+            Grid.SetColumn(controls, 1);
             _txtSearch = new TextBox
             {
                 Width = 140,

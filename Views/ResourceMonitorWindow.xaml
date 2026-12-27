@@ -7,10 +7,10 @@
         Topmost="True"
         ShowInTaskbar="False"
         ResizeMode="CanResizeWithGrip"
-        MinWidth="420"
+        MinWidth="440"
         MinHeight="400"
-        Width="540"
-        Height="560">
+        Width="640"
+        Height="590">
     <WindowChrome.WindowChrome>
         <WindowChrome CaptionHeight="0" ResizeBorderThickness="6" GlassFrameThickness="0" UseAeroCaptionButtons="False"/>
     </WindowChrome.WindowChrome>
@@ -39,12 +39,12 @@
 
             <!-- Tabs -->
             <Border x:Name="TabPillBar" Grid.Row="1" CornerRadius="10" BorderThickness="1" Padding="4" Margin="0,0,0,10" HorizontalAlignment="Left">
-                <StackPanel Orientation="Horizontal">
-                    <Button x:Name="BtnTabStats" Click="BtnTabStats_Click" Content="Live Stats" Padding="11,5" Margin="0,0,4,0" BorderThickness="1" Cursor="Hand"/>
-                    <Button x:Name="BtnTabPorts" Click="BtnTabPorts_Click" Content="Listening Ports" Padding="11,5" Margin="0,0,4,0" BorderThickness="1" Cursor="Hand"/>
-                    <Button x:Name="BtnTabStartup" Click="BtnTabStartup_Click" Content="Startup Apps" Padding="11,5" Margin="0,0,4,0" BorderThickness="1" Cursor="Hand"/>
-                    <Button x:Name="BtnTabCleanup" Click="BtnTabCleanup_Click" Content="Storage Cleanup" Padding="11,5" BorderThickness="1" Cursor="Hand"/>
-                </StackPanel>
+                <WrapPanel Orientation="Horizontal">
+                    <Button x:Name="BtnTabStats" Click="BtnTabStats_Click" Content="Live Stats" Padding="11,5" Margin="0,0,4,2" BorderThickness="1" Cursor="Hand"/>
+                    <Button x:Name="BtnTabPorts" Click="BtnTabPorts_Click" Content="Listening Ports" Padding="11,5" Margin="0,0,4,2" BorderThickness="1" Cursor="Hand"/>
+                    <Button x:Name="BtnTabStartup" Click="BtnTabStartup_Click" Content="Startup Apps" Padding="11,5" Margin="0,0,4,2" BorderThickness="1" Cursor="Hand"/>
+                    <Button x:Name="BtnTabCleanup" Click="BtnTabCleanup_Click" Content="Storage Cleanup" Padding="11,5" Margin="0,0,0,2" BorderThickness="1" Cursor="Hand"/>
+                </WrapPanel>
             </Border>
 
             <!-- Stats Cards -->
@@ -161,13 +161,13 @@
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
                 </Grid.RowDefinitions>
-                <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,8">
-                    <Button x:Name="BtnScanStorage" Click="BtnScanStorage_Click" Content="Scan User Folders" Padding="10,5" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand"/>
-                    <Button x:Name="BtnScanLargeFiles" Click="BtnScanLargeFiles_Click" Content="Large Files (&gt;100MB)" Padding="10,5" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand"/>
-                    <Button x:Name="BtnCleanTemp" Click="BtnCleanTemp_Click" Content="Clean Temp Files" Padding="10,5" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand"/>
-                    <Button x:Name="BtnEmptyRecycle" Click="BtnEmptyRecycle_Click" Content="Empty Recycle Bin" Padding="10,5" BorderThickness="1" Cursor="Hand"/>
-                </StackPanel>
-                <TextBlock x:Name="TxtCleanupStatus" Grid.Row="1" Text="Click 'Scan User Folders' to analyze storage." FontSize="11.5" Margin="0,0,0,8"/>
+                <WrapPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,8">
+                    <Button x:Name="BtnScanStorage" Click="BtnScanStorage_Click" Content="Scan User Folders" Padding="10,5" Margin="0,0,6,4" BorderThickness="1" Cursor="Hand"/>
+                    <Button x:Name="BtnScanLargeFiles" Click="BtnScanLargeFiles_Click" Content="Large Files (&gt;100MB)" Padding="10,5" Margin="0,0,6,4" BorderThickness="1" Cursor="Hand"/>
+                    <Button x:Name="BtnCleanTemp" Click="BtnCleanTemp_Click" Content="Clean Temp Files" Padding="10,5" Margin="0,0,6,4" BorderThickness="1" Cursor="Hand"/>
+                    <Button x:Name="BtnEmptyRecycle" Click="BtnEmptyRecycle_Click" Content="Empty Recycle Bin" Padding="10,5" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand"/>
+                </WrapPanel>
+                <TextBlock x:Name="TxtCleanupStatus" Grid.Row="1" Text="Click 'Scan User Folders' to analyze storage." FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,8"/>
                 <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
                     <StackPanel x:Name="CleanupListPanel"/>
                 </ScrollViewer>
@@ -175,12 +175,16 @@
 
             <!-- Footer -->
             <Grid Grid.Row="3" Margin="0,12,0,0">
-                <TextBlock x:Name="TxtSysUptime" Text="Uptime: 0h 0m" FontSize="11" VerticalAlignment="Center" HorizontalAlignment="Left"/>
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                    <Button x:Name="BtnCopySpecs" Click="BtnCopySpecs_Click" Content="Copy Specs" Padding="10,6" Margin="0,0,8,0" BorderThickness="1" Cursor="Hand"/>
-                    <Button x:Name="BtnTaskMgr" Click="BtnTaskMgr_Click" Content="Open Task Manager" Padding="12,6" Margin="0,0,8,0" BorderThickness="1" Cursor="Hand"/>
-                    <Button x:Name="BtnResMon" Click="BtnResMon_Click" Content="Windows Resource Monitor" Padding="12,6" BorderThickness="1" Cursor="Hand"/>
-                </StackPanel>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="TxtSysUptime" Grid.Column="0" Text="Uptime: 0h 0m" FontSize="11" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                <WrapPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button x:Name="BtnCopySpecs" Click="BtnCopySpecs_Click" Content="Copy Specs" Padding="10,6" Margin="0,0,8,4" BorderThickness="1" Cursor="Hand"/>
+                    <Button x:Name="BtnTaskMgr" Click="BtnTaskMgr_Click" Content="Open Task Manager" Padding="12,6" Margin="0,0,8,4" BorderThickness="1" Cursor="Hand"/>
+                    <Button x:Name="BtnResMon" Click="BtnResMon_Click" Content="Windows Resource Monitor" Padding="12,6" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand"/>
+                </WrapPanel>
             </Grid>
         </Grid>
     </Border>

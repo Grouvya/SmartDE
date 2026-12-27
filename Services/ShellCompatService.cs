@@ -688,7 +688,7 @@ namespace GrouvyaDesktop.Services
                 {
                     string explorer = Path.Combine(
                         Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
-                    Process.Start(new ProcessStartInfo(explorer) { UseShellExecute = false });
+                    using var _ = Process.Start(new ProcessStartInfo(explorer) { UseShellExecute = false });
                     Log("SAFETY RESTORE: no explorer.exe was running in this session (it booted with Smart DE as the shell), so Explorer was started once to give this session its Windows shell back. This is a one-time rescue, not an autostart.");
                 }
                 catch (Exception ex)

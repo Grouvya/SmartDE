@@ -7,10 +7,10 @@
         Topmost="True"
         ShowInTaskbar="False"
         ResizeMode="CanResizeWithGrip"
-        MinWidth="540"
-        MinHeight="300"
-        Width="820"
-        Height="450">
+        MinWidth="560"
+        MinHeight="320"
+        Width="940"
+        Height="500">
     <WindowChrome.WindowChrome>
         <WindowChrome CaptionHeight="0" ResizeBorderThickness="6" GlassFrameThickness="0" UseAeroCaptionButtons="False"/>
     </WindowChrome.WindowChrome>
@@ -34,29 +34,28 @@
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
 
-                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0">
                     <TextBlock Text="&#xE756;" FontFamily="{StaticResource IconFont}" FontSize="15" VerticalAlignment="Center" Margin="0,0,8,0"/>
                     <TextBlock x:Name="TxtHeader" Text="Terminal (Fish / PS / CMD)" FontSize="13.5" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,10,0"/>
                     <Button x:Name="BtnWslService" Click="BtnWslService_Click" Content="WSL: Running"
                             Padding="8,4" BorderThickness="1" Cursor="Hand" ToolTip="Check / Start Windows WSLService"/>
                 </StackPanel>
 
-                <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                    <Button x:Name="BtnSplitPane" Click="BtnSplitPane_Click" Content="Split Pane" Padding="8,4" Margin="2,0" BorderThickness="1" Cursor="Hand"
+                <WrapPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <Button x:Name="BtnSplitPane" Click="BtnSplitPane_Click" Content="Split Pane" Padding="8,4" Margin="2,2" BorderThickness="1" Cursor="Hand"
                             ToolTip="Toggle side-by-side split PowerShell / CMD pane"/>
-                    <Button x:Name="BtnRestartSession" Click="BtnRestartSession_Click" Content="Restart" Padding="8,4" Margin="2,0" BorderThickness="1" Cursor="Hand"
+                    <Button x:Name="BtnRestartSession" Click="BtnRestartSession_Click" Content="Restart" Padding="8,4" Margin="2,2" BorderThickness="1" Cursor="Hand"
                             ToolTip="Restart active shell session"/>
-                    <Button x:Name="BtnOpenExternal" Click="BtnOpenExternal_Click" Content="Open Window" Padding="9,4" Margin="2,0" BorderThickness="1" Cursor="Hand"
+                    <Button x:Name="BtnOpenExternal" Click="BtnOpenExternal_Click" Content="Open Window" Padding="9,4" Margin="2,2" BorderThickness="1" Cursor="Hand"
                             ToolTip="Open selected shell or WSL instance in a standalone Administrator window"/>
-                    <Button x:Name="BtnCopyOutput" Click="BtnCopyOutput_Click" Content="Copy Out" Padding="8,4" Margin="2,0" BorderThickness="1" Cursor="Hand" ToolTip="Copy terminal output to clipboard"/>
-                    <Button x:Name="BtnSaveOutput" Click="BtnSaveOutput_Click" Content="Save" Padding="8,4" Margin="2,0" BorderThickness="1" Cursor="Hand" ToolTip="Save terminal log to Desktop"/>
-                    <Button x:Name="BtnHistory" Click="BtnHistory_Click" Content="History" Padding="8,4" Margin="2,0" BorderThickness="1" Cursor="Hand" ToolTip="Browse &amp; search command history (Ctrl+R)"/>
-                    <Button x:Name="BtnClear" Click="BtnClear_Click" Content="Clear" Padding="8,4" Margin="2,0" BorderThickness="1" Cursor="Hand"/>
-                    <Button x:Name="BtnClose" Click="BtnClose_Click" Content="&#xE8BB;" FontFamily="{StaticResource IconFont}" Padding="8,4" Margin="4,0,0,0" BorderThickness="1" Cursor="Hand"/>
-                </StackPanel>
+                    <Button x:Name="BtnCopyOutput" Click="BtnCopyOutput_Click" Content="Copy Out" Padding="8,4" Margin="2,2" BorderThickness="1" Cursor="Hand" ToolTip="Copy terminal output to clipboard"/>
+                    <Button x:Name="BtnSaveOutput" Click="BtnSaveOutput_Click" Content="Save" Padding="8,4" Margin="2,2" BorderThickness="1" Cursor="Hand" ToolTip="Save terminal log to Desktop"/>
+                    <Button x:Name="BtnHistory" Click="BtnHistory_Click" Content="History" Padding="8,4" Margin="2,2" BorderThickness="1" Cursor="Hand" ToolTip="Browse &amp; search command history (Ctrl+R)"/>
+                    <Button x:Name="BtnClear" Click="BtnClear_Click" Content="Clear" Padding="8,4" Margin="2,2" BorderThickness="1" Cursor="Hand"/>
+                    <Button x:Name="BtnClose" Click="BtnClose_Click" Content="&#xE8BB;" FontFamily="{StaticResource IconFont}" Padding="8,4" Margin="4,2,0,2" BorderThickness="1" Cursor="Hand"/>
+                </WrapPanel>
             </Grid>
 
             <!-- Row 1: Shell Tabs & WSL Distro Picker -->

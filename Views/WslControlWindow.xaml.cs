@@ -18,6 +18,7 @@ namespace GrouvyaDesktop.Views
         public WslControlWindow()
         {
             InitializeComponent();
+            ContentAwareWindowHelper.Attach(this, preferredWidth: 660, preferredHeight: 700);
             ApplyTheme();
             _themeChangedHandler = () => Dispatcher.BeginInvoke(ApplyTheme);
             ThemeEngine.ThemeChanged += _themeChangedHandler;
@@ -35,8 +36,15 @@ namespace GrouvyaDesktop.Views
 
         public void OpenAtTopBar(double left)
         {
-            Left = Math.Max(8, Math.Min(left, SystemParameters.PrimaryScreenWidth - Width - 8));
-            Top = 48;
+            var wa = ContentAwareWindowHelper.GetWorkAreaDip(this);
+            MaxWidth = Math.Max(480, wa.Width - 16);
+            MaxHeight = Math.Max(380, wa.Height - 16);
+            Width = Math.Clamp(660, MinWidth, MaxWidth);
+            Height = Math.Clamp(700, MinHeight, MaxHeight);
+            double safeTop = Math.Max(wa.Top + 4, Win32ShellService.CurrentTopBarHeightDip + 4);
+            Height = Math.Min(Height, Math.Max(MinHeight, wa.Bottom - safeTop - 10));
+            Left = Math.Clamp(left, wa.Left + 8, Math.Max(wa.Left + 8, wa.Right - Width - 8));
+            Top = safeTop;
             ApplyTheme();
             var (mem, cpus, mirrored) = WslService.LoadGlobalWslConfig();
             TxtWslRam.Text = mem.ToString();

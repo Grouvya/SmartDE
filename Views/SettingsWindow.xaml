@@ -7,10 +7,10 @@
         Topmost="True"
         ShowInTaskbar="False"
         ResizeMode="CanResizeWithGrip"
-        MinWidth="660"
-        MinHeight="500"
-        Width="790"
-        Height="640"
+        MinWidth="620"
+        MinHeight="460"
+        Width="880"
+        Height="680"
         WindowStartupLocation="CenterScreen">
     <WindowChrome.WindowChrome>
         <WindowChrome CaptionHeight="0" ResizeBorderThickness="6" GlassFrameThickness="0" UseAeroCaptionButtons="False"/>
@@ -64,22 +64,24 @@
 
                 <!-- Left Navigation Rail -->
                 <Border x:Name="SidebarRail" Grid.Column="0" CornerRadius="14" BorderThickness="1" Padding="10" Margin="0,0,14,0">
-                    <StackPanel>
-                        <Grid Margin="0,0,0,8">
-                            <TextBox x:Name="TxtSettingsSearch" Padding="8,5" FontSize="12"
-                                     TextChanged="TxtSettingsSearch_TextChanged" ToolTip="Search settings across all tabs"/>
-                            <TextBlock x:Name="TxtSettingsSearchPlaceholder" Text="Search settings..." FontSize="11.5"
-                                       Margin="10,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False" Opacity="0.55"/>
-                        </Grid>
-                        <Button x:Name="BtnNavThemes" Click="BtnNav_Click" Tag="0" Content="Themes &amp; Colors" HorizontalContentAlignment="Left" Padding="10,8" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand"/>
-                        <Button x:Name="BtnNavWallpaper" Click="BtnNav_Click" Tag="1" Content="Wallpaper &amp; AI" HorizontalContentAlignment="Left" Padding="10,8" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand"/>
-                        <Button x:Name="BtnNavDesktop" Click="BtnNav_Click" Tag="2" Content="Desktop &amp; Dock" HorizontalContentAlignment="Left" Padding="10,8" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand"/>
-                        <Button x:Name="BtnNavWindows" Click="BtnNav_Click" Tag="3" Content="Windows &amp; Tiling" HorizontalContentAlignment="Left" Padding="10,8" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand"/>
-                        <Button x:Name="BtnNavTray" Click="BtnNav_Click" Tag="4" Content="Tray &amp; Shell" HorizontalContentAlignment="Left" Padding="10,8" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand"/>
-                        <Button x:Name="BtnNavScripts" Click="BtnNav_Click" Tag="5" Content="Scripts &amp; Hotkeys" HorizontalContentAlignment="Left" Padding="10,8" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand"/>
-                        <Button x:Name="BtnNavEmojiFolder" Click="BtnNavEmojiFolder_Click" Content="📁 Emoji Folder Icon" HorizontalContentAlignment="Left" Padding="10,8" Margin="0,4,0,6" BorderThickness="1" Cursor="Hand" ToolTip="Open Emoji Folder Icon Customizer"/>
-                        <Button x:Name="BtnNavAbout" Click="BtnNav_Click" Tag="6" Content="About Me" HorizontalContentAlignment="Left" Padding="10,8" BorderThickness="1" Cursor="Hand"/>
-                    </StackPanel>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,8">
+                                <TextBox x:Name="TxtSettingsSearch" Padding="8,5" FontSize="12"
+                                         TextChanged="TxtSettingsSearch_TextChanged" ToolTip="Search settings across all tabs"/>
+                                <TextBlock x:Name="TxtSettingsSearchPlaceholder" Text="Search settings..." FontSize="11.5"
+                                           Margin="10,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False" Opacity="0.55"/>
+                            </Grid>
+                            <Button x:Name="BtnNavThemes" Click="BtnNav_Click" Tag="0" Content="Themes &amp; Colors" HorizontalContentAlignment="Left" Padding="10,8" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand"/>
+                            <Button x:Name="BtnNavWallpaper" Click="BtnNav_Click" Tag="1" Content="Wallpaper &amp; AI" HorizontalContentAlignment="Left" Padding="10,8" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand"/>
+                            <Button x:Name="BtnNavDesktop" Click="BtnNav_Click" Tag="2" Content="Desktop &amp; Dock" HorizontalContentAlignment="Left" Padding="10,8" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand"/>
+                            <Button x:Name="BtnNavWindows" Click="BtnNav_Click" Tag="3" Content="Windows &amp; Tiling" HorizontalContentAlignment="Left" Padding="10,8" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand"/>
+                            <Button x:Name="BtnNavTray" Click="BtnNav_Click" Tag="4" Content="Tray &amp; Shell" HorizontalContentAlignment="Left" Padding="10,8" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand"/>
+                            <Button x:Name="BtnNavScripts" Click="BtnNav_Click" Tag="5" Content="Scripts &amp; Hotkeys" HorizontalContentAlignment="Left" Padding="10,8" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand"/>
+                            <Button x:Name="BtnNavEmojiFolder" Click="BtnNavEmojiFolder_Click" Content="📁 Emoji Folder Icon" HorizontalContentAlignment="Left" Padding="10,8" Margin="0,4,0,6" BorderThickness="1" Cursor="Hand" ToolTip="Open Emoji Folder Icon Customizer"/>
+                            <Button x:Name="BtnNavAbout" Click="BtnNav_Click" Tag="6" Content="About Me" HorizontalContentAlignment="Left" Padding="10,8" BorderThickness="1" Cursor="Hand"/>
+                        </StackPanel>
+                    </ScrollViewer>
                 </Border>
 
                 <!-- Tab Content -->
@@ -156,11 +158,11 @@
                                         <TextBlock x:Name="LblThemes" Text="Billtracker Theme Palette" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,8"/>
                                         <WrapPanel x:Name="ThemesPanel" Margin="0,0,0,10"/>
                                         <TextBlock x:Name="LblPresets" Text="Quick Profile Presets" FontSize="12.5" FontWeight="SemiBold" Margin="0,0,0,6"/>
-                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
-                                            <Button x:Name="BtnPresetMinimal" Click="BtnPresetMinimal_Click" Content="Minimalist" Padding="10,5" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand"/>
-                                            <Button x:Name="BtnPresetProd" Click="BtnPresetProd_Click" Content="Productivity" Padding="10,5" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand"/>
-                                            <Button x:Name="BtnPresetGlass" Click="BtnPresetGlass_Click" Content="Glass Studio" Padding="10,5" BorderThickness="1" Cursor="Hand"/>
-                                        </StackPanel>
+                                        <WrapPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                            <Button x:Name="BtnPresetMinimal" Click="BtnPresetMinimal_Click" Content="Minimalist" Padding="10,5" Margin="0,0,6,4" BorderThickness="1" Cursor="Hand"/>
+                                            <Button x:Name="BtnPresetProd" Click="BtnPresetProd_Click" Content="Productivity" Padding="10,5" Margin="0,0,6,4" BorderThickness="1" Cursor="Hand"/>
+                                            <Button x:Name="BtnPresetGlass" Click="BtnPresetGlass_Click" Content="Glass Studio" Padding="10,5" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand"/>
+                                        </WrapPanel>
                                         <TextBlock x:Name="LblAccents" Text="Accent Color" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,8"/>
                                         <WrapPanel x:Name="AccentsPanel" Margin="0,0,0,8"/>
                                         <CheckBox x:Name="ChkMonochromeIcons" Content="Monochrome Icon Mode (Generate Monochrome Icons instead of Colourful)" FontSize="12.5"
@@ -192,17 +194,17 @@
                                     <StackPanel>
                                         <CheckBox x:Name="ChkUseCustomColors" Content="Use Custom Theme Colours" FontSize="13"
                                                   Checked="ChkUseCustomColors_Changed" Unchecked="ChkUseCustomColors_Changed" Margin="0,0,0,8"/>
-                                        <UniformGrid Columns="5" Margin="0,0,0,10">
-                                            <Button x:Name="BtnPickBg" Click="BtnPickBg_Click" Margin="3" Padding="6,6" BorderThickness="1" Cursor="Hand"/>
-                                            <Button x:Name="BtnPickSurface" Click="BtnPickSurface_Click" Margin="3" Padding="6,6" BorderThickness="1" Cursor="Hand"/>
-                                            <Button x:Name="BtnPickText" Click="BtnPickText_Click" Margin="3" Padding="6,6" BorderThickness="1" Cursor="Hand"/>
-                                            <Button x:Name="BtnPickBorder" Click="BtnPickBorder_Click" Margin="3" Padding="6,6" BorderThickness="1" Cursor="Hand"/>
-                                            <Button x:Name="BtnPickAccent" Click="BtnPickAccent_Click" Margin="3" Padding="6,6" BorderThickness="1" Cursor="Hand"/>
-                                        </UniformGrid>
-                                        <StackPanel Orientation="Horizontal">
-                                            <Button x:Name="BtnExportTheme" Click="BtnExportTheme_Click" Content="Export Theme (.grouvyatheme)" Padding="10,6" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand"/>
-                                            <Button x:Name="BtnImportTheme" Click="BtnImportTheme_Click" Content="Import Theme..." Padding="10,6" BorderThickness="1" Cursor="Hand"/>
-                                        </StackPanel>
+                                        <WrapPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                            <Button x:Name="BtnPickBg" Click="BtnPickBg_Click" Margin="0,0,6,6" Padding="10,6" BorderThickness="1" Cursor="Hand"/>
+                                            <Button x:Name="BtnPickSurface" Click="BtnPickSurface_Click" Margin="0,0,6,6" Padding="10,6" BorderThickness="1" Cursor="Hand"/>
+                                            <Button x:Name="BtnPickText" Click="BtnPickText_Click" Margin="0,0,6,6" Padding="10,6" BorderThickness="1" Cursor="Hand"/>
+                                            <Button x:Name="BtnPickBorder" Click="BtnPickBorder_Click" Margin="0,0,6,6" Padding="10,6" BorderThickness="1" Cursor="Hand"/>
+                                            <Button x:Name="BtnPickAccent" Click="BtnPickAccent_Click" Margin="0,0,0,6" Padding="10,6" BorderThickness="1" Cursor="Hand"/>
+                                        </WrapPanel>
+                                        <WrapPanel Orientation="Horizontal">
+                                            <Button x:Name="BtnExportTheme" Click="BtnExportTheme_Click" Content="Export Theme (.grouvyatheme)" Padding="10,6" Margin="0,0,6,4" BorderThickness="1" Cursor="Hand"/>
+                                            <Button x:Name="BtnImportTheme" Click="BtnImportTheme_Click" Content="Import Theme..." Padding="10,6" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand"/>
+                                        </WrapPanel>
                                     </StackPanel>
                                 </Border>
 
@@ -230,18 +232,18 @@
                                 <Border Style="{StaticResource SettingsSectionCard}">
                                     <StackPanel>
                                         <TextBlock x:Name="LblPictureBlend" Text="UI Picture Blend" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,6"/>
-                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                                            <Button x:Name="BtnBrowsePicture" Click="BtnBrowsePicture_Click" Content="Browse Picture..." Padding="10,6" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand"/>
-                                            <Button x:Name="BtnUseWallpaper" Click="BtnUseWallpaper_Click" Content="Use Windows Wallpaper" Padding="10,6" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand"/>
-                                            <Button x:Name="BtnAutoAccent" Click="BtnAutoAccent_Click" Content="Auto-Accent" Padding="10,6" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand" ToolTip="Extract vibrant accent color from current picture"/>
-                                            <Button x:Name="BtnClearPicture" Click="BtnClearPicture_Click" Content="Clear" Padding="10,6" BorderThickness="1" Cursor="Hand"/>
-                                        </StackPanel>
-                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                        <WrapPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                            <Button x:Name="BtnBrowsePicture" Click="BtnBrowsePicture_Click" Content="Browse Picture..." Padding="10,6" Margin="0,0,6,4" BorderThickness="1" Cursor="Hand"/>
+                                            <Button x:Name="BtnUseWallpaper" Click="BtnUseWallpaper_Click" Content="Use Windows Wallpaper" Padding="10,6" Margin="0,0,6,4" BorderThickness="1" Cursor="Hand"/>
+                                            <Button x:Name="BtnAutoAccent" Click="BtnAutoAccent_Click" Content="Auto-Accent" Padding="10,6" Margin="0,0,6,4" BorderThickness="1" Cursor="Hand" ToolTip="Extract vibrant accent color from current picture"/>
+                                            <Button x:Name="BtnClearPicture" Click="BtnClearPicture_Click" Content="Clear" Padding="10,6" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand"/>
+                                        </WrapPanel>
+                                        <WrapPanel Orientation="Horizontal" Margin="0,0,0,8">
                                             <CheckBox x:Name="ChkSlideshow" Content="Wallpaper Slideshow" FontSize="12.5"
-                                                      Checked="ChkSlideshow_Changed" Unchecked="ChkSlideshow_Changed" Margin="0,0,10,0"/>
-                                            <Button x:Name="BtnPickSlideshowFolder" Click="BtnPickSlideshowFolder_Click" Content="Folder..." Padding="8,4" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand"/>
-                                            <Button x:Name="BtnNextWallpaper" Click="BtnNextWallpaper_Click" Content="Next Now" Padding="8,4" BorderThickness="1" Cursor="Hand"/>
-                                        </StackPanel>
+                                                      Checked="ChkSlideshow_Changed" Unchecked="ChkSlideshow_Changed" Margin="0,0,10,4"/>
+                                            <Button x:Name="BtnPickSlideshowFolder" Click="BtnPickSlideshowFolder_Click" Content="Folder..." Padding="8,4" Margin="0,0,6,4" BorderThickness="1" Cursor="Hand"/>
+                                            <Button x:Name="BtnNextWallpaper" Click="BtnNextWallpaper_Click" Content="Next Now" Padding="8,4" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand"/>
+                                        </WrapPanel>
                                         <TextBlock x:Name="TxtPicturePath" Text="No picture selected" FontSize="11" TextTrimming="CharacterEllipsis" Margin="0,0,0,6"/>
                                         <TextBlock x:Name="LblImageBlend" Text="Picture Blend: 35%" FontSize="12.5" FontWeight="SemiBold" Margin="0,0,0,4"/>
                                         <Slider x:Name="SliderImageBlend" Minimum="0" Maximum="100" Value="35" TickFrequency="5" IsSnapToTickEnabled="True"
@@ -251,15 +253,15 @@
 
                                 <Border Style="{StaticResource SettingsSectionCard}">
                                     <StackPanel>
-                                        <TextBlock x:Name="LblDesktopWallpaper" Text="Desktop Wallpaper Background (Picture / Video / Webpage)" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,6"/>
-                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
-                                            <Button x:Name="BtnDesktopPic" Click="BtnDesktopPic_Click" Content="Picture..." Padding="10,6" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand"/>
-                                            <Button x:Name="BtnDesktopVideo" Click="BtnDesktopVideo_Click" Content="Video..." Padding="10,6" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand"/>
-                                            <CheckBox x:Name="ChkWallpaperMute" Content="Mute Video" VerticalAlignment="Center" Margin="4,0,6,0"
+                                        <TextBlock x:Name="LblDesktopWallpaper" Text="Desktop Wallpaper Background (Picture / Video / Webpage)" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,6"/>
+                                        <WrapPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                            <Button x:Name="BtnDesktopPic" Click="BtnDesktopPic_Click" Content="Picture..." Padding="10,6" Margin="0,0,6,4" BorderThickness="1" Cursor="Hand"/>
+                                            <Button x:Name="BtnDesktopVideo" Click="BtnDesktopVideo_Click" Content="Video..." Padding="10,6" Margin="0,0,6,4" BorderThickness="1" Cursor="Hand"/>
+                                            <CheckBox x:Name="ChkWallpaperMute" Content="Mute Video" VerticalAlignment="Center" Margin="4,0,8,4"
                                                       Checked="ChkWallpaperMute_Changed" Unchecked="ChkWallpaperMute_Changed"/>
-                                            <Button x:Name="BtnReloadDesktopWallpaper" Click="BtnReloadDesktopWallpaper_Click" Content="Reload" Padding="10,6" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand" ToolTip="Reload Desktop Wallpaper"/>
-                                            <Button x:Name="BtnClearDesktopWallpaper" Click="BtnClearDesktopWallpaper_Click" Content="Clear" Padding="10,6" BorderThickness="1" Cursor="Hand"/>
-                                        </StackPanel>
+                                            <Button x:Name="BtnReloadDesktopWallpaper" Click="BtnReloadDesktopWallpaper_Click" Content="Reload" Padding="10,6" Margin="0,0,6,4" BorderThickness="1" Cursor="Hand" ToolTip="Reload Desktop Wallpaper"/>
+                                            <Button x:Name="BtnClearDesktopWallpaper" Click="BtnClearDesktopWallpaper_Click" Content="Clear" Padding="10,6" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand"/>
+                                        </WrapPanel>
                                         <Grid Margin="0,0,0,4">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*"/>
@@ -339,10 +341,10 @@
                                                   Checked="ChkWindowAnimations_Changed" Unchecked="ChkWindowAnimations_Changed" Margin="0,0,0,8"/>
                                         <CheckBox x:Name="ChkHotCorners" Content="Enable Mouse Hot Corners" FontSize="13"
                                                   Checked="ChkHotCorners_Changed" Unchecked="ChkHotCorners_Changed" Margin="0,0,0,6"/>
-                                        <UniformGrid Columns="4" Margin="0,0,0,8">
-                                            <ComboBox x:Name="CmbCornerTL" Margin="0,0,4,0" Padding="5,3" SelectionChanged="CmbHotCorner_Changed" ToolTip="Top-Left Corner"/>
-                                            <ComboBox x:Name="CmbCornerTR" Margin="2,0,2,0" Padding="5,3" SelectionChanged="CmbHotCorner_Changed" ToolTip="Top-Right Corner"/>
-                                            <ComboBox x:Name="CmbCornerBL" Margin="2,0,2,0" Padding="5,3" SelectionChanged="CmbHotCorner_Changed" ToolTip="Bottom-Left Corner"/>
+                                        <UniformGrid Columns="2" Margin="0,0,0,8">
+                                            <ComboBox x:Name="CmbCornerTL" Margin="0,0,4,4" Padding="5,3" SelectionChanged="CmbHotCorner_Changed" ToolTip="Top-Left Corner"/>
+                                            <ComboBox x:Name="CmbCornerTR" Margin="4,0,0,4" Padding="5,3" SelectionChanged="CmbHotCorner_Changed" ToolTip="Top-Right Corner"/>
+                                            <ComboBox x:Name="CmbCornerBL" Margin="0,0,4,0" Padding="5,3" SelectionChanged="CmbHotCorner_Changed" ToolTip="Bottom-Left Corner"/>
                                             <ComboBox x:Name="CmbCornerBR" Margin="4,0,0,0" Padding="5,3" SelectionChanged="CmbHotCorner_Changed" ToolTip="Bottom-Right Corner"/>
                                         </UniformGrid>
                                         <CheckBox x:Name="ChkStyleWindows" Content="Apply Smart DE Layout &amp; Theme Style to All Windows (Explorer, Apps)" FontSize="13"
@@ -363,6 +365,34 @@
                                                 <ComboBox x:Name="CmbWindowBackdrop" SelectionChanged="CmbWindowBackdrop_SelectionChanged" Padding="6,4"/>
                                             </StackPanel>
                                         </Grid>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- GPU Acceleration & Graphics -->
+                                <Border Style="{StaticResource SettingsSectionCard}">
+                                    <StackPanel>
+                                        <TextBlock x:Name="LblGpuAccel" Text="GPU Acceleration &amp; Graphics" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                                        <Border x:Name="GpuStatusBanner" CornerRadius="10" BorderThickness="1" Padding="10,7" Margin="0,0,0,10">
+                                            <TextBlock x:Name="TxtGpuStatus" Text="Detecting GPU hardware..." FontSize="11.5" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                        </Border>
+                                        <CheckBox x:Name="ChkGpuAcceleration" Content="Enable GPU Hardware Acceleration for GUI Graphics (Direct3D)" FontSize="12.5"
+                                                  Checked="ChkGpuSetting_Changed" Unchecked="ChkGpuSetting_Changed" Margin="0,0,0,7"/>
+                                        <CheckBox x:Name="ChkGpuSurfaceCaching" Content="GPU Texture Surface Caching for Smooth Animations &amp; Wallpapers" FontSize="12.5"
+                                                  Checked="ChkGpuSetting_Changed" Unchecked="ChkGpuSetting_Changed" Margin="0,0,0,7"/>
+                                        <CheckBox x:Name="ChkHighRefreshRateUi" Content="Match Monitor Native Refresh Rate (60–240 Hz Smooth UI)" FontSize="12.5"
+                                                  Checked="ChkGpuSetting_Changed" Unchecked="ChkGpuSetting_Changed" Margin="0,0,0,7"/>
+                                        <CheckBox x:Name="ChkWslGpuAcceleration" Content="Enable Hardware GPU Acceleration for WSL Linux GUI Apps (D3D12)" FontSize="12.5"
+                                                  Checked="ChkGpuSetting_Changed" Unchecked="ChkGpuSetting_Changed" Margin="0,0,0,10"/>
+                                        <Grid Margin="0,0,0,6">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock x:Name="LblGpuPreference" Grid.Column="0" Text="Preferred GPU Adapter:" FontSize="12" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                            <ComboBox x:Name="CmbGpuPreference" Grid.Column="1" Padding="6,4" SelectionChanged="CmbGpuPreference_SelectionChanged"/>
+                                        </Grid>
+                                        <TextBlock x:Name="TxtGpuPrefHint" FontSize="11" Opacity="0.75" TextWrapping="Wrap"
+                                                   Text="Hardware rendering, texture caching, and frame rate apply immediately. Changing Preferred GPU Adapter updates Windows DirectX per-app GPU routing for the next launch."/>
                                     </StackPanel>
                                 </Border>
 
@@ -411,12 +441,16 @@
                                     <StackPanel>
                                         <CheckBox x:Name="ChkReplaceTaskbar" Content="Replace Standard Windows Taskbar &amp; Menu" FontSize="13"
                                                   Checked="ChkReplaceTaskbar_Changed" Unchecked="ChkReplaceTaskbar_Changed" Margin="0,0,0,8"/>
-                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                                            <CheckBox x:Name="ChkReplaceExplorer" Content="Replace Windows Explorer with Built-in File Manager (Smart DE Files)" FontSize="13"
+                                        <Grid Margin="0,0,0,8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <CheckBox x:Name="ChkReplaceExplorer" Grid.Column="0" Content="Replace Windows Explorer with Built-in File Manager (Smart DE Files)" FontSize="13"
                                                       VerticalAlignment="Center"
                                                       Checked="ChkReplaceExplorer_Changed" Unchecked="ChkReplaceExplorer_Changed" Margin="0,0,10,0"/>
-                                            <Button x:Name="BtnOpenFileManager" Click="BtnOpenFileManager_Click" Content="Open Files" Padding="9,3" FontSize="11.5" BorderThickness="1" Cursor="Hand"/>
-                                        </StackPanel>
+                                            <Button x:Name="BtnOpenFileManager" Grid.Column="1" Click="BtnOpenFileManager_Click" Content="Open Files" Padding="9,4" FontSize="11.5" BorderThickness="1" Cursor="Hand" VerticalAlignment="Center"/>
+                                        </Grid>
                                         <CheckBox x:Name="ChkWslSmartDeChrome" Content="Render WSL GUI Apps inside Smart DE Window Frame &amp; Style" FontSize="13"
                                                   Checked="ChkWslSmartDeChrome_Changed" Unchecked="ChkWslSmartDeChrome_Changed" Margin="0,0,0,8"/>
                                         <WrapPanel Orientation="Horizontal" Margin="0,0,0,8">
@@ -434,12 +468,12 @@
                                                   Checked="ChkStartWithWindows_Changed" Unchecked="ChkStartWithWindows_Changed" Margin="0,0,0,8"/>
                                         <CheckBox x:Name="ChkBlockWinKey" Content="Block Windows key from opening the Windows Start menu" FontSize="13"
                                                   Checked="ChkBlockWinKey_Changed" Unchecked="ChkBlockWinKey_Changed" Margin="0,0,0,8"/>
-                                        <UniformGrid Columns="4" Margin="0,10,0,0">
-                                            <CheckBox x:Name="ChkTopBarCpu" Content="TopBar CPU%" FontSize="12" Checked="ChkTopBarStats_Changed" Unchecked="ChkTopBarStats_Changed"/>
-                                            <CheckBox x:Name="ChkTopBarRam" Content="TopBar RAM%" FontSize="12" Checked="ChkTopBarStats_Changed" Unchecked="ChkTopBarStats_Changed"/>
-                                            <CheckBox x:Name="ChkTopBarNetSpeed" Content="Net Speed" FontSize="12" Checked="ChkTopBarStats_Changed" Unchecked="ChkTopBarStats_Changed"/>
-                                            <CheckBox x:Name="ChkAutoAudioDuck" Content="Duck Audio (Focus)" FontSize="12" Checked="ChkTopBarStats_Changed" Unchecked="ChkTopBarStats_Changed"/>
-                                        </UniformGrid>
+                                        <WrapPanel Orientation="Horizontal" Margin="0,8,0,0">
+                                            <CheckBox x:Name="ChkTopBarCpu" Content="TopBar CPU%" FontSize="12" Margin="0,0,14,6" Checked="ChkTopBarStats_Changed" Unchecked="ChkTopBarStats_Changed"/>
+                                            <CheckBox x:Name="ChkTopBarRam" Content="TopBar RAM%" FontSize="12" Margin="0,0,14,6" Checked="ChkTopBarStats_Changed" Unchecked="ChkTopBarStats_Changed"/>
+                                            <CheckBox x:Name="ChkTopBarNetSpeed" Content="Net Speed" FontSize="12" Margin="0,0,14,6" Checked="ChkTopBarStats_Changed" Unchecked="ChkTopBarStats_Changed"/>
+                                            <CheckBox x:Name="ChkAutoAudioDuck" Content="Duck Audio (Focus)" FontSize="12" Margin="0,0,0,6" Checked="ChkTopBarStats_Changed" Unchecked="ChkTopBarStats_Changed"/>
+                                        </WrapPanel>
                                         <CheckBox x:Name="ChkMinimizeOthersOnFocus" Content="Minimize background windows when Focus Mode starts" FontSize="12" Margin="0,6,0,0"
                                                   Checked="ChkTopBarStats_Changed" Unchecked="ChkTopBarStats_Changed"/>
                                         <CheckBox x:Name="ChkCompactTopBar" Content="Compact TopBar Mode (slimmer 34px bar for smaller screens)" FontSize="12" Margin="0,4,0,0"
@@ -463,11 +497,11 @@
                                 <Border Style="{StaticResource SettingsSectionCard}">
                                     <StackPanel>
                                         <TextBlock x:Name="LblTraySettings" Text="Top Bar Tray Icons (Show / Hide)" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,6"/>
-                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
-                                            <Button x:Name="BtnTrayShowAll" Click="BtnTrayShowAll_Click" Content="Show All" Padding="9,4" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand"/>
-                                            <Button x:Name="BtnTrayHideAll" Click="BtnTrayHideAll_Click" Content="Hide All" Padding="9,4" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand"/>
-                                            <Button x:Name="BtnTrayRefresh" Click="BtnTrayRefresh_Click" Content="Refresh" Padding="9,4" BorderThickness="1" Cursor="Hand"/>
-                                        </StackPanel>
+                                        <WrapPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                            <Button x:Name="BtnTrayShowAll" Click="BtnTrayShowAll_Click" Content="Show All" Padding="9,4" Margin="0,0,6,4" BorderThickness="1" Cursor="Hand"/>
+                                            <Button x:Name="BtnTrayHideAll" Click="BtnTrayHideAll_Click" Content="Hide All" Padding="9,4" Margin="0,0,6,4" BorderThickness="1" Cursor="Hand"/>
+                                            <Button x:Name="BtnTrayRefresh" Click="BtnTrayRefresh_Click" Content="Refresh" Padding="9,4" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand"/>
+                                        </WrapPanel>
                                         <Border x:Name="TraySettingsBox" CornerRadius="10" BorderThickness="1" Padding="8" MaxHeight="190">
                                             <ScrollViewer VerticalScrollBarVisibility="Auto">
                                                 <StackPanel x:Name="TraySettingsPanel"/>
@@ -585,10 +619,10 @@
                                                 <TextBox x:Name="TxtHkRun" Padding="6,4" IsReadOnly="True" PreviewKeyDown="HotkeyBox_PreviewKeyDown"/>
                                             </StackPanel>
                                         </UniformGrid>
-                                        <StackPanel Orientation="Horizontal">
-                                            <Button x:Name="BtnApplyHotkeys" Click="BtnApplyHotkeys_Click" Content="Apply Global Hotkeys" Padding="10,5" Margin="0,0,8,0" BorderThickness="1" Cursor="Hand"/>
-                                            <Button x:Name="BtnResetHotkeys" Click="BtnResetHotkeys_Click" Content="Reset Defaults" Padding="10,5" BorderThickness="1" Cursor="Hand"/>
-                                        </StackPanel>
+                                        <WrapPanel Orientation="Horizontal">
+                                            <Button x:Name="BtnApplyHotkeys" Click="BtnApplyHotkeys_Click" Content="Apply Global Hotkeys" Padding="10,5" Margin="0,0,8,4" BorderThickness="1" Cursor="Hand"/>
+                                            <Button x:Name="BtnResetHotkeys" Click="BtnResetHotkeys_Click" Content="Reset Defaults" Padding="10,5" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand"/>
+                                        </WrapPanel>
                                     </StackPanel>
                                 </Border>
                             </StackPanel>
@@ -609,11 +643,11 @@
                 <TextBlock x:Name="TxtRestoreExitNote" Grid.Column="0" FontSize="11" TextWrapping="Wrap"
                            VerticalAlignment="Center" Margin="0,0,12,0" Visibility="Collapsed"
                            Text="Disabled while the Smart DE service is installed. Uninstall the service to use this."/>
-                <StackPanel Grid.Column="1" Orientation="Horizontal">
+                <WrapPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
                     <Button x:Name="BtnRestoreExit" Click="BtnRestoreExit_Click" Content="Restore Windows Taskbar &amp; Exit"
                             Padding="12,7" Margin="0,0,8,0" BorderThickness="1" Cursor="Hand"/>
                     <Button x:Name="BtnDone" Click="BtnClose_Click" Content="Done" Padding="16,7" BorderThickness="0" Cursor="Hand"/>
-                </StackPanel>
+                </WrapPanel>
             </Grid>
         </Grid>
     </Border>

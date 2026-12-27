@@ -125,7 +125,7 @@ namespace GrouvyaDesktop.Services
                     UseShellExecute = true,
                     Verb = "runas"
                 };
-                Process.Start(psi);
+                using var _ = Process.Start(psi);
                 return true;
             }
             catch { return false; } // UAC cancelled or denied

@@ -65,6 +65,7 @@ namespace GrouvyaDesktop.Services
             {
                 RepeatBehavior = RepeatBehavior.Forever
             };
+            Timeline.SetDesiredFrameRate(animX, GpuAccelerationService.TargetFrameRate);
             translate.BeginAnimation(TranslateTransform.XProperty, animX);
 
             var db = new DrawingBrush(group)
@@ -75,6 +76,7 @@ namespace GrouvyaDesktop.Services
                 Stretch = Stretch.Fill,
                 RelativeTransform = translate
             };
+            GpuAccelerationService.ConfigureBrushCaching(db);
 
             _cachedPastelBrush = db;
             return db;
@@ -127,11 +129,13 @@ namespace GrouvyaDesktop.Services
                     new EllipseGeometry(new Point(rng.Next(10, 190), rng.Next(10, 90)), rng.Next(30, 75), rng.Next(18, 45))));
             }
             var orbTrans = new TranslateTransform();
-            orbTrans.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(-15, 15, TimeSpan.FromSeconds(rng.Next(7, 13)))
+            var orbAnim = new DoubleAnimation(-15, 15, TimeSpan.FromSeconds(rng.Next(7, 13)))
             {
                 AutoReverse = true,
                 RepeatBehavior = RepeatBehavior.Forever
-            });
+            };
+            Timeline.SetDesiredFrameRate(orbAnim, GpuAccelerationService.TargetFrameRate);
+            orbTrans.BeginAnimation(TranslateTransform.XProperty, orbAnim);
             orbGroup.Transform = orbTrans;
             rootGroup.Children.Add(orbGroup);
 
@@ -161,10 +165,12 @@ namespace GrouvyaDesktop.Services
                     shapeGroup.Children.Add(new GeometryDrawing(null, new Pen(new SolidColorBrush(c), 1.4), geo));
             }
             var shapeTrans = new TranslateTransform();
-            shapeTrans.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(0, 200, TimeSpan.FromSeconds(rng.Next(10, 18)))
+            var shapeAnim = new DoubleAnimation(0, 200, TimeSpan.FromSeconds(rng.Next(10, 18)))
             {
                 RepeatBehavior = RepeatBehavior.Forever
-            });
+            };
+            Timeline.SetDesiredFrameRate(shapeAnim, GpuAccelerationService.TargetFrameRate);
+            shapeTrans.BeginAnimation(TranslateTransform.XProperty, shapeAnim);
             shapeGroup.Transform = shapeTrans;
             rootGroup.Children.Add(shapeGroup);
 
@@ -181,15 +187,19 @@ namespace GrouvyaDesktop.Services
                 particleGroup.Children.Add(new GeometryDrawing(new SolidColorBrush(c), null, new EllipseGeometry(new Point(px, py), r, r)));
             }
             var partTrans = new TranslateTransform();
-            partTrans.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(0, -200, TimeSpan.FromSeconds(rng.Next(8, 15)))
+            var partAnimX = new DoubleAnimation(0, -200, TimeSpan.FromSeconds(rng.Next(8, 15)))
             {
                 RepeatBehavior = RepeatBehavior.Forever
-            });
-            partTrans.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-6, 6, TimeSpan.FromSeconds(rng.Next(4, 8)))
+            };
+            var partAnimY = new DoubleAnimation(-6, 6, TimeSpan.FromSeconds(rng.Next(4, 8)))
             {
                 AutoReverse = true,
                 RepeatBehavior = RepeatBehavior.Forever
-            });
+            };
+            Timeline.SetDesiredFrameRate(partAnimX, GpuAccelerationService.TargetFrameRate);
+            Timeline.SetDesiredFrameRate(partAnimY, GpuAccelerationService.TargetFrameRate);
+            partTrans.BeginAnimation(TranslateTransform.XProperty, partAnimX);
+            partTrans.BeginAnimation(TranslateTransform.YProperty, partAnimY);
             particleGroup.Transform = partTrans;
             rootGroup.Children.Add(particleGroup);
 
@@ -207,10 +217,12 @@ namespace GrouvyaDesktop.Services
                 ribbonGroup.Children.Add(new GeometryDrawing(null, pen, path));
             }
             var ribTrans = new TranslateTransform();
-            ribTrans.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(0, 200, TimeSpan.FromSeconds(rng.Next(6, 12)))
+            var ribAnim = new DoubleAnimation(0, 200, TimeSpan.FromSeconds(rng.Next(6, 12)))
             {
                 RepeatBehavior = RepeatBehavior.Forever
-            });
+            };
+            Timeline.SetDesiredFrameRate(ribAnim, GpuAccelerationService.TargetFrameRate);
+            ribTrans.BeginAnimation(TranslateTransform.XProperty, ribAnim);
             ribbonGroup.Transform = ribTrans;
             rootGroup.Children.Add(ribbonGroup);
 
@@ -221,6 +233,7 @@ namespace GrouvyaDesktop.Services
                 TileMode = TileMode.Tile,
                 Stretch = Stretch.Fill
             };
+            GpuAccelerationService.ConfigureBrushCaching(db);
 
             _cachedAiBrush = db;
             _cachedAiKey = key;

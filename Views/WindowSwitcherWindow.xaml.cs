@@ -19,6 +19,7 @@ namespace GrouvyaDesktop.Views
         public WindowSwitcherWindow()
         {
             InitializeComponent();
+            ContentAwareWindowHelper.Attach(this, preferredWidth: 860, preferredHeight: 520);
             SourceInitialized += (_, _) =>
             {
                 Win32ShellService.PinToAllWorkspaces(this);

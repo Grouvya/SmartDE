@@ -116,11 +116,18 @@ namespace GrouvyaDesktop.Services
                     {
                         if (SHGetImageList(shil, ref iid, out var imgList) == 0 && imgList != null)
                         {
-                            if (imgList.GetIcon(shinfo.iIcon, 0x0001 /* ILD_TRANSPARENT */, out IntPtr hHighIcon) == 0 && hHighIcon != IntPtr.Zero)
+                            try
                             {
-                                result = FromHIcon(hHighIcon);
-                                DestroyIcon(hHighIcon);
-                                if (result != null) break;
+                                if (imgList.GetIcon(shinfo.iIcon, 0x0001 /* ILD_TRANSPARENT */, out IntPtr hHighIcon) == 0 && hHighIcon != IntPtr.Zero)
+                                {
+                                    result = FromHIcon(hHighIcon);
+                                    DestroyIcon(hHighIcon);
+                                    if (result != null) break;
+                                }
+                            }
+                            finally
+                            {
+                                try { Marshal.ReleaseComObject(imgList); } catch { }
                             }
                         }
                     }

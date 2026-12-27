@@ -197,6 +197,16 @@ namespace GrouvyaDesktop.Services
             if (!string.IsNullOrEmpty(_cachedGpuName)) return _cachedGpuName;
             try
             {
+                var dxgi = GpuAccelerationService.GetPrimaryAdapter();
+                if (dxgi != null && !string.IsNullOrWhiteSpace(dxgi.Name))
+                {
+                    _cachedGpuName = dxgi.Name;
+                    return _cachedGpuName;
+                }
+            }
+            catch { }
+            try
+            {
                 using var key = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\0000");
                 _cachedGpuName = key?.GetValue("DriverDesc")?.ToString()?.Trim() ?? "GPU";
             }

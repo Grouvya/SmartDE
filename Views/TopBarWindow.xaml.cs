@@ -127,11 +127,291 @@ namespace GrouvyaDesktop.Views
             _hotCornerTimer.Start();
             RenderTopBarQuickApps();
 
-            foreach (var hb in new[] { BtnUsb, BtnLang, BtnBluetooth, BtnNetwork, BtnVolume, BtnScreenshot, BtnColorPicker, BtnClipboard, BtnMoreTools, BtnQuickSettings, BtnNotifications })
+            foreach (var hb in new[] { BtnTray, BtnUsb, BtnLang, BtnBluetooth, BtnNetwork, BtnBattery, BtnVolume, BtnScreenshot, BtnColorPicker, BtnClipboard, BtnMoreTools, BtnQuickSettings, BtnFocusMode, BtnNotifications })
             {
                 var capturedBtn = hb;
                 capturedBtn.MouseEnter += (_, _) => capturedBtn.Background = ThemeEngine.SurfaceHoverBrush;
                 capturedBtn.MouseLeave += (_, _) => capturedBtn.Background = Brushes.Transparent;
+            }
+            InitializeBuiltInTrayContextMenus();
+        }
+
+        private void InitializeBuiltInTrayContextMenus()
+        {
+            static MenuItem Mk(string header, Action action)
+            {
+                var mi = new MenuItem { Header = header };
+                mi.Click += (_, _) => action();
+                return mi;
+            }
+
+            void AttachRightClickMenu(FrameworkElement btn, Func<ContextMenu> buildMenu)
+            {
+                btn.PreviewMouseRightButtonUp += (_, e) =>
+                {
+                    e.Handled = true;
+                    var cm = buildMenu();
+                    cm.PlacementTarget = btn;
+                    cm.IsOpen = true;
+                };
+            }
+
+            AttachRightClickMenu(BtnTray, () =>
+            {
+                var cm = new ContextMenu();
+                cm.Items.Add(Mk("Open Tray Overflow", () => BtnTray_Click(BtnTray, new RoutedEventArgs())));
+                cm.Items.Add(Mk("Refresh Tray Icons", () => { _lastTraySignature = ""; RefreshTrayIconsAsync(); }));
+                cm.Items.Add(new Separator());
+                cm.Items.Add(Mk("Show All Tray Icons on Top Bar", () =>
+                {
+                    ConfigService.Current.HiddenTrayIcons.Clear();
+                    foreach (var t in _trayItems)
+                        if (!ConfigService.Current.TrayIconOrder.Any(p => p.Equals(t.ExecutablePath, StringComparison.OrdinalIgnoreCase)))
+                            ConfigService.Current.TrayIconOrder.Add(t.ExecutablePath);
+                    ConfigService.Save();
+                    ReloadTrayIconsFromSettings();
+                }));
+                cm.Items.Add(Mk("Hide All Tray Icons", () =>
+                {
+                    ConfigService.Current.HiddenTrayIcons = _trayItems.Select(t => t.ExecutablePath).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                    ConfigService.Save();
+                    ReloadTrayIconsFromSettings();
+                }));
+                cm.Items.Add(new Separator());
+                cm.Items.Add(Mk("Windows Taskbar Tray Settings", () => Win32ShellService.OpenWindowsSettings("ms-settings:taskbar")));
+                cm.Items.Add(Mk("Smart DE Settings...", () => SettingsRequested?.Invoke()));
+                return cm;
+            });
+
+            AttachRightClickMenu(BtnScreenshot, () =>
+            {
+                var cm = new ContextMenu();
+                cm.Items.Add(Mk("Capture Region", () => ScreenshotRequested?.Invoke()));
+                cm.Items.Add(Mk("Open Screenshots Folder", () =>
+                {
+                    string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Screenshots");
+                    Directory.CreateDirectory(dir);
+                    Win32ShellService.OpenFolder(dir);
+                }));
+                return cm;
+            });
+
+            AttachRightClickMenu(BtnColorPicker, () =>
+            {
+                var cm = new ContextMenu();
+                cm.Items.Add(Mk("Pick Screen Color & Ruler", () => ColorPickerRequested?.Invoke()));
+                cm.Items.Add(Mk("Themes & Colors Settings...", () => SettingsRequested?.Invoke()));
+                return cm;
+            });
+
+            AttachRightClickMenu(BtnClipboard, () =>
+            {
+                var cm = new ContextMenu();
+                cm.Items.Add(Mk("Open Clipboard History", () => BtnClipboard_Click(BtnClipboard, new RoutedEventArgs())));
+                cm.Items.Add(new Separator());
+                cm.Items.Add(Mk("Clear Clipboard History", () =>
+                {
+                    ClipboardService.ClearHistory();
+                    NotificationService.AddToast("Clipboard", "History Cleared", "Smart DE clipboard history cleared.");
+                }));
+                cm.Items.Add(Mk("Clear System Clipboard", () =>
+                {
+                    try { Clipboard.Clear(); } catch { }
+                    NotificationService.AddToast("Clipboard", "System Clipboard Cleared", "Current Windows clipboard emptied.");
+                }));
+                return cm;
+            });
+
+            AttachRightClickMenu(BtnMoreTools, () =>
+            {
+                var cm = new ContextMenu();
+                cm.Items.Add(Mk("Open More Tools", () => BtnMoreTools_Click(BtnMoreTools, new RoutedEventArgs())));
+                cm.Items.Add(new Separator());
+                cm.Items.Add(Mk("Flipper Login", () => FlipperLoginRequested?.Invoke()));
+                cm.Items.Add(Mk("Smart DE Files", () => (Application.Current as App)?.OpenFileManager()));
+                cm.Items.Add(Mk("Dropdown Terminal", () => TerminalRequested?.Invoke()));
+                cm.Items.Add(Mk("Smart DE Settings...", () => SettingsRequested?.Invoke()));
+                return cm;
+            });
+
+            AttachRightClickMenu(BtnQuickSettings, () =>
+            {
+                var cm = new ContextMenu();
+                cm.Items.Add(Mk("Open Quick Settings", () => BtnQuickSettings_Click(BtnQuickSettings, new RoutedEventArgs())));
+                cm.Items.Add(new Separator());
+                cm.Items.Add(Mk("Windows Settings", () => Win32ShellService.OpenWindowsSettings()));
+                cm.Items.Add(Mk("Smart DE Settings...", () => SettingsRequested?.Invoke()));
+                return cm;
+            });
+
+            AttachRightClickMenu(BtnFocusMode, () =>
+            {
+                var cm = new ContextMenu();
+                cm.Items.Add(Mk(NotificationService.IsFocusMode ? "Turn Off Focus Mode" : "Turn On Focus Mode", () => BtnFocusMode_Click(BtnFocusMode, new RoutedEventArgs())));
+                cm.Items.Add(new Separator());
+                foreach (var (lbl, pct) in new[] { ("Dim: Off", 0), ("Dim: Light (25%)", 25), ("Dim: Medium (45%)", 45), ("Dim: Deep (65%)", 65) })
+                {
+                    int capPct = pct;
+                    cm.Items.Add(Mk(lbl, () =>
+                    {
+                        _focusDimPercent = capPct;
+                        if (capPct == 0) _focusDimmer?.Hide();
+                        else
+                        {
+                            _focusDimmer ??= new FocusDimmerOverlayWindow();
+                            _focusDimmer.SetDimLevel(capPct);
+                            if (NotificationService.IsFocusMode) _focusDimmer.Show();
+                        }
+                    }));
+                }
+                return cm;
+            });
+
+            AttachRightClickMenu(BtnNotifications, () =>
+            {
+                var cm = new ContextMenu();
+                cm.Items.Add(Mk("Open Notification Center", () => BtnNotifications_Click(BtnNotifications, new RoutedEventArgs())));
+                cm.Items.Add(new Separator());
+                cm.Items.Add(Mk("Mark All Read", () => { NotificationService.MarkAllRead(); UpdateNotificationBadge(); }));
+                cm.Items.Add(Mk("Clear All Notifications", () => { NotificationService.ClearAll(); UpdateNotificationBadge(); }));
+                cm.Items.Add(Mk(NotificationService.IsFocusMode ? "Disable Do Not Disturb" : "Enable Do Not Disturb", () => BtnFocusMode_Click(BtnFocusMode, new RoutedEventArgs())));
+                cm.Items.Add(new Separator());
+                cm.Items.Add(Mk("Windows Notification Settings", () => Win32ShellService.OpenWindowsSettings("ms-settings:notifications")));
+                return cm;
+            });
+
+            AttachRightClickMenu(BtnUsb, () =>
+            {
+                var cm = new ContextMenu();
+                cm.Items.Add(Mk("Show Connected Devices", () => BtnUsb_Click(BtnUsb, new RoutedEventArgs())));
+                cm.Items.Add(Mk("Refresh Devices", () => UpdateDeviceCountBadgeAsync()));
+                cm.Items.Add(new Separator());
+                cm.Items.Add(Mk("Open Device Manager", () => Win32ShellService.Launch("devmgmt.msc")));
+                cm.Items.Add(Mk("Windows USB Settings", () => Win32ShellService.OpenWindowsSettings("ms-settings:usb")));
+                return cm;
+            });
+
+            AttachRightClickMenu(BtnLang, () =>
+            {
+                var cm = new ContextMenu();
+                cm.Items.Add(Mk("Switch to Next Layout", () =>
+                {
+                    var langs = Win32ShellService.GetInputLanguages();
+                    if (langs.Count > 1)
+                    {
+                        int cur = langs.FindIndex(l => l.IsCurrent);
+                        var next = langs[(cur + 1) % langs.Count];
+                        Win32ShellService.SwitchInputLanguage(next.Hkl);
+                        TxtLang.Text = next.ShortCode;
+                    }
+                }));
+                cm.Items.Add(Mk("Open Keyboard Language Switcher", () => BtnLang_Click(BtnLang, new RoutedEventArgs())));
+                cm.Items.Add(new Separator());
+                cm.Items.Add(Mk("Windows Language Settings", () => Win32ShellService.OpenWindowsSettings("ms-settings:regionlanguage")));
+                return cm;
+            });
+
+            AttachRightClickMenu(BtnBluetooth, () =>
+            {
+                var cm = new ContextMenu();
+                cm.Items.Add(Mk("Open Bluetooth Panel", () => BtnBluetooth_Click(BtnBluetooth, new RoutedEventArgs())));
+                cm.Items.Add(new Separator());
+                cm.Items.Add(Mk("Windows Bluetooth Settings", () => Win32ShellService.OpenWindowsSettings("ms-settings:bluetooth")));
+                cm.Items.Add(Mk("Open Device Manager", () => Win32ShellService.Launch("devmgmt.msc")));
+                return cm;
+            });
+
+            AttachRightClickMenu(BtnNetwork, () =>
+            {
+                var cm = new ContextMenu();
+                cm.Items.Add(Mk("Open Wi-Fi & Network Panel", () => BtnNetwork_Click(BtnNetwork, new RoutedEventArgs())));
+                cm.Items.Add(new Separator());
+                cm.Items.Add(Mk("Windows Wi-Fi Settings", () => Win32ShellService.OpenWindowsSettings("ms-settings:network-wifi")));
+                cm.Items.Add(Mk("Windows Network & Internet Settings", () => Win32ShellService.OpenWindowsSettings("ms-settings:network")));
+                cm.Items.Add(Mk("Network Connections (ncpa.cpl)", () => Win32ShellService.Launch("ncpa.cpl")));
+                return cm;
+            });
+
+            AttachRightClickMenu(BtnBattery, () =>
+            {
+                var cm = new ContextMenu();
+                cm.Items.Add(Mk("Open Battery & Power Panel", () => BtnBattery_Click(BtnBattery, new RoutedEventArgs())));
+                cm.Items.Add(Mk(PowerPlanService.IsGameModeActive ? "Disable Game Mode" : "Enable Game Mode", () =>
+                {
+                    _ = System.Threading.Tasks.Task.Run(() => PowerPlanService.ToggleGameMode());
+                }));
+                cm.Items.Add(new Separator());
+                cm.Items.Add(Mk("Windows Power & Battery Settings", () => Win32ShellService.OpenWindowsSettings("ms-settings:batterysaver")));
+                return cm;
+            });
+
+            AttachRightClickMenu(BtnVolume, () =>
+            {
+                var (vol, muted) = AudioService.GetMasterVolume();
+                var cm = new ContextMenu();
+                cm.Items.Add(Mk(muted ? "Unmute Audio" : "Mute Audio", () =>
+                {
+                    bool nextMute = !muted;
+                    AudioService.SetMute(nextMute);
+                    TxtVolPct.Text = nextMute ? "Mute" : $"{vol}%";
+                    _volumeOsd ??= new VolumeOsdWindow();
+                    _volumeOsd.ShowVolume(vol, nextMute);
+                }));
+                cm.Items.Add(Mk("Open Volume & App Mixer", () => BtnVolume_Click(BtnVolume, new RoutedEventArgs())));
+                cm.Items.Add(new Separator());
+                cm.Items.Add(Mk("Windows Sound Settings", () => Win32ShellService.OpenWindowsSettings("ms-settings:sound")));
+                cm.Items.Add(Mk("Classic Sound Panel (mmsys.cpl)", () => Win32ShellService.Launch("mmsys.cpl")));
+                return cm;
+            });
+
+            AttachRightClickMenu(BtnWeather, () =>
+            {
+                var cm = new ContextMenu();
+                cm.Items.Add(Mk("Open Weather & Forecast", () => BtnWeather_Click(BtnWeather, new RoutedEventArgs())));
+                cm.Items.Add(Mk("Refresh Live Weather", () => _ = WeatherService.RefreshAsync()));
+                return cm;
+            });
+
+            AttachRightClickMenu(BtnStats, () =>
+            {
+                var cm = new ContextMenu();
+                cm.Items.Add(Mk("Open Resource Statistics", () => ResourceMonitorRequested?.Invoke()));
+                cm.Items.Add(Mk("Open Windows Task Manager", () => Win32ShellService.OpenTaskManager()));
+                return cm;
+            });
+
+            AttachRightClickMenu(BtnUser, () =>
+            {
+                var cm = new ContextMenu();
+                cm.Items.Add(Mk("Open User Menu", () => BtnUser_Click(BtnUser, new RoutedEventArgs())));
+                cm.Items.Add(Mk("Smart DE Settings...", () => SettingsRequested?.Invoke()));
+                cm.Items.Add(Mk("Power Menu", () => PowerOverlayRequested?.Invoke()));
+                cm.Items.Add(new Separator());
+                cm.Items.Add(Mk("Windows Account Settings", () => Win32ShellService.OpenWindowsSettings("ms-settings:yourinfo")));
+                return cm;
+            });
+
+            AttachRightClickMenu(BtnTaskManager, () =>
+            {
+                var cm = new ContextMenu();
+                cm.Items.Add(Mk("Open Windows Task Manager", () => Win32ShellService.OpenTaskManager()));
+                cm.Items.Add(Mk("Open Smart DE Resource Monitor", () => ResourceMonitorRequested?.Invoke()));
+                return cm;
+            });
+
+            foreach (var mBtn in new FrameworkElement[] { BtnMediaInfo, BtnMediaPrev, BtnMediaPlay, BtnMediaNext })
+            {
+                AttachRightClickMenu(mBtn, () =>
+                {
+                    var cm = new ContextMenu();
+                    cm.Items.Add(Mk("Play / Pause", () => MediaService.PlayPause()));
+                    cm.Items.Add(Mk("Previous Track", () => MediaService.PrevTrack()));
+                    cm.Items.Add(Mk("Next Track", () => MediaService.NextTrack()));
+                    cm.Items.Add(new Separator());
+                    cm.Items.Add(Mk("Open Volume & App Mixer", () => BtnVolume_Click(BtnVolume, new RoutedEventArgs())));
+                    cm.Items.Add(Mk("Windows Sound Settings", () => Win32ShellService.OpenWindowsSettings("ms-settings:sound")));
+                    return cm;
+                });
             }
         }
 
@@ -699,20 +979,27 @@ namespace GrouvyaDesktop.Views
             stack.Children.Add(MakeActionButton("📊 Battery Health Report", () =>
             {
                 _activeFlyout?.CloseSafe();
-                try
+                _ = System.Threading.Tasks.Task.Run(() =>
                 {
-                    string rep = Path.Combine(Path.GetTempPath(), "smartde-battery-report.html");
-                    var psi = new System.Diagnostics.ProcessStartInfo("powercfg.exe", $"/batteryreport /output \"{rep}\"")
+                    try
                     {
-                        CreateNoWindow = true,
-                        UseShellExecute = false
-                    };
-                    var p = System.Diagnostics.Process.Start(psi);
-                    p?.WaitForExit(3000);
-                    if (File.Exists(rep))
-                        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(rep) { UseShellExecute = true });
-                }
-                catch { }
+                        string rep = Path.Combine(Path.GetTempPath(), "smartde-battery-report.html");
+                        var psi = new System.Diagnostics.ProcessStartInfo("powercfg.exe", $"/batteryreport /output \"{rep}\"")
+                        {
+                            CreateNoWindow = true,
+                            UseShellExecute = false
+                        };
+                        using (var p = System.Diagnostics.Process.Start(psi))
+                        {
+                            p?.WaitForExit(5000);
+                        }
+                        if (File.Exists(rep))
+                        {
+                            using var _ = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(rep) { UseShellExecute = true });
+                        }
+                    }
+                    catch { }
+                });
             }));
 
             stack.Children.Add(MakeActionButton("Windows Battery Settings", () =>
@@ -922,13 +1209,17 @@ namespace GrouvyaDesktop.Views
                         ImgMediaApp.Visibility = Visibility.Collapsed;
                     }
                     BtnMediaInfo.Visibility = Visibility.Visible;
-                    MediaPill.Effect = new System.Windows.Media.Effects.DropShadowEffect
+                    var accentColor = ThemeEngine.AccentBrush.Color;
+                    if (MediaPill.Effect is not System.Windows.Media.Effects.DropShadowEffect existingGlow || existingGlow.Color != accentColor)
                     {
-                        Color = ThemeEngine.AccentBrush.Color,
-                        BlurRadius = 10,
-                        ShadowDepth = 0,
-                        Opacity = 0.45
-                    };
+                        MediaPill.Effect = new System.Windows.Media.Effects.DropShadowEffect
+                        {
+                            Color = accentColor,
+                            BlurRadius = 10,
+                            ShadowDepth = 0,
+                            Opacity = 0.45
+                        };
+                    }
                 }
                 else
                 {
@@ -988,7 +1279,7 @@ namespace GrouvyaDesktop.Views
                         // so colour and line icons read as one family.
                         Background = ThemeEngine.ChipBrush,
                         Cursor = System.Windows.Input.Cursors.Hand,
-                        ToolTip = $"{item.Tooltip}\n(Drag to reorder • Drag to ^ or off bar to hide)",
+                        ToolTip = $"{item.Tooltip}\n(Left-click: Open • Right-click: Native App Menu • Shift+Right-click / Middle-click: Smart DE Options • Drag to reorder/hide)",
                         AllowDrop = true,
                         Tag = item
                     };
@@ -1002,7 +1293,7 @@ namespace GrouvyaDesktop.Views
                     {
                         tile.Child = new TextBlock
                         {
-                            Text = item.Name.Substring(0, 1),
+                            Text = string.IsNullOrEmpty(item.Name) ? "?" : item.Name.Substring(0, 1),
                             Foreground = ThemeEngine.TextBrush,
                             FontSize = 11,
                             HorizontalAlignment = HorizontalAlignment.Center,
@@ -1063,69 +1354,39 @@ namespace GrouvyaDesktop.Views
                         }
                     };
 
-                    tile.MouseLeftButtonUp += (_, _) =>
+                    tile.MouseLeftButtonUp += (_, e) =>
                     {
+                        e.Handled = true;
                         if (!didDrag) ActivateTrayItem(item);
+                        didDrag = false;
                     };
-                    tile.MouseRightButtonUp += (_, _) =>
+                    tile.MouseDown += (_, e) =>
                     {
-                        var menu = new ContextMenu();
-                        var miOpen = new MenuItem { Header = $"Open {item.Name}" };
-                        miOpen.Click += (_, _) => ActivateTrayItem(item);
-                        menu.Items.Add(miOpen);
-
-                        menu.Items.Add(new Separator());
-
-                        var miLeft = new MenuItem { Header = "Move Left" };
-                        miLeft.Click += (_, _) => MoveTrayIconByOffset(item.ExecutablePath, -1);
-                        menu.Items.Add(miLeft);
-
-                        var miRight = new MenuItem { Header = "Move Right" };
-                        miRight.Click += (_, _) => MoveTrayIconByOffset(item.ExecutablePath, +1);
-                        menu.Items.Add(miRight);
-
-                        var miHide = new MenuItem { Header = "Hide from Top Bar" };
-                        miHide.Click += (_, _) => ToggleTrayIconHidden(item.ExecutablePath, hide: true);
-                        menu.Items.Add(miHide);
-
-                        menu.Items.Add(new Separator());
-                        var miLoc = new MenuItem { Header = "Open File Location" };
-                        miLoc.Click += (_, _) => Win32ShellService.Launch("explorer.exe", $"/select,\"{item.ExecutablePath}\"");
-                        menu.Items.Add(miLoc);
-
-                        // 19.9.0: quit / force-kill the tray app itself.
-                        // Lives in this Smart DE menu on purpose — the app's
-                        // own tray menu (left-click path) is untouched.
-                        menu.Items.Add(new Separator());
-                        if (TrayAppControlService.IsProtected(item))
+                        if (e.ChangedButton == System.Windows.Input.MouseButton.Middle)
                         {
-                            menu.Items.Add(new MenuItem
-                            {
-                                Header = "Protected system process",
-                                IsEnabled = false
-                            });
+                            e.Handled = true;
+                            ShowTrayItemContextMenu(item, tile, fromOverflow: false);
                         }
-                        else
+                    };
+                    tile.MouseRightButtonUp += async (_, e) =>
+                    {
+                        e.Handled = true;
+                        if ((System.Windows.Input.Keyboard.Modifiers & System.Windows.Input.ModifierKeys.Shift) == System.Windows.Input.ModifierKeys.Shift)
                         {
-                            var miQuit = new MenuItem { Header = $"Quit {item.Name}" };
-                            miQuit.Click += async (_, _) => await QuitTrayAppAsync(item);
-                            menu.Items.Add(miQuit);
-
-                            bool responding = TrayAppControlService.IsResponding(item);
-                            var miKill = new MenuItem
-                            {
-                                Header = responding ? $"Force Kill {item.Name}" : $"Force Kill {item.Name} (not responding)"
-                            };
-                            miKill.Click += (_, _) => ForceKillTrayApp(item);
-                            menu.Items.Add(miKill);
+                            ShowTrayItemContextMenu(item, tile, fromOverflow: false);
+                            return;
                         }
-
-                        var miSmartSettings = new MenuItem { Header = "Smart DE Tray Settings..." };
-                        miSmartSettings.Click += (_, _) => SettingsRequested?.Invoke();
-                        menu.Items.Add(miSmartSettings);
-
-                        tile.ContextMenu = menu;
-                        menu.IsOpen = true;
+                        try
+                        {
+                            int barBottomPx = (int)Math.Ceiling((Top + ActualHeight) * (PresentationSource.FromVisual(this)?.CompositionTarget?.TransformToDevice.M22 ?? 1.0));
+                            bool shown = await NativeTrayForwarderService.TryShowNativeContextMenuAsync(item, clickPt: null, minTopPx: barBottomPx);
+                            if (!shown)
+                                ShowTrayItemContextMenu(item, tile, fromOverflow: false);
+                        }
+                        catch
+                        {
+                            ShowTrayItemContextMenu(item, tile, fromOverflow: false);
+                        }
                     };
                     TrayIconsPanel.Children.Add(tile);
                 }
@@ -1267,10 +1528,185 @@ namespace GrouvyaDesktop.Views
         }
         private static void ActivateTrayItem(TrayAppItem item)
         {
-            if (item.Hwnd != IntPtr.Zero)
+            if (Win32ShellService.IsValidWindow(item.Hwnd))
+            {
                 Win32ShellService.FocusWindow(item.Hwnd);
-            else if (!string.IsNullOrEmpty(item.ExecutablePath))
+                return;
+            }
+
+            IntPtr found = Win32ShellService.FindBestWindowForProcess(item.ProcessName, item.ProcessId);
+            if (found != IntPtr.Zero)
+            {
+                item.Hwnd = found;
+                Win32ShellService.FocusWindow(found);
+                return;
+            }
+
+            // Try invoking the genuine Windows tray icon click handler first (opens minimized-to-tray apps)
+            if (NativeTrayForwarderService.TryInvokeNativeLeftClick(item))
+                return;
+
+            if (item.ProcessName.Equals("SecurityHealthSystray", StringComparison.OrdinalIgnoreCase))
+            {
+                Win32ShellService.Launch("windowsdefender:");
+                return;
+            }
+
+            if (!string.IsNullOrEmpty(item.ExecutablePath))
                 Win32ShellService.Launch(item.ExecutablePath);
+        }
+
+        private void ShowTrayItemContextMenu(TrayAppItem item, FrameworkElement anchor, bool fromOverflow)
+        {
+            var menu = new ContextMenu { PlacementTarget = anchor };
+
+            var miNative = new MenuItem { Header = $"Open Native {item.Name} Tray Menu" };
+            miNative.Click += async (_, _) =>
+            {
+                try
+                {
+                    if (fromOverflow) _activeFlyout?.CloseSafe();
+                    int barBottomPx = (int)Math.Ceiling((Top + ActualHeight) * (PresentationSource.FromVisual(this)?.CompositionTarget?.TransformToDevice.M22 ?? 1.0));
+                    await NativeTrayForwarderService.TryShowNativeContextMenuAsync(item, clickPt: null, minTopPx: barBottomPx);
+                }
+                catch { }
+            };
+            menu.Items.Add(miNative);
+
+            var miOpen = new MenuItem { Header = $"Open / Focus {item.Name}" };
+            miOpen.Click += (_, _) =>
+            {
+                ActivateTrayItem(item);
+                if (fromOverflow) _activeFlyout?.CloseSafe();
+            };
+            menu.Items.Add(miOpen);
+
+            IntPtr liveHwnd = Win32ShellService.IsValidWindow(item.Hwnd)
+                ? item.Hwnd
+                : Win32ShellService.FindBestWindowForProcess(item.ProcessName, item.ProcessId);
+            if (liveHwnd != IntPtr.Zero)
+            {
+                item.Hwnd = liveHwnd;
+                var miMin = new MenuItem { Header = $"Minimize {item.Name}" };
+                miMin.Click += (_, _) => Win32ShellService.MinimizeWindow(liveHwnd);
+                menu.Items.Add(miMin);
+            }
+
+            menu.Items.Add(new Separator());
+
+            if (!fromOverflow)
+            {
+                var miLeft = new MenuItem { Header = "Move Left" };
+                miLeft.Click += (_, _) => MoveTrayIconByOffset(item.ExecutablePath, -1);
+                menu.Items.Add(miLeft);
+
+                var miRight = new MenuItem { Header = "Move Right" };
+                miRight.Click += (_, _) => MoveTrayIconByOffset(item.ExecutablePath, +1);
+                menu.Items.Add(miRight);
+            }
+
+            bool isHidden = ConfigService.Current.HiddenTrayIcons.Contains(item.ExecutablePath, StringComparer.OrdinalIgnoreCase);
+            var miVis = new MenuItem { Header = isHidden ? "Show on Top Bar" : "Hide from Top Bar" };
+            miVis.Click += (_, _) =>
+            {
+                ToggleTrayIconHidden(item.ExecutablePath, hide: !isHidden);
+                if (fromOverflow) _activeFlyout?.CloseSafe();
+            };
+            menu.Items.Add(miVis);
+
+            menu.Items.Add(new Separator());
+            if (!string.IsNullOrWhiteSpace(item.ExecutablePath))
+            {
+                var miLoc = new MenuItem { Header = "Open File Location" };
+                miLoc.Click += (_, _) =>
+                {
+                    Win32ShellService.Launch("explorer.exe", $"/select,\"{item.ExecutablePath}\"");
+                    if (fromOverflow) _activeFlyout?.CloseSafe();
+                };
+                menu.Items.Add(miLoc);
+            }
+
+            menu.Items.Add(new Separator());
+            if (TrayAppControlService.IsProtected(item))
+            {
+                menu.Items.Add(new MenuItem
+                {
+                    Header = "Protected system process",
+                    IsEnabled = false
+                });
+            }
+            else
+            {
+                if (!string.IsNullOrWhiteSpace(item.ExecutablePath) && File.Exists(item.ExecutablePath))
+                {
+                    var miRestart = new MenuItem { Header = $"Restart {item.Name}" };
+                    miRestart.Click += async (_, _) =>
+                    {
+                        try
+                        {
+                            if (fromOverflow) _activeFlyout?.CloseSafe();
+                            var outcome = await TrayAppControlService.QuitGracefullyAsync(item);
+                            if (outcome == TrayAppControlService.QuitOutcome.StillRunning)
+                                TrayAppControlService.ForceKill(item);
+                            await System.Threading.Tasks.Task.Delay(350);
+                            Win32ShellService.Launch(item.ExecutablePath);
+                            _lastTraySignature = "";
+                            RefreshTrayIconsAsync();
+                        }
+                        catch (Exception ex)
+                        {
+                            NotificationService.AddToast("Tray", "Restart Failed", ex.Message);
+                        }
+                    };
+                    menu.Items.Add(miRestart);
+                }
+
+                var miQuit = new MenuItem { Header = $"Quit {item.Name}" };
+                miQuit.Click += async (_, _) =>
+                {
+                    try
+                    {
+                        if (fromOverflow) _activeFlyout?.CloseSafe();
+                        await QuitTrayAppAsync(item);
+                    }
+                    catch (Exception ex)
+                    {
+                        NotificationService.AddToast("Tray", "Quit Failed", ex.Message);
+                    }
+                };
+                menu.Items.Add(miQuit);
+
+                bool responding = TrayAppControlService.IsResponding(item);
+                var miKill = new MenuItem
+                {
+                    Header = responding ? $"Force Kill {item.Name}" : $"Force Kill {item.Name} (not responding)"
+                };
+                miKill.Click += (_, _) =>
+                {
+                    if (fromOverflow) _activeFlyout?.CloseSafe();
+                    ForceKillTrayApp(item);
+                };
+                menu.Items.Add(miKill);
+            }
+
+            menu.Items.Add(new Separator());
+            var miSmartSettings = new MenuItem { Header = "Smart DE Tray Settings..." };
+            miSmartSettings.Click += (_, _) =>
+            {
+                if (fromOverflow) _activeFlyout?.CloseSafe();
+                SettingsRequested?.Invoke();
+            };
+            menu.Items.Add(miSmartSettings);
+
+            if (fromOverflow && _activeFlyout != null)
+            {
+                var flyout = _activeFlyout;
+                flyout.SuppressCloseOnDeactivate = true;
+                menu.Closed += (_, _) => flyout.SuppressCloseOnDeactivate = false;
+            }
+
+            anchor.ContextMenu = menu;
+            menu.IsOpen = true;
         }
 
         // ── 19.9.0: tray app quit / force-kill (TrayAppControlService) ──
@@ -1589,7 +2025,7 @@ namespace GrouvyaDesktop.Views
                     var bounds = Win32ShellService.GetWindowBounds(w.Hwnd);
                     if (bounds == null) continue;
                     string exe = "";
-                    try { exe = System.Diagnostics.Process.GetProcessById((int)w.ProcessId).MainModule?.FileName ?? ""; } catch { }
+                    try { using var pr = System.Diagnostics.Process.GetProcessById((int)w.ProcessId); exe = pr.MainModule?.FileName ?? ""; } catch { }
                     if (string.IsNullOrEmpty(exe)) continue;
                     entries.Add(new SnapshotWindowEntry
                     {
@@ -2026,6 +2462,15 @@ namespace GrouvyaDesktop.Views
 
         private async void BtnWeather_Click(object sender, RoutedEventArgs e)
         {
+            try
+            {
+                await OpenWeatherFlyoutCoreAsync();
+            }
+            catch { }
+        }
+
+        private async System.Threading.Tasks.Task OpenWeatherFlyoutCoreAsync()
+        {
             var snap = WeatherService.Current;
             if (!snap.IsLoaded)
             {
@@ -2398,7 +2843,7 @@ namespace GrouvyaDesktop.Views
                 {
                     var openUrlBtn = MakeActionButton("↗", () =>
                     {
-                        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(trimmedUrl) { UseShellExecute = true }); } catch { }
+                        try { using var _ = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(trimmedUrl) { UseShellExecute = true }); } catch { }
                         _activeFlyout?.CloseSafe();
                     });
                     openUrlBtn.Padding = new Thickness(6, 3, 6, 3);
@@ -2822,7 +3267,7 @@ namespace GrouvyaDesktop.Views
                     BorderBrush = ThemeEngine.BorderBrush,
                     BorderThickness = new Thickness(1),
                     Cursor = System.Windows.Input.Cursors.Hand,
-                    ToolTip = "Drag onto Top Bar to show • Click to open"
+                    ToolTip = $"{item.Tooltip}\nLeft-click: Open • Right-click: Menu • Drag to Top Bar"
                 };
                 var row = new StackPanel { Orientation = Orientation.Horizontal, IsHitTestVisible = false };
                 if (item.Icon != null)
@@ -2864,12 +3309,44 @@ namespace GrouvyaDesktop.Views
                         }
                     }
                 };
-                tile.MouseLeftButtonUp += (_, _) =>
+                tile.MouseLeftButtonUp += (_, args) =>
                 {
+                    args.Handled = true;
                     if (!didDrag)
                     {
                         ActivateTrayItem(item);
                         _activeFlyout?.CloseSafe();
+                    }
+                    didDrag = false;
+                };
+                tile.MouseDown += (_, args) =>
+                {
+                    if (args.ChangedButton == System.Windows.Input.MouseButton.Middle)
+                    {
+                        args.Handled = true;
+                        ShowTrayItemContextMenu(item, tile, fromOverflow: true);
+                    }
+                };
+                tile.MouseRightButtonUp += async (_, args) =>
+                {
+                    args.Handled = true;
+                    if ((System.Windows.Input.Keyboard.Modifiers & System.Windows.Input.ModifierKeys.Shift) == System.Windows.Input.ModifierKeys.Shift)
+                    {
+                        ShowTrayItemContextMenu(item, tile, fromOverflow: true);
+                        return;
+                    }
+                    try
+                    {
+                        var clickPt = NativeTrayForwarderService.GetCurrentCursorPos();
+                        int barBottomPx = (int)Math.Ceiling((Top + ActualHeight) * (PresentationSource.FromVisual(this)?.CompositionTarget?.TransformToDevice.M22 ?? 1.0));
+                        _activeFlyout?.CloseSafe();
+                        bool shown = await NativeTrayForwarderService.TryShowNativeContextMenuAsync(item, clickPt: clickPt, minTopPx: barBottomPx);
+                        if (!shown)
+                            ShowTrayItemContextMenu(item, BtnTray, fromOverflow: false);
+                    }
+                    catch
+                    {
+                        ShowTrayItemContextMenu(item, BtnTray, fromOverflow: false);
                     }
                 };
                 Grid.SetColumn(tile, 0);
@@ -3168,7 +3645,7 @@ namespace GrouvyaDesktop.Views
             {
                 try
                 {
-                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ipconfig.exe", "/flushdns")
+                    using var _ = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ipconfig.exe", "/flushdns")
                     {
                         CreateNoWindow = true,
                         UseShellExecute = false
@@ -3783,7 +4260,7 @@ namespace GrouvyaDesktop.Views
             {
                 try
                 {
-                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ipconfig.exe", "/flushdns")
+                    using var _ = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ipconfig.exe", "/flushdns")
                     {
                         CreateNoWindow = true,
                         UseShellExecute = false
@@ -4512,7 +4989,7 @@ namespace GrouvyaDesktop.Views
             {
                 try
                 {
-                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ipconfig.exe", "/flushdns")
+                    using var _ = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ipconfig.exe", "/flushdns")
                     {
                         UseShellExecute = false,
                         CreateNoWindow = true
@@ -5758,29 +6235,6 @@ namespace GrouvyaDesktop.Views
 
         private void BtnFocusMode_Click(object sender, RoutedEventArgs e)
         {
-            if (BtnFocusMode.ContextMenu == null)
-            {
-                var cm = new ContextMenu();
-                foreach (var (lbl, pct) in new[] { ("Dim: Off", 0), ("Dim: Light (25%)", 25), ("Dim: Medium (45%)", 45), ("Dim: Deep (65%)", 65) })
-                {
-                    int capPct = pct;
-                    var mi = new MenuItem { Header = lbl };
-                    mi.Click += (_, _) =>
-                    {
-                        _focusDimPercent = capPct;
-                        if (capPct == 0) _focusDimmer?.Hide();
-                        else
-                        {
-                            _focusDimmer ??= new FocusDimmerOverlayWindow();
-                            _focusDimmer.SetDimLevel(capPct);
-                            if (NotificationService.IsFocusMode) _focusDimmer.Show();
-                        }
-                    };
-                    cm.Items.Add(mi);
-                }
-                BtnFocusMode.ContextMenu = cm;
-            }
-
             NotificationService.IsFocusMode = !NotificationService.IsFocusMode;
             bool on = NotificationService.IsFocusMode;
             if (ConfigService.Current.EnableAutoAudioDucking)
@@ -6057,7 +6511,9 @@ namespace GrouvyaDesktop.Views
                 {
                     string? exe = Environment.ProcessPath;
                     if (!string.IsNullOrEmpty(exe))
-                        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe) { UseShellExecute = true });
+                    {
+                        using var _ = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe) { UseShellExecute = true });
+                    }
                 }
                 catch { }
                 Application.Current.Shutdown();

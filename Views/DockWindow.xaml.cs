@@ -249,6 +249,8 @@ namespace GrouvyaDesktop.Views
             }
         }
 
+        private int _dockSlideGen = 0;
+
         private void SlideDock(bool show)
         {
             _isDockShown = show;
@@ -259,11 +261,22 @@ namespace GrouvyaDesktop.Views
             {
                 DockSlideTransform.BeginAnimation(TranslateTransform.YProperty, null);
                 DockSlideTransform.Y = targetY;
+                DockPill.CacheMode = null;
                 return;
             }
+            int gen = ++_dockSlideGen;
+            if (GpuAccelerationService.UseGpuSurfaceCaching)
+                DockPill.CacheMode = GpuAccelerationService.CreateDpiBitmapCache(DockPill);
+
             var anim = new DoubleAnimation(targetY, TimeSpan.FromMilliseconds(show ? 140 : 150))
             {
                 EasingFunction = new CubicEase { EasingMode = show ? EasingMode.EaseOut : EasingMode.EaseIn }
+            };
+            Timeline.SetDesiredFrameRate(anim, GpuAccelerationService.TargetFrameRate);
+            anim.Completed += (_, _) =>
+            {
+                if (_dockSlideGen == gen)
+                    DockPill.CacheMode = null;
             };
             DockSlideTransform.BeginAnimation(TranslateTransform.YProperty, anim);
         }
@@ -276,7 +289,16 @@ namespace GrouvyaDesktop.Views
             DockPill.CornerRadius = new CornerRadius(ThemeEngine.IsClassicRetroMode ? 12 : 18);
             DockPill.Effect = ThemeEngine.IsClassicRetroMode
                 ? ThemeEngine.CreateClassicShadowEffect()
-                : new System.Windows.Media.Effects.DropShadowEffect { Color = Colors.Black, BlurRadius = 18, ShadowDepth = 4, Opacity = 0.45 };
+                : new System.Windows.Media.Effects.DropShadowEffect
+                {
+                    Color = Colors.Black,
+                    BlurRadius = 18,
+                    ShadowDepth = 4,
+                    Opacity = 0.45,
+                    RenderingBias = GpuAccelerationService.IsHardwareAccelerationEnabled
+                        ? System.Windows.Media.Effects.RenderingBias.Performance
+                        : System.Windows.Media.Effects.RenderingBias.Quality
+                };
             PeekHandle.Background = ThemeEngine.AccentBrush;
             SepRight.Background = ThemeEngine.BorderBrush;
 
@@ -1459,7 +1481,7 @@ namespace GrouvyaDesktop.Views
                 {
                     foreach (var pid in item.Windows.Select(w => w.ProcessId).Distinct())
                     {
-                        try { System.Diagnostics.Process.GetProcessById((int)pid).Kill(entireProcessTree: true); } catch { }
+                        try { using var pr = System.Diagnostics.Process.GetProcessById((int)pid); pr.Kill(entireProcessTree: true); } catch { }
                     }
                     _ = Dispatcher.BeginInvoke(() => RefreshDock(force: true), DispatcherPriority.Background);
                 };

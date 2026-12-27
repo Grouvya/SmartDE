@@ -26,6 +26,7 @@ namespace GrouvyaDesktop.Views
         public SettingsWindow()
         {
             InitializeComponent();
+            ContentAwareWindowHelper.Attach(this, preferredWidth: 880, preferredHeight: 680);
             SourceInitialized += (_, _) => { Win32ShellService.PinToAllWorkspaces(this); ThemeEngine.ApplyGlassBackdrop(this, rounded: true); };
             Closing += (_, e) => { if (!App.IsShuttingDown) { e.Cancel = true; Hide(); } };
             MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed) try { DragMove(); } catch { } };
@@ -39,6 +40,11 @@ namespace GrouvyaDesktop.Views
             LoadConnectorDistros();
             ChkSnapAssist.IsChecked = ConfigService.Current.EnableSnapAssist;
             ChkWindowAnimations.IsChecked = ConfigService.Current.EnableWindowAnimations;
+            ChkGpuAcceleration.IsChecked = ConfigService.Current.EnableGpuAcceleration;
+            ChkGpuSurfaceCaching.IsChecked = ConfigService.Current.EnableGpuSurfaceCaching;
+            ChkHighRefreshRateUi.IsChecked = ConfigService.Current.EnableHighRefreshRateUi;
+            ChkWslGpuAcceleration.IsChecked = ConfigService.Current.EnableWslGpuAcceleration;
+            InitGpuPreferenceUi();
             ChkAutoGameMode.IsChecked = ConfigService.Current.AutoGameModeOnFullscreen;
             ChkHotCorners.IsChecked = ConfigService.Current.EnableHotCorners;
             string[] cornerActions = { "None", "StartMenu", "Notifications", "QuickSettings", "Terminal", "PrivacyMode" };
@@ -387,6 +393,16 @@ namespace GrouvyaDesktop.Views
             ChkAutoGameMode.Foreground = fg;
             LblWinLayoutStyle.Foreground = ThemeEngine.TextSecondaryBrush;
             LblWinBackdropStyle.Foreground = ThemeEngine.TextSecondaryBrush;
+            LblGpuAccel.Foreground = fg;
+            GpuStatusBanner.Background = ThemeEngine.BgBrush;
+            GpuStatusBanner.BorderBrush = GpuAccelerationService.IsCurrentlyHardwareAccelerated ? ThemeEngine.AccentBrush : ThemeEngine.BorderBrush;
+            TxtGpuStatus.Foreground = GpuAccelerationService.IsCurrentlyHardwareAccelerated ? ThemeEngine.AccentBrush : ThemeEngine.TextSecondaryBrush;
+            ChkGpuAcceleration.Foreground = fg;
+            ChkGpuSurfaceCaching.Foreground = fg;
+            ChkHighRefreshRateUi.Foreground = fg;
+            ChkWslGpuAcceleration.Foreground = fg;
+            LblGpuPreference.Foreground = ThemeEngine.TextSecondaryBrush;
+            TxtGpuPrefHint.Foreground = ThemeEngine.TextSecondaryBrush;
             ChkStartWithWindows.Foreground = fg;
             LblWinService.Foreground = fg;
             TxtServiceStatus.Foreground = fg;
@@ -1055,6 +1071,63 @@ namespace GrouvyaDesktop.Views
             if (_initializing) return;
             ConfigService.Current.EnableWindowAnimations = ChkWindowAnimations.IsChecked == true;
             ConfigService.Save();
+        }
+
+        private void InitGpuPreferenceUi()
+        {
+            if (CmbGpuPreference.Items.Count == 0)
+            {
+                CmbGpuPreference.Items.Add("Auto (Windows Default)");
+                CmbGpuPreference.Items.Add("High Performance (Dedicated GPU)");
+                CmbGpuPreference.Items.Add("Power Saving (Integrated GPU)");
+            }
+            CmbGpuPreference.SelectedIndex = ConfigService.Current.GpuAdapterPreference switch
+            {
+                "HighPerformance" => 1,
+                "PowerSaving" => 2,
+                _ => 0
+            };
+            UpdateGpuStatusUi();
+        }
+
+        private void UpdateGpuStatusUi()
+        {
+            bool hw = ConfigService.Current.EnableGpuAcceleration;
+            ChkGpuSurfaceCaching.IsEnabled = hw;
+            ChkHighRefreshRateUi.IsEnabled = hw;
+            TxtGpuStatus.Text = GpuAccelerationService.GetStatusSummary();
+            GpuStatusBanner.BorderBrush = GpuAccelerationService.IsCurrentlyHardwareAccelerated ? ThemeEngine.AccentBrush : ThemeEngine.BorderBrush;
+            TxtGpuStatus.Foreground = GpuAccelerationService.IsCurrentlyHardwareAccelerated ? ThemeEngine.AccentBrush : ThemeEngine.TextSecondaryBrush;
+        }
+
+        private void ChkGpuSetting_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_initializing) return;
+            ConfigService.Current.EnableGpuAcceleration = ChkGpuAcceleration.IsChecked == true;
+            ConfigService.Current.EnableGpuSurfaceCaching = ChkGpuSurfaceCaching.IsChecked == true;
+            ConfigService.Current.EnableHighRefreshRateUi = ChkHighRefreshRateUi.IsChecked == true;
+            ConfigService.Current.EnableWslGpuAcceleration = ChkWslGpuAcceleration.IsChecked == true;
+            ConfigService.Save();
+            GpuAccelerationService.ApplySettingsLive();
+            UpdateGpuStatusUi();
+            NotificationService.AddToast("Graphics & GPU", "GPU Settings Applied", GpuAccelerationService.GetStatusSummary());
+        }
+
+        private void CmbGpuPreference_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_initializing) return;
+            string pref = CmbGpuPreference.SelectedIndex switch
+            {
+                1 => "HighPerformance",
+                2 => "PowerSaving",
+                _ => "Auto"
+            };
+            ConfigService.Current.GpuAdapterPreference = pref;
+            ConfigService.Save();
+            GpuAccelerationService.ApplySettingsLive();
+            UpdateGpuStatusUi();
+            NotificationService.AddToast("Graphics & GPU", "GPU Adapter Preference Saved",
+                $"Set Windows DirectX GPU preference to {CmbGpuPreference.SelectedItem}. Restart Smart DE to switch active Direct3D adapter.");
         }
 
         private void ChkHotCorners_Changed(object sender, RoutedEventArgs e)
@@ -2047,6 +2120,11 @@ namespace GrouvyaDesktop.Views
             LoadConnectorDistros();
                     ChkSnapAssist.IsChecked = ConfigService.Current.EnableSnapAssist;
                 ChkWindowAnimations.IsChecked = ConfigService.Current.EnableWindowAnimations;
+                ChkGpuAcceleration.IsChecked = ConfigService.Current.EnableGpuAcceleration;
+                ChkGpuSurfaceCaching.IsChecked = ConfigService.Current.EnableGpuSurfaceCaching;
+                ChkHighRefreshRateUi.IsChecked = ConfigService.Current.EnableHighRefreshRateUi;
+                ChkWslGpuAcceleration.IsChecked = ConfigService.Current.EnableWslGpuAcceleration;
+                InitGpuPreferenceUi();
                 ChkAutoGameMode.IsChecked = ConfigService.Current.AutoGameModeOnFullscreen;
                 ChkHotCorners.IsChecked = ConfigService.Current.EnableHotCorners;
                 ChkStyleWindows.IsChecked = ConfigService.Current.StyleWindowsWithTheme;

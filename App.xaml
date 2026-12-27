@@ -198,7 +198,7 @@
             </Setter>
         </Style>
 
-        <!-- Modern Toggle-Style CheckBox -->
+        <!-- Modern Toggle-Style CheckBox (Grid + wrapping TextBlock so labels never clip) -->
         <Style TargetType="CheckBox">
             <Setter Property="FontFamily" Value="{StaticResource UiFont}"/>
             <Setter Property="Foreground" Value="{DynamicResource ThemeTextBrush}"/>
@@ -206,15 +206,25 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="CheckBox">
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <Border x:Name="SwitchTrack" Width="38" Height="20" CornerRadius="10"
+                        <Grid VerticalAlignment="Center">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Border x:Name="SwitchTrack" Grid.Column="0" Width="38" Height="20" CornerRadius="10"
                                     Background="#33FFFFFF" BorderBrush="#55FFFFFF" BorderThickness="1"
                                     Margin="0,0,10,0" VerticalAlignment="Center">
                                 <Border x:Name="SwitchKnob" Width="14" Height="14" CornerRadius="7"
                                         Background="#FFFFFFFF" HorizontalAlignment="Left" Margin="2,0,2,0"/>
                             </Border>
-                            <ContentPresenter VerticalAlignment="Center"/>
-                        </StackPanel>
+                            <ContentPresenter Grid.Column="1" VerticalAlignment="Center" RecognizesAccessKey="True">
+                                <ContentPresenter.Resources>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="TextWrapping" Value="Wrap"/>
+                                    </Style>
+                                </ContentPresenter.Resources>
+                            </ContentPresenter>
+                        </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsChecked" Value="True">
                                 <Setter TargetName="SwitchTrack" Property="Background" Value="{DynamicResource ThemeAccentBrush}"/>
@@ -227,7 +237,7 @@
             </Setter>
         </Style>
 
-        <!-- Sleek modern thin ScrollBar -->
+        <!-- Sleek modern thin ScrollBar (supports both Vertical and Horizontal) -->
         <Style TargetType="ScrollBar">
             <Setter Property="Width" Value="7"/>
             <Setter Property="MinWidth" Value="7"/>
@@ -253,6 +263,15 @@
                                 </Track.Thumb>
                             </Track>
                         </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="Orientation" Value="Horizontal">
+                                <Setter Property="Width" Value="Auto"/>
+                                <Setter Property="MinWidth" Value="0"/>
+                                <Setter Property="Height" Value="7"/>
+                                <Setter Property="MinHeight" Value="7"/>
+                                <Setter TargetName="PART_Track" Property="IsDirectionReversed" Value="False"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
@@ -410,7 +429,13 @@
                                               Content="{TemplateBinding SelectionBoxItem}"
                                               ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
                                               Margin="10,4,26,4"
-                                              VerticalAlignment="Center"/>
+                                              VerticalAlignment="Center">
+                                <ContentPresenter.Resources>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+                                    </Style>
+                                </ContentPresenter.Resources>
+                            </ContentPresenter>
                             <Popup IsOpen="{TemplateBinding IsDropDownOpen}" Placement="Bottom" AllowsTransparency="True" Focusable="False">
                                 <Border Background="{DynamicResource ThemeBgBrush}"
                                         BorderBrush="{DynamicResource ThemeBorderBrush}"

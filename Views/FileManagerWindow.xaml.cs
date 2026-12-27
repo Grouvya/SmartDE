@@ -192,6 +192,7 @@ namespace GrouvyaDesktop.Views
         {
             _isStandalone = standalone;
             InitializeComponent();
+            ContentAwareWindowHelper.Attach(this, preferredWidth: 1220, preferredHeight: 740);
 
             _watcherDebounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(260) };
             _watcherDebounce.Tick += (_, _) =>
@@ -862,6 +863,7 @@ namespace GrouvyaDesktop.Views
 
         private void StartWatcher(string path)
         {
+            StopWatcher();
             try
             {
                 if (string.IsNullOrWhiteSpace(path) || path.StartsWith(@"\\wsl", StringComparison.OrdinalIgnoreCase))
@@ -871,21 +873,20 @@ namespace GrouvyaDesktop.Views
                 {
                     NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size,
                     IncludeSubdirectories = false,
+                    InternalBufferSize = 32768,
                     EnableRaisingEvents = true
                 };
-                FileSystemEventHandler handler = (_, _) => Dispatcher.BeginInvoke(() =>
+                void ScheduleRefresh() => Dispatcher.BeginInvoke(() =>
                 {
                     _watcherDebounce.Stop();
                     _watcherDebounce.Start();
                 });
-                RenamedEventHandler rHandler = (_, _) => Dispatcher.BeginInvoke(() =>
-                {
-                    _watcherDebounce.Stop();
-                    _watcherDebounce.Start();
-                });
+                FileSystemEventHandler handler = (_, _) => ScheduleRefresh();
+                RenamedEventHandler rHandler = (_, _) => ScheduleRefresh();
                 _watcher.Created += handler;
                 _watcher.Deleted += handler;
                 _watcher.Renamed += rHandler;
+                _watcher.Error += (_, _) => ScheduleRefresh();
             }
             catch { }
         }
@@ -899,24 +900,28 @@ namespace GrouvyaDesktop.Views
 
         private async void UpdateDriveFreeStatus(string path)
         {
-            TxtStatusRight.Text = "";
-            string? text = await System.Threading.Tasks.Task.Run(() =>
+            try
             {
-                try
+                TxtStatusRight.Text = "";
+                string? text = await System.Threading.Tasks.Task.Run(() =>
                 {
-                    string? root = Path.GetPathRoot(path);
-                    if (!string.IsNullOrEmpty(root))
+                    try
                     {
-                        var drv = new DriveInfo(root);
-                        if (drv.IsReady)
-                            return $"{drv.Name.TrimEnd('\\')} {FormatSize(drv.AvailableFreeSpace)} free of {FormatSize(drv.TotalSize)}";
+                        string? root = Path.GetPathRoot(path);
+                        if (!string.IsNullOrEmpty(root))
+                        {
+                            var drv = new DriveInfo(root);
+                            if (drv.IsReady)
+                                return $"{drv.Name.TrimEnd('\\')} {FormatSize(drv.AvailableFreeSpace)} free of {FormatSize(drv.TotalSize)}";
+                        }
                     }
-                }
-                catch { }
-                return (string?)null;
-            });
-            if (_tabs.Count > 0 && string.Equals(CurrentTab.CurrentPath, path, StringComparison.OrdinalIgnoreCase))
-                TxtStatusRight.Text = text ?? "";
+                    catch { }
+                    return (string?)null;
+                });
+                if (_tabs.Count > 0 && string.Equals(CurrentTab.CurrentPath, path, StringComparison.OrdinalIgnoreCase))
+                    TxtStatusRight.Text = text ?? "";
+            }
+            catch { }
         }
 
         private void RenderBreadcrumbs(string path)
@@ -1674,7 +1679,7 @@ namespace GrouvyaDesktop.Views
             if (SecondaryList.SelectedItem is FileItemEntry entry)
             {
                 if (entry.IsDirectory) LoadSecondaryDirectory(entry.FullPath);
-                else Win32ShellService.Launch(entry.FullPath);
+                else NativeShellContextMenuService.InvokeDefaultVerb(this, entry.FullPath, entry.Name);
             }
         }
 
@@ -1720,7 +1725,7 @@ namespace GrouvyaDesktop.Views
             }
 
             foreach (var item in sel.Where(s => !s.IsDirectory && !s.IsDrive))
-                Win32ShellService.Launch(item.FullPath);
+                NativeShellContextMenuService.InvokeDefaultVerb(this, item.FullPath, item.Name);
         }
 
         private void CreateNewFolder()
@@ -2138,11 +2143,14 @@ namespace GrouvyaDesktop.Views
                     if (string.IsNullOrEmpty(name)) name = "Drive";
                     string lnkPath = GetUniqueDestinationPath(destFolder, $"{name} - Shortcut.lnk");
                     string ps = $"$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{lnkPath.Replace("'", "''")}');$s.TargetPath='{targetPath.Replace("'", "''")}';$s.Save()";
-                    Process.Start(new ProcessStartInfo("powershell.exe", $"-NoProfile -WindowStyle Hidden -Command \"{ps}\"")
+                    using (var p = Process.Start(new ProcessStartInfo("powershell.exe", $"-NoProfile -WindowStyle Hidden -Command \"{ps}\"")
                     {
                         CreateNoWindow = true,
                         UseShellExecute = false
-                    })?.WaitForExit(3000);
+                    }))
+                    {
+                        p?.WaitForExit(3000);
+                    }
                     Dispatcher.BeginInvoke(() =>
                     {
                         RefreshCurrentFolder(keepSelection: true);
@@ -2158,7 +2166,7 @@ namespace GrouvyaDesktop.Views
 
         private static void OpenWithDialog(string path)
         {
-            try { Process.Start(new ProcessStartInfo("rundll32.exe", $"shell32.dll,OpenAs_RunDLL \"{path}\"") { UseShellExecute = true }); }
+            try { using var _ = Process.Start(new ProcessStartInfo("rundll32.exe", $"shell32.dll,OpenAs_RunDLL \"{path}\"") { UseShellExecute = true }); }
             catch { }
         }
 
@@ -2170,7 +2178,7 @@ namespace GrouvyaDesktop.Views
                 {
                     using var fs = File.OpenRead(filePath);
                     string hex = Convert.ToHexString(SHA256.HashData(fs)).ToLowerInvariant();
-                    App.Current.Dispatcher.Invoke(() =>
+                    Application.Current?.Dispatcher?.BeginInvoke(() =>
                     {
                         ClipboardService.CopyToClipboard(hex);
                         NotificationService.AddToast("SHA-256 Copied", Path.GetFileName(filePath), hex);
@@ -2178,7 +2186,7 @@ namespace GrouvyaDesktop.Views
                 }
                 catch (Exception ex)
                 {
-                    App.Current.Dispatcher.Invoke(() => NotificationService.AddToast("SHA-256 Failed", Path.GetFileName(filePath), ex.Message));
+                    Application.Current?.Dispatcher?.BeginInvoke(() => NotificationService.AddToast("SHA-256 Failed", Path.GetFileName(filePath), ex.Message));
                 }
             });
         }
@@ -3213,7 +3221,7 @@ namespace GrouvyaDesktop.Views
             string dir = CurrentTab.CurrentPath is ThisPcPath or RecycleBinPath
                 ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
                 : CurrentTab.CurrentPath;
-            try { Process.Start(new ProcessStartInfo("wt.exe", $"-d \"{dir}\"") { UseShellExecute = true }); }
+            try { using var _ = Process.Start(new ProcessStartInfo("wt.exe", $"-d \"{dir}\"") { UseShellExecute = true }); }
             catch { Win32ShellService.Launch("powershell.exe", $"-NoExit -Command \"Set-Location -LiteralPath '{dir.Replace("'", "''")}'\""); }
         }
 
@@ -3320,6 +3328,60 @@ namespace GrouvyaDesktop.Views
 
         private void SecondaryList_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
         {
+            e.Handled = true;
+            var src = e.OriginalSource as DependencyObject;
+            var lvi = FindAncestor<ListViewItem>(src);
+            if (lvi != null) lvi.IsSelected = true;
+            else SecondaryList.SelectedItem = null;
+
+            var clickPt = NativeShellContextMenuService.GetCurrentCursorPos();
+            if (SecondaryList.SelectedItem is FileItemEntry entry && !entry.IsRecycleItem && !entry.IsZipEntry && !string.IsNullOrWhiteSpace(entry.FullPath))
+            {
+                Dispatcher.BeginInvoke(() =>
+                {
+                    var extras = new List<NativeMenuExtraItem>();
+                    if (entry.IsDirectory)
+                        extras.Add(NativeMenuExtraItem.Item("Open in Left Pane", () => NavigateTo(entry.FullPath)));
+                    extras.Add(NativeMenuExtraItem.Item("QuickLook Preview", () =>
+                    {
+                        if (Application.Current is App app && !_isStandalone) app.OpenQuickLook(entry.FullPath);
+                    }));
+                    extras.Add(NativeMenuExtraItem.Item("Copy Path", () => ClipboardService.CopyToClipboard($"\"{entry.FullPath}\"")));
+                    extras.Add(NativeMenuExtraItem.Item("Refresh Right Pane", () => LoadSecondaryDirectory(_secondaryPath)));
+                    if (NativeShellContextMenuService.ShowForItems(this, new[] { entry.FullPath }, extras, clickPt))
+                    {
+                        LoadSecondaryDirectory(_secondaryPath);
+                        return;
+                    }
+                    ShowFallbackSecondaryMenu();
+                });
+                return;
+            }
+
+            if (Directory.Exists(_secondaryPath))
+            {
+                Dispatcher.BeginInvoke(() =>
+                {
+                    var extras = new List<NativeMenuExtraItem>
+                    {
+                        NativeMenuExtraItem.Item("Refresh Right Pane", () => LoadSecondaryDirectory(_secondaryPath)),
+                        NativeMenuExtraItem.Item("Open Right Folder in Left Pane", () => NavigateTo(_secondaryPath))
+                    };
+                    if (NativeShellContextMenuService.ShowForFolderBackground(this, _secondaryPath, extras, isTrueDesktop: false, screenPt: clickPt))
+                    {
+                        LoadSecondaryDirectory(_secondaryPath);
+                        return;
+                    }
+                    ShowFallbackSecondaryMenu();
+                });
+                return;
+            }
+
+            ShowFallbackSecondaryMenu();
+        }
+
+        private void ShowFallbackSecondaryMenu()
+        {
             var menu = new ContextMenu();
             if (SecondaryList.SelectedItem is FileItemEntry entry)
             {
@@ -3337,7 +3399,6 @@ namespace GrouvyaDesktop.Views
             menu.Items.Add(MakeMenuItem("Open Right Folder in Left Pane", (_, _) => NavigateTo(_secondaryPath)));
             menu.PlacementTarget = SecondaryList;
             menu.IsOpen = true;
-            e.Handled = true;
         }
 
         private void SecondaryList_DragOver(object sender, DragEventArgs e)
@@ -3449,11 +3510,260 @@ namespace GrouvyaDesktop.Views
         {
             if (sender is FrameworkElement fe)
             {
+                e.Handled = true;
+                var sel = GetSelectedEntries();
+                var selPaths = sel
+                    .Where(s => !s.IsRecycleItem && !s.IsZipEntry && !string.IsNullOrWhiteSpace(s.FullPath))
+                    .Select(s => s.FullPath)
+                    .ToList();
+                string curFolder = CurrentTab.CurrentPath;
+                bool isVirtualView = curFolder is ThisPcPath or RecycleBinPath
+                    || curFolder.StartsWith("::TAG::", StringComparison.OrdinalIgnoreCase)
+                    || curFolder.StartsWith("::SMART::", StringComparison.OrdinalIgnoreCase);
+
+                if (selPaths.Count > 0 || (!isVirtualView && Directory.Exists(curFolder)))
+                {
+                    var clickPt = NativeShellContextMenuService.GetCurrentCursorPos();
+                    Dispatcher.BeginInvoke(() =>
+                    {
+                        bool shown;
+                        if (selPaths.Count > 0)
+                        {
+                            var extras = BuildSmartDeFileNativeExtras(sel);
+                            shown = NativeShellContextMenuService.ShowForItems(this, selPaths, extras, clickPt);
+                        }
+                        else
+                        {
+                            var extras = BuildSmartDeFolderBgNativeExtras(curFolder);
+                            shown = NativeShellContextMenuService.ShowForFolderBackground(this, curFolder, extras, isTrueDesktop: false, screenPt: clickPt);
+                        }
+
+                        if (shown)
+                        {
+                            RefreshCurrentFolder(keepSelection: true);
+                            return;
+                        }
+
+                        var fallback = BuildContextMenu();
+                        fallback.PlacementTarget = fe;
+                        fallback.IsOpen = true;
+                    });
+                    return;
+                }
+
                 var menu = BuildContextMenu();
                 menu.PlacementTarget = fe;
                 menu.IsOpen = true;
-                e.Handled = true;
             }
+        }
+
+        private List<NativeMenuExtraItem> BuildSmartDeFileNativeExtras(List<FileItemEntry> sel)
+        {
+            var top = new List<NativeMenuExtraItem>();
+            var tools = new List<NativeMenuExtraItem>();
+            var first = sel.FirstOrDefault();
+            if (first == null) return top;
+
+            if (first.IsDirectory)
+            {
+                top.Add(NativeMenuExtraItem.Item("Open in New Tab", () => OpenSelectedItems(true)));
+                top.Add(NativeMenuExtraItem.Item("Open in New Window", () => new FileManagerWindow(first.FullPath, standalone: true).Show()));
+                if (!first.IsDrive)
+                {
+                    bool isPinned = ConfigService.Current.FileManagerBookmarks.Any(b => string.Equals(b, first.FullPath, StringComparison.OrdinalIgnoreCase));
+                    top.Add(NativeMenuExtraItem.Item(isPinned ? "Unpin from Quick Access" : "Pin to Quick Access", () => TogglePinFolder(first.FullPath)));
+                    if (ConfigService.Current.EnableWslDesktopIntegration)
+                        top.Add(NativeMenuExtraItem.Item("Open in WSL Terminal", () => WslService.LaunchWslTerminalInFolder(first.FullPath)));
+                }
+            }
+            else
+            {
+                top.Add(NativeMenuExtraItem.Item("QuickLook Preview (Space)", () => BtnQuickLook_Click(this, new RoutedEventArgs())));
+                if (!first.IsDrive)
+                {
+                    bool isFilePinned = ConfigService.Current.FileManagerBookmarks.Any(b => string.Equals(b, first.FullPath, StringComparison.OrdinalIgnoreCase));
+                    top.Add(NativeMenuExtraItem.Item(isFilePinned ? "Unpin from Quick Access" : "Pin to Quick Access", () => TogglePinFolder(first.FullPath)));
+                }
+            }
+
+            if (!first.IsDrive)
+            {
+                if (first.IsDirectory)
+                {
+                    tools.Add(NativeMenuExtraItem.Item("Calculate Folder Size", () => CalculateFolderSizeAsync(first)));
+                    if (ConfigService.Current.EnableWslDesktopIntegration)
+                    {
+                        tools.Add(NativeMenuExtraItem.Item("Link Folder into WSL (~)", async () =>
+                        {
+                            try
+                            {
+                                var (ok, msg) = await System.Threading.Tasks.Task.Run(() =>
+                                {
+                                    var distros = WslService.GetDistros().Where(d => !d.Name.StartsWith("docker-desktop", StringComparison.OrdinalIgnoreCase)).ToList();
+                                    string? target = distros.FirstOrDefault(d => d.IsDefault)?.Name ?? distros.FirstOrDefault()?.Name;
+                                    if (string.IsNullOrWhiteSpace(target)) return (false, "No WSL distro found.");
+                                    return WslService.CreateWslSymlink(target, first.FullPath);
+                                });
+                                NotificationService.AddToast("WSL Symlink", ok ? "Folder Linked" : "Link Failed", msg);
+                            }
+                            catch (Exception ex) { NotificationService.AddToast("WSL Symlink", "Link Failed", ex.Message); }
+                        }));
+                    }
+
+                    var emojiSub = new[] { "🎵", "🚀", "💼", "🎮", "📸", "🔒", "⭐", "📁" }
+                        .Select(em => { string ev = em; return NativeMenuExtraItem.Item(ev, () => SetFolderEmoji(first, ev)); })
+                        .ToList();
+                    emojiSub.Add(NativeMenuExtraItem.Separator());
+                    emojiSub.Add(NativeMenuExtraItem.Item("Clear Emoji", () => SetFolderEmoji(first, null)));
+                    tools.Add(NativeMenuExtraItem.Submenu("Folder Emoji Badge", emojiSub));
+                }
+                else
+                {
+                    if (ConfigService.Current.EnableWslDesktopIntegration)
+                    {
+                        var wslApps = WslService.GetAllWslApps().Where(a => !a.IsTerminal).Take(12).ToList();
+                        if (wslApps.Count > 0)
+                        {
+                            var wslSub = wslApps.Select(wa =>
+                            {
+                                var cap = wa;
+                                return NativeMenuExtraItem.Item($"{cap.Name} ({cap.Distro})", () =>
+                                {
+                                    var (_, wslFile) = WslService.WindowsPathToWsl(first.FullPath);
+                                    WslService.LaunchWslApp(cap.Distro, $"{cap.Exec} \"{wslFile}\"", isTerminal: false);
+                                });
+                            }).ToList();
+                            tools.Add(NativeMenuExtraItem.Submenu("Open in WSL Linux App", wslSub));
+                        }
+                    }
+
+                    tools.Add(NativeMenuExtraItem.Item(
+                        first.FullPath.EndsWith(".sde", StringComparison.OrdinalIgnoreCase) ? "Decrypt (.sde)" : "Encrypt (AES .sde)",
+                        () => EncryptOrDecryptSelected()));
+                    tools.Add(NativeMenuExtraItem.Item("Compute SHA-256 Hash", () => ComputeSha256(first.FullPath)));
+                    tools.Add(NativeMenuExtraItem.Item("Verify SHA-256 Checksum...", () => _ = VerifyFileChecksumAsync(first.FullPath)));
+                    tools.Add(NativeMenuExtraItem.Item("Share via Local Wi-Fi QR...", () => ShareFileViaQr(first.FullPath)));
+                    if (sel.Count == 2 && !sel[1].IsDirectory && !sel[1].IsDrive)
+                        tools.Add(NativeMenuExtraItem.Item("Compare Files (Line Diff)...", () => CompareTextFiles(sel[0].FullPath, sel[1].FullPath)));
+                    if (first.FullPath.EndsWith(".iso", StringComparison.OrdinalIgnoreCase))
+                    {
+                        tools.Add(NativeMenuExtraItem.Item("Mount ISO", () => MountOrUnmountIso(first.FullPath, mount: true)));
+                        tools.Add(NativeMenuExtraItem.Item("Unmount ISO", () => MountOrUnmountIso(first.FullPath, mount: false)));
+                    }
+                    else if (first.FullPath.EndsWith(".part001", StringComparison.OrdinalIgnoreCase))
+                        tools.Add(NativeMenuExtraItem.Item("Merge Split Parts", () => _ = MergeSplitPartsAsync(first.FullPath)));
+                    else
+                        tools.Add(NativeMenuExtraItem.Item("Split File (Chunks)...", () => _ = SplitFileAsync(first.FullPath)));
+
+                    var selectedImages = sel.Where(s => !s.IsDirectory && !s.IsDrive &&
+                        Path.GetExtension(s.FullPath).ToLowerInvariant() is ".png" or ".jpg" or ".jpeg" or ".bmp" or ".webp").ToList();
+                    if (selectedImages.Count > 0)
+                    {
+                        var imgSub = new List<NativeMenuExtraItem>
+                        {
+                            NativeMenuExtraItem.Item("Convert to PNG", () => _ = BatchTransformImagesAsync(selectedImages.Select(x => x.FullPath).ToList(), "png")),
+                            NativeMenuExtraItem.Item("Convert to JPG", () => _ = BatchTransformImagesAsync(selectedImages.Select(x => x.FullPath).ToList(), "jpg")),
+                            NativeMenuExtraItem.Item("Rotate 90° CW", () => _ = BatchTransformImagesAsync(selectedImages.Select(x => x.FullPath).ToList(), "rotate90")),
+                            NativeMenuExtraItem.Item("Resize 50%", () => _ = BatchTransformImagesAsync(selectedImages.Select(x => x.FullPath).ToList(), "resize50")),
+                            NativeMenuExtraItem.Separator(),
+                            NativeMenuExtraItem.Item("Strip EXIF Metadata", () => _ = StripExifForSelectionAsync(sel))
+                        };
+                        tools.Add(NativeMenuExtraItem.Submenu(selectedImages.Count > 1 ? $"Image Tools ({selectedImages.Count} files)" : "Image Tools", imgSub));
+                    }
+                }
+
+                var tagSub = TagColors.Keys
+                    .Select(t => { string tn = t; return NativeMenuExtraItem.Item(tn, () => { foreach (var s in sel) SetItemTag(s, tn); }); })
+                    .ToList();
+                tagSub.Add(NativeMenuExtraItem.Separator());
+                tagSub.Add(NativeMenuExtraItem.Item("Clear Tag", () => { foreach (var s in sel) SetItemTag(s, null); }));
+                tools.Add(NativeMenuExtraItem.Submenu("Tag", tagSub));
+
+                tools.Add(NativeMenuExtraItem.Separator());
+                tools.Add(NativeMenuExtraItem.Item("Duplicate (Ctrl+D)", () => DuplicateSelected()));
+                tools.Add(NativeMenuExtraItem.Item("Batch Rename...", () => BtnBatchRename_Click(this, new RoutedEventArgs())));
+                tools.Add(NativeMenuExtraItem.Item(
+                    !first.IsDirectory && first.FullPath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ? "Extract Here (ZIP)" : "Compress to ZIP",
+                    () => ZipOrExtractSelected()));
+                tools.Add(NativeMenuExtraItem.Item("Set Modified Date...", () => SetModifiedDateForSelection(sel)));
+                tools.Add(NativeMenuExtraItem.Item("Copy as Path (Ctrl+Shift+C)", () => CopyAsPath(false)));
+                tools.Add(NativeMenuExtraItem.Item("Open in VS Code", () =>
+                {
+                    try { using var _ = Process.Start(new ProcessStartInfo("code", $"\"{first.FullPath}\"") { UseShellExecute = true }); }
+                    catch (Exception ex) { NotificationService.AddToast("VS Code", "Launch Failed", ex.Message); }
+                }));
+                if (!first.IsDirectory)
+                {
+                    tools.Add(NativeMenuExtraItem.Separator());
+                    tools.Add(NativeMenuExtraItem.Item("Secure Shred (3-Pass Wipe)", () => _ = SecureShredSelectedAsync(sel)));
+                }
+            }
+
+            if (tools.Count > 0)
+                top.Add(NativeMenuExtraItem.Submenu("Smart DE Tools", tools));
+            return top;
+        }
+
+        private List<NativeMenuExtraItem> BuildSmartDeFolderBgNativeExtras(string curFolder)
+        {
+            var top = new List<NativeMenuExtraItem>();
+            bool isPinned = ConfigService.Current.FileManagerBookmarks.Any(b => string.Equals(b, curFolder, StringComparison.OrdinalIgnoreCase));
+            top.Add(NativeMenuExtraItem.Item(isPinned ? "Unpin Folder from Quick Access" : "Pin Folder to Quick Access", () => TogglePinFolder(curFolder)));
+            if (ConfigService.Current.EnableWslDesktopIntegration)
+                top.Add(NativeMenuExtraItem.Item("Open in WSL Terminal", () => WslService.LaunchWslTerminalInFolder(curFolder)));
+
+            var viewSub = new List<NativeMenuExtraItem>
+            {
+                NativeMenuExtraItem.Item("Details List", () => { if (_isGridView) BtnViewMode_Click(this, new RoutedEventArgs()); }, isChecked: !_isGridView),
+                NativeMenuExtraItem.Item("Large Icons", () => { if (!_isGridView) BtnViewMode_Click(this, new RoutedEventArgs()); }, isChecked: _isGridView),
+                NativeMenuExtraItem.Separator(),
+                NativeMenuExtraItem.Item("Show Hidden & System Files", () => BtnHidden_Click(this, new RoutedEventArgs()), isChecked: _showHidden),
+                NativeMenuExtraItem.Item("Dual-Pane Split View (F3)", () => BtnSplitPane_Click(this, new RoutedEventArgs()), isChecked: _showSplitPane),
+                NativeMenuExtraItem.Item("Preview Pane", () => BtnPreviewToggle_Click(this, new RoutedEventArgs()), isChecked: _showPreview)
+            };
+
+            var sortSub = new List<NativeMenuExtraItem>
+            {
+                NativeMenuExtraItem.Item("Name (A → Z)", () => SetSortMode("NameAsc")),
+                NativeMenuExtraItem.Item("Name (Z → A)", () => SetSortMode("NameDesc")),
+                NativeMenuExtraItem.Item("Date Modified (Newest)", () => SetSortMode("DateDesc")),
+                NativeMenuExtraItem.Item("Type", () => SetSortMode("TypeAsc")),
+                NativeMenuExtraItem.Item("Size (Largest)", () => SetSortMode("SizeDesc"))
+            };
+
+            var quickNewSub = new List<NativeMenuExtraItem>
+            {
+                NativeMenuExtraItem.Item("Markdown Document (.md)", () => CreateNewFileWithExt("New Note.md", "# Title\n\n")),
+                NativeMenuExtraItem.Item("JSON File (.json)", () => CreateNewFileWithExt("data.json", "{\n  \n}\n")),
+                NativeMenuExtraItem.Item("PowerShell Script (.ps1)", () => CreateNewFileWithExt("script.ps1", "# PowerShell script\n")),
+                NativeMenuExtraItem.Item("Batch Script (.bat)", () => CreateNewFileWithExt("script.bat", "@echo off\n")),
+                NativeMenuExtraItem.Separator(),
+                NativeMenuExtraItem.Item("Symbolic Link / Junction...", () => CreateSymlinkOrJunction())
+            };
+
+            var smartSub = new List<NativeMenuExtraItem>
+            {
+                NativeMenuExtraItem.Submenu("View", viewSub),
+                NativeMenuExtraItem.Submenu("Sort by", sortSub),
+                NativeMenuExtraItem.Submenu("New (Smart DE Templates)", quickNewSub),
+                NativeMenuExtraItem.Item("Refresh (F5)", () => RefreshCurrentFolder(true)),
+                NativeMenuExtraItem.Separator(),
+                NativeMenuExtraItem.Item("Select All (Ctrl+A)", () => SelectAllItems()),
+                NativeMenuExtraItem.Item("Invert Selection", () => InvertSelection()),
+                NativeMenuExtraItem.Item("Copy Folder Path (Ctrl+Shift+C)", () => CopyAsPath(true)),
+                NativeMenuExtraItem.Item("Open in Terminal", () => BtnTerminal_Click(this, new RoutedEventArgs())),
+                NativeMenuExtraItem.Item("Open in Windows Explorer", () => Win32ShellService.Launch("explorer.exe", $"\"{curFolder}\""))
+            };
+
+            if (_undoStack.Count > 0)
+                smartSub.Insert(4, NativeMenuExtraItem.Item("Undo (Ctrl+Z)", () => UndoLastAction()));
+            if (Clipboard.ContainsImage())
+                smartSub.Insert(4, NativeMenuExtraItem.Item("Paste Image as PNG (Ctrl+V)", () => PasteFromClipboard()));
+            else if (Clipboard.ContainsText())
+                smartSub.Insert(4, NativeMenuExtraItem.Item("Paste Text as .txt (Ctrl+V)", () => PasteFromClipboard()));
+
+            top.Add(NativeMenuExtraItem.Submenu("Smart DE Files", smartSub));
+            return top;
         }
 
         private static MenuItem MakeMenuItem(string header, RoutedEventHandler onClick)
@@ -3500,7 +3810,7 @@ namespace GrouvyaDesktop.Views
                         menu.Items.Add(MakeMenuItem("Calculate Folder Size", (_, _) => CalculateFolderSizeAsync(first)));
                         menu.Items.Add(MakeMenuItem("Open in Terminal", (_, _) =>
                         {
-                            try { Process.Start(new ProcessStartInfo("wt.exe", $"-d \"{first.FullPath}\"") { UseShellExecute = true }); }
+                            try { using var _ = Process.Start(new ProcessStartInfo("wt.exe", $"-d \"{first.FullPath}\"") { UseShellExecute = true }); }
                             catch { Win32ShellService.Launch("powershell.exe", $"-NoExit -Command \"Set-Location -LiteralPath '{first.FullPath.Replace("'", "''")}'\""); }
                         }));
                         if (ConfigService.Current.EnableWslDesktopIntegration)
@@ -3509,15 +3819,22 @@ namespace GrouvyaDesktop.Views
                                 WslService.LaunchWslTerminalInFolder(first.FullPath)));
                             menu.Items.Add(MakeMenuItem("Link Folder into WSL (~)", async (_, _) =>
                             {
-                                var (ok, msg) = await System.Threading.Tasks.Task.Run(() =>
+                                try
                                 {
-                                    var distros = WslService.GetDistros().Where(d => !d.Name.StartsWith("docker-desktop", StringComparison.OrdinalIgnoreCase)).ToList();
-                                    string? target = distros.FirstOrDefault(d => d.IsDefault)?.Name ?? distros.FirstOrDefault()?.Name;
-                                    if (string.IsNullOrWhiteSpace(target))
-                                        return (false, "No WSL distro found.");
-                                    return WslService.CreateWslSymlink(target, first.FullPath);
-                                });
-                                NotificationService.AddToast("WSL Symlink", ok ? "Folder Linked" : "Link Failed", msg);
+                                    var (ok, msg) = await System.Threading.Tasks.Task.Run(() =>
+                                    {
+                                        var distros = WslService.GetDistros().Where(d => !d.Name.StartsWith("docker-desktop", StringComparison.OrdinalIgnoreCase)).ToList();
+                                        string? target = distros.FirstOrDefault(d => d.IsDefault)?.Name ?? distros.FirstOrDefault()?.Name;
+                                        if (string.IsNullOrWhiteSpace(target))
+                                            return (false, "No WSL distro found.");
+                                        return WslService.CreateWslSymlink(target, first.FullPath);
+                                    });
+                                    NotificationService.AddToast("WSL Symlink", ok ? "Folder Linked" : "Link Failed", msg);
+                                }
+                                catch (Exception ex)
+                                {
+                                    NotificationService.AddToast("WSL Symlink", "Link Failed", ex.Message);
+                                }
                             }));
                         }
                     }
@@ -3536,24 +3853,32 @@ namespace GrouvyaDesktop.Views
                         {
                             if (wslAppsLoaded) return;
                             wslAppsLoaded = true;
-                            var wslApps = await System.Threading.Tasks.Task.Run(() =>
-                                WslService.GetAllWslApps().Where(a => !a.IsTerminal).Take(12).ToList());
-                            wslOpenMenu.Items.Clear();
-                            if (wslApps.Count == 0)
+                            try
                             {
-                                wslOpenMenu.Items.Add(new MenuItem { Header = "(No WSL GUI apps found)", IsEnabled = false });
-                            }
-                            else
-                            {
-                                foreach (var wa in wslApps)
+                                var wslApps = await System.Threading.Tasks.Task.Run(() =>
+                                    WslService.GetAllWslApps().Where(a => !a.IsTerminal).Take(12).ToList());
+                                wslOpenMenu.Items.Clear();
+                                if (wslApps.Count == 0)
                                 {
-                                    var captured = wa;
-                                    wslOpenMenu.Items.Add(MakeMenuItem($"{captured.Name} ({captured.Distro})", (_, _) =>
-                                    {
-                                        var (_, wslFile) = WslService.WindowsPathToWsl(first.FullPath);
-                                        WslService.LaunchWslApp(captured.Distro, $"{captured.Exec} \"{wslFile}\"", isTerminal: false);
-                                    }));
+                                    wslOpenMenu.Items.Add(new MenuItem { Header = "(No WSL GUI apps found)", IsEnabled = false });
                                 }
+                                else
+                                {
+                                    foreach (var wa in wslApps)
+                                    {
+                                        var captured = wa;
+                                        wslOpenMenu.Items.Add(MakeMenuItem($"{captured.Name} ({captured.Distro})", (_, _) =>
+                                        {
+                                            var (_, wslFile) = WslService.WindowsPathToWsl(first.FullPath);
+                                            WslService.LaunchWslApp(captured.Distro, $"{captured.Exec} \"{wslFile}\"", isTerminal: false);
+                                        }));
+                                    }
+                                }
+                            }
+                            catch
+                            {
+                                wslOpenMenu.Items.Clear();
+                                wslOpenMenu.Items.Add(new MenuItem { Header = "(Failed to load WSL apps)", IsEnabled = false });
                             }
                         };
                         menu.Items.Add(wslOpenMenu);
@@ -3565,7 +3890,7 @@ namespace GrouvyaDesktop.Views
                 {
                     menu.Items.Add(MakeMenuItem("Open in VS Code", (_, _) =>
                     {
-                        try { Process.Start(new ProcessStartInfo("code", $"\"{first.FullPath}\"") { UseShellExecute = true }); }
+                        try { using var _ = Process.Start(new ProcessStartInfo("code", $"\"{first.FullPath}\"") { UseShellExecute = true }); }
                         catch (Exception ex) { NotificationService.AddToast("VS Code", "Launch Failed", ex.Message); }
                     }));
 
@@ -3683,6 +4008,19 @@ namespace GrouvyaDesktop.Views
                 }
 
                 menu.Items.Add(new Separator());
+                var nativePaths = sel.Where(s => !s.IsRecycleItem && !s.IsZipEntry && !string.IsNullOrWhiteSpace(s.FullPath))
+                    .Select(s => s.FullPath).ToList();
+                if (nativePaths.Count > 0)
+                {
+                    menu.Items.Add(MakeMenuItem("Windows Native Menu (Shift+Right-Click)...", (_, _) =>
+                    {
+                        Dispatcher.BeginInvoke(() =>
+                        {
+                            if (NativeShellContextMenuService.ShowForItems(this, nativePaths))
+                                RefreshCurrentFolder(keepSelection: true);
+                        });
+                    }));
+                }
                 menu.Items.Add(MakeMenuItem("Properties (Alt+Enter)", (_, _) => Win32ShellService.ShowFileProperties(first.FullPath)));
             }
             else
@@ -3754,6 +4092,18 @@ namespace GrouvyaDesktop.Views
                         Win32ShellService.Launch("explorer.exe", $"\"{CurrentTab.CurrentPath}\"")));
                     menu.Items.Add(MakeMenuItem("Empty Recycle Bin", (_, _) => EmptyRecycleBin()));
                     menu.Items.Add(new Separator());
+                    if (Directory.Exists(CurrentTab.CurrentPath))
+                    {
+                        string curFolder = CurrentTab.CurrentPath;
+                        menu.Items.Add(MakeMenuItem("Windows Native Folder Menu (Shift+Right-Click)...", (_, _) =>
+                        {
+                            Dispatcher.BeginInvoke(() =>
+                            {
+                                if (NativeShellContextMenuService.ShowForFolderBackground(this, curFolder))
+                                    RefreshCurrentFolder(keepSelection: true);
+                            });
+                        }));
+                    }
                     menu.Items.Add(MakeMenuItem("Properties (Alt+Enter)", (_, _) => Win32ShellService.ShowFileProperties(CurrentTab.CurrentPath)));
                 }
             }
@@ -4915,11 +5265,12 @@ namespace GrouvyaDesktop.Views
             {
                 if (Directory.Exists(target))
                 {
-                    Process.Start(new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{linkPath}\" \"{target}\"")
+                    using var p = Process.Start(new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{linkPath}\" \"{target}\"")
                     {
                         CreateNoWindow = true,
                         UseShellExecute = false
-                    })?.WaitForExit(3000);
+                    });
+                    p?.WaitForExit(3000);
                 }
                 else
                 {
@@ -5130,11 +5481,14 @@ namespace GrouvyaDesktop.Views
                     string cmd = mount
                         ? $"Mount-DiskImage -ImagePath '{isoPath.Replace("'", "''")}'"
                         : $"Dismount-DiskImage -ImagePath '{isoPath.Replace("'", "''")}'";
-                    Process.Start(new ProcessStartInfo("powershell.exe", $"-NoProfile -WindowStyle Hidden -Command \"{cmd}\"")
+                    using (var p = Process.Start(new ProcessStartInfo("powershell.exe", $"-NoProfile -WindowStyle Hidden -Command \"{cmd}\"")
                     {
                         CreateNoWindow = true,
                         UseShellExecute = false
-                    })?.WaitForExit(5000);
+                    }))
+                    {
+                        p?.WaitForExit(5000);
+                    }
                     Dispatcher.BeginInvoke(() =>
                     {
                         BuildSidebar();

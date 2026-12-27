@@ -59,6 +59,11 @@ namespace GrouvyaDesktop.Models
         public bool FencesLocked { get; set; } = false; // 19.9.0 (item E): global fence lock — no move/resize/rename/create/delete, no icon drag in/out
         public bool EnableSnapAssist { get; set; } = true;
         public bool EnableWindowAnimations { get; set; } = true;
+        public bool EnableGpuAcceleration { get; set; } = true;
+        public bool EnableGpuSurfaceCaching { get; set; } = true;
+        public bool EnableHighRefreshRateUi { get; set; } = true;
+        public string GpuAdapterPreference { get; set; } = "Auto"; // Auto, HighPerformance, PowerSaving
+        public bool EnableWslGpuAcceleration { get; set; } = true;
         public bool StartWithWindows { get; set; } = false;
         public bool ServiceKeepRunning { get; set; } = true; // watchdog service restarts the UI after a crash (not after a deliberate Exit)
         public bool KeepExplorerForCompatibility { get; set; } = true; // LEGACY (pre-19.8.4 shell mode): kept the Explorer companion resident. Unused since 19.8.4 — Explorer is the shell again and is never auto-started. Kept so old config files load cleanly.
@@ -238,6 +243,7 @@ namespace GrouvyaDesktop.Models
         public string MembershipLabel { get; set; } = "";
         public ImageSource? Icon { get; set; }
         public bool IsSystemItem { get; set; }
+        public bool IsNew { get; set; }
     }
 
     public class RunningWindowInfo

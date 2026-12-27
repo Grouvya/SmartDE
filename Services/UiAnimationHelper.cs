@@ -38,6 +38,37 @@ namespace GrouvyaDesktop.Services
         /// flyouts close on deactivation, and animating the close would
         /// leave them visible-but-unfocused for a beat.
         /// </summary>
+        private static readonly DependencyProperty GpuCacheGenProperty =
+            DependencyProperty.RegisterAttached("GpuCacheGen", typeof(int), typeof(UiAnimationHelper), new PropertyMetadata(0));
+
+        private static DoubleAnimation CreateAnim(double from, double to, TimeSpan dur, IEasingFunction? ease)
+        {
+            var anim = new DoubleAnimation(from, to, dur) { EasingFunction = ease };
+            Timeline.SetDesiredFrameRate(anim, GpuAccelerationService.TargetFrameRate);
+            return anim;
+        }
+
+        private static int BeginTransientGpuCache(FrameworkElement fe)
+        {
+            int gen = (int)fe.GetValue(GpuCacheGenProperty) + 1;
+            fe.SetValue(GpuCacheGenProperty, gen);
+            if (GpuAccelerationService.UseGpuSurfaceCaching)
+            {
+                fe.CacheMode = GpuAccelerationService.CreateDpiBitmapCache(fe);
+            }
+            return gen;
+        }
+
+        private static void EndTransientGpuCache(FrameworkElement fe, int gen)
+        {
+            try
+            {
+                if ((int)fe.GetValue(GpuCacheGenProperty) == gen)
+                    fe.CacheMode = null;
+            }
+            catch { }
+        }
+
         private static void ResetContent(Window window)
         {
             window.Opacity = 1;
@@ -46,6 +77,7 @@ namespace GrouvyaDesktop.Services
                 fe.BeginAnimation(UIElement.OpacityProperty, null);
                 fe.Opacity = 1;
                 fe.RenderTransform = Transform.Identity;
+                fe.CacheMode = null;
             }
         }
 
@@ -67,6 +99,7 @@ namespace GrouvyaDesktop.Services
                     var scale = new ScaleTransform(0.97, 0.97);
                     fe.RenderTransform = scale;
                     fe.RenderTransformOrigin = new Point(0.5, 0.5);
+                    int cacheGen = BeginTransientGpuCache(fe);
 
                     window.Dispatcher.BeginInvoke(DispatcherPriority.Render, () =>
                     {
@@ -74,9 +107,11 @@ namespace GrouvyaDesktop.Services
                         {
                             var ease = SharedEase;
                             var dur = TimeSpan.FromMilliseconds(durationMs);
-                            fe.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, dur) { EasingFunction = ease });
-                            scale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.97, 1.0, dur) { EasingFunction = ease });
-                            scale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.97, 1.0, dur) { EasingFunction = ease });
+                            var opAnim = CreateAnim(0, 1, dur, ease);
+                            opAnim.Completed += (_, _) => EndTransientGpuCache(fe, cacheGen);
+                            fe.BeginAnimation(UIElement.OpacityProperty, opAnim);
+                            scale.BeginAnimation(ScaleTransform.ScaleXProperty, CreateAnim(0.97, 1.0, dur, ease));
+                            scale.BeginAnimation(ScaleTransform.ScaleYProperty, CreateAnim(0.97, 1.0, dur, ease));
                         }
                         catch { ResetContent(window); }
                     });
@@ -110,6 +145,7 @@ namespace GrouvyaDesktop.Services
                     tg.Children.Add(trans);
                     fe.RenderTransformOrigin = new Point(0.5, 0.5);
                     fe.RenderTransform = tg;
+                    int cacheGen = BeginTransientGpuCache(fe);
 
                     window.Dispatcher.BeginInvoke(DispatcherPriority.Render, () =>
                     {
@@ -117,10 +153,12 @@ namespace GrouvyaDesktop.Services
                         {
                             var ease = SharedEase;
                             var dur = TimeSpan.FromMilliseconds(durationMs);
-                            fe.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, dur) { EasingFunction = ease });
-                            scale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(startScale, 1.0, dur) { EasingFunction = ease });
-                            scale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(startScale, 1.0, dur) { EasingFunction = ease });
-                            trans.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(slideY, 0, dur) { EasingFunction = ease });
+                            var opAnim = CreateAnim(0, 1, dur, ease);
+                            opAnim.Completed += (_, _) => EndTransientGpuCache(fe, cacheGen);
+                            fe.BeginAnimation(UIElement.OpacityProperty, opAnim);
+                            scale.BeginAnimation(ScaleTransform.ScaleXProperty, CreateAnim(startScale, 1.0, dur, ease));
+                            scale.BeginAnimation(ScaleTransform.ScaleYProperty, CreateAnim(startScale, 1.0, dur, ease));
+                            trans.BeginAnimation(TranslateTransform.YProperty, CreateAnim(slideY, 0, dur, ease));
                         }
                         catch { ResetContent(window); }
                     });
@@ -146,6 +184,7 @@ namespace GrouvyaDesktop.Services
                     fe.Opacity = 0;
                     var trans = new TranslateTransform(0, fromY);
                     fe.RenderTransform = trans;
+                    int cacheGen = BeginTransientGpuCache(fe);
 
                     window.Dispatcher.BeginInvoke(DispatcherPriority.Render, () =>
                     {
@@ -153,8 +192,10 @@ namespace GrouvyaDesktop.Services
                         {
                             var ease = SharedEase;
                             var dur = TimeSpan.FromMilliseconds(durationMs);
-                            fe.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, dur) { EasingFunction = ease });
-                            trans.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(fromY, 0, dur) { EasingFunction = ease });
+                            var opAnim = CreateAnim(0, 1, dur, ease);
+                            opAnim.Completed += (_, _) => EndTransientGpuCache(fe, cacheGen);
+                            fe.BeginAnimation(UIElement.OpacityProperty, opAnim);
+                            trans.BeginAnimation(TranslateTransform.YProperty, CreateAnim(fromY, 0, dur, ease));
                         }
                         catch { ResetContent(window); }
                     });
@@ -185,15 +226,18 @@ namespace GrouvyaDesktop.Services
                     fe.Opacity = 0;
                     var trans = new TranslateTransform(0, fromY);
                     fe.RenderTransform = trans;
+                    int cacheGen = BeginTransientGpuCache(fe);
 
                     window.Dispatcher.BeginInvoke(DispatcherPriority.Render, () =>
                     {
                         try
                         {
                             var dur = TimeSpan.FromMilliseconds(durationMs);
-                            fe.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, dur) { EasingFunction = SharedEase });
+                            var opAnim = CreateAnim(0, 1, dur, SharedEase);
+                            opAnim.Completed += (_, _) => EndTransientGpuCache(fe, cacheGen);
+                            fe.BeginAnimation(UIElement.OpacityProperty, opAnim);
                             var spring = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.25 };
-                            trans.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(fromY, 0, dur) { EasingFunction = spring });
+                            trans.BeginAnimation(TranslateTransform.YProperty, CreateAnim(fromY, 0, dur, spring));
                         }
                         catch { ResetContent(window); }
                     });
@@ -212,8 +256,11 @@ namespace GrouvyaDesktop.Services
                 var dur = TimeSpan.FromMilliseconds(durationMs);
                 var trans = new TranslateTransform(fromX, 0);
                 target.RenderTransform = trans;
-                trans.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(fromX, 0, dur) { EasingFunction = ease });
-                target.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.65, 1.0, dur) { EasingFunction = ease });
+                int cacheGen = BeginTransientGpuCache(target);
+                var opAnim = CreateAnim(0.65, 1.0, dur, ease);
+                opAnim.Completed += (_, _) => EndTransientGpuCache(target, cacheGen);
+                trans.BeginAnimation(TranslateTransform.XProperty, CreateAnim(fromX, 0, dur, ease));
+                target.BeginAnimation(UIElement.OpacityProperty, opAnim);
             }
             catch { }
         }
@@ -227,6 +274,7 @@ namespace GrouvyaDesktop.Services
                     return;
 
                 var kf = new DoubleAnimationUsingKeyFrames();
+                Timeline.SetDesiredFrameRate(kf, GpuAccelerationService.TargetFrameRate);
                 kf.KeyFrames.Add(new EasingDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.Zero)));
                 kf.KeyFrames.Add(new EasingDoubleKeyFrame(-12, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(85)), new QuadraticEase { EasingMode = EasingMode.EaseOut }));
                 kf.KeyFrames.Add(new EasingDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(170)), new QuadraticEase { EasingMode = EasingMode.EaseIn }));
@@ -256,6 +304,7 @@ namespace GrouvyaDesktop.Services
                     AutoReverse = true,
                     RepeatBehavior = RepeatBehavior.Forever
                 };
+                Timeline.SetDesiredFrameRate(anim, GpuAccelerationService.TargetFrameRate);
                 scale.BeginAnimation(ScaleTransform.ScaleXProperty, anim);
                 scale.BeginAnimation(ScaleTransform.ScaleYProperty, anim);
             }

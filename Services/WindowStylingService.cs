@@ -30,7 +30,6 @@ namespace GrouvyaDesktop.Services
         private static readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(1500) };
         private static bool _started = false;
         private static readonly HashSet<IntPtr> _styledHandles = new();
-        private static readonly HashSet<IntPtr> _wslgResizableEnsured = new();
         private static IntPtr _lastActiveHwnd = IntPtr.Zero;
 
         public static void Start()
@@ -89,7 +88,6 @@ namespace GrouvyaDesktop.Services
                 var openSet = new HashSet<IntPtr>(open.Count);
                 foreach (var w in open) openSet.Add(w.Hwnd);
                 _styledHandles.RemoveWhere(h => !openSet.Contains(h));
-                _wslgResizableEnsured.RemoveWhere(h => !openSet.Contains(h));
 
                 IntPtr currentActive = IntPtr.Zero;
                 foreach (var win in open)
@@ -99,8 +97,14 @@ namespace GrouvyaDesktop.Services
                     if (win.IsActive) currentActive = win.Hwnd;
 
                     bool isWslg = Win32ShellService.IsWslgWindow(win.Hwnd);
-                    if (isWslg && _wslgResizableEnsured.Add(win.Hwnd))
-                        Win32ShellService.EnsureWslgWindowResizable(win.Hwnd);
+                    if (isWslg)
+                    {
+                        // WSLg RAIL_WINDOWs are WS_POPUP | WS_EX_LAYERED surfaces rendered by Weston/GTK/Qt;
+                        // mutating Win32 styles or DWM caption/border/corner attributes interferes with msrdc.exe
+                        // hit-testing and clips CSD shadows/resize grips. Linux apps receive Smart DE theming via
+                        // smartde-wsl-connector sync-theme instead.
+                        continue;
+                    }
 
                     bool wasLastActive = win.Hwnd == _lastActiveHwnd && !win.IsActive;
                     if (!force && !win.IsActive && !wasLastActive && _styledHandles.Contains(win.Hwnd)) continue;
@@ -132,6 +136,7 @@ namespace GrouvyaDesktop.Services
                 {
                     if (win.Hwnd == IntPtr.Zero) continue;
                     if (Win32ShellService.IsWindowHung(win.Hwnd)) continue;
+                    if (Win32ShellService.IsWslgWindow(win.Hwnd)) continue;
                     DwmSetWindowAttribute(win.Hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref defCorner, sizeof(int));
                     DwmSetWindowAttribute(win.Hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref defBackdrop, sizeof(int));
                     DwmSetWindowAttribute(win.Hwnd, DWMWA_CAPTION_COLOR, ref defColor, sizeof(int));

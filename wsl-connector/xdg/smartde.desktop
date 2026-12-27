@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Smart DE
+Comment=Smart DE Windows Desktop Environment Session for WSL
+Exec=/usr/bin/smartde-wsl-connector status
+Type=Application
+DesktopNames=SmartDE

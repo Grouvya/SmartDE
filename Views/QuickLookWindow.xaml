@@ -8,10 +8,10 @@
         ShowInTaskbar="False"
         ResizeMode="CanResizeWithGrip"
         WindowStartupLocation="CenterScreen"
-        Width="680"
-        Height="520"
-        MinWidth="420"
-        MinHeight="320">
+        Width="760"
+        Height="560"
+        MinWidth="460"
+        MinHeight="340">
     <WindowChrome.WindowChrome>
         <WindowChrome CaptionHeight="0" ResizeBorderThickness="6" GlassFrameThickness="0" UseAeroCaptionButtons="False"/>
     </WindowChrome.WindowChrome>
@@ -29,22 +29,26 @@
 
             <!-- Header -->
             <Grid Grid.Row="0" Margin="0,0,0,10">
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0">
                     <Image x:Name="ImgFileIcon" Width="22" Height="22" Margin="0,0,8,0"/>
-                    <TextBlock x:Name="TxtFileName" Text="Quick Look" FontSize="15" FontWeight="Bold" VerticalAlignment="Center" MaxWidth="360" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock x:Name="TxtFileName" Text="Quick Look" FontSize="15" FontWeight="Bold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                     <Border x:Name="ExtBadge" CornerRadius="6" Padding="7,2" Margin="8,0,0,0" VerticalAlignment="Center" Visibility="Collapsed">
                         <TextBlock x:Name="TxtExtBadge" FontSize="10" FontWeight="Bold"/>
                     </Border>
                 </StackPanel>
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                    <Button x:Name="BtnCopyImage" Click="BtnCopyImage_Click" Content="Copy Img" Padding="10,4" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand" Visibility="Collapsed" ToolTip="Copy Image to Clipboard"/>
-                    <Button x:Name="BtnCrypto" Click="BtnCrypto_Click" Content="Encrypt" Padding="10,4" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand" Visibility="Collapsed" ToolTip="AES-256 Encrypt or Decrypt File"/>
-                    <Button x:Name="BtnCopyPath" Click="BtnCopyPath_Click" Content="Copy Path" Padding="10,4" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand" ToolTip="Copy Full File or Folder Path"/>
-                    <Button x:Name="BtnShareQr" Click="BtnShareQr_Click" Content="QR Share" Padding="10,4" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand" ToolTip="Serve File on Local Wi-Fi &amp; Show QR Code"/>
-                    <Button x:Name="BtnCopyHash" Click="BtnCopyHash_Click" Content="SHA-256" Padding="10,4" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand" ToolTip="Compute &amp; Copy SHA-256 Checksum"/>
-                    <Button x:Name="BtnOpenFile" Click="BtnOpenFile_Click" Content="Open" Padding="10,4" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand"/>
-                    <Button x:Name="BtnClose" Click="BtnClose_Click" Content="&#xE8BB;" FontFamily="{StaticResource IconFont}" Padding="8,4" BorderThickness="1" Cursor="Hand"/>
-                </StackPanel>
+                <WrapPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <Button x:Name="BtnCopyImage" Click="BtnCopyImage_Click" Content="Copy Img" Padding="10,4" Margin="0,2,6,2" BorderThickness="1" Cursor="Hand" Visibility="Collapsed" ToolTip="Copy Image to Clipboard"/>
+                    <Button x:Name="BtnCrypto" Click="BtnCrypto_Click" Content="Encrypt" Padding="10,4" Margin="0,2,6,2" BorderThickness="1" Cursor="Hand" Visibility="Collapsed" ToolTip="AES-256 Encrypt or Decrypt File"/>
+                    <Button x:Name="BtnCopyPath" Click="BtnCopyPath_Click" Content="Copy Path" Padding="10,4" Margin="0,2,6,2" BorderThickness="1" Cursor="Hand" ToolTip="Copy Full File or Folder Path"/>
+                    <Button x:Name="BtnShareQr" Click="BtnShareQr_Click" Content="QR Share" Padding="10,4" Margin="0,2,6,2" BorderThickness="1" Cursor="Hand" ToolTip="Serve File on Local Wi-Fi &amp; Show QR Code"/>
+                    <Button x:Name="BtnCopyHash" Click="BtnCopyHash_Click" Content="SHA-256" Padding="10,4" Margin="0,2,6,2" BorderThickness="1" Cursor="Hand" ToolTip="Compute &amp; Copy SHA-256 Checksum"/>
+                    <Button x:Name="BtnOpenFile" Click="BtnOpenFile_Click" Content="Open" Padding="10,4" Margin="0,2,6,2" BorderThickness="1" Cursor="Hand"/>
+                    <Button x:Name="BtnClose" Click="BtnClose_Click" Content="&#xE8BB;" FontFamily="{StaticResource IconFont}" Padding="8,4" Margin="0,2,0,2" BorderThickness="1" Cursor="Hand"/>
+                </WrapPanel>
             </Grid>
 
             <!-- Preview Content -->
