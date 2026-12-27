@@ -24,12 +24,35 @@ namespace GrouvyaDesktop
         [STAThread]
         public static void Main(string[] args)
         {
+            // 19.8.5: crash capture FIRST — before any other code runs.
+            // 19.8.4 could die at startup with no window, no error and
+            // nothing readable left behind; from now on every launch
+            // writes a marker to startup-crash.txt (next to the exe and
+            // in %TEMP%), and every unhandled exception is dumped there
+            // before the process goes down. The writer is plain
+            // System.IO and each target is written independently.
+            Services.StartupCrashLog.InstallHandlers();
+            Services.StartupCrashLog.WriteLaunch(args);
+            try
+            {
+                RunMain(args);
+            }
+            catch (Exception ex)
+            {
+                Services.StartupCrashLog.WriteCrash("Program.Main", ex);
+                throw;
+            }
+        }
+
+        private static void RunMain(string[] args)
+        {
             string? mode = args.FirstOrDefault(a => a.StartsWith("--", StringComparison.Ordinal))?.ToLowerInvariant();
 
             switch (mode)
             {
                 case "--service":
                     Services.SmartDeServiceHost.Run();
+                    Services.StartupCrashLog.WriteEvent("Main: '--service' watchdog host exited — by design (no UI in this mode).");
                     return;
                 case "--install-service":
                     // The Settings UI already wrote service.json with the user's
@@ -48,24 +71,35 @@ namespace GrouvyaDesktop
                         var (okS, errS) = Services.ServiceManager.Start();
                         Services.ServiceManager.Log(okS ? "--install-service: service started" : $"--install-service: start failed — {errS}");
                     }
+                    Services.StartupCrashLog.WriteEvent("Main: '--install-service' branch completed — exiting by design (no UI in this mode).");
                     return;
                 case "--uninstall-service":
                     var (okU, errU) = Services.ServiceManager.Uninstall();
                     Services.ServiceManager.Log(okU ? "--uninstall-service: OK" : $"--uninstall-service: FAILED — {errU}");
+                    Services.StartupCrashLog.WriteEvent("Main: '--uninstall-service' branch completed — exiting by design (no UI in this mode).");
                     return;
                 case "--start-service":
                     var (okSt, errSt) = Services.ServiceManager.Start();
                     Services.ServiceManager.Log(okSt ? "--start-service: OK" : $"--start-service: FAILED — {errSt}");
+                    Services.StartupCrashLog.WriteEvent("Main: '--start-service' branch completed — exiting by design (no UI in this mode).");
                     return;
                 case "--stop-service":
                     var (okSp, errSp) = Services.ServiceManager.Stop();
                     Services.ServiceManager.Log(okSp ? "--stop-service: OK" : $"--stop-service: FAILED — {errSp}");
+                    Services.StartupCrashLog.WriteEvent("Main: '--stop-service' branch completed — exiting by design (no UI in this mode).");
                     return;
             }
 
+            // No mode argument (a normal double-click passes NO arguments
+            // at all): the Smart DE shell UI starts. Traced line by line
+            // for 19.8.5 — with mode == null the switch above matches
+            // nothing and control reaches this point; the only exits on
+            // the UI path are inside App.OnStartup, and since 19.8.5
+            // they all leave a marker in startup-crash.txt.
             var app = new App();
             app.InitializeComponent();
-            app.Run();
+            int exitCode = app.Run();
+            Services.StartupCrashLog.WriteEvent($"Main: UI exited (app.Run returned {exitCode}).");
         }
     }
 }

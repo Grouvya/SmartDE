@@ -67,6 +67,31 @@ namespace GrouvyaDesktop
 
         protected override void OnStartup(StartupEventArgs e)
         {
+            // 19.8.5: dispatcher crash capture into startup-crash.txt,
+            // registered before ANY other startup work (the app's own
+            // handler, registered later inside OnStartupCore, keeps its
+            // app.log + Handled behaviour — this one only makes sure the
+            // exception is also dumped to the crash file). The whole
+            // startup body is wrapped: anything that escapes it is
+            // written to the file BEFORE the rethrow takes the process
+            // down, so a failed start can never again be invisible.
+            DispatcherUnhandledException += (_, args) =>
+            {
+                StartupCrashLog.WriteCrash("App.DispatcherUnhandledException", args.Exception);
+            };
+            try
+            {
+                OnStartupCore(e);
+            }
+            catch (Exception ex)
+            {
+                StartupCrashLog.WriteCrash("App.OnStartup", ex);
+                throw;
+            }
+        }
+
+        private void OnStartupCore(StartupEventArgs e)
+        {
             bool isSmoke = Array.Exists(e.Args, a => a.Equals("--smoke-test", StringComparison.OrdinalIgnoreCase));
             bool restoreOnly = Array.Exists(e.Args, a => a.Equals("--restore-taskbar", StringComparison.OrdinalIgnoreCase));
             if (restoreOnly)
@@ -74,6 +99,7 @@ namespace GrouvyaDesktop
                 ConfigService.Load();
                 if (!ConfigService.Current.RunAsWindowsShellService)
                     Win32ShellService.SetWindowsTaskbarVisible(true);
+                StartupCrashLog.WriteEvent("App.OnStartup: '--restore-taskbar' mode — handled and exiting by design (no UI).");
                 Environment.Exit(0);
                 return;
             }
@@ -97,6 +123,12 @@ namespace GrouvyaDesktop
                 _singleInstanceMutex = new System.Threading.Mutex(true, @"Local\GrouvyaDesktop_SingleInstance_Mutex", out bool createdNew);
                 if (!createdNew)
                 {
+                    // By design (a second launch hands off to the running
+                    // instance) — but until 19.8.5 it was a SILENT exit:
+                    // if the first instance is alive but windowless, every
+                    // double-click looks like "nothing happens". The
+                    // marker in startup-crash.txt now proves this path.
+                    StartupCrashLog.WriteEvent("SILENT EXIT: the single-instance mutex is already held — another GrouvyaDesktop instance is running (possibly without visible windows). This instance exits by design.");
                     Environment.Exit(0);
                     return;
                 }
@@ -131,8 +163,14 @@ namespace GrouvyaDesktop
             // "explorer.exe" back and clears the legacy config flags
             // (ShellCompatService.Start performs it; the later call site
             // is then a no-op). Also applies the Win-key block setting.
-            ShellCompatService.Start();
-            WinKeyBlockService.ApplyFromConfig();
+            // 19.8.5: both calls are additionally wrapped here — their
+            // internals are individually guarded, but a failure in
+            // either must NEVER be able to block startup; it is written
+            // to startup-crash.txt and startup continues.
+            try { ShellCompatService.Start(); }
+            catch (Exception ex) { StartupCrashLog.WriteCrash("App.OnStartup/ShellCompatService.Start", ex); }
+            try { WinKeyBlockService.ApplyFromConfig(); }
+            catch (Exception ex) { StartupCrashLog.WriteCrash("App.OnStartup/WinKeyBlockService.ApplyFromConfig", ex); }
 
             ThemeEngine.SetTheme(
                 ConfigService.Current.ThemeName,
@@ -244,6 +282,13 @@ namespace GrouvyaDesktop
             _settings.EmojiFolderIconRequested += () => _emojiFolderIcon.OpenForFolder();
 
             _settings.DesktopIconsToggled += () => _desktop.RefreshIcons();
+            // 19.9.0 (item D): one tint setting drives menus + desktop +
+            // fences — refresh both surfaces live when it changes.
+            _settings.IconTintChanged += () =>
+            {
+                _desktop.RefreshIcons();
+                if (_startMenu.IsVisible) _startMenu.RefreshMenuVisuals();
+            };
             _settings.DesktopWidgetsToggled += () =>
             {
                 if (ConfigService.Current.ShowDesktopWidgets) _widgets.Show();
@@ -311,7 +356,14 @@ namespace GrouvyaDesktop
                     try
                     {
                         _topBar?.ReassertAppBar();
-                        _dock?.ApplyDockAppBar();
+                        // 19.9.0: lightweight Dock re-assert (SETPOS only).
+                        // This handler used to call ApplyDockAppBar(),
+                        // which unregisters + re-registers the Dock AppBar
+                        // — the work area briefly lost the bottom
+                        // reservation on every guard-triggered re-assert,
+                        // making maximized windows expand/contract in a
+                        // visible shake loop.
+                        _dock?.ReassertDockAppBar();
                     }
                     catch { }
                 });
@@ -343,6 +395,7 @@ namespace GrouvyaDesktop
                 _topBar.GetType().GetMethod("BtnClipboard_Click", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)
                     ?.Invoke(_topBar, new object?[] { _topBar, new RoutedEventArgs() }));
             Log("All shell windows shown successfully.");
+            StartupCrashLog.WriteEvent("App.OnStartup completed — all shell windows shown.");
 
             // Pre-warm Start Menu app discovery in background so Menu/Search opens instantly
             _ = System.Threading.Tasks.Task.Run(() => AppDiscoveryService.GetAllApps());
@@ -408,6 +461,49 @@ namespace GrouvyaDesktop
             }
         }
 
+        // ---------------------------------------------------------------
+        // 19.8.6 — Nia's rule: "Restore Windows Taskbar & Exit" is
+        // COMPLETELY disabled while the GrouvyaSmartDE service is
+        // INSTALLED (running or not), and becomes available again as
+        // soon as the service is uninstalled. The check queries the
+        // SCM live on every call (ServiceManager.IsInstalled) — the
+        // Settings footer and the Top Bar user menu re-evaluate it
+        // every time they are shown, and Settings refreshes it after
+        // every install/uninstall action, so no restart is needed for
+        // the state to flip. Plain Exit (RequestShutdown) is NOT
+        // affected; only this combined action and the exit-cleanup
+        // taskbar restore are gated (see CleanupShell).
+        // ---------------------------------------------------------------
+
+        /// <summary>True while the Smart DE service is installed —
+        /// the one condition that disables "Restore Windows Taskbar
+        /// &amp; Exit" (19.8.6). Any SCM failure reads as NOT blocked,
+        /// so a broken query can never trap the user in the app.</summary>
+        public static bool IsRestoreTaskbarExitBlocked()
+        {
+            try { return ServiceManager.IsInstalled(); }
+            catch (Exception ex)
+            {
+                Log($"Restore-exit check failed ({ex.Message}) — treating the service as not installed.");
+                return false;
+            }
+        }
+
+        /// <summary>The ONLY entry point the "Restore Windows Taskbar
+        /// &amp; Exit" surfaces may use. Enforces the 19.8.6 rule at
+        /// the action level: while the service is installed the call
+        /// is refused (and logged), even if a stale enabled control
+        /// somehow fires it.</summary>
+        public static void RequestRestoreTaskbarShutdown()
+        {
+            if (IsRestoreTaskbarExitBlocked())
+            {
+                Log("Restore Windows Taskbar & Exit REFUSED: the Smart DE service is installed (19.8.6 rule). Uninstall the service to use this action.");
+                return;
+            }
+            RequestShutdown();
+        }
+
         public static void RequestShutdown()
         {
             IsShuttingDown = true;
@@ -426,7 +522,8 @@ namespace GrouvyaDesktop
                 // the next logon/unlock). Since 19.8.4 the service is only
                 // an autostart mechanism — Smart DE is never the shell —
                 // so CleanupShell below restores the Windows taskbar on
-                // every exit, including this one.
+                // exit (19.8.6: except while the service is installed —
+                // Nia's rule, enforced inside CleanupShell).
                 try
                 {
                     string dir = Path.Combine(
@@ -514,7 +611,8 @@ namespace GrouvyaDesktop
                 WinKeyBlockService.Stop();
                 HotkeyService.UnregisterAll();
                 // (taskbar restore happens at the end of CleanupShell —
-                //  unconditionally since 19.8.4: there is no shell mode)
+                //  unconditional since 19.8.4, with the single 19.8.6
+                //  exception: skipped while the service is installed)
                 if (_topBar != null) Win32ShellService.UnregisterAppBar(_topBar);
                 if (_dock != null)
                 {
@@ -525,10 +623,23 @@ namespace GrouvyaDesktop
                     WindowStylingService.ResetAllWindowsToDefault();
             }
             catch { }
-            // Exiting Smart DE always restores the Windows taskbar
-            // (19.8.4: shell/service mode is gone — IsServiceModeActive()
-            // is permanently false — so the restore is unconditional).
-            Win32ShellService.EnsureTaskbarRestored();
+            // Exiting Smart DE restores the Windows taskbar — with ONE
+            // exception since 19.8.6 (Nia's rule): while the
+            // GrouvyaSmartDE service is INSTALLED, exit must not
+            // restore the taskbar through this path either; the
+            // restore returns when the service is uninstalled. This
+            // deliberately carves an exception into the 19.8.4
+            // "exit always restores" rule (§13.1) for exactly the
+            // service-installed case. Both branches are logged.
+            if (IsRestoreTaskbarExitBlocked())
+            {
+                Log("Exit cleanup: Windows taskbar restore SKIPPED — the Smart DE service is installed (19.8.6 rule).");
+            }
+            else
+            {
+                Win32ShellService.EnsureTaskbarRestored();
+                Log("Exit cleanup: Windows taskbar restored (service not installed).");
+            }
         }
     }
 }

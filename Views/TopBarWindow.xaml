@@ -35,12 +35,15 @@
                 <RowDefinition x:Name="MainRow" Height="40" />
                 <RowDefinition x:Name="SecondRow" Height="40" />
             </Grid.RowDefinitions>
-            <Border Grid.ColumnSpan="3" Height="1" VerticalAlignment="Top" Margin="6,0,6,0" IsHitTestVisible="False">
+            <!-- 19.9.0: the top hairline now follows the theme accent
+                 (ApplyTheme rebuilds this gradient from the accent colour);
+                 it used to be a fixed white sheen in every theme. -->
+            <Border x:Name="TopHairline" Grid.ColumnSpan="3" Height="1" VerticalAlignment="Top" Margin="6,0,6,0" IsHitTestVisible="False">
                 <Border.Background>
                     <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-                        <GradientStop Color="#10FFFFFF" Offset="0"/>
-                        <GradientStop Color="#45FFFFFF" Offset="0.5"/>
-                        <GradientStop Color="#10FFFFFF" Offset="1"/>
+                        <GradientStop Color="#106200EA" Offset="0"/>
+                        <GradientStop Color="#456200EA" Offset="0.5"/>
+                        <GradientStop Color="#106200EA" Offset="1"/>
                     </LinearGradientBrush>
                 </Border.Background>
             </Border>
@@ -60,16 +63,16 @@
                 </Grid.ColumnDefinitions>
 <StackPanel x:Name="LeftPanel" Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                 <Button x:Name="BtnStart" Click="BtnStart_Click" ToolTip="Smart DE Menu &amp; Apps"
-                        Padding="7,4" Margin="0,0,3,0" Cursor="Hand" BorderThickness="0">
+                        Padding="6,3" Margin="0,0,3,0" Cursor="Hand" BorderThickness="0">
                     <StackPanel Orientation="Horizontal">
-                        <Image x:Name="ImgTopMenu" Width="17" Height="17" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                        <Image x:Name="ImgTopMenu" Width="16" Height="16" VerticalAlignment="Center" Margin="0,0,5,0"/>
                         <TextBlock Text="Smart DE" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center"/>
                     </StackPanel>
                 </Button>
 
                 <Button x:Name="BtnSearch" Click="BtnSearch_Click" ToolTip="Search Apps, Settings, Files"
-                        Padding="6,4" Margin="0,0,4,0" Cursor="Hand" BorderThickness="0">
-                    <Image x:Name="ImgTopSearch" Width="16" Height="16" VerticalAlignment="Center"/>
+                        Padding="5,3" Margin="0,0,4,0" Cursor="Hand" BorderThickness="0">
+                    <Image x:Name="ImgTopSearch" Width="15" Height="15" VerticalAlignment="Center"/>
                 </Button>
 
                 <!-- Workspaces -->
@@ -77,16 +80,23 @@
                         PreviewMouseWheel="WorkspacePill_PreviewMouseWheel">
                     <StackPanel Orientation="Horizontal">
                         <Button x:Name="BtnWsPrev" Click="BtnWsPrev_Click" Content="&#xE76B;" FontFamily="{StaticResource IconFont}"
-                                FontSize="10" Padding="4,2" BorderThickness="0" ToolTip="Previous Workspace" Cursor="Hand"/>
+                                FontSize="11" Padding="5,2" BorderThickness="0" ToolTip="Previous Workspace" Cursor="Hand"/>
                         <Button x:Name="BtnWsLabel" Click="BtnTaskView_Click" Padding="5,2" BorderThickness="0" ToolTip="Task View / Workspaces" Cursor="Hand">
                             <TextBlock x:Name="TxtWorkspace" Text="WS 1" FontSize="11.5" FontWeight="SemiBold"/>
                         </Button>
                         <Button x:Name="BtnWsNext" Click="BtnWsNext_Click" Content="&#xE76C;" FontFamily="{StaticResource IconFont}"
-                                FontSize="10" Padding="4,2" BorderThickness="0" ToolTip="Next Workspace" Cursor="Hand"/>
+                                FontSize="11" Padding="5,2" BorderThickness="0" ToolTip="Next Workspace" Cursor="Hand"/>
                         <Button x:Name="BtnWsNew" Click="BtnWsNew_Click" Content="&#xE710;" FontFamily="{StaticResource IconFont}"
-                                FontSize="10" Padding="4,2" BorderThickness="0" ToolTip="New Workspace" Cursor="Hand"/>
+                                FontSize="11" Padding="5,2" BorderThickness="0" ToolTip="New Workspace" Cursor="Hand"/>
                         <Button x:Name="BtnWsTile" Click="BtnWsTile_Click" Content="Tile" FontSize="10" FontWeight="SemiBold"
                                 Padding="5,2" BorderThickness="0" ToolTip="Toggle Master-Stack Auto-Tiling (Alt+T)" Cursor="Hand"/>
+                        <!-- 19.9.0: workspace dots with a sliding active
+                             indicator (built in code — see
+                             RefreshWorkspaceIndicator). Pure decoration:
+                             hit-testing off, the pill's buttons keep their
+                             existing behaviour. -->
+                        <Canvas x:Name="WsDotsCanvas" Width="35" Height="6" Margin="3,0,1,0"
+                                VerticalAlignment="Center" IsHitTestVisible="False"/>
                     </StackPanel>
                 </Border>
 
@@ -97,21 +107,21 @@
                                 Padding="6,3" BorderThickness="0" Cursor="Hand">
                             <StackPanel Orientation="Horizontal">
                                 <Image x:Name="ImgActiveApp" Width="15" Height="15" Margin="0,0,5,0" Visibility="Collapsed"/>
-                                <TextBlock x:Name="TxtActiveIconFallback" Text="&#xE737;" FontFamily="{StaticResource IconFont}" FontSize="12.5" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                                <TextBlock x:Name="TxtActiveIconFallback" Text="&#xE737;" FontFamily="{StaticResource IconFont}" FontSize="13" VerticalAlignment="Center" Margin="0,0,5,0"/>
                                 <TextBlock x:Name="TxtActiveWindow" Text="Desktop" FontSize="11.5" MaxWidth="95" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Button>
                         <Button x:Name="BtnCloseActiveApp" Click="BtnCloseActiveApp_Click" ToolTip="Close Active App"
-                                Content="&#xE8BB;" FontFamily="{StaticResource IconFont}" FontSize="9.5"
+                                Content="&#xE8BB;" FontFamily="{StaticResource IconFont}" FontSize="10"
                                 Padding="5,3" BorderThickness="0" Cursor="Hand" Visibility="Collapsed"/>
                     </StackPanel>
                 </Border>
 
                 <!-- Dropdown Terminal (PowerShell / CMD / WSL) -->
                 <Button x:Name="BtnTerminal" Click="BtnTerminal_Click" ToolTip="Dropdown Terminal (Administrator Mode — PowerShell, CMD, WSL/Fish)"
-                        Padding="6,4" Margin="0,0,2,0" Cursor="Hand" BorderThickness="0">
+                        Padding="5,3" Margin="0,0,2,0" Cursor="Hand" BorderThickness="0">
                     <StackPanel Orientation="Horizontal">
-                        <Image x:Name="ImgTopTerminal" Width="16" Height="16" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                        <Image x:Name="ImgTopTerminal" Width="15" Height="15" VerticalAlignment="Center" Margin="0,0,5,0"/>
                         <TextBlock Text="Terminal" FontSize="11.5" VerticalAlignment="Center"/>
                     </StackPanel>
                 </Button>
@@ -122,7 +132,7 @@
                     <StackPanel Orientation="Horizontal">
                         <Button x:Name="BtnMediaInfo" Click="BtnMediaInfo_Click" Padding="5,2" BorderThickness="0" ToolTip="Now Playing Mini-Controller" Cursor="Hand" Visibility="Collapsed">
                             <StackPanel Orientation="Horizontal">
-                                <Image x:Name="ImgMediaApp" Width="13" Height="13" Margin="0,0,4,0" Visibility="Collapsed"/>
+                                <Image x:Name="ImgMediaApp" Width="15" Height="15" Margin="0,0,4,0" Visibility="Collapsed"/>
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,5,0">
                                     <Border x:Name="VizBar1" Width="2" Height="6" CornerRadius="1" Margin="0,0,1.5,0" VerticalAlignment="Bottom"/>
                                     <Border x:Name="VizBar2" Width="2" Height="11" CornerRadius="1" Margin="0,0,1.5,0" VerticalAlignment="Bottom"/>
@@ -133,11 +143,11 @@
                             </StackPanel>
                         </Button>
                         <Button x:Name="BtnMediaPrev" Click="BtnMediaPrev_Click" Content="&#xE892;" FontFamily="{StaticResource IconFont}"
-                                FontSize="10.5" Padding="4,2" BorderThickness="0" ToolTip="Previous Track" Cursor="Hand"/>
+                                FontSize="11" Padding="5,3" BorderThickness="0" ToolTip="Previous Track" Cursor="Hand"/>
                         <Button x:Name="BtnMediaPlay" Click="BtnMediaPlay_Click" Content="&#xE768;" FontFamily="{StaticResource IconFont}"
-                                FontSize="10.5" Padding="4,2" BorderThickness="0" ToolTip="Play / Pause Media" Cursor="Hand"/>
+                                FontSize="11" Padding="5,3" BorderThickness="0" ToolTip="Play / Pause Media" Cursor="Hand"/>
                         <Button x:Name="BtnMediaNext" Click="BtnMediaNext_Click" Content="&#xE893;" FontFamily="{StaticResource IconFont}"
-                                FontSize="10.5" Padding="4,2" BorderThickness="0" ToolTip="Next Track" Cursor="Hand"/>
+                                FontSize="11" Padding="5,3" BorderThickness="0" ToolTip="Next Track" Cursor="Hand"/>
                     </StackPanel>
                 </Border>
 
@@ -145,12 +155,12 @@
                 <Border x:Name="MonitorsCapsule" Grid.Column="3" VerticalAlignment="Center" Style="{StaticResource CapsuleBorderStyle}" Margin="0,0,6,0">
                     <StackPanel Orientation="Horizontal">
                         <Button x:Name="BtnStats" Click="BtnStats_Click" ToolTip="Open System Resource Statistics (CPU, GPU, RAM, Disks, Network)"
-                                Padding="6,3" Margin="0,0,1,0" Cursor="Hand" BorderThickness="0">
+                                Padding="5,3" Margin="0,0,1,0" Cursor="Hand" BorderThickness="0">
                             <TextBlock x:Name="TxtMiniStats" Text="CPU 0%  RAM 0%" FontFamily="{StaticResource MonoFont}" FontSize="11" MaxWidth="190" TextTrimming="CharacterEllipsis"/>
                         </Button>
                         <Button x:Name="BtnTaskManager" Click="BtnTaskManager_Click" ToolTip="Open Windows Task Manager"
                                 Padding="5,3" Cursor="Hand" BorderThickness="0">
-                            <Image x:Name="ImgTopTaskMgr" Width="16" Height="16" VerticalAlignment="Center"/>
+                            <Image x:Name="ImgTopTaskMgr" Width="15" Height="15" VerticalAlignment="Center"/>
                         </Button>
                     </StackPanel>
                 </Border>
@@ -159,7 +169,7 @@
                 <Border x:Name="ClockCapsule" Grid.Column="4" VerticalAlignment="Center" Style="{StaticResource CapsuleBorderStyle}" Margin="0,0,6,0">
                     <StackPanel Orientation="Horizontal">
                         <Button x:Name="BtnClock" Click="BtnClock_Click" MouseRightButtonUp="BtnClock_RightClick" ToolTip="Date, Time &amp; Calendar (Right-click to copy)"
-                                Padding="7,3" Margin="0,0,1,0" Cursor="Hand" BorderThickness="0" VerticalAlignment="Center">
+                                Padding="6,3" Margin="0,0,1,0" Cursor="Hand" BorderThickness="0" VerticalAlignment="Center">
                             <TextBlock x:Name="TxtClock" Text="12:00  Sat 26" FontSize="{StaticResource FontSizeBody}" FontWeight="SemiBold"/>
                         </Button>
                         <Button x:Name="BtnWeather" Click="BtnWeather_Click" ToolTip="Live Weather &amp; 5-Day Forecast"
@@ -171,7 +181,7 @@
 
                 <!-- Windows User Pill -->
                 <Button x:Name="BtnUser" Grid.Column="5" VerticalAlignment="Center" ClipToBounds="True" Click="BtnUser_Click" ToolTip="Windows User, Settings, User Folder, Control Panel, God Mode"
-                        Padding="7,3" Cursor="Hand" BorderThickness="1">
+                        Padding="6,3" Cursor="Hand" BorderThickness="1">
                     <StackPanel Orientation="Horizontal">
                         <Border x:Name="AvatarCircle" Width="20" Height="20" CornerRadius="10" Margin="0,0,5,0" ClipToBounds="True">
                             <Grid>
@@ -218,26 +228,26 @@
                     <StackPanel Orientation="Horizontal">
                         <!-- Quick Screenshot -->
                         <Button x:Name="BtnScreenshot" Click="BtnScreenshot_Click" ToolTip="Quick Screenshot (Region or Full Screen)"
-                                Padding="4,3" Margin="0,0,1,0" Cursor="Hand" BorderThickness="0">
+                                Padding="5,3" Margin="0,0,1,0" Cursor="Hand" BorderThickness="0">
                             <Image x:Name="ImgTopScreenshot" Width="15" Height="15" VerticalAlignment="Center"/>
                         </Button>
 
                         <!-- Screen Color Picker & Pixel Ruler -->
                         <Button x:Name="BtnColorPicker" Click="BtnColorPicker_Click" ToolTip="Screen Color Picker &amp; Pixel Ruler (Ctrl+Shift+C)"
-                                Padding="4,3" Margin="0,0,1,0" Cursor="Hand" BorderThickness="0">
+                                Padding="5,3" Margin="0,0,1,0" Cursor="Hand" BorderThickness="0">
                             <Image x:Name="ImgTopColorPicker" Width="15" Height="15" VerticalAlignment="Center"/>
                         </Button>
 
                         <!-- Clipboard History -->
                         <Button x:Name="BtnClipboard" Click="BtnClipboard_Click" ToolTip="Clipboard History (Ctrl+Shift+V)"
-                                Padding="4,3" Margin="0,0,1,0" Cursor="Hand" BorderThickness="0">
+                                Padding="5,3" Margin="0,0,1,0" Cursor="Hand" BorderThickness="0">
                             <Image x:Name="ImgTopClipboard" Width="15" Height="15" VerticalAlignment="Center"/>
                         </Button>
 
                         <!-- File Drop Shelf -->
                         <Button x:Name="BtnDropShelf" Click="BtnDropShelf_Click" ToolTip="File Drop Shelf (Drag files here to hold across workspaces)"
                                 AllowDrop="True" DragOver="BtnDropShelf_DragOver" Drop="BtnDropShelf_Drop"
-                                Padding="4,3" Margin="0,0,1,0" Cursor="Hand" BorderThickness="0">
+                                Padding="5,3" Margin="0,0,1,0" Cursor="Hand" BorderThickness="0">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="&#xE8F4;" FontFamily="{StaticResource IconFont}" FontSize="13" VerticalAlignment="Center"/>
                                 <TextBlock x:Name="TxtDropCount" Text="" FontSize="10" FontWeight="Bold" Margin="2,0,0,0" VerticalAlignment="Center" Visibility="Collapsed"/>
@@ -246,19 +256,19 @@
 
                         <!-- Quick Scratchpad & Checklist -->
                         <Button x:Name="BtnScratchpad" Click="BtnScratchpad_Click" ToolTip="Quick Scratchpad &amp; Checklist"
-                                Padding="4,3" Margin="0,0,1,0" Cursor="Hand" BorderThickness="0">
+                                Padding="5,3" Margin="0,0,1,0" Cursor="Hand" BorderThickness="0">
                             <TextBlock Text="&#xE70B;" FontFamily="{StaticResource IconFont}" FontSize="13" VerticalAlignment="Center"/>
                         </Button>
 
                         <!-- Flipper Login (Hardware Key & Lock) -->
                         <Button x:Name="BtnFlipperLogin" Click="BtnFlipperLogin_Click" ToolTip="Flipper Login (USB Key &amp; Unplug Lock)"
-                                Padding="4,3" Margin="0,0,1,0" Cursor="Hand" BorderThickness="0">
+                                Padding="5,3" Margin="0,0,1,0" Cursor="Hand" BorderThickness="0">
                             <TextBlock Text="&#xE8D7;" FontFamily="{StaticResource IconFont}" FontSize="13" VerticalAlignment="Center"/>
                         </Button>
 
                         <!-- Quick Emoji Picker -->
                         <Button x:Name="BtnEmojiPicker" Click="BtnEmojiPicker_Click" ToolTip="Quick Emoji Picker (Click to copy)"
-                                Padding="4,3" Margin="0,0,1,0" Cursor="Hand" BorderThickness="0">
+                                Padding="5,3" Margin="0,0,1,0" Cursor="Hand" BorderThickness="0">
                             <TextBlock Text="&#xE76E;" FontFamily="{StaticResource IconFont}" FontSize="13" VerticalAlignment="Center"/>
                         </Button>
 
@@ -267,19 +277,19 @@
 
                         <!-- Quick Settings -->
                         <Button x:Name="BtnQuickSettings" Click="BtnQuickSettings_Click" ToolTip="Windows Quick Settings (Alt+Q)"
-                                Padding="4,3" Margin="0,0,1,0" Cursor="Hand" BorderThickness="0">
+                                Padding="5,3" Margin="0,0,1,0" Cursor="Hand" BorderThickness="0">
                             <Image x:Name="ImgTopQuickSet" Width="15" Height="15" VerticalAlignment="Center"/>
                         </Button>
 
                         <!-- Focus / Do Not Disturb Mode -->
                         <Button x:Name="BtnFocusMode" Click="BtnFocusMode_Click" ToolTip="Toggle Focus / Pomodoro Mode (Silences Notifications)"
-                                Padding="4,3" Margin="0,0,1,0" Cursor="Hand" BorderThickness="0">
+                                Padding="5,3" Margin="0,0,1,0" Cursor="Hand" BorderThickness="0">
                             <Image x:Name="ImgTopFocus" Width="15" Height="15" VerticalAlignment="Center"/>
                         </Button>
 
                         <!-- Notification Center -->
                         <Button x:Name="BtnNotifications" Click="BtnNotifications_Click" ToolTip="Notification Center (Windows Notifications)"
-                                Padding="4,3" Cursor="Hand" BorderThickness="0">
+                                Padding="5,3" Cursor="Hand" BorderThickness="0">
                             <StackPanel Orientation="Horizontal">
                                 <Image x:Name="ImgTopNotif" Width="15" Height="15" VerticalAlignment="Center"/>
                                 <TextBlock x:Name="TxtNotifCount" Text="" FontSize="10" FontWeight="Bold" Margin="3,0,0,0" VerticalAlignment="Center"/>
@@ -293,7 +303,7 @@
                     <StackPanel Orientation="Horizontal">
                         <!-- Removable Devices -->
                         <Button x:Name="BtnUsb" Click="BtnUsb_Click" ToolTip="Removable Devices"
-                                Padding="4,3" Margin="0,0,1,0" Cursor="Hand" BorderThickness="0">
+                                Padding="5,3" Margin="0,0,1,0" Cursor="Hand" BorderThickness="0">
                             <StackPanel Orientation="Horizontal">
                                 <Image x:Name="ImgTopUsb" Width="15" Height="15" VerticalAlignment="Center"/>
                                 <TextBlock x:Name="TxtUsbCount" Text="" FontSize="10" Margin="2,0,0,0" VerticalAlignment="Center"/>
@@ -308,13 +318,13 @@
 
                         <!-- Bluetooth -->
                         <Button x:Name="BtnBluetooth" Click="BtnBluetooth_Click" ToolTip="Bluetooth"
-                                Padding="4,3" Margin="0,0,1,0" Cursor="Hand" BorderThickness="0">
+                                Padding="5,3" Margin="0,0,1,0" Cursor="Hand" BorderThickness="0">
                             <Image x:Name="ImgTopBluetooth" Width="15" Height="15" VerticalAlignment="Center"/>
                         </Button>
 
                         <!-- Wi-Fi / Network -->
                         <Button x:Name="BtnNetwork" Click="BtnNetwork_Click" ToolTip="Wi-Fi &amp; Network"
-                                Padding="4,3" Margin="0,0,1,0" Cursor="Hand" BorderThickness="0">
+                                Padding="5,3" Margin="0,0,1,0" Cursor="Hand" BorderThickness="0">
                             <Image x:Name="ImgTopNet" Width="15" Height="15" VerticalAlignment="Center"/>
                         </Button>
 

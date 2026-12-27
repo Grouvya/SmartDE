@@ -7,6 +7,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using GrouvyaDesktop.Models;
@@ -38,6 +39,8 @@ namespace GrouvyaDesktop.Views
         private readonly DispatcherTimer _clockTimer;
         private readonly DispatcherTimer _statusTimer;
         private int _workspaceIndex = 1;
+        private Border? _wsIndicator;
+        private int _wsDotCount = 0;
         private QuickFlyoutWindow? _activeFlyout;
         private List<TrayAppItem> _trayItems = new();
         private string _lastTraySignature = "";
@@ -75,6 +78,10 @@ namespace GrouvyaDesktop.Views
 
             LoadUserInfo();
             ApplyTheme();
+            // 19.9.0: workspace dots + sliding indicator, and the weather
+            // glyph's gentle pulse (both no-ops visually beyond this).
+            RefreshWorkspaceIndicator(animate: false);
+            UiAnimationHelper.StartGentlePulse(TxtWeather);
             ThemeEngine.ThemeChanged += () => Dispatcher.Invoke(() =>
             {
                 ApplyTheme();
@@ -277,8 +284,21 @@ namespace GrouvyaDesktop.Views
         /// current (constant) height. Called by App.xaml.cs when the
         /// window guard reports a maximized window outside the work area
         /// (19.8.3) — the window itself is never moved; the reservation
-        /// is what future maximizes read.</summary>
-        public void ReassertAppBar() => SyncBarHeight();
+        /// is what future maximizes read.
+        /// 19.9.0: LIGHTWEIGHT — ABM_QUERYPOS/SETPOS only, no geometry
+        /// adoption (sizeWindow: false). The pre-19.9.0 path went through
+        /// SyncBarHeight → UpdateAppBarPosition with sizing, rewriting
+        /// the bar's Left/Top/Width/Height from the shell-returned rect
+        /// on every guard-triggered re-assert; combined with the Dock's
+        /// full re-registration that churn is a prime "windows shake"
+        /// suspect. SyncBarHeight (with sizing) is still used where the
+        /// height genuinely changes (compact mode).</summary>
+        public void ReassertAppBar()
+        {
+            int heightDip = CurrentBarHeightDip();
+            Win32ShellService.CurrentTopBarHeightDip = heightDip;
+            Win32ShellService.UpdateAppBarPosition(this, Win32ShellService.ABE_TOP, heightDip, sizeWindow: false);
+        }
 
         private void CheckHotCorners()
         {
@@ -337,11 +357,14 @@ namespace GrouvyaDesktop.Views
                 // Another AppBar appeared/moved or the system adjusted the bar
                 // layout: re-assert our reserved strip (debounced — our own
                 // ABM_SETPOS can echo back as another POSCHANGED).
+                // 19.9.0: the lightweight re-assert (no geometry adoption) —
+                // the bar's height cannot change here, so there is nothing
+                // for SyncBarHeight's sizing path to do.
                 if ((DateTime.UtcNow - _lastAppBarAssertUtc).TotalMilliseconds > 600)
                 {
                     _lastAppBarAssertUtc = DateTime.UtcNow;
                     // Re-assert with the CURRENT height (base × row count).
-                    SyncBarHeight();
+                    ReassertAppBar();
                 }
             }
             else if (msg == Win32ShellService.TaskbarCreatedMessageId)
@@ -406,6 +429,19 @@ namespace GrouvyaDesktop.Views
             BarRoot.Background = ThemeEngine.BlendedBgBrush;
             BarRoot.BorderBrush = ThemeEngine.BorderBrush;
 
+            // 19.9.0: the top hairline follows the theme accent.
+            try
+            {
+                var accent = ThemeEngine.ParseColor(ThemeEngine.AccentHex);
+                var hairline = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 0) };
+                hairline.GradientStops.Add(new GradientStop(Color.FromArgb(0x10, accent.R, accent.G, accent.B), 0));
+                hairline.GradientStops.Add(new GradientStop(Color.FromArgb(0x59, accent.R, accent.G, accent.B), 0.5));
+                hairline.GradientStops.Add(new GradientStop(Color.FromArgb(0x10, accent.R, accent.G, accent.B), 1));
+                hairline.Freeze();
+                TopHairline.Background = hairline;
+            }
+            catch { }
+
             var fg = ThemeEngine.TextBrush;
             var fgSec = ThemeEngine.TextSecondaryBrush;
             var surf = ThemeEngine.SurfaceBrush;
@@ -464,6 +500,11 @@ namespace GrouvyaDesktop.Views
 
             BtnWsTile.Background = AutoTilingService.IsEnabled ? ThemeEngine.AccentBrush : Brushes.Transparent;
             BtnWsTile.Foreground = AutoTilingService.IsEnabled ? ThemeEngine.ContrastOnAccentBrush : fg;
+
+            // 19.9.0: workspace dots take the new theme's brushes too.
+            _wsDotCount = 0;
+            _wsIndicator = null;
+            RefreshWorkspaceIndicator(animate: false);
         }
 
         private long _prevNetRx;
@@ -872,6 +913,33 @@ namespace GrouvyaDesktop.Views
                         miLoc.Click += (_, _) => Win32ShellService.Launch("explorer.exe", $"/select,\"{item.ExecutablePath}\"");
                         menu.Items.Add(miLoc);
 
+                        // 19.9.0: quit / force-kill the tray app itself.
+                        // Lives in this Smart DE menu on purpose — the app's
+                        // own tray menu (left-click path) is untouched.
+                        menu.Items.Add(new Separator());
+                        if (TrayAppControlService.IsProtected(item))
+                        {
+                            menu.Items.Add(new MenuItem
+                            {
+                                Header = "Protected system process",
+                                IsEnabled = false
+                            });
+                        }
+                        else
+                        {
+                            var miQuit = new MenuItem { Header = $"Quit {item.Name}" };
+                            miQuit.Click += async (_, _) => await QuitTrayAppAsync(item);
+                            menu.Items.Add(miQuit);
+
+                            bool responding = TrayAppControlService.IsResponding(item);
+                            var miKill = new MenuItem
+                            {
+                                Header = responding ? $"Force Kill {item.Name}" : $"Force Kill {item.Name} (not responding)"
+                            };
+                            miKill.Click += (_, _) => ForceKillTrayApp(item);
+                            menu.Items.Add(miKill);
+                        }
+
                         var miSmartSettings = new MenuItem { Header = "Smart DE Tray Settings..." };
                         miSmartSettings.Click += (_, _) => SettingsRequested?.Invoke();
                         menu.Items.Add(miSmartSettings);
@@ -1023,6 +1091,59 @@ namespace GrouvyaDesktop.Views
                 Win32ShellService.Launch(item.ExecutablePath);
         }
 
+        // ── 19.9.0: tray app quit / force-kill (TrayAppControlService) ──
+
+        private async System.Threading.Tasks.Task QuitTrayAppAsync(TrayAppItem item)
+        {
+            var outcome = await TrayAppControlService.QuitGracefullyAsync(item);
+            switch (outcome)
+            {
+                case TrayAppControlService.QuitOutcome.Exited:
+                case TrayAppControlService.QuitOutcome.NotRunning:
+                    // The process is gone, so the next enumeration drops
+                    // the icon — that IS the stale-icon cleanup path.
+                    _lastTraySignature = "";
+                    RefreshTrayIconsAsync();
+                    break;
+                case TrayAppControlService.QuitOutcome.StillRunning:
+                    var ask = MessageBox.Show(
+                        $"{item.Name} didn't quit. Force kill it now?\n\nUnsaved work in {item.Name} will be lost.",
+                        "Smart DE — Tray App Still Running",
+                        MessageBoxButton.YesNo, MessageBoxImage.Warning);
+                    if (ask == MessageBoxResult.Yes)
+                        ForceKillTrayApp(item, alreadyConfirmed: true);
+                    break;
+                case TrayAppControlService.QuitOutcome.Protected:
+                    MessageBox.Show($"{item.Name} is a protected system process and can't be quit from here.",
+                        "Smart DE", MessageBoxButton.OK, MessageBoxImage.Information);
+                    break;
+                default:
+                    NotificationService.AddToast("Tray", "Quit Failed", $"Smart DE couldn't quit {item.Name}. See app.log for details.");
+                    break;
+            }
+        }
+
+        private void ForceKillTrayApp(TrayAppItem item, bool alreadyConfirmed = false)
+        {
+            if (!alreadyConfirmed)
+            {
+                var ask = MessageBox.Show(
+                    $"Force kill {item.Name}?\n\nUnsaved work in {item.Name} will be lost.",
+                    "Smart DE — Force Kill",
+                    MessageBoxButton.YesNo, MessageBoxImage.Warning);
+                if (ask != MessageBoxResult.Yes) return;
+            }
+            if (TrayAppControlService.ForceKill(item))
+            {
+                _lastTraySignature = "";
+                RefreshTrayIconsAsync();
+            }
+            else
+            {
+                NotificationService.AddToast("Tray", "Force Kill Failed", $"Smart DE couldn't kill {item.Name}. See app.log for details.");
+            }
+        }
+
         private void ShowFlyout(UIElement content, double width, double rightMargin = 12)
         {
             _activeFlyout?.CloseSafe();
@@ -1063,10 +1184,80 @@ namespace GrouvyaDesktop.Views
             }
         }
 
+        /// <summary>
+        /// 19.9.0: workspace dots + sliding active indicator inside the
+        /// Workspace pill. Dots show workspaces 1..N (at least 3, at most
+        /// 9 — beyond that the indicator rests on the last dot; the pill
+        /// label always shows the true workspace). The accent pill slides
+        /// to the newly active dot with the shared motion; with animations
+        /// off it simply appears in place.
+        /// </summary>
+        private void RefreshWorkspaceIndicator(bool animate)
+        {
+            try
+            {
+                const double pitch = 11;
+                int count = Math.Clamp(Math.Max(3, _workspaceIndex), 3, 9);
+                int active = Math.Min(_workspaceIndex, count) - 1;
+                double target = Math.Max(0, active * pitch - 1);
+
+                if (count != _wsDotCount || _wsIndicator == null)
+                {
+                    _wsDotCount = count;
+                    WsDotsCanvas.Children.Clear();
+                    for (int i = 0; i < count; i++)
+                    {
+                        var dot = new System.Windows.Shapes.Ellipse
+                        {
+                            Width = 5,
+                            Height = 5,
+                            Fill = ThemeEngine.TextSecondaryBrush,
+                            Opacity = 0.55,
+                            IsHitTestVisible = false
+                        };
+                        Canvas.SetLeft(dot, i * pitch + 3);
+                        Canvas.SetTop(dot, 0.5);
+                        WsDotsCanvas.Children.Add(dot);
+                    }
+                    _wsIndicator = new Border
+                    {
+                        Width = 13,
+                        Height = 5,
+                        CornerRadius = new CornerRadius(2.5),
+                        Background = ThemeEngine.AccentBrush,
+                        IsHitTestVisible = false
+                    };
+                    Canvas.SetTop(_wsIndicator, 0.5);
+                    Canvas.SetLeft(_wsIndicator, target);
+                    WsDotsCanvas.Children.Add(_wsIndicator);
+                    WsDotsCanvas.Width = count * pitch + 2;
+                    return;
+                }
+
+                _wsIndicator.Background = ThemeEngine.AccentBrush;
+                double current = Canvas.GetLeft(_wsIndicator);
+                if (double.IsNaN(current)) current = target;
+                if (animate && MotionSettings.AnimationsEnabled && Math.Abs(current - target) > 0.5)
+                {
+                    var anim = new DoubleAnimation(current, target,
+                        TimeSpan.FromMilliseconds(UiAnimationHelper.StandardMs))
+                    { EasingFunction = UiAnimationHelper.SharedEase };
+                    _wsIndicator.BeginAnimation(Canvas.LeftProperty, anim);
+                }
+                else
+                {
+                    _wsIndicator.BeginAnimation(Canvas.LeftProperty, null);
+                    Canvas.SetLeft(_wsIndicator, target);
+                }
+            }
+            catch { }
+        }
+
         private void BtnWsPrev_Click(object sender, RoutedEventArgs e)
         {
             if (_workspaceIndex > 1) _workspaceIndex--;
             TxtWorkspace.Text = GetWorkspaceLabel(_workspaceIndex);
+            RefreshWorkspaceIndicator(animate: true);
             UiAnimationHelper.AnimateWorkspaceSwitch(TxtWorkspace, -1);
             ApplyWorkspaceThemeProfile(_workspaceIndex);
             WorkspaceChanged?.Invoke(_workspaceIndex);
@@ -1077,6 +1268,7 @@ namespace GrouvyaDesktop.Views
         {
             _workspaceIndex++;
             TxtWorkspace.Text = GetWorkspaceLabel(_workspaceIndex);
+            RefreshWorkspaceIndicator(animate: true);
             UiAnimationHelper.AnimateWorkspaceSwitch(TxtWorkspace, 1);
             ApplyWorkspaceThemeProfile(_workspaceIndex);
             WorkspaceChanged?.Invoke(_workspaceIndex);
@@ -1089,6 +1281,7 @@ namespace GrouvyaDesktop.Views
         {
             _workspaceIndex++;
             TxtWorkspace.Text = GetWorkspaceLabel(_workspaceIndex);
+            RefreshWorkspaceIndicator(animate: true);
             UiAnimationHelper.AnimateWorkspaceSwitch(TxtWorkspace, 1);
             ApplyWorkspaceThemeProfile(_workspaceIndex);
             WorkspaceChanged?.Invoke(_workspaceIndex);
@@ -2455,6 +2648,171 @@ namespace GrouvyaDesktop.Views
             int enumerationsDone = 0;
             var devices = new Dictionary<string, BtDevice>();
             BluetoothWinRtService.WatcherSession? session = null;
+            string? accessIssue = null;
+            bool inquiryRunning = false;
+            var resolveAttempted = new HashSet<ulong>();
+            var addrEntries = new Dictionary<ulong, string>();
+
+            // 19.8.6: discovery merging. Watcher sightings arrive with a
+            // DeviceInformation and key the dictionary by its Id;
+            // advertisement / classic-inquiry sightings know only an
+            // address and start as address-only entries, upgraded in
+            // place once the address resolves to a DeviceInformation.
+            void UpsertDevice(BtDevice dev)
+            {
+                if (devices.TryGetValue(dev.Id, out var existing))
+                {
+                    existing.Name = string.IsNullOrWhiteSpace(dev.Name) ? existing.Name : dev.Name;
+                    existing.IsPaired = dev.IsPaired;
+                    if (dev.Info != null) existing.Info = dev.Info;
+                    if (existing.Address == 0 && dev.Address != 0) existing.Address = dev.Address;
+                    // Source stays the FIRST source that found the device.
+                }
+                else
+                {
+                    devices[dev.Id] = dev;
+                    BluetoothWinRtService.LogDiscovery($"Discovery: '{dev.Name}' ({dev.Kind}) found via {dev.Source}; paired={dev.IsPaired}.");
+                }
+            }
+
+            void AddAddressEntry(ulong address, string name, string kind, string source, bool isPaired = false)
+            {
+                string key = (kind == "LE" ? "adv:" : "inq:") + address.ToString("X12");
+                if (devices.TryGetValue(key, out var existing))
+                {
+                    if (!string.IsNullOrWhiteSpace(name)) existing.Name = name;
+                    existing.IsPaired = isPaired;
+                    return;
+                }
+                devices[key] = new BtDevice
+                {
+                    Id = key,
+                    Name = string.IsNullOrWhiteSpace(name) ? "(unnamed device)" : name,
+                    IsPaired = isPaired,
+                    Kind = kind,
+                    Source = source,
+                    Address = address,
+                    Info = null!
+                };
+                addrEntries[address] = key;
+                BluetoothWinRtService.LogDiscovery($"Discovery: '{name}' ({kind}) found via {source} (address-only entry; resolving its DeviceInformation in the background).");
+            }
+
+            async System.Threading.Tasks.Task<BtDevice?> EnsureResolvedAsync(BtDevice dev)
+            {
+                if (dev.Info != null) return dev;
+                var resolved = dev.Kind == "LE"
+                    ? await BluetoothWinRtService.ResolveLeAsync(dev.Address, dev.Name, dev.Source)
+                    : await BluetoothWinRtService.ResolveClassicAsync(dev.Address, dev.Name, dev.Source);
+                if (resolved == null) return null;
+                if (panelAlive)
+                {
+                    devices.Remove(dev.Id);
+                    addrEntries.Remove(dev.Address);
+                    UpsertDevice(resolved);
+                }
+                return resolved;
+            }
+
+            async System.Threading.Tasks.Task ResolveInBackgroundAsync(ulong address, string name, string kind, string source)
+            {
+                if (!resolveAttempted.Add(address)) return;
+                var resolved = kind == "LE"
+                    ? await BluetoothWinRtService.ResolveLeAsync(address, name, source)
+                    : await BluetoothWinRtService.ResolveClassicAsync(address, name, source);
+                _ = Dispatcher.BeginInvoke(() =>
+                {
+                    if (!panelAlive || resolved == null) return;
+                    if (addrEntries.TryGetValue(address, out var oldKey)) { devices.Remove(oldKey); addrEntries.Remove(address); }
+                    UpsertDevice(resolved);
+                    Render();
+                });
+            }
+
+            async System.Threading.Tasks.Task RunInquiryAsync()
+            {
+                if (inquiryRunning) return;
+                inquiryRunning = true;
+                try
+                {
+                    // Classic Win32 inquiry (bluetoothapis): no WinRT
+                    // permission surface, finds discoverable classic
+                    // devices (phones etc.). BLOCKS for ~7 s, so it
+                    // runs off the UI thread.
+                    var found = await System.Threading.Tasks.Task.Run(() => BluetoothService.ScanNearby(6));
+                    if (!panelAlive) return;
+                    BluetoothWinRtService.LogDiscovery($"Classic inquiry finished: {found.Count} device(s) returned.");
+                    foreach (var d in found)
+                    {
+                        if (string.IsNullOrWhiteSpace(d.Name)) continue;
+                        AddAddressEntry(d.Address, d.Name, "Classic", "Classic inquiry", d.Authenticated);
+                        _ = ResolveInBackgroundAsync(d.Address, d.Name, "Classic", "Classic inquiry");
+                    }
+                    Render();
+                }
+                catch (Exception ex)
+                {
+                    BluetoothWinRtService.LogDiscovery($"Classic inquiry failed: {ex.Message}");
+                }
+                finally { inquiryRunning = false; }
+            }
+
+            void StartSession()
+            {
+                try
+                {
+                    session = new BluetoothWinRtService.WatcherSession();
+                    session.DeviceSeen += dev => Dispatcher.BeginInvoke(() =>
+                    {
+                        if (!panelAlive) return;
+                        UpsertDevice(dev);
+                        Render();
+                    });
+                    session.DeviceGone += id => Dispatcher.BeginInvoke(() =>
+                    {
+                        if (!panelAlive) return;
+                        if (devices.Remove(id)) Render();
+                    });
+                    session.EnumerationDone += () => Dispatcher.BeginInvoke(() =>
+                    {
+                        if (!panelAlive) return;
+                        enumerationsDone++;
+                        Render();
+                    });
+                    session.AdvertisementSeen += (addr, name) => Dispatcher.BeginInvoke(() =>
+                    {
+                        if (!panelAlive) return;
+                        AddAddressEntry(addr, name, "LE", "LE advertisement");
+                        _ = ResolveInBackgroundAsync(addr, name, "LE", "LE advertisement");
+                        Render();
+                    });
+                    session.AccessIssue += detail => Dispatcher.BeginInvoke(() =>
+                    {
+                        if (!panelAlive) return;
+                        accessIssue = detail;
+                        Render();
+                    });
+                    session.Start();
+                }
+                catch (Exception)
+                {
+                    hint = "Bluetooth discovery could not be started on this PC.";
+                    session = null;
+                }
+            }
+
+            void Rescan()
+            {
+                devices.Clear();
+                addrEntries.Clear();
+                resolveAttempted.Clear();
+                enumerationsDone = 0;
+                accessIssue = null;
+                try { session?.Restart(); } catch { }
+                _ = RunInquiryAsync();
+                Render();
+            }
+
 
             Button MakeSmallButton(string text, Action onClick)
             {
@@ -2566,9 +2924,34 @@ namespace GrouvyaDesktop.Views
                         TextWrapping = TextWrapping.Wrap,
                         Margin = new Thickness(2, 0, 0, 4)
                     });
-                    listPanel.Children.Add(MakeActionButton("Open Windows Bluetooth Settings", () =>
+                    // 19.9.1 dedup: this branch used to add its own
+                    // "Open Windows Bluetooth Settings" button, but the
+                    // panel footer below ALWAYS shows "Open Bluetooth
+                    // Settings" (same ms-settings:bluetooth target) —
+                    // when a hint was visible the panel had both. The
+                    // footer button is the one path; the hint text
+                    // (which explains the failure) stays.
+                }
+
+                int watcherTotal = session?.WatcherCount ?? 4;
+
+                if (accessIssue != null)
+                {
+                    listPanel.Children.Add(new TextBlock
                     {
-                        Win32ShellService.OpenWindowsSettings("ms-settings:bluetooth");
+                        Text = "Windows may be blocking app access to Bluetooth. " + accessIssue,
+                        Foreground = ThemeEngine.TextSecondaryBrush,
+                        FontSize = 11.5,
+                        TextWrapping = TextWrapping.Wrap,
+                        Margin = new Thickness(2, 0, 0, 4)
+                    });
+                    listPanel.Children.Add(MakeActionButton("Open Bluetooth app permissions", () =>
+                    {
+                        // Microsoft's ms-settings reference has no
+                        // privacy-bluetooth page (verified 19.8.6);
+                        // privacy-radios is the app-permission page for
+                        // apps that control radios (Bluetooth included).
+                        Win32ShellService.LaunchSettingsPage("ms-settings:privacy-radios");
                         _activeFlyout?.CloseSafe();
                     }));
                 }
@@ -2576,14 +2959,21 @@ namespace GrouvyaDesktop.Views
                 bool radioOn = btRadio?.State == Windows.Devices.Radios.RadioState.On;
                 if (radioOn)
                 {
-                    listPanel.Children.Add(new TextBlock
-                    {
-                        Text = enumerationsDone >= 2 ? "Devices" : "Scanning for devices…",
-                        FontSize = 11,
-                        FontWeight = FontWeights.SemiBold,
-                        Foreground = ThemeEngine.TextSecondaryBrush,
-                        Margin = new Thickness(2, 2, 0, 4)
-                    });
+                   var devicesHeader = new Grid { Margin = new Thickness(0, 0, 0, 2) };
+                   devicesHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                   devicesHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                   devicesHeader.Children.Add(new TextBlock
+                   {
+                       Text = enumerationsDone >= watcherTotal ? "Devices" : "Scanning for devices…",
+                       FontSize = 11,
+                       FontWeight = FontWeights.SemiBold,
+                       Foreground = ThemeEngine.TextSecondaryBrush,
+                       VerticalAlignment = VerticalAlignment.Center
+                   });
+                   var rescanBtn = MakeSmallButton("Rescan", () => Rescan());
+                   Grid.SetColumn(rescanBtn, 1);
+                   devicesHeader.Children.Add(rescanBtn);
+                   listPanel.Children.Add(devicesHeader);
 
                     var sorted = devices.Values
                         .OrderByDescending(d => d.IsPaired)
@@ -2593,7 +2983,7 @@ namespace GrouvyaDesktop.Views
                     {
                         listPanel.Children.Add(new TextBlock
                         {
-                            Text = enumerationsDone >= 2
+                            Text = enumerationsDone >= watcherTotal
                                 ? "No devices found yet. Put the device in pairing mode — the list updates live."
                                 : "Looking for nearby and paired devices…",
                             Foreground = ThemeEngine.TextSecondaryBrush,
@@ -2618,7 +3008,7 @@ namespace GrouvyaDesktop.Views
                         });
                         nameStack.Children.Add(new TextBlock
                         {
-                            Text = (captured.IsPaired ? "Paired" : "Not paired") + "  •  " + (captured.Kind == "LE" ? "Bluetooth LE" : "Bluetooth Classic"),
+                            Text = (captured.IsPaired ? "Paired" : "Not paired") + "  •  " + (captured.Kind == "LE" ? "Bluetooth LE" : "Bluetooth Classic") + (string.IsNullOrEmpty(captured.Source) ? "" : "  •  via " + captured.Source),
                             FontSize = 10.5,
                             Foreground = ThemeEngine.TextSecondaryBrush
                         });
@@ -2631,6 +3021,14 @@ namespace GrouvyaDesktop.Views
                             {
                                 if (busy) return;
                                 busy = true; Render();
+                                var target = await EnsureResolvedAsync(captured);
+                                if (target == null)
+                                {
+                                    busy = false;
+                                    hint = $"\"{captured.Name}\" did not answer, so it cannot be paired yet. Keep it in pairing mode and tap Rescan.";
+                                    Render();
+                                    return;
+                                }
                                 Func<Task<string?>> pinProvider = () =>
                                 {
                                     var tcs = new TaskCompletionSource<string?>();
@@ -2641,13 +3039,13 @@ namespace GrouvyaDesktop.Views
                                     });
                                     return tcs.Task;
                                 };
-                                string res = await BluetoothWinRtService.PairAsync(captured, pinProvider);
+                                string res = await BluetoothWinRtService.PairAsync(target, pinProvider);
                                 busy = false;
                                 hint = res == "ok" ? null : res;
                                 if (res == "ok")
                                 {
-                                    captured.IsPaired = true;
-                                    NotificationService.AddToast("Bluetooth", "Paired", captured.Name);
+                                    target.IsPaired = true;
+                                    NotificationService.AddToast("Bluetooth", "Paired", target.Name);
                                 }
                                 Render();
                             });
@@ -2660,7 +3058,15 @@ namespace GrouvyaDesktop.Views
                             {
                                 if (busy) return;
                                 busy = true; Render();
-                                string res = await BluetoothWinRtService.ConnectAsync(captured);
+                                var target = await EnsureResolvedAsync(captured);
+                                if (target == null)
+                                {
+                                    busy = false;
+                                    hint = $"\"{captured.Name}\" did not answer, so it cannot be connected yet. Keep it nearby and tap Rescan.";
+                                    Render();
+                                    return;
+                                }
+                                string res = await BluetoothWinRtService.ConnectAsync(target);
                                 busy = false;
                                 hint = res == "ok" ? null : res;
                                 if (res == "ok") NotificationService.AddToast("Bluetooth", "Connected", captured.Name);
@@ -2672,12 +3078,20 @@ namespace GrouvyaDesktop.Views
                             {
                                 if (busy) return;
                                 busy = true; Render();
-                                string res = await BluetoothWinRtService.UnpairAsync(captured);
+                                var target = await EnsureResolvedAsync(captured);
+                                if (target == null)
+                                {
+                                    busy = false;
+                                    hint = $"\"{captured.Name}\" did not answer, so it cannot be unpaired yet. Keep it nearby and tap Rescan.";
+                                    Render();
+                                    return;
+                                }
+                                string res = await BluetoothWinRtService.UnpairAsync(target);
                                 busy = false;
                                 hint = res == "ok" ? null : res;
                                 if (res == "ok")
                                 {
-                                    captured.IsPaired = false;
+                                    target.IsPaired = false;
                                     NotificationService.AddToast("Bluetooth", "Unpaired", captured.Name);
                                 }
                                 Render();
@@ -2719,25 +3133,8 @@ namespace GrouvyaDesktop.Views
                     radioLoaded = true;
                     if (radio != null)
                     {
-                        session = new BluetoothWinRtService.WatcherSession();
-                        session.DeviceSeen += dev => Dispatcher.BeginInvoke(() =>
-                        {
-                            if (!panelAlive) return;
-                            devices[dev.Id] = dev;
-                            Render();
-                        });
-                        session.DeviceGone += id => Dispatcher.BeginInvoke(() =>
-                        {
-                            if (!panelAlive) return;
-                            if (devices.Remove(id)) Render();
-                        });
-                        session.EnumerationDone += () => Dispatcher.BeginInvoke(() =>
-                        {
-                            if (!panelAlive) return;
-                            enumerationsDone++;
-                            Render();
-                        });
-                        session.Start();
+                        StartSession();
+                        _ = RunInquiryAsync();
                     }
                     Render();
                 });
@@ -2777,10 +3174,18 @@ namespace GrouvyaDesktop.Views
             bool panelAlive = true;
             string? expandedSsid = null;
             string? radioHint = null;
+            // 19.8.6: the panel picks its engine when it opens —
+            // WinRT first (the radio stack that provably works for
+            // Bluetooth on Nia's machine), the native wlanapi engine
+            // only as a fallback when WinRT access is refused. The
+            // native handle therefore opens lazily, inside
+            // StartNativeEngine, not here.
+            Action? engineCleanup = null;
+            string? winRtAccessNote = null;
             IntPtr wlan = IntPtr.Zero;
             Guid iface = Guid.Empty;
-            bool hasWlan = WifiService.TryOpenEx(out wlan, out iface, out uint wlanOpenError);
-            if (hasWlan) WifiService.RegisterNotifications(wlan);
+            bool hasWlan = false;
+            uint wlanOpenError = 0;
 
             // 19.8.3: the REAL connect outcome (association success /
             // failure + the WLAN reason text) arrives asynchronously via
@@ -2796,7 +3201,6 @@ namespace GrouvyaDesktop.Views
                     RefreshWifiSoon();
                 });
             };
-            WifiService.ConnectionCompleted += onConnectionResult;
 
             string NicDetailsText()
             {
@@ -2833,6 +3237,17 @@ namespace GrouvyaDesktop.Views
             {
                 if (!panelAlive) return;
                 listPanel.Children.Clear();
+                if (winRtAccessNote != null)
+                {
+                    listPanel.Children.Add(new TextBlock
+                    {
+                        Text = winRtAccessNote,
+                        Foreground = ThemeEngine.TextSecondaryBrush,
+                        FontSize = 11.5,
+                        TextWrapping = TextWrapping.Wrap,
+                        Margin = new Thickness(2, 0, 0, 6)
+                    });
+                }
                 if (!hasWlan)
                 {
                     if (wlanOpenError == WifiService.ErrorServiceNotActive)
@@ -2904,11 +3319,10 @@ namespace GrouvyaDesktop.Views
                         TextWrapping = TextWrapping.Wrap,
                         Margin = new Thickness(2, 0, 0, 4)
                     });
-                    listPanel.Children.Add(MakeActionButton("Open Windows Wi-Fi Settings", () =>
-                    {
-                        Win32ShellService.OpenWindowsSettings("ms-settings:network-wifi");
-                        _activeFlyout?.CloseSafe();
-                    }));
+                    // 19.9.1 dedup: no "Open Windows Wi-Fi Settings"
+                    // button here — the panel footer always shows
+                    // "Wi-Fi Settings" (same ms-settings:network-wifi
+                    // page). The hint text stays; one button path.
                 }
 
                 if (radioOn == false)
@@ -3048,16 +3462,366 @@ namespace GrouvyaDesktop.Views
                 });
             }
 
-            Render();
-
-            if (hasWlan)
+            void StartNativeEngine()
             {
-                WifiService.Scan(wlan, iface);
+                hasWlan = WifiService.TryOpenEx(out wlan, out iface, out wlanOpenError);
+                if (hasWlan) WifiService.RegisterNotifications(wlan);
+                WifiService.ConnectionCompleted += onConnectionResult;
+                engineCleanup = () =>
+                {
+                    WifiService.ConnectionCompleted -= onConnectionResult;
+                    WifiService.Close(wlan);
+                };
+                Render();
+                if (hasWlan)
+                {
+                    WifiService.Scan(wlan, iface);
+                    _ = System.Threading.Tasks.Task.Run(async () =>
+                    {
+                        await System.Threading.Tasks.Task.Delay(3600);
+                        _ = Dispatcher.BeginInvoke(() => Render());
+                    });
+                }
+            }
+
+            // -------------------------------------------------------
+            // 19.8.6: WinRT Wi-Fi engine. The native wlanapi path kept
+            // failing on Nia's machine (radio changes rejected, the
+            // error-87 ladder exhausted) while the WinRT Radio path
+            // demonstrably works there for Bluetooth — so Wi-Fi now
+            // runs on Windows.Devices.WiFi, and the native engine
+            // above stays only as the fallback when WinRT access is
+            // refused at runtime. Same panel shape, same friendly
+            // errors, no silent failures.
+            // -------------------------------------------------------
+            var winRtNetworks = new List<WifiNetInfo>();
+            string? winRtRadioHint = null;
+            var winRtNeedsPassword = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            bool winRtBusy = false;
+            Windows.Devices.WiFi.WiFiAdapter? winRtAdapter = null;
+            Windows.Devices.Radios.Radio? winRtRadio = null;
+            Windows.Foundation.TypedEventHandler<Windows.Devices.WiFi.WiFiAdapter, object>? winRtNetworksHandler = null;
+
+            void RenderWinRt()
+            {
+                if (!panelAlive || winRtAdapter == null) return;
+                listPanel.Children.Clear();
+
+                bool radioOn = winRtRadio == null || winRtRadio.State == Windows.Devices.Radios.RadioState.On;
+                string connected = WifiWinRtService.ConnectedSsid(winRtAdapter);
+                var connectedNet = connected.Length > 0 ? winRtNetworks.FirstOrDefault(n => n.IsConnected) : null;
+                statusText.Text = connected.Length > 0 ? $"Connected to {connected}" : "Not connected";
+                subText.Text = connectedNet != null
+                    ? $"Signal {connectedNet.SignalQuality}%  •  {connectedNet.AuthLabel}"
+                    : connected.Length > 0 ? "Connected." : "Pick a network below to connect.";
+
+                // Radio on/off row — WinRT Radio.SetStateAsync, the
+                // exact mechanism that works on her machine for
+                // Bluetooth.
+                var radioRow = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+                radioRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                radioRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                radioRow.Children.Add(new TextBlock
+                {
+                    Text = "Wi-Fi radio",
+                    Foreground = ThemeEngine.TextBrush,
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+                var radioBtn = MakeActionButton(radioOn ? "On — tap to turn off" : "Off — tap to turn on", async () =>
+                {
+                    if (winRtBusy) return;
+                    winRtBusy = true;
+                    string res = await WifiWinRtService.SetWifiRadioAsync(!radioOn);
+                    winRtBusy = false;
+                    if (res == "ok")
+                    {
+                        winRtRadioHint = null;
+                        winRtRadio = await WifiWinRtService.GetWifiRadioAsync();
+                    }
+                    else winRtRadioHint = res;
+                    RefreshWinRtSoon();
+                });
+                Grid.SetColumn(radioBtn, 1);
+                radioRow.Children.Add(radioBtn);
+                listPanel.Children.Add(radioRow);
+
+                if (winRtRadioHint != null)
+                {
+                    listPanel.Children.Add(new TextBlock
+                    {
+                        Text = winRtRadioHint,
+                        Foreground = ThemeEngine.TextSecondaryBrush,
+                        FontSize = 11.5,
+                        TextWrapping = TextWrapping.Wrap,
+                        Margin = new Thickness(2, 0, 0, 4)
+                    });
+                    // 19.9.1 dedup: same as the native engine's hint —
+                    // the footer's "Wi-Fi Settings" button is the one
+                    // path to ms-settings:network-wifi in this panel.
+                }
+
+                if (!radioOn)
+                {
+                    listPanel.Children.Add(new TextBlock
+                    {
+                        Text = "The Wi-Fi radio is off. Turn it on to see networks.",
+                        Foreground = ThemeEngine.TextSecondaryBrush,
+                        FontSize = 11.5,
+                        TextWrapping = TextWrapping.Wrap
+                    });
+                    AddNicDetails();
+                    return;
+                }
+
+                // Networks header + Rescan
+                var rescanRow = new Grid { Margin = new Thickness(0, 0, 0, 4) };
+                rescanRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                rescanRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                rescanRow.Children.Add(new TextBlock
+                {
+                    Text = "Networks",
+                    FontSize = 11,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = ThemeEngine.TextSecondaryBrush,
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+                var rescanBtn = MakeActionButton("Rescan", () => { _ = ScanAndRenderWinRtAsync(); });
+                Grid.SetColumn(rescanBtn, 1);
+                rescanRow.Children.Add(rescanBtn);
+                listPanel.Children.Add(rescanRow);
+
+                if (winRtNetworks.Count == 0)
+                {
+                    listPanel.Children.Add(new TextBlock
+                    {
+                        Text = "Scanning… no networks seen yet. This list refreshes while the panel is open.",
+                        Foreground = ThemeEngine.TextSecondaryBrush,
+                        FontSize = 11.5,
+                        TextWrapping = TextWrapping.Wrap
+                    });
+                }
+
+                foreach (var net in winRtNetworks)
+                {
+                    var captured = net;
+                    var rowBtn = new Button
+                    {
+                        HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                        Padding = new Thickness(10, 7, 10, 7),
+                        Margin = new Thickness(2),
+                        Background = captured.IsConnected ? ThemeEngine.AccentBrush : ThemeEngine.SurfaceBrush,
+                        Foreground = captured.IsConnected ? ThemeEngine.ContrastOnAccentBrush : ThemeEngine.TextBrush,
+                        BorderBrush = captured.IsConnected ? ThemeEngine.AccentBrush : ThemeEngine.BorderBrush,
+                        BorderThickness = new Thickness(1),
+                        Cursor = System.Windows.Input.Cursors.Hand
+                    };
+                    var rowGrid = new Grid();
+                    rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    var nameStack = new StackPanel();
+                    nameStack.Children.Add(new TextBlock
+                    {
+                        Text = captured.Ssid,
+                        FontWeight = FontWeights.SemiBold,
+                        TextTrimming = TextTrimming.CharacterEllipsis
+                    });
+                    nameStack.Children.Add(new TextBlock
+                    {
+                        Text = captured.IsConnected ? "Connected" : captured.AuthLabel,
+                        FontSize = 10.5,
+                        Opacity = 0.8
+                    });
+                    rowGrid.Children.Add(nameStack);
+                    var sig = new TextBlock
+                    {
+                        Text = (captured.SecurityEnabled ? "\U0001F512 " : "") + captured.SignalQuality + "%",
+                        VerticalAlignment = VerticalAlignment.Center,
+                        FontSize = 11.5
+                    };
+                    Grid.SetColumn(sig, 1);
+                    rowGrid.Children.Add(sig);
+                    rowBtn.Content = rowGrid;
+                    rowBtn.Click += (_, _) =>
+                    {
+                        if (captured.IsConnected || (captured.SecurityEnabled && winRtNeedsPassword.Contains(captured.Ssid)))
+                        {
+                            expandedSsid = expandedSsid == captured.Ssid ? null : captured.Ssid;
+                            RenderWinRt();
+                        }
+                        else if (captured.IsEnterprise)
+                        {
+                            NotificationService.AddToast("Wi-Fi", "Work or school network", $"{captured.Ssid} uses sign-in security (802.1X) that apps can't join directly — connect once in Windows Wi-Fi Settings.");
+                        }
+                        else
+                        {
+                            // Open network, or a secured one Windows
+                            // may already have a saved profile for.
+                            _ = TryConnectWinRtAsync(captured, null);
+                        }
+                    };
+                    listPanel.Children.Add(rowBtn);
+
+                    if (expandedSsid == captured.Ssid)
+                    {
+                        if (captured.IsConnected)
+                        {
+                            var ops = new UniformGrid { Columns = 2, Margin = new Thickness(2, 2, 2, 4) };
+                            ops.Children.Add(MakeActionButton("Disconnect", () =>
+                            {
+                                WifiWinRtService.Disconnect(winRtAdapter!);
+                                expandedSsid = null;
+                                RefreshWinRtSoon();
+                            }));
+                            ops.Children.Add(MakeActionButton("Forget", () =>
+                            {
+                                // WinRT has no forget API for apps:
+                                // this one operation still goes through
+                                // the native service (profile delete by
+                                // SSID name) — see WifiWinRtService.
+                                bool forgot = WifiWinRtService.ForgetViaNativeApi(captured.Ssid);
+                                NotificationService.AddToast("Wi-Fi", forgot ? "Network forgotten" : "Couldn't forget network",
+                                    forgot ? $"{captured.Ssid} was removed from saved networks." : "Windows would not delete the saved profile — use Windows Wi-Fi Settings.");
+                                expandedSsid = null;
+                                RefreshWinRtSoon();
+                            }));
+                            listPanel.Children.Add(ops);
+                        }
+                        else if (captured.SecurityEnabled)
+                        {
+                            var pwd = new PasswordBox
+                            {
+                                Margin = new Thickness(2, 4, 2, 4),
+                                Padding = new Thickness(8, 5, 8, 5),
+                                Background = ThemeEngine.SurfaceBrush,
+                                Foreground = ThemeEngine.TextBrush,
+                                BorderBrush = ThemeEngine.BorderBrush
+                            };
+                            listPanel.Children.Add(pwd);
+                            var connectBtn = MakeActionButton($"Connect to {captured.Ssid}", () =>
+                            {
+                                _ = TryConnectWinRtAsync(captured, pwd.Password);
+                            });
+                            listPanel.Children.Add(connectBtn);
+                            pwd.Focus();
+                        }
+                    }
+                }
+
+                AddNicDetails();
+            }
+
+            async System.Threading.Tasks.Task TryConnectWinRtAsync(WifiNetInfo net, string? password)
+            {
+                if (winRtBusy || winRtAdapter == null) return;
+                winRtBusy = true;
+                NotificationService.AddToast("Wi-Fi", "Connecting…", net.Ssid);
+                var (status, friendly) = await WifiWinRtService.ConnectAsync(net, password);
+                winRtBusy = false;
+                if (!panelAlive) return;
+                if (status == Windows.Devices.WiFi.WiFiConnectionStatus.Success)
+                {
+                    NotificationService.AddToast("Wi-Fi", $"Connected to {net.Ssid}", "The connection is up.");
+                    expandedSsid = null;
+                    winRtNeedsPassword.Remove(net.Ssid);
+                }
+                else if (status == Windows.Devices.WiFi.WiFiConnectionStatus.InvalidCredential && password == null)
+                {
+                    // No saved profile (or it no longer matches):
+                    // ask for the password inline instead of failing.
+                    winRtNeedsPassword.Add(net.Ssid);
+                    expandedSsid = net.Ssid;
+                    NotificationService.AddToast("Wi-Fi", "Password needed", $"Enter the password for {net.Ssid}.");
+                }
+                else
+                {
+                    NotificationService.AddToast("Wi-Fi", $"Couldn't connect to {net.Ssid}", friendly);
+                    if (password != null) expandedSsid = net.Ssid; // keep the box open to retry
+                }
+                RefreshWinRtSoon();
+            }
+
+            void RefreshWinRtSoon()
+            {
                 _ = System.Threading.Tasks.Task.Run(async () =>
                 {
-                    await System.Threading.Tasks.Task.Delay(3600);
-                    _ = Dispatcher.BeginInvoke(() => Render());
+                    await System.Threading.Tasks.Task.Delay(1800);
+                    _ = Dispatcher.BeginInvoke(() =>
+                    {
+                        if (!panelAlive || winRtAdapter == null) return;
+                        winRtNetworks = WifiWinRtService.BuildNetworkList(winRtAdapter);
+                        RenderWinRt();
+                    });
                 });
+            }
+
+            async System.Threading.Tasks.Task ScanAndRenderWinRtAsync()
+            {
+                if (winRtAdapter == null) return;
+                await WifiWinRtService.ScanAsync(winRtAdapter);
+                if (!panelAlive) return;
+                winRtNetworks = WifiWinRtService.BuildNetworkList(winRtAdapter);
+                RenderWinRt();
+            }
+
+            void StartWinRtEngine(Windows.Devices.WiFi.WiFiAdapter adapter, Windows.Devices.Radios.Radio? radio)
+            {
+                winRtAdapter = adapter;
+                winRtRadio = radio;
+                winRtNetworksHandler = (sender, args) =>
+                {
+                    _ = Dispatcher.BeginInvoke(() =>
+                    {
+                        if (!panelAlive) return;
+                        winRtNetworks = WifiWinRtService.BuildNetworkList(sender);
+                        RenderWinRt();
+                    });
+                };
+                adapter.AvailableNetworksChanged += winRtNetworksHandler;
+                engineCleanup = () =>
+                {
+                    try { if (winRtNetworksHandler != null) adapter.AvailableNetworksChanged -= winRtNetworksHandler; }
+                    catch { }
+                };
+                winRtNetworks = WifiWinRtService.BuildNetworkList(adapter);
+                RenderWinRt();
+                _ = ScanAndRenderWinRtAsync();
+            }
+
+            async System.Threading.Tasks.Task SelectEngineAsync()
+            {
+                // Engine choice is logged either way (app.log):
+                // "WiFi engine: WinRT" / "WiFi engine: native
+                // fallback (reason)".
+                try
+                {
+                    var (accessStatus, accessNote) = await WifiWinRtService.RequestAccessAsync();
+                    if (!panelAlive) return;
+                    if (accessStatus == Windows.Devices.WiFi.WiFiAccessStatus.Allowed)
+                    {
+                        var adapters = await WifiWinRtService.GetAdaptersAsync();
+                        if (!panelAlive) return;
+                        if (adapters.Count > 0)
+                        {
+                            var radio = await WifiWinRtService.GetWifiRadioAsync();
+                            if (!panelAlive) return;
+                            WifiWinRtService.LogPanel("WiFi engine: WinRT");
+                            StartWinRtEngine(adapters[0], radio);
+                            return;
+                        }
+                        winRtAccessNote = "The Windows Wi-Fi engine reported no Wi-Fi adapter, so the classic engine below is in use.";
+                    }
+                    else
+                    {
+                        winRtAccessNote = accessNote;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    if (!panelAlive) return;
+                    winRtAccessNote = $"The Windows Wi-Fi engine could not be used ({ex.Message}), so the classic engine below is in use.";
+                }
+                WifiWinRtService.LogPanel($"WiFi engine: native fallback ({winRtAccessNote})");
+                StartNativeEngine();
             }
 
             var footer = new UniformGrid { Columns = 2, Margin = new Thickness(0, 8, 0, 0) };
@@ -3086,16 +3850,18 @@ namespace GrouvyaDesktop.Views
                 _activeFlyout?.CloseSafe();
             }));
 
+            statusText.Text = "Loading Wi-Fi…";
+            subText.Text = "Asking Windows which Wi-Fi engine this PC allows…";
             ShowFlyout(root, 340, 60);
             if (_activeFlyout != null)
             {
                 _activeFlyout.Closed += (_, _) =>
                 {
                     panelAlive = false;
-                    WifiService.ConnectionCompleted -= onConnectionResult;
-                    WifiService.Close(wlan);
+                    try { engineCleanup?.Invoke(); } catch { }
                 };
             }
+            _ = SelectEngineAsync();
         }
 
         private void BtnVolume_Click(object sender, RoutedEventArgs e)
@@ -4418,14 +5184,27 @@ namespace GrouvyaDesktop.Views
             // 19.8.4: shell/service mode is gone (the safety restore
             // clears RunAsWindowsShellService at startup and
             // IsServiceModeActive() is permanently false), so Exit
-            // always restores the Windows taskbar — the old disabled
+            // restored the Windows taskbar — the old disabled
             // "Service Mode" variant of this button was removed with
             // the feature it belonged to.
-            stack.Children.Add(MakeActionButton("Exit & Restore Windows Taskbar", () =>
+            // 19.8.6 (Nia's rule): while the GrouvyaSmartDE service is
+            // INSTALLED this action is disabled completely. This menu
+            // is rebuilt on every open, so the check below is live;
+            // the handler also routes through
+            // App.RequestRestoreTaskbarShutdown(), which refuses at
+            // the action level if it is ever invoked while blocked.
+            var restoreExitBtn = MakeActionButton("Exit & Restore Windows Taskbar", () =>
             {
                 _activeFlyout?.CloseSafe();
-                App.RequestShutdown();
-            }));
+                App.RequestRestoreTaskbarShutdown();
+            });
+            if (App.IsRestoreTaskbarExitBlocked())
+            {
+                restoreExitBtn.IsEnabled = false;
+                restoreExitBtn.Opacity = 0.5;
+                restoreExitBtn.ToolTip = "Disabled while the Smart DE service is installed. Uninstall the service to use this.";
+            }
+            stack.Children.Add(restoreExitBtn);
 
             ShowFlyout(stack, 290, 10);
         }

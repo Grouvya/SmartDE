@@ -41,7 +41,10 @@
                     <TextBlock x:Name="TxtTitle" Text="Smart DE Settings" FontSize="16" FontWeight="Bold" VerticalAlignment="Center"/>
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                    <Button x:Name="BtnOpenAbout" Click="BtnOpenAbout_Click" Content="About Me" Padding="10,5" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand"/>
+                    <!-- 19.9.1: the header "About Me" button that used to
+                         sit here duplicated the sidebar's About Me nav
+                         item (Tag 6) — same view, two buttons in one
+                         window. The nav item is the one About entry. -->
                     <Button x:Name="BtnClose" Click="BtnClose_Click" Content="&#xE8BB;" FontFamily="{StaticResource IconFont}"
                             Padding="8,5" BorderThickness="1" Cursor="Hand"/>
                 </StackPanel>
@@ -147,6 +150,22 @@
                                         <WrapPanel x:Name="AccentsPanel" Margin="0,0,0,8"/>
                                         <CheckBox x:Name="ChkMonochromeIcons" Content="Monochrome Icon Mode (Generate Monochrome Icons instead of Colourful)" FontSize="12.5"
                                                   Checked="ChkMonochromeIcons_Changed" Unchecked="ChkMonochromeIcons_Changed" Margin="0,4,0,0"/>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- 19.9.0 (item D): icon tint — menus + desktop + fences, one setting -->
+                                <Border Style="{StaticResource SettingsSectionCard}">
+                                    <StackPanel>
+                                        <TextBlock x:Name="LblIconTint" Text="Icon Tint (Menus &amp; Desktop)" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                                        <WrapPanel x:Name="IconTintSwatches" Margin="0,0,0,8"/>
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                            <Button x:Name="BtnPickIconTint" Click="BtnPickIconTint_Click" Content="Custom Colour..." Padding="10,6" BorderThickness="1" Cursor="Hand"/>
+                                            <TextBlock x:Name="LblIconTintStrength" Text="Strength: 0%" FontSize="12.5" VerticalAlignment="Center" Margin="12,0,0,0"/>
+                                        </StackPanel>
+                                        <Slider x:Name="SliderIconTintStrength" Minimum="0" Maximum="100" Value="0" TickFrequency="5" IsSnapToTickEnabled="True"
+                                                ValueChanged="SliderIconTintStrength_ValueChanged"/>
+                                        <TextBlock x:Name="LblIconTintNote" Text="Tints the icons Smart DE draws in its menus and on the desktop (including inside fences) with a translucent wash of this colour. 0% = untouched icons."
+                                                   FontSize="11" Opacity="0.75" TextWrapping="Wrap" Margin="0,6,0,0"/>
                                     </StackPanel>
                                 </Border>
 
@@ -266,6 +285,8 @@
                                                   Checked="ChkSmartDesktopStacks_Changed" Unchecked="ChkSmartDesktopStacks_Changed" Margin="0,0,0,8"/>
                                         <CheckBox x:Name="ChkDesktopWidgets" Content="Show Desktop Sticky Note &amp; Focus Timer Widget" FontSize="13"
                                                   Checked="ChkDesktopWidgets_Changed" Unchecked="ChkDesktopWidgets_Changed" Margin="0,0,0,8"/>
+                                        <CheckBox x:Name="ChkLockFences" Content="Lock Fences (Desktop Containers Can't Move, Resize or Change)" FontSize="13"
+                                                  Checked="ChkLockFences_Changed" Unchecked="ChkLockFences_Changed" Margin="0,0,0,8"/>
                                         <CheckBox x:Name="ChkAutoHideDock" Content="Auto-Hide Bottom Dock (Reveal at Bottom Edge)" FontSize="13"
                                                   Checked="ChkDockPrefs_Changed" Unchecked="ChkDockPrefs_Changed" Margin="0,0,0,8"/>
                                         <StackPanel Orientation="Horizontal">
@@ -426,7 +447,11 @@
                                             <Button x:Name="BtnImportProfile" Click="BtnImportProfile_Click" Content="Import Settings..." Padding="10,8" Margin="3" BorderThickness="1" Cursor="Hand"/>
                                             <Button x:Name="BtnViewLog" Click="BtnViewLog_Click" Content="View App Log" Padding="10,8" Margin="3" BorderThickness="1" Cursor="Hand"/>
                                             <Button x:Name="BtnResetDesktopLayout" Click="BtnResetDesktopLayout_Click" Content="Reset Desktop Positions" Padding="10,8" Margin="3" BorderThickness="1" Cursor="Hand"/>
-                                            <Button x:Name="BtnEmojiFolderIcon" Click="BtnEmojiFolderIcon_Click" Content="Emoji Folder Icon..." Padding="10,8" Margin="3" BorderThickness="1" Cursor="Hand"/>
+                                            <!-- 19.9.1: the "Emoji Folder Icon..." tool
+                                                 button that used to sit here duplicated
+                                                 the sidebar's Emoji Folder Icon nav
+                                                 button (same window, same action) —
+                                                 the sidebar button is the one entry. -->
                                             <Button x:Name="BtnRestartSmartDe" Click="BtnRestartSmartDe_Click" Content="Restart Smart DE" Padding="10,8" Margin="3" BorderThickness="1" Cursor="Hand"/>
                                         </UniformGrid>
                                     </StackPanel>
@@ -527,11 +552,23 @@
             </Grid>
 
             <!-- Footer -->
-            <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
-                <Button x:Name="BtnRestoreExit" Click="BtnRestoreExit_Click" Content="Restore Windows Taskbar &amp; Exit"
-                        Padding="12,7" Margin="0,0,8,0" BorderThickness="1" Cursor="Hand"/>
-                <Button x:Name="BtnDone" Click="BtnClose_Click" Content="Done" Padding="16,7" BorderThickness="0" Cursor="Hand"/>
-            </StackPanel>
+            <Grid Grid.Row="2" Margin="0,14,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <!-- 19.8.6: explains the greyed-out restore button while
+                     the service is installed (RefreshServiceStatusUi
+                     toggles Visibility). -->
+                <TextBlock x:Name="TxtRestoreExitNote" Grid.Column="0" FontSize="11" TextWrapping="Wrap"
+                           VerticalAlignment="Center" Margin="0,0,12,0" Visibility="Collapsed"
+                           Text="Disabled while the Smart DE service is installed. Uninstall the service to use this."/>
+                <StackPanel Grid.Column="1" Orientation="Horizontal">
+                    <Button x:Name="BtnRestoreExit" Click="BtnRestoreExit_Click" Content="Restore Windows Taskbar &amp; Exit"
+                            Padding="12,7" Margin="0,0,8,0" BorderThickness="1" Cursor="Hand"/>
+                    <Button x:Name="BtnDone" Click="BtnClose_Click" Content="Done" Padding="16,7" BorderThickness="0" Cursor="Hand"/>
+                </StackPanel>
+            </Grid>
         </Grid>
     </Border>
 </Window>

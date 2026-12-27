@@ -296,7 +296,19 @@ namespace GrouvyaDesktop.Services
         // ShellCompatService.PerformStartupSafetyRestore, which puts
         // "explorer.exe" back if an older version left Smart DE there.
 
-        public static void RegisterAppBar(Window window, uint edge, int thicknessDip)
+        /// <summary>
+        /// Registers the window as an AppBar on the given edge, reserving
+        /// <paramref name="thicknessDip"/> of work area. When
+        /// <paramref name="sizeWindow"/> is true (the TopBar's historical
+        /// behaviour) the window is also moved/resized to the rect the shell
+        /// returns after ABM_SETPOS. Pass false when the window owns its own
+        /// geometry (the Dock): the shell is free to shrink the returned rect
+        /// around other appbars on the same edge (e.g. the Windows taskbar's
+        /// bottom-edge appbar), and adopting it as the window height visibly
+        /// squashed the Dock whenever auto-hide was off (19.8.7 fix) — the
+        /// reservation is unaffected, only the window sizing is skipped.
+        /// </summary>
+        public static void RegisterAppBar(Window window, uint edge, int thicknessDip, bool sizeWindow = true)
         {
             try
             {
@@ -344,15 +356,18 @@ namespace GrouvyaDesktop.Services
 
                 SHAppBarMessage(ABM_SETPOS, ref abd);
 
-                window.Left = abd.rc.Left / scaleX;
-                window.Top = abd.rc.Top / scaleY;
-                window.Width = (abd.rc.Right - abd.rc.Left) / scaleX;
-                window.Height = (abd.rc.Bottom - abd.rc.Top) / scaleY;
+                if (sizeWindow)
+                {
+                    window.Left = abd.rc.Left / scaleX;
+                    window.Top = abd.rc.Top / scaleY;
+                    window.Width = (abd.rc.Right - abd.rc.Left) / scaleX;
+                    window.Height = (abd.rc.Bottom - abd.rc.Top) / scaleY;
 
-                SetWindowPos(hwnd, new IntPtr(-1) /* HWND_TOPMOST */,
-                    abd.rc.Left, abd.rc.Top,
-                    abd.rc.Right - abd.rc.Left, abd.rc.Bottom - abd.rc.Top,
-                    0x0010 /* SWP_NOACTIVATE */ | SWP_SHOWWINDOW);
+                    SetWindowPos(hwnd, new IntPtr(-1) /* HWND_TOPMOST */,
+                        abd.rc.Left, abd.rc.Top,
+                        abd.rc.Right - abd.rc.Left, abd.rc.Bottom - abd.rc.Top,
+                        0x0010 /* SWP_NOACTIVATE */ | SWP_SHOWWINDOW);
+                }
             }
             catch { }
         }
@@ -379,8 +394,15 @@ namespace GrouvyaDesktop.Services
         /// match. Used when a bar's thickness changes at runtime (e.g. the TopBar's
         /// compact mode) so the work area follows the bar's real height.
         /// No-ops before the window handle exists.
+        /// <paramref name="sizeWindow"/> (19.9.0): pass false for a pure
+        /// re-assert — the ABM_SETPOS still happens, but the window's own
+        /// geometry is NOT overwritten from the shell-returned rect.
+        /// The bars own their geometry (the Dock since 19.8.7, the Top
+        /// Bar by its fixed two-row height); adopting the returned rect
+        /// on every re-assert could nudge the bar itself, and a
+        /// re-assert with an unchanged rect must be a work-area no-op.
         /// </summary>
-        public static void UpdateAppBarPosition(Window window, uint edge, int thicknessDip)
+        public static void UpdateAppBarPosition(Window window, uint edge, int thicknessDip, bool sizeWindow = true)
         {
             try
             {
@@ -427,10 +449,13 @@ namespace GrouvyaDesktop.Services
 
                 SHAppBarMessage(ABM_SETPOS, ref abd);
 
-                window.Left = abd.rc.Left / scaleX;
-                window.Top = abd.rc.Top / scaleY;
-                window.Width = (abd.rc.Right - abd.rc.Left) / scaleX;
-                window.Height = (abd.rc.Bottom - abd.rc.Top) / scaleY;
+                if (sizeWindow)
+                {
+                    window.Left = abd.rc.Left / scaleX;
+                    window.Top = abd.rc.Top / scaleY;
+                    window.Width = (abd.rc.Right - abd.rc.Left) / scaleX;
+                    window.Height = (abd.rc.Bottom - abd.rc.Top) / scaleY;
+                }
             }
             catch { }
         }

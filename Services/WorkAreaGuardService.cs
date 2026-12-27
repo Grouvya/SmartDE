@@ -63,12 +63,46 @@ namespace GrouvyaDesktop.Services
     /// it is taller than the free strip. All the long-standing exclusions
     /// stand: our own windows, popups/owned windows, cloaked
     /// (virtual-desktop) windows, other monitors, and anything mid-drag.
+    ///
+    /// 19.9.0 — the "windows shake" fix. Nia reported other apps' windows
+    /// visibly shaking/jittering while Smart DE runs. Code inspection
+    /// confirmed three cooperating causes (see CHANGES.md §19):
+    ///   1. NO DEAD ZONE: Enforce clamped on ANY intrusion, even 1 px,
+    ///      and placed the window exactly ON the boundary — so the very
+    ///      next LOCATIONCHANGE (including the one the guard's own
+    ///      SetWindowPos generates) could find it "intruding" again.
+    ///      Now: intrusions of ≤ DeadZonePx (4 physical px) are treated
+    ///      as compliant, and a clamp places the window ClearancePx
+    ///      (2 px) INSIDE the usable rect, so the next check is a
+    ///      guaranteed no-op.
+    ///   2. IMMEDIATE ENFORCEMENT: LOCATIONCHANGE used to call Enforce
+    ///      synchronously on every event — during an app's own resize
+    ///      animation, and mid-drag whenever the left-button check
+    ///      raced. Now EVERY event (location, show, foreground,
+    ///      move/size-end) is funnelled through the 250 ms deferred
+    ///      queue, so transient positions settle before anyone acts.
+    ///   3. DRAG BLINDNESS: only VK_LBUTTON was polled, in the callers
+    ///      but not in Enforce. Now the guard tracks real move/size
+    ///      sessions (EVENT_SYSTEM_MOVESIZESTART/END, the same pattern
+    ///      SnapAssistService uses) plus all three mouse buttons, and
+    ///      Enforce itself refuses to run while any of them is active.
+    /// The strike system is generalised accordingly: repeat intrusions
+    /// during the post-clamp cooldown count as fighting, a failed
+    /// SetWindowPos counts as a strike, and maximized-overlap AppBar
+    /// re-assert requests have their own per-window budget (3 per 30 s,
+    /// then session backoff) — previously the periodic sweep re-issued
+    /// a re-assert every ~7 s forever for a single overlapping
+    /// maximized window, and each re-assert fully unregistered and
+    /// re-registered the Dock AppBar (see Win32ShellService /
+    /// DockWindow 19.9.0 notes), churning the work area twice per
+    /// cycle and making every maximized window breathe.
     /// </summary>
     public static class WorkAreaGuardService
     {
         private delegate void WinEventDelegate(IntPtr hWinEventHook, uint eventType, IntPtr hwnd,
             int idObject, int idChild, uint dwEventThread, uint dwmsEventTime);
 
+        private const uint EVENT_SYSTEM_MOVESIZESTART = 0x000A;
         private const uint EVENT_SYSTEM_MOVESIZEEND = 0x000B;
         private const uint EVENT_OBJECT_LOCATIONCHANGE = 0x800B;
         private const uint EVENT_OBJECT_SHOW = 0x8002;
@@ -122,6 +156,32 @@ namespace GrouvyaDesktop.Services
         private static readonly TimeSpan ClampCooldown = TimeSpan.FromSeconds(2);
         private static readonly TimeSpan AppBarReassertThrottle = TimeSpan.FromSeconds(3);
 
+        // 19.9.0 anti-shake state (see class header):
+        //  • Dead zone / clearance, in physical pixels. An intrusion of
+        //    at most DeadZonePx is compliant (DPI rounding and invisible
+        //    resize borders live in this range); a clamp lands the
+        //    window ClearancePx inside the usable rect so the follow-up
+        //    check sees zero intrusion.
+        private const int DeadZonePx = 4;
+        private const int ClearancePx = 2;
+        //  • Windows currently inside a user move/size session
+        //    (MOVESIZESTART seen, MOVESIZEEND not yet). Guarded by
+        //    _moveSizeLock — WinEvent callbacks and the timers can race.
+        private static readonly HashSet<IntPtr> _moveSizeActive = new();
+        private static readonly object _moveSizeLock = new();
+        //  • Intrusions observed while the post-clamp cooldown is still
+        //    running. After a successful clamp the window sits fully
+        //    clear, so an intrusion inside the cooldown means the app
+        //    moved itself back — fighting. 3 within 10 s → session ban.
+        private static readonly Dictionary<IntPtr, List<DateTime>> _cooldownIntrusions = new();
+        //  • Maximized-overlap AppBar re-assert budget per window:
+        //    3 requests within 30 s, then the window is left alone for
+        //    the session (the re-assert fixes FUTURE maximizes; nagging
+        //    the shell about a window that stays maximized-overlapping
+        //    only churns the work area).
+        private static readonly Dictionary<IntPtr, List<DateTime>> _maximizedReassertTimes = new();
+        private static readonly HashSet<IntPtr> _maximizedReassertBanned = new();
+
         public static void Start()
         {
             if (_started) return;
@@ -129,6 +189,7 @@ namespace GrouvyaDesktop.Services
             try
             {
                 _hookProc = OnWinEvent;
+                AddHook(EVENT_SYSTEM_MOVESIZESTART);
                 AddHook(EVENT_SYSTEM_MOVESIZEEND);
                 AddHook(EVENT_OBJECT_LOCATIONCHANGE);
                 AddHook(EVENT_OBJECT_SHOW);
@@ -169,10 +230,14 @@ namespace GrouvyaDesktop.Services
                 _drainTimer?.Stop();
                 _drainTimer = null;
                 lock (_pendingLock) _pendingWindows.Clear();
+                lock (_moveSizeLock) _moveSizeActive.Clear();
                 _loggedMaximizedOverlap.Clear();
                 _clampTimes.Clear();
                 _lastClampUtc.Clear();
                 _sessionBanned.Clear();
+                _cooldownIntrusions.Clear();
+                _maximizedReassertTimes.Clear();
+                _maximizedReassertBanned.Clear();
             }
             catch { }
         }
@@ -191,20 +256,55 @@ namespace GrouvyaDesktop.Services
             try
             {
                 if (hwnd == IntPtr.Zero || idObject != OBJID_WINDOW || idChild != 0) return;
-                if (eventType == EVENT_OBJECT_SHOW || eventType == EVENT_SYSTEM_FOREGROUND)
+
+                // 19.9.0: track real user move/size sessions. While a
+                // session is active the window belongs to the user (and
+                // to the app's own drag logic) — the guard never touches
+                // it, and LOCATIONCHANGE events from the drag are dropped
+                // rather than queued (MOVESIZEEND queues the final rect).
+                if (eventType == EVENT_SYSTEM_MOVESIZESTART)
                 {
-                    // Deferred: bursts of show/foreground events collapse
-                    // into one drain pass 250 ms later.
+                    lock (_moveSizeLock) _moveSizeActive.Add(hwnd);
+                    lock (_pendingLock) _pendingWindows.Remove(hwnd);
+                    return;
+                }
+                if (eventType == EVENT_SYSTEM_MOVESIZEEND)
+                {
+                    lock (_moveSizeLock) _moveSizeActive.Remove(hwnd);
                     lock (_pendingLock) _pendingWindows.Add(hwnd);
                     return;
                 }
-                // MOVESIZEEND / LOCATIONCHANGE: enforce immediately, as
-                // before — but never mid-drag (the user is holding the
-                // window; the move-size-end event will follow).
-                if ((GetAsyncKeyState(0x01) & 0x8000) != 0) return;
-                Enforce(hwnd, allowResizeClamp: false);
+                if (eventType == EVENT_OBJECT_LOCATIONCHANGE && IsInMoveSizeSession(hwnd))
+                    return;
+
+                // 19.9.0: EVERY other trigger (LOCATIONCHANGE, SHOW,
+                // FOREGROUND) is deferred through the same 250 ms queue.
+                // The pre-19.9.0 code enforced LOCATIONCHANGE immediately,
+                // which meant acting on transient mid-animation rects —
+                // and on the LOCATIONCHANGE the guard's own SetWindowPos
+                // had just generated. Deferred, a burst collapses into a
+                // single check against the settled rect.
+                lock (_pendingLock) _pendingWindows.Add(hwnd);
             }
             catch { }
+        }
+
+        private static bool IsInMoveSizeSession(IntPtr hwnd)
+        {
+            lock (_moveSizeLock) return _moveSizeActive.Contains(hwnd);
+        }
+
+        /// <summary>True while the user is moving/resizing ANY window:
+        /// a tracked move/size session is open, or any mouse button is
+        /// down (drag via a path that produced no MOVESIZESTART — pen,
+        /// touch, keyboard move). Enforcement waits for the next drain /
+        /// sweep tick instead of fighting the user's hands.</summary>
+        private static bool IsUserInteracting()
+        {
+            lock (_moveSizeLock) if (_moveSizeActive.Count > 0) return true;
+            return (GetAsyncKeyState(0x01) & 0x8000) != 0   // VK_LBUTTON
+                || (GetAsyncKeyState(0x02) & 0x8000) != 0   // VK_RBUTTON
+                || (GetAsyncKeyState(0x04) & 0x8000) != 0;  // VK_MBUTTON
         }
 
         private static void DrainPending()
@@ -218,9 +318,9 @@ namespace GrouvyaDesktop.Services
                     batch = new List<IntPtr>(_pendingWindows);
                     _pendingWindows.Clear();
                 }
-                if ((GetAsyncKeyState(0x01) & 0x8000) != 0)
+                if (IsUserInteracting())
                 {
-                    // Mid-drag: keep the windows queued for the next drain.
+                    // Mid-drag/resize: keep the windows queued for the next drain.
                     lock (_pendingLock) foreach (var h in batch) _pendingWindows.Add(h);
                     return;
                 }
@@ -233,7 +333,7 @@ namespace GrouvyaDesktop.Services
         {
             try
             {
-                if ((GetAsyncKeyState(0x01) & 0x8000) != 0) return; // mid-drag
+                if (IsUserInteracting()) return; // mid-drag/resize — next sweep retries
                 var windows = new List<IntPtr>();
                 EnumWindows((hwnd, _) => { windows.Add(hwnd); return true; }, IntPtr.Zero);
                 foreach (var hwnd in windows) Enforce(hwnd, allowResizeClamp: true);
@@ -245,6 +345,9 @@ namespace GrouvyaDesktop.Services
         {
             try
             {
+                // 19.9.0: Enforce itself refuses to run mid-interaction
+                // (previously only some callers checked one mouse button).
+                if (IsUserInteracting()) return;
                 if (!IsWindow(hwnd) || !IsWindowVisible(hwnd)) return;
                 GetWindowThreadProcessId(hwnd, out uint pid);
                 if (pid == (uint)Environment.ProcessId) return; // our own shell windows
@@ -273,20 +376,44 @@ namespace GrouvyaDesktop.Services
 
                 int topReserved = TopReservedPx(mi);
                 int bottomReserved = BottomReservedPx();
+                int usableLeft = mi.rcMonitor.Left;
+                int usableRight = mi.rcMonitor.Right;
                 int usableTop = mi.rcMonitor.Top + topReserved;
                 int usableBottom = mi.rcMonitor.Bottom - bottomReserved;
-                if (usableBottom - usableTop < 100) return;
+                int usableWidth = usableRight - usableLeft;
+                int usableHeight = usableBottom - usableTop;
+                if (usableWidth < 100 || usableHeight < 100) return;
 
                 bool coversMonitor = r.Left <= mi.rcMonitor.Left && r.Top <= mi.rcMonitor.Top &&
                                      r.Right >= mi.rcMonitor.Right && r.Bottom >= mi.rcMonitor.Bottom;
                 bool borderless = !hasCaption;
-                bool overlapsTop = r.Top < usableTop && r.Bottom > mi.rcMonitor.Top;
-                bool overlapsBottom = r.Bottom > usableBottom && r.Top < mi.rcMonitor.Bottom;
-                if (!overlapsTop && !overlapsBottom)
+
+                // 19.9.0 DEAD ZONE: measure intrusion per edge and act
+                // only when an edge intrudes by MORE than DeadZonePx.
+                // At or under the tolerance the window is compliant and
+                // this method is a strict no-op for it — no SetWindowPos,
+                // no AppBar request, no bookkeeping churn (the periodic
+                // sweep included). This kills the micro-correction loop
+                // where a 1–2 px rounding difference (or the invisible
+                // resize border inside GetWindowRect) was "fixed" over
+                // and over.
+                int topIntrusion = usableTop - r.Top;
+                int bottomIntrusion = r.Bottom - usableBottom;
+                int leftIntrusion = usableLeft - r.Left;
+                int rightIntrusion = r.Right - usableRight;
+                bool beyondTop = topIntrusion > DeadZonePx && r.Bottom > mi.rcMonitor.Top;
+                bool beyondBottom = bottomIntrusion > DeadZonePx && r.Top < mi.rcMonitor.Bottom;
+                bool beyondLeft = leftIntrusion > DeadZonePx && r.Right > mi.rcMonitor.Left;
+                bool beyondRight = rightIntrusion > DeadZonePx && r.Left < mi.rcMonitor.Right;
+                if (!beyondTop && !beyondBottom && !beyondLeft && !beyondRight)
                 {
-                    // Healthy again: forget the one-time log so a FUTURE
-                    // overlap of this window is logged once more.
+                    // Healthy (or within tolerance): forget the one-time
+                    // log and the anti-fight budgets so a FUTURE genuine
+                    // overlap of this window is handled fresh.
                     _loggedMaximizedOverlap.Remove(hwnd);
+                    _maximizedReassertTimes.Remove(hwnd);
+                    _maximizedReassertBanned.Remove(hwnd);
+                    _cooldownIntrusions.Remove(hwnd);
                     return;
                 }
 
@@ -314,7 +441,7 @@ namespace GrouvyaDesktop.Services
                 {
                     if (_loggedMaximizedOverlap.Add(hwnd))
                         LogClamp(hwnd, pid, "maximized window overlaps a reserved strip — left alone (19.8.3); AppBar positions re-asserted");
-                    RequestAppBarReassertThrottled();
+                    RequestAppBarReassertForWindow(hwnd, pid);
                     return;
                 }
 
@@ -327,13 +454,18 @@ namespace GrouvyaDesktop.Services
                 // those checks and get clamped below.
                 if (coversMonitor && borderless && IsTrueFullscreen(hwnd)) return;
 
-                int newX = Math.Max(r.Left, mi.rcMonitor.Left);
-                int newY = Math.Max(r.Top, usableTop);
-                int newW = r.Width;
-                int newH = r.Height;
-                if (r.Right > mi.rcMonitor.Right) newW = mi.rcMonitor.Right - newX;
-                if (r.Bottom > usableBottom) newH = usableBottom - newY;
-                if (newY + newH > usableBottom) newH = usableBottom - newY;
+                // 19.9.0 CLEARANCE LANDING: the target rect is clamped
+                // into the usable rect INSET by ClearancePx on every
+                // side (shrinking the window when it is larger than the
+                // inset area). The window therefore comes to rest fully
+                // clear of every reserved strip — the next check, from
+                // any trigger, measures zero intrusion and does nothing.
+                // (Pre-19.9.0 the window was placed exactly ON the
+                // boundary, one rounding step away from "intruding".)
+                int newW = Math.Min(r.Width, Math.Max(1, usableWidth - 2 * ClearancePx));
+                int newH = Math.Min(r.Height, Math.Max(1, usableHeight - 2 * ClearancePx));
+                int newX = Math.Clamp(r.Left, usableLeft + ClearancePx, usableRight - ClearancePx - newW);
+                int newY = Math.Clamp(r.Top, usableTop + ClearancePx, usableBottom - ClearancePx - newH);
 
                 // Floating window overlapping a reserved strip: move (and
                 // shrink when taller than the free strip) it back inside —
@@ -343,7 +475,28 @@ namespace GrouvyaDesktop.Services
                 {
                     if (_sessionBanned.Contains(hwnd)) return;
                     DateTime now = DateTime.UtcNow;
-                    if (_lastClampUtc.TryGetValue(hwnd, out var last) && now - last < ClampCooldown) return;
+
+                    if (_lastClampUtc.TryGetValue(hwnd, out var last) && now - last < ClampCooldown)
+                    {
+                        // 19.9.0: an intrusion DURING the cooldown means
+                        // the app moved itself back after our clamp (a
+                        // successful clamp leaves it fully clear). Count
+                        // these as fighting: 3 within 10 s → session ban,
+                        // same strike rule as repeat clamps.
+                        if (!_cooldownIntrusions.TryGetValue(hwnd, out var intrusions))
+                        {
+                            intrusions = new List<DateTime>();
+                            _cooldownIntrusions[hwnd] = intrusions;
+                        }
+                        intrusions.RemoveAll(t => now - t > TimeSpan.FromSeconds(10));
+                        intrusions.Add(now);
+                        if (intrusions.Count >= 3)
+                        {
+                            _sessionBanned.Add(hwnd);
+                            LogClamp(hwnd, pid, "re-intruded 3× within 10 s during post-clamp cooldown (app is fighting the clamp) — leaving this window alone for the rest of the session (strike rule)");
+                        }
+                        return;
+                    }
 
                     if (!_clampTimes.TryGetValue(hwnd, out var times))
                     {
@@ -360,9 +513,17 @@ namespace GrouvyaDesktop.Services
                         return;
                     }
 
-                    LogClamp(hwnd, pid, "move/clamp into work area");
-                    SetWindowPos(hwnd, IntPtr.Zero, newX, newY, newW, newH,
+                    bool placed = SetWindowPos(hwnd, IntPtr.Zero, newX, newY, newW, newH,
                         SWP_NOZORDER | SWP_NOACTIVATE);
+                    // A failed SetWindowPos (e.g. an elevated app's window
+                    // while Smart DE runs unelevated) counts exactly like
+                    // a clamp that didn't take: its timestamp is already
+                    // recorded above, so repeated failures reach the
+                    // strike rule and the window is left alone instead of
+                    // being retried every sweep forever.
+                    LogClamp(hwnd, pid, placed
+                        ? "move/clamp into work area (19.9.0 clearance landing)"
+                        : "SetWindowPos FAILED (window may be elevated) — counted as a strike");
                 }
             }
             catch { }
@@ -387,14 +548,35 @@ namespace GrouvyaDesktop.Services
 
         /// <summary>Asks the shell (via Win32ShellService) to re-assert the
         /// Top Bar / Dock AppBar positions — the correct response to a
-        /// maximized window landing outside the work area. Throttled to
-        /// one request per few seconds: a burst of overlapping maximized
-        /// windows needs one re-assert, not fifty.</summary>
-        private static void RequestAppBarReassertThrottled()
+        /// maximized window landing outside the work area. Two limiters:
+        /// a global throttle (a burst of overlapping maximized windows
+        /// needs one re-assert, not fifty) and, since 19.9.0, a
+        /// per-window budget: at most 3 requests within 30 s for the
+        /// same window, then session backoff. Pre-19.9.0 only the global
+        /// throttle existed, so ONE maximized window that stayed
+        /// overlapping (it is never moved, by the 19.8.3 rule) made the
+        /// periodic sweep re-issue a re-assert every ~7 s for as long as
+        /// it stayed open — and each re-assert churned the work area.
+        /// The budget is cleared when the window is seen compliant.</summary>
+        private static void RequestAppBarReassertForWindow(IntPtr hwnd, uint pid)
         {
             try
             {
+                if (_maximizedReassertBanned.Contains(hwnd)) return;
                 DateTime now = DateTime.UtcNow;
+                if (!_maximizedReassertTimes.TryGetValue(hwnd, out var times))
+                {
+                    times = new List<DateTime>();
+                    _maximizedReassertTimes[hwnd] = times;
+                }
+                times.RemoveAll(t => now - t > TimeSpan.FromSeconds(30));
+                times.Add(now);
+                if (times.Count > 3)
+                {
+                    _maximizedReassertBanned.Add(hwnd);
+                    LogClamp(hwnd, pid, "maximized overlap requested 3 AppBar re-asserts within 30 s — backing off for this window for the rest of the session (strike rule)");
+                    return;
+                }
                 if (now - _lastAppBarReassertUtc < AppBarReassertThrottle) return;
                 _lastAppBarReassertUtc = now;
                 Win32ShellService.RequestAppBarReassert();

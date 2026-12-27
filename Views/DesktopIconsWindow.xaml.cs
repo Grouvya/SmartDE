@@ -32,7 +32,6 @@ namespace GrouvyaDesktop.Views
         private const uint SWP_NOACTIVATE = 0x0010;
 
         private Point _dragStart;
-        private DateTime _lastClickTime;
         private string _lastClickedPath = "";
         private QuickFlyoutWindow? _stackMenu;
 
@@ -204,6 +203,49 @@ namespace GrouvyaDesktop.Views
             const double originX = 18;
             const double originY = 16;
             double maxHeight = Height > 200 ? Height - 96 : 750;
+
+            // 19.9.0 (item E): desktop fences render UNDER the free icons
+            // (added to the canvas first) and their member icons are
+            // partitioned out of the free flow.
+            // 19.9.1: the 19.9.0 build skipped fences entirely in Smart
+            // Category Stacks mode — CreateNewFence wrote the fence to
+            // config and refreshed, but this block never ran, so on a
+            // Stacks desktop creating a fence was a silent no-op (Nia's
+            // bug report). Fences now render in BOTH modes: members are
+            // partitioned out of the stack groups exactly as they were
+            // partitioned out of the free flow, and the fence elements
+            // (move/resize/rename/drag in/out) work the same — in
+            // Stacks mode icons join a fence from the stack menu's
+            // right-click "Add to Fence" instead of a tile drag.
+            if (ConfigService.Current.DesktopFences.Count > 0)
+            {
+                var validPaths = new HashSet<string>(items.Select(i => i.FullPath), StringComparer.OrdinalIgnoreCase);
+                bool pruned = false;
+                foreach (var f in ConfigService.Current.DesktopFences)
+                {
+                    int before = f.IconPaths.Count;
+                    f.IconPaths.RemoveAll(p => !validPaths.Contains(p));
+                    pruned |= f.IconPaths.Count != before;
+                }
+                if (pruned) ConfigService.Save();
+
+                var fencedPaths = new HashSet<string>(
+                    ConfigService.Current.DesktopFences.SelectMany(f => f.IconPaths),
+                    StringComparer.OrdinalIgnoreCase);
+                foreach (var fence in ConfigService.Current.DesktopFences)
+                {
+                    var memberItems = fence.IconPaths
+                        .Select(p => items.FirstOrDefault(i => i.FullPath.Equals(p, StringComparison.OrdinalIgnoreCase)))
+                        .Where(i => i != null)
+                        .Cast<DesktopIconItem>()
+                        .ToList();
+                    var fenceEl = CreateFenceElement(fence, memberItems);
+                    Canvas.SetLeft(fenceEl, fence.X);
+                    Canvas.SetTop(fenceEl, fence.Y);
+                    DesktopCanvas.Children.Add(fenceEl);
+                }
+                items = items.Where(i => !fencedPaths.Contains(i.FullPath)).ToList();
+            }
 
             double colX = originX;
             double rowY = originY;
@@ -377,7 +419,7 @@ namespace GrouvyaDesktop.Views
             };
             foreach (var gi in groupItems.Take(4))
             {
-                var miniImg = new Image { Source = gi.Icon, Width = 17, Height = 17, Margin = new Thickness(1) };
+                var miniImg = new Image { Source = IconTintHelper.Tint(gi.Icon), Width = 17, Height = 17, Margin = new Thickness(1) };
                 RenderOptions.SetBitmapScalingMode(miniImg, BitmapScalingMode.HighQuality);
                 miniGrid.Children.Add(miniImg);
             }
@@ -475,7 +517,7 @@ namespace GrouvyaDesktop.Views
                 var sp = new StackPanel { Orientation = Orientation.Horizontal, IsHitTestVisible = false };
                 if (item.Icon != null)
                 {
-                    var img = new Image { Source = item.Icon, Width = 18, Height = 18, Margin = new Thickness(0, 0, 8, 0) };
+                    var img = new Image { Source = IconTintHelper.Tint(item.Icon), Width = 18, Height = 18, Margin = new Thickness(0, 0, 8, 0) };
                     RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
                     sp.Children.Add(img);
                 }
@@ -504,7 +546,12 @@ namespace GrouvyaDesktop.Views
                             dragged = true;
                             var data = new DataObject();
                             data.SetData("GrouvyaDesktopIcon", item);
-                            DragDrop.DoDragDrop(row, data, DragDropEffects.Copy);
+                            // 19.9.2: logged like the tile drag (same
+                            // format; Copy only — the fence accepts it
+                            // since 19.9.1).
+                            AppLog.Write($"Drag: '{item.Name}' drag started from a stack row (format GrouvyaDesktopIcon, effect Copy).");
+                            var rowResult = DragDrop.DoDragDrop(row, data, DragDropEffects.Copy);
+                            AppLog.Write($"Drag: '{item.Name}' stack-row drag ended with effect {rowResult}.");
                         }
                     }
                 };
@@ -516,6 +563,35 @@ namespace GrouvyaDesktop.Views
                         _stackMenu?.CloseSafe();
                     }
                 };
+                // 19.9.1: fences render in Stacks mode too, and this is
+                // how an icon joins one here (a stack has no free tile
+                // to drag): right-click a row → Add to Fence ▸ pick the
+                // fence. Dragging the row onto a fence also works — the
+                // fence accepts this drag's Copy effect (see the fence
+                // DragOver). Drives/shares can't be fenced, as in free
+                // mode.
+                if (!item.IsDriveOrShare && ConfigService.Current.DesktopFences.Count > 0)
+                {
+                    var rowMenu = new ContextMenu();
+                    var miAdd = new MenuItem
+                    {
+                        Header = "Add to Fence",
+                        IsEnabled = !ConfigService.Current.FencesLocked
+                    };
+                    foreach (var f in ConfigService.Current.DesktopFences)
+                    {
+                        var capturedFence = f;
+                        var miFence = new MenuItem { Header = f.Title };
+                        miFence.Click += (_, _) =>
+                        {
+                            AddIconToFence(capturedFence, item.FullPath);
+                            _stackMenu?.CloseSafe();
+                        };
+                        miAdd.Items.Add(miFence);
+                    }
+                    rowMenu.Items.Add(miAdd);
+                    row.ContextMenu = rowMenu;
+                }
                 list.Children.Add(row);
             }
             scroll.Content = list;
@@ -571,7 +647,10 @@ namespace GrouvyaDesktop.Views
             var stack = new StackPanel();
             var img = new Image
             {
-                Source = item.Icon,
+                // 19.9.0 (item D): the shared icon tint covers desktop
+                // icons too — including inside fences, which reuse this
+                // same tile builder.
+                Source = IconTintHelper.Tint(item.Icon),
                 Width = isDrive ? 36 : 40,
                 Height = isDrive ? 36 : 40,
                 HorizontalAlignment = HorizontalAlignment.Center
@@ -642,33 +721,67 @@ namespace GrouvyaDesktop.Views
                 card.BorderBrush = isDrive ? ThemeEngine.BorderBrush : Brushes.Transparent;
             };
 
+            // 19.9.2: per-press drag state for this tile. dragActive is
+            // the re-entrancy guard (MouseMove keeps firing after a
+            // cancelled drag while the button is still down — without
+            // it DoDragDrop restarted instantly); lockNotified makes
+            // the locked-fence refusal audible exactly once per press
+            // instead of silent (19.9.1 only made fence CREATION
+            // audible — a locked drag looked exactly like broken
+            // dragging, which is what Nia reported).
+            bool dragActive = false;
+            bool lockNotified = false;
             card.MouseLeftButtonDown += (_, e) =>
             {
                 card.BorderBrush = ThemeEngine.AccentBrush;
                 _dragStart = e.GetPosition(DesktopCanvas);
-                var now = DateTime.UtcNow;
-                if (_lastClickedPath == item.FullPath && (now - _lastClickTime).TotalMilliseconds < 450)
+                dragActive = false;
+                lockNotified = false;
+                _lastClickedPath = item.FullPath;
+                // 19.9.2: double-click detection via ClickCount, not
+                // the old manual 450 ms timer. The timer LAUNCHED the
+                // app when the user pressed-and-dragged within 450 ms
+                // of a previous click on the same tile — the app
+                // opened in the middle of the drag gesture, which
+                // reads as "dragging is broken". ClickCount==2 is a
+                // genuine double-click; a press-drag after a single
+                // click is ClickCount==1 and now just drags.
+                if (e.ClickCount == 2)
                 {
                     Win32ShellService.Launch(item.FullPath, displayName: item.Name);
                     _lastClickedPath = "";
-                }
-                else
-                {
-                    _lastClickedPath = item.FullPath;
-                    _lastClickTime = now;
                 }
             };
 
             card.MouseMove += (_, e) =>
             {
-                if (e.LeftButton == MouseButtonState.Pressed)
+                if (e.LeftButton == MouseButtonState.Pressed && !dragActive)
                 {
+                    // 19.9.0 (item E): while fences are locked, a fenced
+                    // icon cannot be dragged out (or anywhere).
+                    // 19.9.2: the refusal is logged + toasted once per
+                    // press — never a silent no-op again.
+                    if (ConfigService.Current.FencesLocked && GetFenceForPath(item.FullPath) != null)
+                    {
+                        if (!lockNotified)
+                        {
+                            lockNotified = true;
+                            AppLog.Write($"Drag: '{item.Name}' drag refused — fences are LOCKED.");
+                            NotificationService.AddToast("Fences", "Fences are locked",
+                                "Unlock fences (Settings → Desktop & Dock, or the desktop menu) to move icons in or out of fences.");
+                        }
+                        return;
+                    }
                     var pos = e.GetPosition(DesktopCanvas);
                     if (Math.Abs(pos.X - _dragStart.X) > 10 || Math.Abs(pos.Y - _dragStart.Y) > 10)
                     {
+                        dragActive = true;
                         var data = new DataObject();
                         data.SetData("GrouvyaDesktopIcon", item);
-                        DragDrop.DoDragDrop(card, data, DragDropEffects.Copy | DragDropEffects.Move);
+                        var owner = GetFenceForPath(item.FullPath);
+                        AppLog.Write($"Drag: '{item.Name}' drag started from {(owner != null ? $"fence '{owner.Title}'" : "the desktop")} (format GrouvyaDesktopIcon, effects Copy|Move).");
+                        var result = DragDrop.DoDragDrop(card, data, DragDropEffects.Copy | DragDropEffects.Move);
+                        AppLog.Write($"Drag: '{item.Name}' drag ended with effect {result}.");
                     }
                 }
             };
@@ -721,6 +834,507 @@ namespace GrouvyaDesktop.Views
             return card;
         }
 
+        // ── 19.9.0 (item E): desktop fences ─────────────────────────────
+        // A fence is a titled container rendered on this same canvas,
+        // under the free icons. Membership lives ONLY in
+        // DesktopConfig.DesktopFences[].IconPaths (full paths) — the
+        // desktop layout, drag in/out and search all read it from there,
+        // so there is no second membership store to drift.
+
+        private static DesktopFence? GetFenceForPath(string fullPath)
+            => ConfigService.Current.DesktopFences.FirstOrDefault(f =>
+                f.IconPaths.Any(p => p.Equals(fullPath, StringComparison.OrdinalIgnoreCase)));
+
+        private void CreateNewFence()
+        {
+            // 19.9.1: every step is logged and a failure raises a toast.
+            // In 19.9.0 this chain had no logging and no feedback at
+            // all, so when creation no-opped (Stacks mode) or failed,
+            // it did so invisibly.
+            if (ConfigService.Current.FencesLocked)
+            {
+                AppLog.Write("Fences: create requested but fences are LOCKED — nothing created.");
+                NotificationService.AddToast("Fences", "Fences are locked",
+                    "Unlock fences (Settings → Desktop & Dock, or the desktop menu) to create a new fence.");
+                return;
+            }
+            try
+            {
+                int n = ConfigService.Current.DesktopFences.Count;
+                var fence = new DesktopFence
+                {
+                    Title = "New Fence",
+                    X = SnapX(120 + 36 * (n % 5), 18, 94),
+                    Y = SnapY(56 + 36 * (n % 5), 16, 98),
+                    Width = 340,
+                    Height = 230
+                };
+                ConfigService.Current.DesktopFences.Add(fence);
+                ConfigService.Save();
+                AppLog.Write($"Fences: created '{fence.Title}' at ({fence.X:0},{fence.Y:0}) {fence.Width:0}×{fence.Height:0}; " +
+                             $"total fences now {ConfigService.Current.DesktopFences.Count}; " +
+                             $"desktop mode: {(ConfigService.Current.UseSmartDesktopCategories ? "Smart Category Stacks" : "free icons")}.");
+                RefreshIcons();
+            }
+            catch (Exception ex)
+            {
+                AppLog.Write($"Fences: CREATE FAILED ({ex.GetType().Name}: {ex.Message}).");
+                NotificationService.AddToast("Fences", "Couldn't create the fence",
+                    "Something went wrong creating the fence — details are in the app log (Settings → View App Log).");
+            }
+        }
+
+        private void AddIconToFence(DesktopFence fence, string fullPath)
+        {
+            if (ConfigService.Current.FencesLocked) return;
+            var current = GetFenceForPath(fullPath);
+            if (current == fence) return;
+            current?.IconPaths.RemoveAll(p => p.Equals(fullPath, StringComparison.OrdinalIgnoreCase));
+            if (!fence.IconPaths.Any(p => p.Equals(fullPath, StringComparison.OrdinalIgnoreCase)))
+                fence.IconPaths.Add(fullPath);
+            ConfigService.Save();
+            AppLog.Write($"Fences: '{System.IO.Path.GetFileName(fullPath)}' added to fence '{fence.Title}' (now {fence.IconPaths.Count} icon(s)).");
+            RefreshIcons();
+        }
+
+        // 19.9.2: reposition an icon inside its own fence. Fence
+        // content is a WrapPanel flow over the membership list, so
+        // "position" = index in IconPaths. The drop point (in content
+        // panel coordinates — GetPosition accounts for the fence's
+        // ScrollViewer offset) is converted to a flow index using the
+        // fixed tile cell (84×92, the CreateDesktopTile size).
+        private void ReorderIconInFence(DesktopFence fence, DesktopIconItem item, Point dropPoint, Panel contentPanel)
+        {
+            int oldIndex = fence.IconPaths.FindIndex(p => p.Equals(item.FullPath, StringComparison.OrdinalIgnoreCase));
+            if (oldIndex < 0) return;
+            const double cellW = 84;
+            const double cellH = 92;
+            double panelW = contentPanel.ActualWidth > 0 ? contentPanel.ActualWidth : Math.Max(cellW, fence.Width - 8);
+            int cols = Math.Max(1, (int)(panelW / cellW));
+            int col = Math.Clamp((int)(Math.Max(0, dropPoint.X) / cellW), 0, cols - 1);
+            int row = Math.Max(0, (int)(Math.Max(0, dropPoint.Y) / cellH));
+            int newIndex = Math.Clamp(row * cols + col, 0, fence.IconPaths.Count - 1);
+            if (newIndex == oldIndex)
+            {
+                AppLog.Write($"Drag: '{item.Name}' dropped back onto its own slot in fence '{fence.Title}' (index {oldIndex}) — no change.");
+                return;
+            }
+            fence.IconPaths.RemoveAt(oldIndex);
+            fence.IconPaths.Insert(Math.Clamp(newIndex, 0, fence.IconPaths.Count), item.FullPath);
+            ConfigService.Save();
+            AppLog.Write($"Drag: '{item.Name}' repositioned inside fence '{fence.Title}' (index {oldIndex} → {newIndex}).");
+            RefreshIcons();
+        }
+
+        private void OrganiseFence(DesktopFence fence)
+        {
+            if (ConfigService.Current.FencesLocked) return;
+            // The desktop's own sort convention (SortDesktopItems with the
+            // current DesktopSortBy) applied to the fence's membership
+            // order; the WrapPanel grid flow does the tidy arranging.
+            var all = AppDiscoveryService.GetDesktopItems();
+            if (ConfigService.Current.ShowStoreApps)
+            {
+                var names = new HashSet<string>(all.Select(i => i.Name), StringComparer.OrdinalIgnoreCase);
+                foreach (var si in AppDiscoveryService.GetStoreAppDesktopItems())
+                    if (names.Add(si.Name)) all.Add(si);
+            }
+            var members = fence.IconPaths
+                .Select(p => all.FirstOrDefault(i => i.FullPath.Equals(p, StringComparison.OrdinalIgnoreCase)))
+                .Where(i => i != null)
+                .Cast<DesktopIconItem>()
+                .ToList();
+            var sorted = SortDesktopItems(members, ConfigService.Current.DesktopSortBy);
+            fence.IconPaths = sorted.Select(i => i.FullPath).ToList();
+            ConfigService.Save();
+            RefreshIcons();
+        }
+
+        private void DiscardFence(DesktopFence fence)
+        {
+            if (ConfigService.Current.FencesLocked) return;
+            var ask = MessageBox.Show(
+                $"Discard the fence \"{fence.Title}\"?\n\nIts {fence.IconPaths.Count} icon(s) return to the desktop — nothing is deleted.",
+                "Smart DE — Discard Fence",
+                MessageBoxButton.YesNo, MessageBoxImage.Question);
+            if (ask != MessageBoxResult.Yes) return;
+            ConfigService.Current.DesktopFences.Remove(fence);
+            ConfigService.Save();
+            RefreshIcons();
+        }
+
+        private void BeginFenceRename(DesktopFence fence, TextBlock titleText)
+        {
+            if (ConfigService.Current.FencesLocked) return;
+            if (titleText.Parent is not Grid headerGrid) return;
+            var box = new TextBox
+            {
+                Text = fence.Title,
+                FontSize = 12.5,
+                FontWeight = FontWeights.SemiBold,
+                Background = ThemeEngine.SurfaceBrush,
+                Foreground = ThemeEngine.TextBrush,
+                BorderBrush = ThemeEngine.AccentBrush,
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(4, 1, 4, 1)
+            };
+            int idx = headerGrid.Children.IndexOf(titleText);
+            headerGrid.Children.Remove(titleText);
+            Grid.SetColumn(box, 0);
+            headerGrid.Children.Insert(idx, box);
+            box.Focus();
+            box.SelectAll();
+            bool done = false;
+            void Commit()
+            {
+                if (done) return;
+                done = true;
+                string t = box.Text.Trim();
+                fence.Title = string.IsNullOrWhiteSpace(t) ? "Fence" : t;
+                ConfigService.Save();
+                RefreshIcons();
+            }
+            box.KeyDown += (_, ke) =>
+            {
+                if (ke.Key == Key.Enter) Commit();
+                else if (ke.Key == Key.Escape) { done = true; RefreshIcons(); }
+            };
+            box.LostFocus += (_, _) => Commit();
+        }
+
+        private Border CreateFenceElement(DesktopFence fence, List<DesktopIconItem> memberItems)
+        {
+            bool locked = ConfigService.Current.FencesLocked;
+            var root = new Border
+            {
+                Width = fence.Width,
+                Height = fence.Height,
+                CornerRadius = new CornerRadius(12),
+                Background = ThemeEngine.SurfaceBrush,
+                BorderBrush = ThemeEngine.BorderBrush,
+                BorderThickness = new Thickness(1),
+                Tag = fence,
+                AllowDrop = true
+            };
+            var grid = new Grid();
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            root.Child = grid;
+
+            // Header (title + count) — drag handle, rename target, menu host.
+            var header = new Border
+            {
+                Background = ThemeEngine.ChipBrush,
+                CornerRadius = new CornerRadius(12, 12, 0, 0),
+                Padding = new Thickness(10, 6, 10, 6),
+                Cursor = locked ? Cursors.Arrow : Cursors.SizeAll
+            };
+            var headerGrid = new Grid();
+            headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var titleText = new TextBlock
+            {
+                Text = fence.Title,
+                FontSize = 12.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ThemeEngine.TextBrush,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            headerGrid.Children.Add(titleText);
+            var countText = new TextBlock
+            {
+                Text = memberItems.Count.ToString(),
+                FontSize = 11,
+                Foreground = ThemeEngine.TextSecondaryBrush,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(countText, 1);
+            headerGrid.Children.Add(countText);
+            header.Child = headerGrid;
+            Grid.SetRow(header, 0);
+            grid.Children.Add(header);
+
+            // Content: the fence's icons, same tiles as the free desktop.
+            var contentPanel = new WrapPanel { Margin = new Thickness(4) };
+            if (memberItems.Count == 0)
+            {
+                contentPanel.Children.Add(new TextBlock
+                {
+                    Text = locked ? "" : "Drop icons here",
+                    FontSize = 11.5,
+                    Foreground = ThemeEngine.TextSecondaryBrush,
+                    Margin = new Thickness(8)
+                });
+            }
+            foreach (var mi in memberItems)
+                contentPanel.Children.Add(CreateDesktopTile(mi));
+            var scroll = new ScrollViewer
+            {
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Content = contentPanel
+            };
+            Grid.SetRow(scroll, 1);
+            grid.Children.Add(scroll);
+
+            // Drag IN — membership change (never while locked). A locked
+            // fence still CLAIMS the drag (Effects=None, Handled) so the
+            // canvas behind it can't mistake the drop for a drag-out or a
+            // free repositioning.
+            // 19.9.2: every accept/refuse/drop outcome is logged (once
+            // per drag for DragOver — the flag resets on DragLeave and
+            // Drop). In 19.9.1 all of these paths were silent, so a
+            // refused drop was indistinguishable from a broken one.
+            bool dragOverLogged = false;
+            root.DragOver += (_, e) =>
+            {
+                if (e.Data.GetDataPresent("GrouvyaDesktopIcon"))
+                {
+                    if (locked)
+                    {
+                        e.Effects = DragDropEffects.None;
+                        if (!dragOverLogged)
+                        {
+                            dragOverLogged = true;
+                            AppLog.Write($"Drag: fence '{fence.Title}' REFUSED a drag-over — fences are LOCKED.");
+                        }
+                    }
+                    else
+                    {
+                        // Free-desktop tiles offer Move; stack-menu rows
+                        // (19.9.1, Stacks mode) offer Copy only — accept
+                        // whichever the source allows or the drop is
+                        // refused before it starts.
+                        e.Effects = (e.AllowedEffects & DragDropEffects.Move) != 0
+                            ? DragDropEffects.Move
+                            : DragDropEffects.Copy;
+                        root.BorderBrush = ThemeEngine.AccentBrush;
+                        if (!dragOverLogged)
+                        {
+                            dragOverLogged = true;
+                            AppLog.Write($"Drag: fence '{fence.Title}' accepting drag-over (effect {e.Effects}, allowed {e.AllowedEffects}).");
+                        }
+                    }
+                    e.Handled = true;
+                }
+                else if (!dragOverLogged)
+                {
+                    dragOverLogged = true;
+                    AppLog.Write($"Drag: fence '{fence.Title}' drag-over without the GrouvyaDesktopIcon format — not a desktop-icon drag, ignored.");
+                }
+            };
+            root.DragLeave += (_, _) =>
+            {
+                root.BorderBrush = ThemeEngine.BorderBrush;
+                dragOverLogged = false;
+            };
+            root.Drop += (_, e) =>
+            {
+                root.BorderBrush = ThemeEngine.BorderBrush;
+                dragOverLogged = false;
+                e.Handled = true;
+                if (locked)
+                {
+                    AppLog.Write($"Drag: drop on fence '{fence.Title}' refused — fences are LOCKED.");
+                    return;
+                }
+                if (!e.Data.GetDataPresent("GrouvyaDesktopIcon"))
+                {
+                    AppLog.Write($"Drag: drop on fence '{fence.Title}' ignored — no GrouvyaDesktopIcon payload.");
+                    return;
+                }
+                if (e.Data.GetData("GrouvyaDesktopIcon") is not DesktopIconItem di)
+                {
+                    AppLog.Write($"Drag: drop on fence '{fence.Title}' ignored — payload was not a DesktopIconItem.");
+                    return;
+                }
+                if (di.IsDriveOrShare)
+                {
+                    AppLog.Write($"Drag: drop on fence '{fence.Title}' refused — drives/shares can't be fenced ('{di.Name}').");
+                    return;
+                }
+                if (GetFenceForPath(di.FullPath) == fence)
+                {
+                    // 19.9.2: the icon already lives in THIS fence —
+                    // this drop is a REPOSITION inside the fence. In
+                    // 19.9.0/19.9.1 AddIconToFence early-returned here,
+                    // so dragging an icon inside its own fence was a
+                    // silent no-op: the icon snapped back and nothing
+                    // could be rearranged (Nia: "I can't drag icons
+                    // inside of fences"). Now the drop point picks the
+                    // icon's new slot in the membership order (the
+                    // WrapPanel flow renders membership order), which
+                    // is saved and re-rendered like any membership
+                    // change.
+                    ReorderIconInFence(fence, di, e.GetPosition(contentPanel), contentPanel);
+                }
+                else
+                {
+                    AddIconToFence(fence, di.FullPath);
+                }
+            };
+
+            // Header: move-drag (snap on release), double-click rename,
+            // right-click menu.
+            Point? headerDragStart = null;
+            double fenceStartX = 0, fenceStartY = 0;
+            header.MouseLeftButtonDown += (_, e) =>
+            {
+                if (locked) return;
+                if (e.ClickCount == 2)
+                {
+                    BeginFenceRename(fence, titleText);
+                    e.Handled = true;
+                    return;
+                }
+                headerDragStart = e.GetPosition(DesktopCanvas);
+                fenceStartX = fence.X;
+                fenceStartY = fence.Y;
+                header.CaptureMouse();
+                e.Handled = true;
+            };
+            header.MouseMove += (_, e) =>
+            {
+                if (headerDragStart == null || e.LeftButton != MouseButtonState.Pressed) return;
+                var pos = e.GetPosition(DesktopCanvas);
+                fence.X = Math.Max(0, fenceStartX + (pos.X - headerDragStart.Value.X));
+                fence.Y = Math.Max(0, fenceStartY + (pos.Y - headerDragStart.Value.Y));
+                Canvas.SetLeft(root, fence.X);
+                Canvas.SetTop(root, fence.Y);
+            };
+            header.MouseLeftButtonUp += (_, _) =>
+            {
+                if (headerDragStart == null) return;
+                headerDragStart = null;
+                header.ReleaseMouseCapture();
+                fence.X = SnapX(fence.X, 18, 94);
+                fence.Y = SnapY(fence.Y, 16, 98);
+                Canvas.SetLeft(root, fence.X);
+                Canvas.SetTop(root, fence.Y);
+                ConfigService.Save();
+            };
+            header.MouseRightButtonUp += (_, e) =>
+            {
+                e.Handled = true;
+                var menu = new ContextMenu();
+                var miRename = new MenuItem { Header = "Rename Fence", IsEnabled = !locked };
+                miRename.Click += (_, _) => BeginFenceRename(fence, titleText);
+                menu.Items.Add(miRename);
+                var miOrganise = new MenuItem { Header = "Organise Icons", IsEnabled = !locked };
+                miOrganise.Click += (_, _) => OrganiseFence(fence);
+                menu.Items.Add(miOrganise);
+                menu.Items.Add(new Separator());
+                var miLock = new MenuItem
+                {
+                    Header = "Lock Fences",
+                    IsCheckable = true,
+                    IsChecked = ConfigService.Current.FencesLocked
+                };
+                miLock.Click += (_, _) =>
+                {
+                    ConfigService.Current.FencesLocked = !ConfigService.Current.FencesLocked;
+                    ConfigService.Save();
+                    RefreshIcons();
+                };
+                menu.Items.Add(miLock);
+                menu.Items.Add(new Separator());
+                var miDiscard = new MenuItem { Header = "Discard Fence", IsEnabled = !locked };
+                miDiscard.Click += (_, _) => DiscardFence(fence);
+                menu.Items.Add(miDiscard);
+                header.ContextMenu = menu;
+                menu.IsOpen = true;
+            };
+
+            // Resize handles (unlocked only): right edge, bottom edge,
+            // bottom-right corner. Live during the drag; the outer edge
+            // snaps to the icon-grid lattice on release.
+            if (!locked)
+            {
+                var hitBrush = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0));
+                hitBrush.Freeze();
+                var rightEdge = new Border
+                {
+                    Width = 7,
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    Background = hitBrush,
+                    Cursor = Cursors.SizeWE
+                };
+                Grid.SetRowSpan(rightEdge, 2);
+                grid.Children.Add(rightEdge);
+                var bottomEdge = new Border
+                {
+                    Height = 7,
+                    VerticalAlignment = VerticalAlignment.Bottom,
+                    Background = hitBrush,
+                    Cursor = Cursors.SizeNS
+                };
+                Grid.SetRowSpan(bottomEdge, 2);
+                grid.Children.Add(bottomEdge);
+                var corner = new Border
+                {
+                    Width = 16,
+                    Height = 16,
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    VerticalAlignment = VerticalAlignment.Bottom,
+                    Background = hitBrush,
+                    Cursor = Cursors.SizeNWSE
+                };
+                Grid.SetRowSpan(corner, 2);
+                grid.Children.Add(corner);
+                AttachFenceResize(rightEdge, fence, root, resizeW: true, resizeH: false);
+                AttachFenceResize(bottomEdge, fence, root, resizeW: false, resizeH: true);
+                AttachFenceResize(corner, fence, root, resizeW: true, resizeH: true);
+            }
+
+            return root;
+        }
+
+        private void AttachFenceResize(FrameworkElement handle, DesktopFence fence, Border root, bool resizeW, bool resizeH)
+        {
+            Point? start = null;
+            double startW = 0, startH = 0;
+            handle.MouseLeftButtonDown += (_, e) =>
+            {
+                if (ConfigService.Current.FencesLocked) return;
+                start = e.GetPosition(DesktopCanvas);
+                startW = fence.Width;
+                startH = fence.Height;
+                handle.CaptureMouse();
+                e.Handled = true;
+            };
+            handle.MouseMove += (_, e) =>
+            {
+                if (start == null || e.LeftButton != MouseButtonState.Pressed) return;
+                var pos = e.GetPosition(DesktopCanvas);
+                if (resizeW)
+                {
+                    fence.Width = Math.Clamp(startW + (pos.X - start.Value.X), 188,
+                        Math.Max(188, DesktopCanvas.ActualWidth - fence.X));
+                    root.Width = fence.Width;
+                }
+                if (resizeH)
+                {
+                    fence.Height = Math.Clamp(startH + (pos.Y - start.Value.Y), 150,
+                        Math.Max(150, DesktopCanvas.ActualHeight - fence.Y));
+                    root.Height = fence.Height;
+                }
+            };
+            handle.MouseLeftButtonUp += (_, _) =>
+            {
+                if (start == null) return;
+                start = null;
+                handle.ReleaseMouseCapture();
+                double right = SnapX(fence.X + fence.Width, 18, 94);
+                double bottom = SnapY(fence.Y + fence.Height, 16, 98);
+                fence.Width = Math.Max(188, right - fence.X);
+                fence.Height = Math.Max(150, bottom - fence.Y);
+                root.Width = fence.Width;
+                root.Height = fence.Height;
+                ConfigService.Save();
+            };
+        }
+
         private void DesktopCanvas_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
         {
             var menu = new ContextMenu();
@@ -763,6 +1377,31 @@ namespace GrouvyaDesktop.Views
             var miRefresh = new MenuItem { Header = "Refresh Desktop Icons" };
             miRefresh.Click += (_, _) => RefreshIcons();
             menu.Items.Add(miRefresh);
+
+            // 19.9.0 (item E): fences — create + global lock, right in the
+            // desktop menu (the lock also lives in Settings → Desktop &
+            // Dock and in every fence's header menu).
+            var miNewFence = new MenuItem
+            {
+                Header = "New Fence",
+                IsEnabled = !ConfigService.Current.FencesLocked
+            };
+            miNewFence.Click += (_, _) => CreateNewFence();
+            menu.Items.Add(miNewFence);
+
+            var miLockFences = new MenuItem
+            {
+                Header = "Lock Fences",
+                IsCheckable = true,
+                IsChecked = ConfigService.Current.FencesLocked
+            };
+            miLockFences.Click += (_, _) =>
+            {
+                ConfigService.Current.FencesLocked = !ConfigService.Current.FencesLocked;
+                ConfigService.Save();
+                RefreshIcons();
+            };
+            menu.Items.Add(miLockFences);
 
             var miRun = new MenuItem { Header = "Run..." };
             miRun.Click += (_, _) => RunDialogRequested?.Invoke();
@@ -1068,6 +1707,19 @@ namespace GrouvyaDesktop.Views
                      e.Data.GetData("GrouvyaDesktopIcon") is DesktopIconItem deskItem &&
                      !deskItem.IsDriveOrShare)
             {
+                // 19.9.0 (item E): dropping a fenced icon onto the open
+                // desktop drags it OUT of its fence — membership ends, the
+                // drop point becomes its free position. (While fences are
+                // locked the drag can't start, so this never runs then.)
+                var owner = GetFenceForPath(deskItem.FullPath);
+                if (owner != null)
+                {
+                    owner.IconPaths.RemoveAll(p => p.Equals(deskItem.FullPath, StringComparison.OrdinalIgnoreCase));
+                    // 19.9.2: drag-out is logged like every other fence
+                    // membership change (AddIconToFence already was).
+                    AppLog.Write($"Drag: '{deskItem.Name}' dragged OUT of fence '{owner.Title}' onto the desktop.");
+                }
+
                 double x = Math.Max(18, pos.X - 42);
                 double y = Math.Max(16, pos.Y - 40);
                 if (ConfigService.Current.SnapDesktopToGrid)
@@ -1106,7 +1758,14 @@ namespace GrouvyaDesktop.Views
                     File.WriteAllText(path, text);
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                // 19.9.2: the last silent failure on a drop path — a
+                // text drop that couldn't write its .url/.txt file
+                // vanished without a trace. Logged now (19.9.1 AppLog
+                // pattern); the drop itself stays best-effort.
+                AppLog.Write($"Desktop: text drop could not create a file ({ex.GetType().Name}: {ex.Message}).");
+            }
         }
     }
 }

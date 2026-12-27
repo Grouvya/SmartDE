@@ -7,7 +7,7 @@
         Topmost="True"
         ShowInTaskbar="False"
         ResizeMode="CanResizeWithGrip"
-        MinWidth="500"
+        MinWidth="560"
         MinHeight="420"
         Width="660"
         Height="580">
@@ -37,7 +37,8 @@
                     <Image x:Name="ImgMenuSearch" Width="18" Height="18" VerticalAlignment="Center" Margin="0,0,10,0"/>
                     <TextBox x:Name="TxtSearch" Grid.Column="1" Background="Transparent" BorderThickness="0"
                              FontSize="14" VerticalAlignment="Center"
-                             TextChanged="TxtSearch_TextChanged" KeyDown="TxtSearch_KeyDown"/>
+                             TextChanged="TxtSearch_TextChanged" KeyDown="TxtSearch_KeyDown"
+                             GotFocus="TxtSearch_GotFocus" LostFocus="TxtSearch_LostFocus"/>
                     <TextBlock x:Name="TxtSearchPlaceholder" Grid.Column="1" Text="Search apps, files, =math, g web search, settings..."
                                FontSize="13" IsHitTestVisible="False" VerticalAlignment="Center" Opacity="0.55"/>
                 </Grid>
@@ -102,18 +103,38 @@
                 </UniformGrid>
             </StackPanel>
 
-            <!-- Apps Grid (supports drag onto Desktop or Dock) -->
+            <!-- Apps Grid (supports drag onto Desktop or Dock).
+                 19.9.0: two-pane layout — the app browser (unchanged
+                 content: hint, category chips, grouped tiles) on the left,
+                 and a Places / Recent column on the right, built from data
+                 the menu already has (shell places + RecentApps). -->
             <Grid x:Name="AppsSectionGrid" Grid.Row="3">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="*"/>
-                </Grid.RowDefinitions>
-                <TextBlock x:Name="LblAppsHint" Text="Applications by Category (Drag to Desktop or Dock)" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,6"/>
-                <WrapPanel x:Name="CategoryChipsPanel" Grid.Row="1" Margin="0,0,0,6"/>
-                <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
-                    <StackPanel x:Name="AppsCategoriesPanel"/>
-                </ScrollViewer>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="178"/>
+                </Grid.ColumnDefinitions>
+                <Grid Grid.Column="0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+                    <TextBlock x:Name="LblAppsHint" Text="Applications by Category (Drag to Desktop or Dock)" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                    <WrapPanel x:Name="CategoryChipsPanel" Grid.Row="1" Margin="0,0,0,6"/>
+                    <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                        <StackPanel x:Name="AppsCategoriesPanel"/>
+                    </ScrollViewer>
+                </Grid>
+                <Border x:Name="PlacesPane" Grid.Column="1" Margin="12,0,0,0" CornerRadius="12" BorderThickness="1" Padding="10,8">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel>
+                            <TextBlock x:Name="LblPlaces" Text="Places" FontSize="12" FontWeight="SemiBold" Margin="2,0,0,6"/>
+                            <StackPanel x:Name="PlacesPanel"/>
+                            <TextBlock x:Name="LblMenuRecent" Text="Recent" FontSize="12" FontWeight="SemiBold" Margin="2,12,0,6"/>
+                            <StackPanel x:Name="MenuRecentPanel"/>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Border>
             </Grid>
 
             <!-- Footer: User & Power -->

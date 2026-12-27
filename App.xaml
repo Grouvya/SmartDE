@@ -105,6 +105,10 @@
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="CornerRadius" Value="{StaticResource PillCornerRadius}"/>
             <Setter Property="Padding" Value="{StaticResource CapsulePad}"/>
+            <!-- 19.9.0: one capsule height across the Top Bar — every
+                 capsule group is at least 28 DIP tall (fits the 34 DIP
+                 compact row), so groups read as one family. -->
+            <Setter Property="MinHeight" Value="28"/>
             <!-- 19.8.3: a capsule's content is clipped to the capsule (and
                  therefore to its Top Bar Grid cell) — it can shrink or
                  scroll, but can never paint over a neighbouring capsule. -->

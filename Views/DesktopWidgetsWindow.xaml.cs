@@ -17,6 +17,8 @@ namespace GrouvyaDesktop.Views
 
         private readonly DispatcherTimer _swTimer;
         private readonly DispatcherTimer _widgetInfoTimer;
+        private readonly DispatcherTimer _positionSaveTimer = new() { Interval = TimeSpan.FromMilliseconds(600) };
+        private bool _positionReady = false;
         private int _elapsedSeconds = 0;
         private bool _swRunning = false;
         private bool _loading = true;
@@ -30,9 +32,31 @@ namespace GrouvyaDesktop.Views
                 Win32ShellService.PinToAllWorkspaces(this);
                 ThemeEngine.ApplyGlassBackdrop(this, rounded: true);
                 PositionDefault();
+                // 19.9.0: restore the panel's last position (saved on
+                // move) so a pinned panel is still where she left it
+                // after a restart.
+                if (!double.IsNaN(ConfigService.Current.WidgetsPanelLeft) &&
+                    !double.IsNaN(ConfigService.Current.WidgetsPanelTop))
+                {
+                    Left = ConfigService.Current.WidgetsPanelLeft;
+                    Top = ConfigService.Current.WidgetsPanelTop;
+                }
                 SendToBottom();
+                _positionReady = true;
             };
-            MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed) DragMove(); };
+            // 19.9.0: while pinned, the panel cannot be dragged at all.
+            MouseLeftButtonDown += (_, e) =>
+            {
+                if (e.ButtonState == MouseButtonState.Pressed &&
+                    !ConfigService.Current.WidgetsPanelPinned)
+                    DragMove();
+            };
+            LocationChanged += (_, _) =>
+            {
+                if (!_positionReady) return;
+                _positionSaveTimer.Stop();
+                _positionSaveTimer.Start();
+            };
 
             if (ConfigService.Current.StickyNotes == null || ConfigService.Current.StickyNotes.Count < 3)
                 ConfigService.Current.StickyNotes = new() { ConfigService.Current.StickyNoteText, "", "" };
@@ -44,8 +68,17 @@ namespace GrouvyaDesktop.Views
             TxtStickyNote.FontSize = Math.Clamp(ConfigService.Current.StickyNoteFontSize, 9, 24);
             _loading = false;
 
+            _positionSaveTimer.Tick += (_, _) =>
+            {
+                _positionSaveTimer.Stop();
+                ConfigService.Current.WidgetsPanelLeft = Left;
+                ConfigService.Current.WidgetsPanelTop = Top;
+                ConfigService.Save();
+            };
+
             BuildNoteColorDots();
             ApplyTheme();
+            UpdatePinUi();
             ThemeEngine.ThemeChanged += () => Dispatcher.BeginInvoke(ApplyTheme);
 
             _swTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
@@ -143,7 +176,7 @@ namespace GrouvyaDesktop.Views
                 tb.BorderBrush = ThemeEngine.BorderBrush;
             }
 
-            foreach (var b in new[] { BtnTimerToggle, BtnTimerReset, BtnAddCustomWidget, BtnWidgetCollapse, BtnNoteFontDec, BtnNoteFontInc, BtnNoteCopy })
+            foreach (var b in new[] { BtnTimerToggle, BtnTimerReset, BtnAddCustomWidget, BtnNoteFontDec, BtnNoteFontInc, BtnNoteCopy })
             {
                 b.Background = ThemeEngine.SurfaceBrush;
                 b.Foreground = fg;
@@ -154,6 +187,7 @@ namespace GrouvyaDesktop.Views
                 b.Background = Brushes.Transparent;
                 b.Foreground = fg;
             }
+            UpdatePinUi();
         }
 
         private void TxtStickyNote_TextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
@@ -276,19 +310,36 @@ namespace GrouvyaDesktop.Views
             BtnTimerToggle.Content = "\uE768";
         }
 
-        private bool _widgetsCollapsed = false;
+        // ── 19.9.0: widget pinning (replaces collapsing) ────────────────
+        // The collapse feature is removed entirely: the panel always
+        // shows its full content and the collapse control is gone, so a
+        // panel saved in any earlier state simply loads expanded (the
+        // collapsed state was never persisted). In its place, Pin locks
+        // the panel in place: while pinned, dragging is fully disabled
+        // (see the MouseLeftButtonDown handler) and the panel's position
+        // — saved on every move — is restored on restart.
 
-        private void BtnWidgetCollapse_Click(object sender, RoutedEventArgs e)
+        private void BtnWidgetPin_Click(object sender, RoutedEventArgs e)
         {
-            _widgetsCollapsed = !_widgetsCollapsed;
-            var vis = _widgetsCollapsed ? Visibility.Collapsed : Visibility.Visible;
-            MediaCard.Visibility = vis;
-            StatsStrip.Visibility = vis;
-            LblNote.Visibility = vis;
-            NoteBox.Visibility = vis;
-            CustomWidgetsSection.Visibility = vis;
-            Height = _widgetsCollapsed ? 68 : 490;
-            BtnWidgetCollapse.Content = _widgetsCollapsed ? "+" : "—";
+            ConfigService.Current.WidgetsPanelPinned = !ConfigService.Current.WidgetsPanelPinned;
+            ConfigService.Save();
+            UpdatePinUi();
+            NotificationService.AddToast("Desktop Widgets",
+                ConfigService.Current.WidgetsPanelPinned ? "Widgets Pinned" : "Widgets Unpinned",
+                ConfigService.Current.WidgetsPanelPinned
+                    ? "The widgets panel is locked in place."
+                    : "The widgets panel can be dragged again.");
+        }
+
+        private void UpdatePinUi()
+        {
+            bool pinned = ConfigService.Current.WidgetsPanelPinned;
+            BtnWidgetPin.Background = pinned ? ThemeEngine.AccentBrush : ThemeEngine.SurfaceBrush;
+            BtnWidgetPin.Foreground = pinned ? ThemeEngine.ContrastOnAccentBrush : ThemeEngine.TextBrush;
+            BtnWidgetPin.BorderBrush = pinned ? ThemeEngine.AccentBrush : ThemeEngine.BorderBrush;
+            BtnWidgetPin.ToolTip = pinned
+                ? "Pinned — the widgets panel can't be moved. Click to unpin."
+                : "Pin Widgets in Place";
         }
 
         private string _miniCalcCopyVal = "";

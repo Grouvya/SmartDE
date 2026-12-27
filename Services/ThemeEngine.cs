@@ -24,6 +24,21 @@ namespace GrouvyaDesktop.Services
         public string Danger { get; set; } = "#e63946";
         public string Warning { get; set; } = "#ffaa00";
         public bool IsSpecialGradient { get; set; }
+
+        // 19.9.0 design pass — optional per-theme glass character:
+        /// <summary>Optional diagonal gradient for panel/glass backgrounds
+        /// (start colour). Null = flat Bg colour, as before.</summary>
+        public string? GlassGradientFrom { get; set; }
+        /// <summary>Optional diagonal gradient for panel/glass backgrounds
+        /// (end colour). Null = flat Bg colour, as before.</summary>
+        public string? GlassGradientTo { get; set; }
+        /// <summary>Strength (0–100) of the dark readability scrim layered
+        /// between a blended wallpaper picture and panel backgrounds.
+        /// 28 = the long-standing default every older palette uses.</summary>
+        public int WallpaperScrimPercent { get; set; } = 28;
+        /// <summary>When set, selecting this theme also adopts this accent
+        /// (Midnight's single neon accent). Null = keep the user's accent.</summary>
+        public string? SuggestedAccentHex { get; set; }
     }
 
     public static class ThemeEngine
@@ -152,15 +167,91 @@ namespace GrouvyaDesktop.Services
                 Success = "#baffc9",
                 Danger = "#ffb3ba",
                 Warning = "#ffffba"
+            },
+            // 19.9.0 design pass — four new presets. Each drives the same
+            // token brushes as every other palette (bg/surface/text tiers/
+            // border/accent companions), plus its own glass gradient and
+            // wallpaper-scrim strength.
+            ["Aurora"] = new ThemePalette
+            {
+                Name = "Aurora",
+                Bg = "#10222E",
+                Surface = "#1D3444",
+                Text = "#EAF6F6",
+                TextSecondary = "#A8C3C9",
+                Border = "#2E5566",
+                Success = "#34D399",
+                Danger = "#FB7185",
+                Warning = "#FBBF24",
+                GlassGradientFrom = "#0D3B3E",
+                GlassGradientTo = "#3B2A6D",
+                WallpaperScrimPercent = 38
+            },
+            ["Midnight"] = new ThemePalette
+            {
+                Name = "Midnight",
+                Bg = "#000000",
+                Surface = "#0B0B0E",
+                Text = "#F5F5F7",
+                TextSecondary = "#9CA3AF",
+                Border = "#26262B",
+                Success = "#00E676",
+                Danger = "#FF2D55",
+                Warning = "#FFD60A",
+                WallpaperScrimPercent = 42,
+                SuggestedAccentHex = "#00E5FF"
+            },
+            ["Blush"] = new ThemePalette
+            {
+                Name = "Blush",
+                Bg = "#F7E8E4",
+                Surface = "#FFF6F1",
+                Text = "#3D2C29",
+                TextSecondary = "#8A6D64",
+                Border = "#E8C4B8",
+                Success = "#2E7D32",
+                Danger = "#C2432B",
+                Warning = "#B26A00",
+                GlassGradientFrom = "#F9DED2",
+                GlassGradientTo = "#F3C9CE",
+                WallpaperScrimPercent = 14
+            },
+            ["Sage"] = new ThemePalette
+            {
+                Name = "Sage",
+                Bg = "#232A24",
+                Surface = "#2F3830",
+                Text = "#EDF2EA",
+                TextSecondary = "#B3BFAE",
+                Border = "#46543F",
+                Success = "#A3BE8C",
+                Danger = "#E08A7B",
+                Warning = "#EBCB8B",
+                GlassGradientFrom = "#26332A",
+                GlassGradientTo = "#3A4436",
+                WallpaperScrimPercent = 30
             }
         };
 
         public static void SetTheme(string themeName, string? accentHex = null, int? transparencyPercent = null)
         {
+            bool themeChanging = Palettes.ContainsKey(themeName) &&
+                !themeName.Equals(CurrentTheme, StringComparison.OrdinalIgnoreCase);
             if (Palettes.ContainsKey(themeName))
                 CurrentTheme = themeName;
             if (!string.IsNullOrWhiteSpace(accentHex))
                 AccentHex = accentHex;
+            else if (themeChanging &&
+                     Palettes.TryGetValue(CurrentTheme, out var pal) &&
+                     !string.IsNullOrWhiteSpace(pal.SuggestedAccentHex))
+            {
+                // A palette may carry one signature accent (Midnight's neon);
+                // SWITCHING to that theme adopts it. Same-theme re-applies
+                // (wallpaper/AI-bg refreshes call SetTheme(CurrentTheme))
+                // must never stomp an accent the user picked afterwards.
+                AccentHex = pal.SuggestedAccentHex!;
+                try { ConfigService.Current.AccentColor = AccentHex; } catch { }
+            }
             if (transparencyPercent.HasValue)
                 TransparencyPercent = Math.Clamp(transparencyPercent.Value, 0, 80);
 
@@ -351,6 +442,38 @@ namespace GrouvyaDesktop.Services
 
         public static SolidColorBrush BgBrush => BrushFromHex(GetPalette().Bg, OpacityFactor);
 
+        /// <summary>
+        /// The base layer for panel/glass backgrounds (19.9.0): when the
+        /// active palette defines a glass gradient (Aurora, Blush, Sage),
+        /// panels get that diagonal two-stop gradient at the usual opacity
+        /// factor; otherwise the flat Bg colour, exactly as before.
+        /// </summary>
+        public static Brush GlassBaseBrush
+        {
+            get
+            {
+                var p = GetPalette();
+                if (!UseCustomColors &&
+                    !string.IsNullOrWhiteSpace(p.GlassGradientFrom) &&
+                    !string.IsNullOrWhiteSpace(p.GlassGradientTo))
+                {
+                    byte alpha = (byte)Math.Clamp((int)(255 * OpacityFactor), 0, 255);
+                    var lg = new LinearGradientBrush
+                    {
+                        StartPoint = new System.Windows.Point(0, 0),
+                        EndPoint = new System.Windows.Point(1, 1)
+                    };
+                    var cFrom = ParseColor(p.GlassGradientFrom!); cFrom.A = alpha;
+                    var cTo = ParseColor(p.GlassGradientTo!); cTo.A = alpha;
+                    lg.GradientStops.Add(new GradientStop(cFrom, 0.0));
+                    lg.GradientStops.Add(new GradientStop(cTo, 1.0));
+                    lg.Freeze();
+                    return lg;
+                }
+                return BgBrush;
+            }
+        }
+
         public static Brush BlendedBgBrush
         {
             get
@@ -368,7 +491,7 @@ namespace GrouvyaDesktop.Services
                 }
                 else
                 {
-                    baseBrush = BgBrush;
+                    baseBrush = GlassBaseBrush;
                 }
 
                 if (_cachedBgImage == null || BackgroundImageBlendPercent <= 0)
@@ -382,7 +505,10 @@ namespace GrouvyaDesktop.Services
                 // colour and the blended picture keeps panel text readable over
                 // bright wallpapers. WPF transparent windows have no portable
                 // backdrop-blur, so a layered scrim is the honest equivalent.
-                double scrimAlpha = Math.Clamp(BackgroundImageBlendPercent / 100.0, 0.0, 1.0) * 0.28;
+                // 19.9.0: the strength is per-theme (palette WallpaperScrimPercent;
+                // 28 = the long-standing default for all older palettes).
+                double scrimAlpha = Math.Clamp(BackgroundImageBlendPercent / 100.0, 0.0, 1.0)
+                    * (GetPalette().WallpaperScrimPercent / 100.0);
                 var scrim = new SolidColorBrush(Color.FromArgb((byte)(scrimAlpha * 255), 8, 10, 18));
                 scrim.Freeze();
                 group.Children.Add(new GeometryDrawing(scrim, null, new RectangleGeometry(bgRect)));
@@ -509,6 +635,11 @@ namespace GrouvyaDesktop.Services
         public static SolidColorBrush BorderBrush => BrushFromHex(GetPalette().Border, 0.75);
         public static SolidColorBrush AccentBrush => BrushFromHex(AccentHex);
 
+        /// <summary>The theme accent at 55% alpha — the "resting" state of
+        /// accent indicators (e.g. Dock running dots for inactive apps,
+        /// 19.9.0) next to the full-strength active accent.</summary>
+        public static SolidColorBrush AccentDimBrush => BrushFromHex(AccentHex, 0.55);
+
         #region UI polish tokens (v19.8.0)
 
         /// <summary>True when the active palette's background is light.</summary>
@@ -574,6 +705,26 @@ namespace GrouvyaDesktop.Services
                     return BlendedBgBrush;
                 if (ConfigService.Current.EnableAiAbstractBg)
                     return BlendedBgBrush;
+                var p = GetPalette();
+                if (!UseCustomColors &&
+                    !string.IsNullOrWhiteSpace(p.GlassGradientFrom) &&
+                    !string.IsNullOrWhiteSpace(p.GlassGradientTo))
+                {
+                    // 19.9.0: gradient-glass palettes keep their gradient on
+                    // plain panels too, at the 94% readability floor.
+                    byte alpha = (byte)Math.Clamp((int)(255 * Math.Max(OpacityFactor, 0.94)), 0, 255);
+                    var lg = new LinearGradientBrush
+                    {
+                        StartPoint = new System.Windows.Point(0, 0),
+                        EndPoint = new System.Windows.Point(1, 1)
+                    };
+                    var cFrom = ParseColor(p.GlassGradientFrom!); cFrom.A = alpha;
+                    var cTo = ParseColor(p.GlassGradientTo!); cTo.A = alpha;
+                    lg.GradientStops.Add(new GradientStop(cFrom, 0.0));
+                    lg.GradientStops.Add(new GradientStop(cTo, 1.0));
+                    lg.Freeze();
+                    return lg;
+                }
                 return BrushFromHex(GetPalette().Bg, Math.Max(OpacityFactor, 0.94));
             }
         }

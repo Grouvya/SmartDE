@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using GrouvyaDesktop.Models;
 using GrouvyaDesktop.Services;
 
@@ -26,6 +27,8 @@ namespace GrouvyaDesktop.Views
         private List<AppEntry> _filtered = new();
         private SpotlightResult? _spotlightAction;
         private string _selectedCategory = "All";
+        private bool _staggerNextRender = false;
+        private readonly List<Button> _placeButtons = new();
         private Point _dragStart;
         private DateTime _lastDeactivatedUtc = DateTime.MinValue;
         private readonly System.Windows.Threading.DispatcherTimer _searchDebounce;
@@ -68,6 +71,7 @@ namespace GrouvyaDesktop.Views
             Closing += (_, e) => { if (!App.IsShuttingDown) { e.Cancel = true; Hide(); } };
 
             LoadFooterUser();
+            BuildPlaces();
             ApplyTheme();
             ThemeEngine.ThemeChanged += () => Dispatcher.Invoke(() =>
             {
@@ -126,6 +130,7 @@ namespace GrouvyaDesktop.Views
             }
             _selectedCategory = "All";
             TxtSearch.Text = "";
+            _staggerNextRender = true; // 19.9.0: tiles stagger in on open only
             FilterApps("");
 
             var wa = System.Windows.Forms.Screen.PrimaryScreen?.Bounds
@@ -161,6 +166,16 @@ namespace GrouvyaDesktop.Views
             TxtSearchPlaceholder.Foreground = fgSec;
             LblQuickSystem.Foreground = fgSec;
             LblAppsHint.Foreground = fgSec;
+            PlacesPane.Background = surf;
+            PlacesPane.BorderBrush = border;
+            LblPlaces.Foreground = fgSec;
+            LblMenuRecent.Foreground = fgSec;
+            foreach (var b in _placeButtons)
+            {
+                b.Background = Brushes.Transparent;
+                b.Foreground = fg;
+                b.BorderBrush = Brushes.Transparent;
+            }
             TxtFooterUser.Foreground = fg;
             TxtFooterInitial.Foreground = ThemeEngine.ContrastOnAccentBrush;
             FooterAvatarBorder.Background = ThemeEngine.AccentBrush;
@@ -174,17 +189,220 @@ namespace GrouvyaDesktop.Views
                 b.BorderBrush = border;
             }
 
-            ImgMenuSearch.Source = ColorfulIconHelper.GetIcon("search");
-            ImgSysUser.Source = ColorfulIconHelper.GetIcon("folder");
-            ImgSysSettings.Source = ColorfulIconHelper.GetIcon("settings");
-            ImgSysControl.Source = ColorfulIconHelper.GetIcon("controlpanel");
-            ImgSysAdminTools.Source = ColorfulIconHelper.GetIcon("admintools");
-            ImgSysGodMode.Source = ColorfulIconHelper.GetIcon("godmode");
-            ImgSysStats.Source = ColorfulIconHelper.GetIcon("taskmgr");
-            ImgSysThemes.Source = ColorfulIconHelper.GetSettingsLogo();
+            // 19.9.0 (item D): the shared icon tint covers these glyph
+            // icons too (they come through the same render path).
+            ImgMenuSearch.Source = IconTintHelper.Tint(ColorfulIconHelper.GetIcon("search"));
+            ImgSysUser.Source = IconTintHelper.Tint(ColorfulIconHelper.GetIcon("folder"));
+            ImgSysSettings.Source = IconTintHelper.Tint(ColorfulIconHelper.GetIcon("settings"));
+            ImgSysControl.Source = IconTintHelper.Tint(ColorfulIconHelper.GetIcon("controlpanel"));
+            ImgSysAdminTools.Source = IconTintHelper.Tint(ColorfulIconHelper.GetIcon("admintools"));
+            ImgSysGodMode.Source = IconTintHelper.Tint(ColorfulIconHelper.GetIcon("godmode"));
+            ImgSysStats.Source = IconTintHelper.Tint(ColorfulIconHelper.GetIcon("taskmgr"));
+            ImgSysThemes.Source = IconTintHelper.Tint(ColorfulIconHelper.GetSettingsLogo());
             BtnSpotlightAction.Background = ThemeEngine.AccentBrush;
             BtnSpotlightAction.Foreground = ThemeEngine.ContrastOnAccentBrush;
             BtnSpotlightAction.BorderBrush = ThemeEngine.AccentBrush;
+        }
+
+        // ── 19.9.0: right pane (Places + Recent), search glow, stagger ──
+
+        /// <summary>
+        /// The Places column: the standard Known Folders this menu
+        /// already knows. No new data sources — just a second home for
+        /// them beside the app browser. (19.9.1: User Folder / Windows
+        /// Settings / Control Panel are NOT repeated here — they live
+        /// in the Quick System strip at the top of this same window.)
+        /// </summary>
+        /// <summary>19.9.0 (item D): live re-render after the icon tint
+        /// changes — re-themes, rebuilds the places column (its icons are
+        /// baked at build time) and re-renders the app grid.</summary>
+        public void RefreshMenuVisuals()
+        {
+            BuildPlaces();
+            ApplyTheme();
+            RenderApps();
+        }
+
+        private void BuildPlaces()
+        {
+            // Idempotent: safe to re-run for live tint/theme refreshes.
+            PlacesPanel.Children.Clear();
+            _placeButtons.Clear();
+            void AddPlace(string label, string iconKey, Action open)
+            {
+                var btn = new Button
+                {
+                    HorizontalContentAlignment = HorizontalAlignment.Left,
+                    Padding = new Thickness(8, 5, 8, 5),
+                    Margin = new Thickness(0, 0, 0, 2),
+                    BorderThickness = new Thickness(1),
+                    Cursor = Cursors.Hand
+                };
+                var sp = new StackPanel { Orientation = Orientation.Horizontal };
+                sp.Children.Add(new Image
+                {
+                    Source = IconTintHelper.Tint(ColorfulIconHelper.GetIcon(iconKey)),
+                    Width = 17,
+                    Height = 17,
+                    Margin = new Thickness(0, 0, 8, 0),
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+                sp.Children.Add(new TextBlock { Text = label, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
+                btn.Content = sp;
+                btn.Click += (_, _) => { open(); Hide(); };
+                _placeButtons.Add(btn);
+                PlacesPanel.Children.Add(btn);
+            }
+
+            string Folder(Environment.SpecialFolder kind) => Environment.GetFolderPath(kind);
+            // 19.9.1 dedup: "User Folder", "Windows Settings" and
+            // "Control Panel" were listed here AND as tiles in this
+            // same window's Quick System strip (BtnSysUser /
+            // BtnSysSettings / BtnSysControl) — two controls for one
+            // action in one surface. The strip (top of the menu, one
+            // click, no scrolling) is the survivor; Places is now
+            // purely the folder places the strip doesn't have.
+            AddPlace("Desktop", "folder", () => Win32ShellService.Launch("explorer.exe", $"\"{Folder(Environment.SpecialFolder.DesktopDirectory)}\""));
+            AddPlace("Documents", "folder", () => Win32ShellService.Launch("explorer.exe", $"\"{Folder(Environment.SpecialFolder.MyDocuments)}\""));
+            AddPlace("Downloads", "folder", () => Win32ShellService.Launch("explorer.exe", $"\"{System.IO.Path.Combine(Folder(Environment.SpecialFolder.UserProfile), "Downloads")}\""));
+            AddPlace("Pictures", "folder", () => Win32ShellService.Launch("explorer.exe", $"\"{Folder(Environment.SpecialFolder.MyPictures)}\""));
+            AddPlace("Music", "folder", () => Win32ShellService.Launch("explorer.exe", $"\"{Folder(Environment.SpecialFolder.MyMusic)}\""));
+            AddPlace("This PC", "folder", () => Win32ShellService.Launch("explorer.exe", "shell:MyComputerFolder"));
+        }
+
+        /// <summary>Recent apps as compact rows in the right pane — the
+        /// same RecentApps data the main area already renders as tiles.</summary>
+        private void RenderMenuRecent()
+        {
+            MenuRecentPanel.Children.Clear();
+            var recents = ConfigService.Current.RecentApps
+                .Select(p => _allApps.FirstOrDefault(a => a.TargetPath.Equals(p, StringComparison.OrdinalIgnoreCase)))
+                .Where(a => a != null)
+                .Cast<AppEntry>()
+                .Take(6)
+                .ToList();
+            LblMenuRecent.Visibility = recents.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            foreach (var app in recents)
+            {
+                var captured = app;
+                var btn = new Button
+                {
+                    HorizontalContentAlignment = HorizontalAlignment.Left,
+                    Padding = new Thickness(8, 4, 8, 4),
+                    Margin = new Thickness(0, 0, 0, 2),
+                    BorderThickness = new Thickness(1),
+                    Background = Brushes.Transparent,
+                    BorderBrush = Brushes.Transparent,
+                    Foreground = ThemeEngine.TextBrush,
+                    Cursor = Cursors.Hand
+                };
+                var sp = new StackPanel { Orientation = Orientation.Horizontal };
+                if (captured.Icon != null)
+                    sp.Children.Add(new Image { Source = IconTintHelper.Tint(captured.Icon), Width = 16, Height = 16, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center });
+                sp.Children.Add(new TextBlock
+                {
+                    Text = captured.Name,
+                    FontSize = 12,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    MaxWidth = 128
+                });
+                btn.Content = sp;
+                btn.Click += (_, _) =>
+                {
+                    RecordRecentApp(captured.TargetPath);
+                    Win32ShellService.Launch(captured.TargetPath, captured.Arguments, displayName: captured.Name);
+                    Hide();
+                };
+                MenuRecentPanel.Children.Add(btn);
+            }
+        }
+
+        /// <summary>Search-box focus glow (19.9.0): the border animates to
+        /// the theme accent and a soft accent shadow fades in; on blur both
+        /// return to rest. With animations off the states snap.</summary>
+        private void AnimateSearchGlow(bool focused)
+        {
+            try
+            {
+                var accent = ThemeEngine.ParseColor(ThemeEngine.AccentHex);
+                if (focused)
+                {
+                    var brush = new SolidColorBrush(ThemeEngine.ParseColor(ThemeEngine.GetPalette().Border));
+                    SearchBoxBorder.BorderBrush = brush;
+                    var effect = new System.Windows.Media.Effects.DropShadowEffect
+                    {
+                        Color = accent,
+                        BlurRadius = 16,
+                        ShadowDepth = 0,
+                        Opacity = 0
+                    };
+                    SearchBoxBorder.Effect = effect;
+                    if (MotionSettings.AnimationsEnabled)
+                    {
+                        var dur = TimeSpan.FromMilliseconds(UiAnimationHelper.StandardMs);
+                        brush.BeginAnimation(SolidColorBrush.ColorProperty, new ColorAnimation(accent, dur));
+                        effect.BeginAnimation(System.Windows.Media.Effects.DropShadowEffect.OpacityProperty, new DoubleAnimation(0.55, dur));
+                    }
+                    else
+                    {
+                        brush.Color = accent;
+                        effect.Opacity = 0.55;
+                    }
+                }
+                else
+                {
+                    if (SearchBoxBorder.Effect is System.Windows.Media.Effects.DropShadowEffect eff)
+                    {
+                        if (MotionSettings.AnimationsEnabled)
+                            eff.BeginAnimation(System.Windows.Media.Effects.DropShadowEffect.OpacityProperty,
+                                new DoubleAnimation(0, TimeSpan.FromMilliseconds(150)));
+                        else
+                            SearchBoxBorder.Effect = null;
+                    }
+                    SearchBoxBorder.BorderBrush = ThemeEngine.BorderBrush;
+                }
+            }
+            catch { }
+        }
+
+        private void TxtSearch_GotFocus(object sender, RoutedEventArgs e) => AnimateSearchGlow(true);
+        private void TxtSearch_LostFocus(object sender, RoutedEventArgs e) => AnimateSearchGlow(false);
+
+        /// <summary>Open stagger (19.9.0): on menu open only, app tiles
+        /// fade/slide in ~20 ms apart (total capped). Typing, filtering and
+        /// theme re-renders never stagger — the flag is set only by
+        /// OpenMenu and consumed here.</summary>
+        private void ApplyOpenStagger()
+        {
+            if (!_staggerNextRender) return;
+            _staggerNextRender = false;
+            if (!MotionSettings.AnimationsEnabled) return;
+            try
+            {
+                var tiles = new List<Border>();
+                foreach (var child in AppsCategoriesPanel.Children)
+                {
+                    if (child is WrapPanel wp)
+                        foreach (var t in wp.Children)
+                            if (t is Border b) tiles.Add(b);
+                }
+                for (int i = 0; i < tiles.Count; i++)
+                {
+                    var tile = tiles[i];
+                    var begin = TimeSpan.FromMilliseconds(Math.Min(i * 20, 400));
+                    var dur = TimeSpan.FromMilliseconds(170);
+                    var ease = UiAnimationHelper.SharedEase;
+                    tile.Opacity = 0;
+                    var trans = new TranslateTransform(0, 8);
+                    tile.RenderTransform = trans;
+                    tile.BeginAnimation(UIElement.OpacityProperty,
+                        new DoubleAnimation(0, 1, dur) { BeginTime = begin, EasingFunction = ease });
+                    trans.BeginAnimation(TranslateTransform.YProperty,
+                        new DoubleAnimation(8, 0, dur) { BeginTime = begin, EasingFunction = ease });
+                }
+            }
+            catch { }
         }
 
         private void TxtSearch_TextChanged(object sender, TextChangedEventArgs e)
@@ -313,8 +531,71 @@ namespace GrouvyaDesktop.Views
                     .ToList();
                 var fileMatches = SearchActionService.SearchLocalFiles(q, 10);
                 _filtered = appMatches.Concat(fileMatches).ToList();
+                // 19.9.0 (item F): also search INSIDE the desktop
+                // groupings (Fences, Stacks, plain desktop items),
+                // deduped against everything already found by target path.
+                try
+                {
+                    var knownPaths = new HashSet<string>(
+                        _filtered.Select(a => a.TargetPath), StringComparer.OrdinalIgnoreCase);
+                    foreach (var de in SearchDesktopCategories(q))
+                        if (knownPaths.Add(de.TargetPath))
+                            _filtered.Add(de);
+                }
+                catch { }
             }
             RenderApps();
+        }
+
+        /// <summary>19.9.0 (item F): search inside the desktop groupings —
+        /// Fences (by member name AND by fence title, so searching a
+        /// fence's name surfaces its icons), Smart Category Stacks
+        /// (DesktopIconItem.Category) and plain desktop items. Membership
+        /// is read from the SAME model the desktop renders
+        /// (DesktopConfig.DesktopFences + item.Category) — no parallel
+        /// index — so icons inside a collapsed/closed grouping are found
+        /// exactly like visible ones. Results carry a MembershipLabel and
+        /// launch through the normal tile path (TargetPath is the item's
+        /// real path). Desktop item enumeration is the cached
+        /// AppDiscoveryService list; the extra pass only runs for
+        /// non-empty queries and is capped.</summary>
+        private static List<AppEntry> SearchDesktopCategories(string q)
+        {
+            var results = new List<AppEntry>();
+            var items = AppDiscoveryService.GetDesktopItems();
+            if (ConfigService.Current.ShowStoreApps)
+            {
+                var names = new HashSet<string>(items.Select(i => i.Name), StringComparer.OrdinalIgnoreCase);
+                foreach (var si in AppDiscoveryService.GetStoreAppDesktopItems())
+                    if (names.Add(si.Name)) items.Add(si);
+            }
+            var fences = ConfigService.Current.DesktopFences;
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var item in items)
+            {
+                if (item.IsDriveOrShare) continue;
+                var fence = fences.FirstOrDefault(f =>
+                    f.IconPaths.Any(p => p.Equals(item.FullPath, StringComparison.OrdinalIgnoreCase)));
+                bool nameMatch = item.Name.Contains(q, StringComparison.OrdinalIgnoreCase);
+                bool fenceMatch = fence != null && fence.Title.Contains(q, StringComparison.OrdinalIgnoreCase);
+                bool stackMatch = !string.IsNullOrWhiteSpace(item.Category) &&
+                                  item.Category.Contains(q, StringComparison.OrdinalIgnoreCase);
+                if (!nameMatch && !fenceMatch && !stackMatch) continue;
+                if (!seen.Add(item.FullPath)) continue;
+                string label = fence != null ? $"in Fence: {fence.Title}"
+                    : !string.IsNullOrWhiteSpace(item.Category) ? $"in Stack: {item.Category}"
+                    : "on Desktop";
+                results.Add(new AppEntry
+                {
+                    Name = item.Name,
+                    TargetPath = item.FullPath,
+                    Category = "Desktop",
+                    MembershipLabel = label,
+                    Icon = item.Icon
+                });
+                if (results.Count >= 24) break;
+            }
+            return results;
         }
 
         private void RenderCategoryChips()
@@ -435,6 +716,9 @@ namespace GrouvyaDesktop.Views
                 }
                 AppsCategoriesPanel.Children.Add(wrap);
             }
+
+            RenderMenuRecent();
+            ApplyOpenStagger();
         }
 
         private static int GetCategoryPriority(string category) => category switch
@@ -468,7 +752,8 @@ namespace GrouvyaDesktop.Views
             var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             var img = new Image
             {
-                Source = app.Icon,
+                // 19.9.0 (item D): shared icon tint — Start Menu tiles.
+                Source = IconTintHelper.Tint(app.Icon),
                 Width = 34,
                 Height = 34,
                 HorizontalAlignment = HorizontalAlignment.Center
@@ -489,6 +774,21 @@ namespace GrouvyaDesktop.Views
 
             stack.Children.Add(img);
             stack.Children.Add(txt);
+            // 19.9.0 (item F): membership label for results that live
+            // inside a desktop grouping ("in Fence: Games" etc.).
+            if (!string.IsNullOrEmpty(app.MembershipLabel))
+            {
+                stack.Children.Add(new TextBlock
+                {
+                    Text = app.MembershipLabel,
+                    Foreground = ThemeEngine.AccentBrush,
+                    FontSize = 9.5,
+                    TextAlignment = TextAlignment.Center,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    MaxWidth = 92,
+                    Margin = new Thickness(0, 2, 0, 0)
+                });
+            }
             card.Child = stack;
 
             card.MouseEnter += (_, _) =>

@@ -14,6 +14,7 @@ namespace GrouvyaDesktop.Views
     public partial class SettingsWindow : Window
     {
         public event Action? DesktopIconsToggled;
+        public event Action? IconTintChanged;
         public event Action? DesktopWidgetsToggled;
         public event Action? TraySettingsChanged;
         public event Action? NextWallpaperRequested;
@@ -63,6 +64,10 @@ namespace GrouvyaDesktop.Views
             RenderTextSnippets();
             ChkShowDesktopIcons.IsChecked = ConfigService.Current.ShowDesktopIcons;
             ChkShowStoreApps.IsChecked = ConfigService.Current.ShowStoreApps;
+            ChkLockFences.IsChecked = ConfigService.Current.FencesLocked;
+            SliderIconTintStrength.Value = Math.Clamp(ConfigService.Current.IconTintStrength, 0, 100);
+            LblIconTintStrength.Text = $"Strength: {Math.Clamp(ConfigService.Current.IconTintStrength, 0, 100)}%";
+            BuildIconTintSwatches();
             ChkMonochromeIcons.IsChecked = ConfigService.Current.UseMonochromeIcons;
             ChkAiAbstractBg.IsChecked = ConfigService.Current.EnableAiAbstractBg;
             TxtAiBgPrompt.Text = ConfigService.Current.AiAbstractBgPrompt;
@@ -235,6 +240,9 @@ namespace GrouvyaDesktop.Views
             TxtTitle.Foreground = fg;
             LblThemes.Foreground = fg;
             LblAccents.Foreground = fg;
+            LblIconTint.Foreground = fg;
+            LblIconTintStrength.Foreground = fg;
+            LblIconTintNote.Foreground = ThemeEngine.TextSecondaryBrush;
             LblPictureBlend.Foreground = fg;
             TxtPicturePath.Foreground = ThemeEngine.TextSecondaryBrush;
             TxtPicturePath.Text = string.IsNullOrWhiteSpace(ThemeEngine.BackgroundImagePath)
@@ -330,6 +338,7 @@ namespace GrouvyaDesktop.Views
             LblWinService.Foreground = fg;
             TxtServiceStatus.Foreground = fg;
             TxtServiceHint.Foreground = ThemeEngine.TextSecondaryBrush;
+            TxtRestoreExitNote.Foreground = ThemeEngine.TextSecondaryBrush;
             foreach (var b in new[] { BtnServiceInstall, BtnServiceUninstall })
             {
                 b.Background = ThemeEngine.SurfaceBrush;
@@ -346,6 +355,10 @@ namespace GrouvyaDesktop.Views
             ChkShowStoreApps.Foreground = fg;
             ChkSmartDesktopStacks.Foreground = fg;
             ChkDesktopWidgets.Foreground = fg;
+            ChkLockFences.Foreground = fg;
+            BtnPickIconTint.Background = ThemeEngine.SurfaceBrush;
+            BtnPickIconTint.Foreground = fg;
+            BtnPickIconTint.BorderBrush = ThemeEngine.BorderBrush;
             ChkAutoHideDock.Foreground = fg;
             TxtHotkeysHint.Foreground = ThemeEngine.TextSecondaryBrush;
             ChkDesktopConnectedDrives.Foreground = fg;
@@ -359,13 +372,13 @@ namespace GrouvyaDesktop.Views
             UpdateColorSwatchButton(BtnPickBorder, "Border", ConfigService.Current.CustomBorderHex);
             UpdateColorSwatchButton(BtnPickAccent, "Accent", ConfigService.Current.AccentColor);
 
-            foreach (var b in new[] { BtnClose, BtnOpenAbout, BtnAboutBack, BtnAboutDonate, BtnAboutSite, BtnCheckUpdates,
+            foreach (var b in new[] { BtnClose, BtnAboutBack, BtnAboutDonate, BtnAboutSite, BtnCheckUpdates,
                 BtnDesktopPic, BtnDesktopVideo, BtnApplyWebWallpaper, BtnClearDesktopWallpaper,
                 BtnBrowsePicture, BtnUseWallpaper, BtnAutoAccent, BtnClearPicture,
                 BtnPickSlideshowFolder, BtnNextWallpaper,
                 BtnExportTheme, BtnImportTheme,
                 BtnTrayShowAll, BtnTrayHideAll, BtnTrayRefresh,
-                BtnWinSettings, BtnControlPanel, BtnGodMode, BtnUserFolder, BtnExportProfile, BtnImportProfile, BtnViewLog, BtnResetDesktopLayout, BtnEmojiFolderIcon, BtnRestartSmartDe, BtnRestoreExit })
+                BtnWinSettings, BtnControlPanel, BtnGodMode, BtnUserFolder, BtnExportProfile, BtnImportProfile, BtnViewLog, BtnResetDesktopLayout, BtnRestartSmartDe, BtnRestoreExit })
             {
                 b.Background = ThemeEngine.SurfaceBrush;
                 b.Foreground = fg;
@@ -577,10 +590,15 @@ namespace GrouvyaDesktop.Views
         // (SyncShellServiceUiState, ChkRunAsShellService_Changed,
         // BtnRollbackShell_Click, PerformRollback,
         // ChkServiceKeepRunning_Changed) was DELETED with shell mode
-        // itself: there is no shell toggle, no rollback and no
-        // service-mode taskbar rule anymore. "Exit & Restore Windows
-        // Taskbar" (BtnRestoreExit) is always enabled now — it simply
-        // keeps its XAML default state, nothing manages it.
+        // itself: there is no shell toggle and no rollback anymore.
+        // 19.8.6 — one taskbar rule is back, at Nia's request:
+        // "Restore Windows Taskbar & Exit" (BtnRestoreExit) is
+        // disabled while the service is INSTALLED. RefreshServiceStatusUi
+        // below manages its state (it runs on Settings open and after
+        // every install/uninstall action, so the flip is live), and
+        // the click handler routes through
+        // App.RequestRestoreTaskbarShutdown(), which refuses at the
+        // action level even if the button were somehow enabled.
 
         private void RefreshServiceStatusUi()
         {
@@ -600,6 +618,15 @@ namespace GrouvyaDesktop.Views
                 bool installed = state != SmartDeServiceState.NotInstalled;
                 BtnServiceInstall.IsEnabled = !installed;
                 BtnServiceUninstall.IsEnabled = installed;
+                // 19.8.6 (Nia's rule): "Restore Windows Taskbar &
+                // Exit" is disabled while the service is installed.
+                // Same installed definition as ServiceManager.IsInstalled().
+                BtnRestoreExit.IsEnabled = !installed;
+                BtnRestoreExit.Opacity = installed ? 0.5 : 1.0;
+                BtnRestoreExit.ToolTip = installed
+                    ? "Disabled while the Smart DE service is installed. Uninstall the service to use this."
+                    : null;
+                TxtRestoreExitNote.Visibility = installed ? Visibility.Visible : Visibility.Collapsed;
             }
             catch { TxtServiceStatus.Text = "Service status: Unknown"; }
         }
@@ -672,6 +699,81 @@ namespace GrouvyaDesktop.Views
             // AppDiscoveryService rebuilds its cache when this flag flips, so the
             // Start Menu picks the change up on next open; refresh the desktop now.
             DesktopIconsToggled?.Invoke();
+        }
+
+        // 19.9.0 (item E): global fence lock — Settings half of the three
+        // lock surfaces (this checkbox, the desktop background menu and
+        // every fence's header menu all write the same config flag).
+        private void ChkLockFences_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_initializing) return;
+            ConfigService.Current.FencesLocked = ChkLockFences.IsChecked == true;
+            ConfigService.Save();
+            DesktopIconsToggled?.Invoke();
+        }
+
+        // ── 19.9.0 (item D): icon tint ────────────────────────────────
+        private static readonly (string Name, string Hex)[] IconTintPresets =
+        {
+            ("Violet", "#7C3AED"), ("Sky", "#38BDF8"), ("Emerald", "#34D399"),
+            ("Amber", "#F59E0B"), ("Rose", "#F43F5E"), ("Cyan", "#22D3EE")
+        };
+
+        private void BuildIconTintSwatches()
+        {
+            IconTintSwatches.Children.Clear();
+            string current = ConfigService.Current.IconTintColor;
+            foreach (var (name, hex) in IconTintPresets)
+            {
+                bool selected = hex.Equals(current, StringComparison.OrdinalIgnoreCase);
+                var sw = new Border
+                {
+                    Width = 30,
+                    Height = 30,
+                    CornerRadius = new CornerRadius(8),
+                    Margin = new Thickness(0, 0, 7, 0),
+                    Background = ThemeEngine.BrushFromHex(hex),
+                    BorderBrush = selected ? ThemeEngine.AccentBrush : ThemeEngine.BorderBrush,
+                    BorderThickness = new Thickness(selected ? 3 : 1),
+                    Cursor = System.Windows.Input.Cursors.Hand,
+                    ToolTip = name,
+                    Tag = hex
+                };
+                sw.MouseLeftButtonUp += (_, _) =>
+                {
+                    ConfigService.Current.IconTintColor = hex;
+                    ConfigService.Save();
+                    IconTintHelper.Invalidate();
+                    BuildIconTintSwatches();
+                    IconTintChanged?.Invoke();
+                };
+                IconTintSwatches.Children.Add(sw);
+            }
+        }
+
+        private void BtnPickIconTint_Click(object sender, RoutedEventArgs e)
+        {
+            string? hex = PickColorHex(ConfigService.Current.IconTintColor);
+            if (hex != null)
+            {
+                ConfigService.Current.IconTintColor = hex;
+                ConfigService.Save();
+                IconTintHelper.Invalidate();
+                BuildIconTintSwatches();
+                IconTintChanged?.Invoke();
+            }
+        }
+
+        private void SliderIconTintStrength_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+        {
+            if (_initializing) return;
+            int v = (int)Math.Round(e.NewValue);
+            LblIconTintStrength.Text = $"Strength: {v}%";
+            if (ConfigService.Current.IconTintStrength == v) return;
+            ConfigService.Current.IconTintStrength = v;
+            ConfigService.Save();
+            IconTintHelper.Invalidate();
+            IconTintChanged?.Invoke();
         }
 
         private void ChkSnapAssist_Changed(object sender, RoutedEventArgs e)
@@ -1369,12 +1471,9 @@ namespace GrouvyaDesktop.Views
 
         private void BtnNavEmojiFolder_Click(object sender, RoutedEventArgs e) => EmojiFolderIconRequested?.Invoke();
 
-        private void BtnOpenAbout_Click(object sender, RoutedEventArgs e)
-        {
-            bool showAbout = AboutOverlayPanel.Visibility != Visibility.Visible;
-            AboutOverlayPanel.Visibility = showAbout ? Visibility.Visible : Visibility.Collapsed;
-            SettingsMainScroll.Visibility = showAbout ? Visibility.Collapsed : Visibility.Visible;
-        }
+        // 19.9.1: BtnOpenAbout_Click (the header "About Me" button) was
+        // removed with its button — it duplicated the sidebar About Me
+        // nav item, which reaches the same view via ShowSettingsTab(6).
 
         private void BtnAboutBack_Click(object sender, RoutedEventArgs e)
         {
@@ -1516,7 +1615,7 @@ namespace GrouvyaDesktop.Views
         private void BtnControlPanel_Click(object sender, RoutedEventArgs e) => Win32ShellService.OpenControlPanel();
         private void BtnGodMode_Click(object sender, RoutedEventArgs e) => Win32ShellService.OpenGodMode();
         private void BtnUserFolder_Click(object sender, RoutedEventArgs e) => Win32ShellService.OpenUserFolder();
-        private void BtnRestoreExit_Click(object sender, RoutedEventArgs e) => App.RequestShutdown();
+        private void BtnRestoreExit_Click(object sender, RoutedEventArgs e) => App.RequestRestoreTaskbarShutdown();
         private void ChkAutoThemeSchedule_Changed(object sender, RoutedEventArgs e)
         {
             if (_initializing) return;
@@ -1565,7 +1664,9 @@ namespace GrouvyaDesktop.Views
             }
         }
 
-        private void BtnEmojiFolderIcon_Click(object sender, RoutedEventArgs e) => EmojiFolderIconRequested?.Invoke();
+        // 19.9.1: BtnEmojiFolderIcon_Click removed with its Tools-grid
+        // button — duplicate of the sidebar BtnNavEmojiFolder_Click
+        // above (both fired EmojiFolderIconRequested in this window).
 
         private void BtnRestartSmartDe_Click(object sender, RoutedEventArgs e)
         {
@@ -1601,6 +1702,9 @@ namespace GrouvyaDesktop.Views
                 ChkCompactTopBar.IsChecked = ConfigService.Current.CompactTopBar;
                 ChkShowDesktopIcons.IsChecked = ConfigService.Current.ShowDesktopIcons;
                 ChkShowStoreApps.IsChecked = ConfigService.Current.ShowStoreApps;
+                ChkLockFences.IsChecked = ConfigService.Current.FencesLocked;
+                SliderIconTintStrength.Value = Math.Clamp(ConfigService.Current.IconTintStrength, 0, 100);
+                LblIconTintStrength.Text = $"Strength: {Math.Clamp(ConfigService.Current.IconTintStrength, 0, 100)}%";
                 ChkMonochromeIcons.IsChecked = ConfigService.Current.UseMonochromeIcons;
                 ChkAiAbstractBg.IsChecked = ConfigService.Current.EnableAiAbstractBg;
                 ChkAutoThemeSchedule.IsChecked = ConfigService.Current.EnableAutoThemeSchedule;

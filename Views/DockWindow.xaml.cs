@@ -58,6 +58,10 @@ namespace GrouvyaDesktop.Views
             };
             Loaded += (_, _) => PositionDockToBottom();
 
+            // 19.9.0: cursor-driven continuous dock magnification.
+            AppIconsPanel.MouseMove += AppIconsPanel_MouseMove;
+            AppIconsPanel.MouseLeave += (_, _) => ResetDockMagnification();
+
             ApplyTheme();
             ThemeEngine.ThemeChanged += () => Dispatcher.Invoke(() =>
             {
@@ -109,8 +113,50 @@ namespace GrouvyaDesktop.Views
             }
             else
             {
-                Win32ShellService.RegisterAppBar(this, Win32ShellService.ABE_BOTTOM, 82);
+                // sizeWindow: false — the Dock owns its geometry. The shell may
+                // shrink the rect it returns for ABM_SETPOS around other bottom
+                // appbars (the Windows taskbar), and RegisterAppBar used to adopt
+                // that rect as the window height, squashing the dock into a flat
+                // sliver strip whenever auto-hide was off (19.8.7 fix). The
+                // reservation still proposes the full 82 DIP; only the window
+                // sizing is decoupled from the shell's answer.
+                Win32ShellService.RegisterAppBar(this, Win32ShellService.ABE_BOTTOM, 82, sizeWindow: false);
             }
+            // The window's size/position come from the Dock's own layout in BOTH
+            // modes — re-assert them on every (re)registration so a runtime
+            // toggle (or an ABN_POSCHANGED / TaskbarCreated re-assert) can never
+            // leave the window at a height some other path imposed.
+            PositionDockToBottom();
+        }
+
+        /// <summary>
+        /// 19.9.0 — LIGHTWEIGHT re-assert of the Dock's AppBar reservation:
+        /// ABM_QUERYPOS/SETPOS on the EXISTING registration only. No
+        /// ABM_REMOVE/ABM_NEW, no window resizing.
+        ///
+        /// This replaces ApplyDockAppBar() on the two hot paths that used
+        /// to call it — the ABN_POSCHANGED handler below and the window
+        /// guard's AppBarReassertRequested (via App.xaml.cs). The full
+        /// path UNREGISTERS the Dock AppBar and registers it again: for
+        /// the duration between REMOVE and SETPOS the bottom reservation
+        /// does not exist, the system work area grows, maximized windows
+        /// expand into it — then SETPOS shrinks the work area again and
+        /// they contract. Repeated (POSCHANGED echoes debounced at only
+        /// 600 ms, plus the guard's sweep re-requesting every ~7 s for a
+        /// maximized window that overlaps), that is a textbook visible
+        /// shake/breathing loop for every maximized app on screen.
+        /// A same-rect SETPOS, by contrast, leaves the work area
+        /// unchanged and moves nothing.
+        /// Full registration (ApplyDockAppBar) still happens where the
+        /// registration itself can be gone or must change: startup,
+        /// auto-hide toggles, display changes, TaskbarCreated.
+        /// Auto-hide mode has no SETPOS position to re-assert (Windows
+        /// reserves only the sliver), so it is a deliberate no-op there.
+        /// </summary>
+        public void ReassertDockAppBar()
+        {
+            if (ConfigService.Current.AutoHideDock) return;
+            Win32ShellService.UpdateAppBarPosition(this, Win32ShellService.ABE_BOTTOM, 82, sizeWindow: false);
         }
 
         public void ApplyDockPreferences()
@@ -130,10 +176,13 @@ namespace GrouvyaDesktop.Views
             {
                 // The AppBar layout changed elsewhere: re-assert the Dock's
                 // reservation (debounced against echoes of our own SETPOS).
+                // 19.9.0: lightweight re-assert only — the full
+                // unregister/register cycle here was a shake source (see
+                // ReassertDockAppBar).
                 if ((DateTime.UtcNow - _lastDockAppBarAssertUtc).TotalMilliseconds > 600)
                 {
                     _lastDockAppBarAssertUtc = DateTime.UtcNow;
-                    ApplyDockAppBar();
+                    ReassertDockAppBar();
                 }
             }
             else if (msg == Win32ShellService.TaskbarCreatedMessageId)
@@ -626,7 +675,10 @@ namespace GrouvyaDesktop.Views
                 Height = imgSz,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
-                RenderTransformOrigin = new Point(0.5, 0.5),
+                // 19.9.0: magnification grows the icon UP from the dock
+                // floor (origin at the bottom edge), macOS-style.
+                RenderTransformOrigin = new Point(0.5, 1.0),
+                Tag = "icon",
                 RenderTransform = new TransformGroup
                 {
                     Children = { new ScaleTransform(1, 1), new TranslateTransform(0, 0) }
@@ -635,6 +687,43 @@ namespace GrouvyaDesktop.Views
             RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
             Grid.SetRow(img, 0);
             stack.Children.Add(img);
+
+            // 19.9.0: subtle floor reflection — a vertically flipped,
+            // gradient-faded copy of the icon in a short strip at the
+            // bottom of the icon cell. Its ScaleTransform is driven by the
+            // same magnification routine (ScaleY = -scale), so the
+            // reflection grows/shrinks with the icon; it stays grounded
+            // during the launch bounce, like a real reflection would.
+            if (item.Icon != null)
+            {
+                var refl = new Image
+                {
+                    Source = item.Icon,
+                    Width = imgSz,
+                    Height = Math.Max(6, imgSz * 0.42),
+                    Stretch = Stretch.Fill,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Bottom,
+                    Opacity = 0.5,
+                    IsHitTestVisible = false,
+                    Tag = "reflection",
+                    RenderTransformOrigin = new Point(0.5, 0.5),
+                    RenderTransform = new ScaleTransform(1, -1),
+                    OpacityMask = new LinearGradientBrush
+                    {
+                        StartPoint = new Point(0, 0),
+                        EndPoint = new Point(0, 1),
+                        GradientStops =
+                        {
+                            new GradientStop(Color.FromArgb(140, 255, 255, 255), 0),
+                            new GradientStop(Colors.Transparent, 1)
+                        }
+                    }
+                };
+                RenderOptions.SetBitmapScalingMode(refl, BitmapScalingMode.HighQuality);
+                Grid.SetRow(refl, 0);
+                stack.Children.Add(refl);
+            }
 
             // Multi-window count badge
             if (item.Windows.Count > 1)
@@ -709,7 +798,10 @@ namespace GrouvyaDesktop.Views
                         Height = 3.5,
                         CornerRadius = new CornerRadius(2),
                         Margin = new Thickness(1, 0, 1, 0),
-                        Background = item.IsActive ? ThemeEngine.AccentOrThemeGradientBrush : ThemeEngine.TextSecondaryBrush
+                        // 19.9.0: running dots are theme-accent for every
+                        // running app — full-strength (with glow) for the
+                        // active app, dimmed accent for the rest.
+                        Background = item.IsActive ? ThemeEngine.AccentOrThemeGradientBrush : ThemeEngine.AccentDimBrush
                     };
                     if (item.IsActive)
                     {
@@ -729,11 +821,12 @@ namespace GrouvyaDesktop.Views
 
             container.Child = stack;
 
-            // Hover neighbor magnification animation & live DWM thumbnail preview
+            // Hover: live DWM thumbnail preview (magnification itself is
+            // cursor-driven on the whole panel — see AppIconsPanel_MouseMove)
             container.MouseEnter += (_, _) =>
             {
                 if (!item.IsActive) container.Background = ThemeEngine.SurfaceHoverBrush;
-                ApplyDockMagnification(index);
+                UpdateDockMagnification();
                 _previewHideTimer?.Stop();
                 if (item.Windows.Count > 0)
                     ShowDockThumbnails(item, container);
@@ -743,7 +836,6 @@ namespace GrouvyaDesktop.Views
             container.MouseLeave += (_, _) =>
             {
                 container.Background = item.IsActive ? ThemeEngine.SurfaceHoverBrush : Brushes.Transparent;
-                ApplyDockMagnification(-1);
                 ScheduleHideDockThumbnails();
             };
 
@@ -832,44 +924,114 @@ namespace GrouvyaDesktop.Views
             return container;
         }
 
-        private void ApplyDockMagnification(int hoveredIndex)
+        // ── 19.9.0: continuous, cursor-driven dock magnification ─────────
+        // Replaces the old stepped version (hovered icon 1.22×, neighbour
+        // 1.09×, everything else 1.0×). Every icon's scale is now a smooth
+        // cosine falloff of the cursor's distance to the icon's centre:
+        // 1.45× directly under the cursor, easing back to 1.0× at ~1.7 icon
+        // pitches away. Scales are SET (not animated) on every mouse move —
+        // mouse-move events arrive fast enough that direct setting is the
+        // smooth option; only the reset when the cursor leaves the panel is
+        // animated. Transform-only, so no layout pass is ever triggered.
+
+        private void AppIconsPanel_MouseMove(object sender, MouseEventArgs e)
         {
-            for (int i = 0; i < AppIconsPanel.Children.Count; i++)
+            UpdateDockMagnification();
+        }
+
+        private void UpdateDockMagnification()
+        {
+            try
             {
-                if (AppIconsPanel.Children[i] is Border b && b.Child is Grid g && g.Children.Count > 0 && g.Children[0] is Image img)
+                double cursorX = Mouse.GetPosition(AppIconsPanel).X;
+                foreach (var child in AppIconsPanel.Children)
                 {
+                    if (child is not Border b) continue;
+                    double pitch = b.ActualWidth + 6; // width + 3px margins each side
+                    if (pitch <= 6) continue;
+                    double centerX = b.TranslatePoint(new Point(b.ActualWidth / 2, 0), AppIconsPanel).X;
+                    double dist = Math.Abs(cursorX - centerX);
+                    double range = pitch * 1.7;
                     double scale = 1.0;
-                    if (hoveredIndex >= 0)
+                    if (dist < range)
                     {
-                        int dist = Math.Abs(i - hoveredIndex);
-                        scale = dist == 0 ? 1.22 : (dist == 1 ? 1.09 : 1.0);
+                        double t = dist / range;
+                        double falloff = Math.Cos(t * Math.PI / 2);
+                        scale = 1.0 + 0.45 * falloff * falloff;
                     }
-                    AnimateScale(img, scale);
+                    SetDockIconScale(b, scale, animate: false);
                 }
+            }
+            catch { }
+        }
+
+        private void ResetDockMagnification()
+        {
+            try
+            {
+                foreach (var child in AppIconsPanel.Children)
+                {
+                    if (child is Border b)
+                        SetDockIconScale(b, 1.0, animate: MotionSettings.AnimationsEnabled);
+                }
+            }
+            catch { }
+        }
+
+        private static void SetDockIconScale(Border container, double scale, bool animate)
+        {
+            var (icon, reflection) = GetDockIconImages(container);
+            if (icon?.RenderTransform is TransformGroup tg && tg.Children.Count >= 2 &&
+                tg.Children[0] is ScaleTransform st && tg.Children[1] is TranslateTransform tt)
+            {
+                double lift = -(scale - 1.0) * 14;
+                if (animate)
+                {
+                    var dur = TimeSpan.FromMilliseconds(UiAnimationHelper.FastMs);
+                    var ease = UiAnimationHelper.SharedEase;
+                    st.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(scale, dur) { EasingFunction = ease });
+                    st.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(scale, dur) { EasingFunction = ease });
+                    tt.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(lift, dur) { EasingFunction = ease });
+                }
+                else
+                {
+                    // Direct set (clearing any in-flight reset animation
+                    // first). Note: this also cancels a launch bounce if
+                    // the cursor moves mid-bounce — the bounce is 420 ms
+                    // and the cursor is normally still over the icon, so
+                    // the trade-off is invisible in practice.
+                    st.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                    st.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                    st.ScaleX = scale;
+                    st.ScaleY = scale;
+                    tt.BeginAnimation(TranslateTransform.YProperty, null);
+                    tt.Y = lift;
+                }
+            }
+            if (reflection?.RenderTransform is ScaleTransform rs)
+            {
+                rs.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                rs.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                rs.ScaleX = scale;
+                rs.ScaleY = -scale;
             }
         }
 
-        private static void AnimateScale(Image img, double target)
+        private static (Image? Icon, Image? Reflection) GetDockIconImages(Border container)
         {
-            if (img.RenderTransform is not TransformGroup tg || tg.Children.Count < 2) return;
-            if (tg.Children[0] is ScaleTransform st)
+            Image? icon = null, reflection = null;
+            if (container.Child is Grid g)
             {
-                var anim = new DoubleAnimation(target, TimeSpan.FromMilliseconds(130))
+                foreach (var child in g.Children)
                 {
-                    EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
-                };
-                st.BeginAnimation(ScaleTransform.ScaleXProperty, anim);
-                st.BeginAnimation(ScaleTransform.ScaleYProperty, anim);
+                    if (child is Image im)
+                    {
+                        if ((im.Tag as string) == "reflection") reflection = im;
+                        else icon ??= im;
+                    }
+                }
             }
-            if (tg.Children[1] is TranslateTransform tt)
-            {
-                double lift = target > 1.0 ? -4 : 0;
-                var liftAnim = new DoubleAnimation(lift, TimeSpan.FromMilliseconds(130))
-                {
-                    EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
-                };
-                tt.BeginAnimation(TranslateTransform.YProperty, liftAnim);
-            }
+            return (icon, reflection);
         }
 
         private void HandleDockItemClick(DockItemViewModel item, FrameworkElement anchor)

@@ -86,7 +86,77 @@ namespace GrouvyaDesktop.Views
             CmbFontSize.SelectedItem = sizes.Contains(ConfigService.Current.TerminalFontSize)
                 ? ConfigService.Current.TerminalFontSize
                 : 12.5;
+
+            // 19.9.0: scheme picker + opacity slider.
+            CmbTermScheme.Items.Clear();
+            foreach (var s in TerminalColorSchemes.All) CmbTermScheme.Items.Add(s.Name);
+            CmbTermScheme.SelectedItem = TerminalColorSchemes.Current.Name;
+            SldTermOpacity.Value = Math.Clamp(ConfigService.Current.TerminalOpacityPercent, 55, 100);
             _initializingStyle = false;
+        }
+
+        private void CmbTermScheme_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_initializingStyle || CmbTermScheme.SelectedItem is not string name) return;
+            var scheme = TerminalColorSchemes.Get(name);
+            ConfigService.Current.TerminalSchemeName = scheme.Name;
+            // A scheme carries its own text/prompt/error colours; the
+            // per-colour pickers remain as fine-tuning on top.
+            ConfigService.Current.TerminalTextColor = scheme.Text;
+            ConfigService.Current.TerminalPromptColor = scheme.Prompt;
+            ConfigService.Current.TerminalErrorColor = scheme.Error;
+            ConfigService.Save();
+            ApplyTheme();
+        }
+
+        private int _lastSavedTermOpacity = -1;
+
+        private void SldTermOpacity_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+        {
+            if (_initializingStyle) return;
+            int pct = (int)Math.Round(e.NewValue);
+            ConfigService.Current.TerminalOpacityPercent = Math.Clamp(pct, 55, 100);
+            ApplyTerminalBackgrounds();
+            if (pct != _lastSavedTermOpacity)
+            {
+                _lastSavedTermOpacity = pct;
+                ConfigService.Save();
+            }
+        }
+
+        /// <summary>
+        /// 19.9.0: the terminal's backgrounds — the active scheme's
+        /// background colour on the console/input surfaces, at the
+        /// configured opacity; the root panel brush gets the same opacity
+        /// factor (a clone — the shared theme brush is never mutated).
+        /// Note on "blur": true backdrop blur isn't available to
+        /// per-pixel-alpha windows (see CHANGES §9.7), so translucency +
+        /// the theme's readability scrim is the honest equivalent.
+        /// </summary>
+        private void ApplyTerminalBackgrounds()
+        {
+            try
+            {
+                var scheme = TerminalColorSchemes.Current;
+                double factor = Math.Clamp(ConfigService.Current.TerminalOpacityPercent, 55, 100) / 100.0;
+                var consoleBg = ThemeEngine.BrushFromHex(scheme.Background, factor);
+                ConsoleBorder.Background = consoleBg;
+                InputBorder.Background = consoleBg;
+                SplitConsoleBorder.Background = consoleBg;
+
+                var root = ThemeEngine.BlendedBgBrush;
+                if (factor < 0.999)
+                {
+                    var clone = root.Clone();
+                    clone.Opacity = factor;
+                    RootBorder.Background = clone;
+                }
+                else
+                {
+                    RootBorder.Background = root;
+                }
+            }
+            catch { }
         }
 
         private static bool IsRunningAsAdministrator()
@@ -394,22 +464,16 @@ namespace GrouvyaDesktop.Views
                     case 39:
                         brush = defaultBrush;
                         break;
-                    case 30: brush = ThemeEngine.BrushFromHex("#64748B"); break;
-                    case 31: brush = ThemeEngine.BrushFromHex("#F87171"); break;
-                    case 32: brush = ThemeEngine.BrushFromHex("#4ADE80"); break;
-                    case 33: brush = ThemeEngine.BrushFromHex("#FACC15"); break;
-                    case 34: brush = ThemeEngine.BrushFromHex("#60A5FA"); break;
-                    case 35: brush = ThemeEngine.BrushFromHex("#C084FC"); break;
-                    case 36: brush = ThemeEngine.BrushFromHex("#22D3EE"); break;
-                    case 37: brush = ThemeEngine.BrushFromHex("#F1F5F9"); break;
-                    case 90: brush = ThemeEngine.BrushFromHex("#94A3B8"); break;
-                    case 91: brush = ThemeEngine.BrushFromHex("#FB7185"); break;
-                    case 92: brush = ThemeEngine.BrushFromHex("#34D399"); break;
-                    case 93: brush = ThemeEngine.BrushFromHex("#FDE047"); break;
-                    case 94: brush = ThemeEngine.BrushFromHex("#38BDF8"); break;
-                    case 95: brush = ThemeEngine.BrushFromHex("#E879F9"); break;
-                    case 96: brush = ThemeEngine.BrushFromHex("#67E8F9"); break;
-                    case 97: brush = Brushes.White; break;
+                    // 19.9.0: the 16 ANSI colours come from the active
+                    // terminal colour scheme, not hard-coded hexes.
+                    case 30: case 31: case 32: case 33:
+                    case 34: case 35: case 36: case 37:
+                        brush = ThemeEngine.BrushFromHex(TerminalColorSchemes.Current.AnsiColor(c - 30));
+                        break;
+                    case 90: case 91: case 92: case 93:
+                    case 94: case 95: case 96: case 97:
+                        brush = ThemeEngine.BrushFromHex(TerminalColorSchemes.Current.AnsiColor(c - 90 + 8));
+                        break;
                     case 38:
                         if (i + 4 < parts.Length && parts[i + 1] == "2" &&
                             byte.TryParse(parts[i + 2], out byte r) &&
@@ -457,7 +521,8 @@ namespace GrouvyaDesktop.Views
             Left = ((bounds.Width / scaleX) - Width) / 2.0;
             Top = (bounds.Top / scaleY) + 42;
             Show();
-            UiAnimationHelper.AnimateSlideDown(this, 180, -32);
+            // 19.9.0: spring-eased dropdown entrance; hide stays instant.
+            UiAnimationHelper.AnimateSlideDownSpring(this);
             Activate();
             if (_sessions.Count == 0) SwitchToActiveSession();
             TxtCommand.Focus();
@@ -465,15 +530,18 @@ namespace GrouvyaDesktop.Views
 
         public void ApplyTheme()
         {
-            RootBorder.Background = ThemeEngine.BlendedBgBrush;
             RootBorder.BorderBrush = ThemeEngine.BorderBrush;
-            ConsoleBorder.Background = ThemeEngine.SurfaceBrush;
             ConsoleBorder.BorderBrush = ThemeEngine.BorderBrush;
-            InputBorder.Background = ThemeEngine.SurfaceBrush;
             InputBorder.BorderBrush = ThemeEngine.BorderBrush;
+            // 19.9.0: backgrounds come from the active colour scheme +
+            // opacity setting (see ApplyTerminalBackgrounds).
+            ApplyTerminalBackgrounds();
 
             var fg = ThemeEngine.TextBrush;
-            var termFont = new FontFamily(ConfigService.Current.TerminalFontFamily);
+            // Font stack with fallbacks: the configured family first, then
+            // Cascadia Code, then Consolas — a missing family can never
+            // leave the terminal in a proportional font.
+            var termFont = new FontFamily($"{ConfigService.Current.TerminalFontFamily}, Cascadia Code, Consolas, Courier New");
             double termSize = ConfigService.Current.TerminalFontSize;
             var textBrush = ThemeEngine.BrushFromHex(ConfigService.Current.TerminalTextColor);
             var promptBrush = ThemeEngine.BrushFromHex(ConfigService.Current.TerminalPromptColor);
@@ -483,6 +551,8 @@ namespace GrouvyaDesktop.Views
 
             TxtHeader.Foreground = fg;
             LblFont.Foreground = ThemeEngine.TextSecondaryBrush;
+            LblTermScheme.Foreground = ThemeEngine.TextSecondaryBrush;
+            LblTermOpacity.Foreground = ThemeEngine.TextSecondaryBrush;
             TxtOutput.FontFamily = termFont;
             TxtOutput.FontSize = termSize;
             TxtOutput.Foreground = textBrush;
@@ -508,7 +578,6 @@ namespace GrouvyaDesktop.Views
             ShellSwitcherBorder.BorderBrush = ThemeEngine.BorderBrush;
             RenderTabsBar();
             RenderSnippetsBar();
-            SplitConsoleBorder.Background = ThemeEngine.SurfaceBrush;
             SplitConsoleBorder.BorderBrush = ThemeEngine.BorderBrush;
             TxtSplitHeader.Foreground = promptBrush;
             TxtSplitOutput.Foreground = textBrush;
@@ -649,6 +718,8 @@ namespace GrouvyaDesktop.Views
             ConfigService.Current.TerminalTextColor = "#E2E8F0";
             ConfigService.Current.TerminalPromptColor = "#38BDF8";
             ConfigService.Current.TerminalErrorColor = "#FB7185";
+            ConfigService.Current.TerminalSchemeName = "Grouvya Dark";
+            ConfigService.Current.TerminalOpacityPercent = 100;
             ConfigService.Save();
             InitStylePickers();
             ApplyTheme();
@@ -936,11 +1007,12 @@ namespace GrouvyaDesktop.Views
                 bool active = id == _activeTabId;
                 var chip = new Border
                 {
-                    CornerRadius = new CornerRadius(7),
+                    // 19.9.0: pill-shaped tabs (radius clamps to half height).
+                    CornerRadius = new CornerRadius(999),
                     Background = active ? ThemeEngine.AccentBrush : ThemeEngine.SurfaceBrush,
                     BorderBrush = active ? ThemeEngine.AccentBrush : ThemeEngine.BorderBrush,
                     BorderThickness = new Thickness(1),
-                    Padding = new Thickness(8, 3, 6, 3),
+                    Padding = new Thickness(10, 3, 8, 3),
                     Margin = new Thickness(0, 0, 4, 0),
                     Cursor = Cursors.Hand
                 };

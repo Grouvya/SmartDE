@@ -39,6 +39,13 @@
     <sys:Double x:Key="FontSizeBody">13</sys:Double>
     <sys:Double x:Key="FontSizeTitle">16</sys:Double>
 
+    <!-- Motion scale (19.9.0): the one shared duration set. Code reads the
+         same values via UiAnimationHelper constants; both are gated by
+         MotionSettings (Smart DE setting AND Windows' animation setting). -->
+    <Duration x:Key="MotionFast">0:0:0.12</Duration>
+    <Duration x:Key="MotionStandard">0:0:0.18</Duration>
+    <Duration x:Key="MotionSlow">0:0:0.28</Duration>
+
     <!-- Theme-dependent brush seeds (dark theme; ThemeEngine refreshes them) -->
     <SolidColorBrush x:Key="HoverChipBrush" Color="#24FFFFFF"/>
     <SolidColorBrush x:Key="ChipBrush" Color="#14FFFFFF"/>

@@ -2,9 +2,13 @@ using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using Windows.Devices.Bluetooth;
+using Windows.Devices.Bluetooth.Advertisement;
 using Windows.Devices.Bluetooth.GenericAttributeProfile;
+using Windows.Devices.Bluetooth.Rfcomm;
 using Windows.Devices.Enumeration;
 using Windows.Foundation;
+using Windows.Networking;
+using Windows.Networking.Sockets;
 using Windows.Devices.Radios;
 
 namespace GrouvyaDesktop.Services
@@ -18,6 +22,18 @@ namespace GrouvyaDesktop.Services
         public bool IsPaired { get; set; }
         /// <summary>"Classic" or "LE".</summary>
         public string Kind { get; set; } = "Classic";
+        /// <summary>Which discovery source found this device (19.8.6):
+        /// "Paired list", "Discovery", "LE advertisement" or
+        /// "Classic inquiry". Shown in the panel row and the log, so a
+        /// sighting can always be traced to its source.</summary>
+        public string Source { get; set; } = "";
+        /// <summary>Bluetooth address when the source knows it
+        /// (advertisement / classic inquiry / resolved entries);
+        /// 0 when unknown (plain watcher entries).</summary>
+        public ulong Address { get; set; }
+        /// <summary>The live DeviceInformation. Null for address-only
+        /// entries (advertisement / inquiry sightings that have not
+        /// been resolved yet) — pair/connect resolve it first.</summary>
         public DeviceInformation Info { get; set; } = null!;
     }
 
@@ -25,8 +41,12 @@ namespace GrouvyaDesktop.Services
     /// Bluetooth via the WinRT APIs (19.8.4) — the route the classic
     /// bluetoothapis.dll never offered (see BluetoothService.cs):
     ///   • Radio on/off: Windows.Devices.Radios.Radio.SetStateAsync.
-    ///   • Discovery: DeviceWatchers over the classic AND LE selectors,
-    ///     live while the panel is open.
+    ///   • Discovery (19.8.6): DeviceWatchers over the PAIRING-STATE
+    ///     selectors (paired + unpaired, classic + LE), an LE
+    ///     advertisement watcher, and the classic Win32 inquiry — the
+    ///     plain GetDeviceSelector() watchers of 19.8.4 only ever
+    ///     matched already-known devices, so discovery found nothing
+    ///     new (see the Discovery section comment).
     ///   • Pair/Unpair: DeviceInformation.Pairing (custom ceremony:
     ///     ConfirmOnly + ConfirmPinMatch accepted in-app; ProvidePin uses
     ///     a caller-supplied PIN prompt).
@@ -108,6 +128,8 @@ namespace GrouvyaDesktop.Services
         /// cancels. Result text is user-readable.</summary>
         public static async Task<string> PairAsync(BtDevice device, Func<Task<string?>>? pinProvider)
         {
+            if (device.Info == null)
+                return "This listing has no device object yet — keep the device in pairing mode and tap Rescan so it can be resolved, then pair.";
             var pairing = device.Info.Pairing;
             if (pairing.IsPaired) return "Already paired.";
             if (!pairing.CanPair) return "This device reports it cannot pair from here — use Windows Bluetooth Settings.";
@@ -144,7 +166,7 @@ namespace GrouvyaDesktop.Services
                 var result = await custom.PairAsync(
                     DevicePairingKinds.ConfirmOnly | DevicePairingKinds.ConfirmPinMatch | DevicePairingKinds.ProvidePin,
                     DevicePairingProtectionLevel.EncryptionAndAuthentication);
-                LogBt($"Pair {device.Name}: status {result.Status}.");
+                LogBt($"Pair {device.Name}: status {result.Status}, protection level used {result.ProtectionLevelUsed}.");
                 return result.Status switch
                 {
                     DevicePairingResultStatus.Paired => "ok",
@@ -166,6 +188,8 @@ namespace GrouvyaDesktop.Services
 
         public static async Task<string> UnpairAsync(BtDevice device)
         {
+            if (device.Info == null)
+                return "This listing has no device object yet — keep the device nearby and tap Rescan so it can be resolved, then unpair.";
             try
             {
                 var result = await device.Info.Pairing.UnpairAsync();
@@ -191,6 +215,8 @@ namespace GrouvyaDesktop.Services
         /// Returns user-readable status.</summary>
         public static async Task<string> ConnectAsync(BtDevice device)
         {
+            if (device.Info == null)
+                return "This listing has no device object yet — keep the device nearby and tap Rescan so it can be resolved, then connect.";
             try
             {
                 if (device.Kind == "LE")
@@ -215,11 +241,45 @@ namespace GrouvyaDesktop.Services
                         var status = classic.ConnectionStatus;
                         LogBt($"Connect classic {device.Name}: status {status}.");
                         if (status == BluetoothConnectionStatus.Connected) return "ok";
-                        // Enumerating RFCOMM services makes the stack talk
-                        // to the device; many devices connect on contact.
+                        // 19.8.6: make a REAL connection attempt, not just
+                        // an enumeration. Enumerate the RFCOMM services,
+                        // resolve the first one to a service object via
+                        // its device selector + FromIdAsync, and open a
+                        // StreamSocket channel to it — the device
+                        // accepting the channel is the strongest
+                        // "connect" a classic device exposes to apps.
                         var services = await classic.GetRfcommServicesAsync(BluetoothCacheMode.Uncached);
                         LogBt($"Connect classic {device.Name}: RFCOMM services error {services.Error}, count {services.Services?.Count ?? 0}; status now {classic.ConnectionStatus}.");
                         if (classic.ConnectionStatus == BluetoothConnectionStatus.Connected) return "ok";
+                        if (services.Services != null && services.Services.Count > 0)
+                        {
+                            var first = services.Services[0];
+                            RfcommDeviceService? target = first;
+                            try
+                            {
+                                string selector = RfcommDeviceService.GetDeviceSelector(first.ServiceId);
+                                var infos = await DeviceInformation.FindAllAsync(selector);
+                                LogBt($"Connect classic {device.Name}: service selector matched {infos?.Count ?? 0} device(s).");
+                                if (infos != null && infos.Count > 0)
+                                {
+                                    var resolved = await RfcommDeviceService.FromIdAsync(infos[0].Id);
+                                    if (resolved != null) target = resolved;
+                                }
+                            }
+                            catch (Exception ex) { LogBt($"Connect classic {device.Name}: FromIdAsync resolution failed ({ex.Message}) — using the enumerated service directly."); }
+                            try
+                            {
+                                using var socket = new StreamSocket();
+                                await socket.ConnectAsync(target.ConnectionHostName, target.ConnectionServiceName.ToString());
+                                LogBt($"Connect classic {device.Name}: RFCOMM channel to service {target.ConnectionServiceName} OPENED (host {target.ConnectionHostName}) — the device accepted a data connection; status now {classic.ConnectionStatus}.");
+                                if (classic.ConnectionStatus == BluetoothConnectionStatus.Connected) return "ok";
+                                return "The device answered and accepted a data connection, but Windows does not show it as connected. Windows connects audio devices (headphones, speakers) itself when they are switched on — apps cannot force that connection.";
+                            }
+                            catch (Exception ex)
+                            {
+                                LogBt($"Connect classic {device.Name}: RFCOMM channel open failed: {ex.Message} (HRESULT 0x{ex.HResult:X8}).");
+                            }
+                        }
                         return "The device is paired but not connected. Windows connects audio devices (headphones, speakers) itself when they are switched on — apps cannot force that connection.";
                     }
                 }
@@ -232,70 +292,256 @@ namespace GrouvyaDesktop.Services
         }
 
         // ---------------------------------------------------------------
-        // Discovery (watchers)
+        // Address resolution (advertisement / classic-inquiry sightings)
+        //
+        // Those two sources know only a Bluetooth ADDRESS (+ name).
+        // Pairing needs the DeviceInformation, which Windows hands out
+        // for an address via FromBluetoothAddressAsync. The panel calls
+        // these when an address-only sighting appears (and again from
+        // its Pair button if the first attempt found nothing).
         // ---------------------------------------------------------------
 
-        /// <summary>Owns the classic + LE DeviceWatchers for one panel
-        /// session. Events fire on watcher threads — subscribers must
-        /// marshal to the UI thread themselves.</summary>
+        /// <summary>Lets the panel record sightings from the
+        /// non-watcher sources (LE advertisement, classic inquiry) in
+        /// the same app.log, so every list entry can be traced to the
+        /// source that found it.</summary>
+        public static void LogDiscovery(string message) => LogBt(message);
+
+        public static async Task<BtDevice?> ResolveClassicAsync(ulong address, string fallbackName, string source)
+        {
+            try
+            {
+                var dev = await BluetoothDevice.FromBluetoothAddressAsync(address);
+                if (dev == null)
+                {
+                    LogBt($"Resolve classic {fallbackName} ({BluetoothService.FormatAddress(address)}): FromBluetoothAddressAsync returned no device.");
+                    return null;
+                }
+                using (dev)
+                {
+                    var info = dev.DeviceInformation;
+                    if (info == null)
+                    {
+                        LogBt($"Resolve classic {fallbackName} ({BluetoothService.FormatAddress(address)}): device has no DeviceInformation.");
+                        return null;
+                    }
+                    LogBt($"Resolve classic {info.Name ?? fallbackName}: DeviceInformation {info.Id} (paired={info.Pairing?.IsPaired ?? false}).");
+                    return new BtDevice
+                    {
+                        Id = info.Id,
+                        Name = string.IsNullOrWhiteSpace(info.Name) ? fallbackName : info.Name,
+                        IsPaired = info.Pairing?.IsPaired ?? false,
+                        Kind = "Classic",
+                        Source = source,
+                        Address = address,
+                        Info = info
+                    };
+                }
+            }
+            catch (Exception ex)
+            {
+                LogBt($"Resolve classic {fallbackName} ({BluetoothService.FormatAddress(address)}) exception: {ex.Message}");
+                return null;
+            }
+        }
+
+        public static async Task<BtDevice?> ResolveLeAsync(ulong address, string fallbackName, string source)
+        {
+            try
+            {
+                var dev = await BluetoothLEDevice.FromBluetoothAddressAsync(address);
+                if (dev == null)
+                {
+                    LogBt($"Resolve LE {fallbackName} ({BluetoothService.FormatAddress(address)}): FromBluetoothAddressAsync returned no device.");
+                    return null;
+                }
+                using (dev)
+                {
+                    var info = dev.DeviceInformation;
+                    if (info == null)
+                    {
+                        LogBt($"Resolve LE {fallbackName} ({BluetoothService.FormatAddress(address)}): device has no DeviceInformation.");
+                        return null;
+                    }
+                    LogBt($"Resolve LE {info.Name ?? fallbackName}: DeviceInformation {info.Id} (paired={info.Pairing?.IsPaired ?? false}).");
+                    return new BtDevice
+                    {
+                        Id = info.Id,
+                        Name = string.IsNullOrWhiteSpace(info.Name) ? fallbackName : info.Name,
+                        IsPaired = info.Pairing?.IsPaired ?? false,
+                        Kind = "LE",
+                        Source = source,
+                        Address = address,
+                        Info = info
+                    };
+                }
+            }
+            catch (Exception ex)
+            {
+                LogBt($"Resolve LE {fallbackName} ({BluetoothService.FormatAddress(address)}) exception: {ex.Message}");
+                return null;
+            }
+        }
+
+        // ---------------------------------------------------------------
+        // Discovery (watchers) — 19.8.6 rewrite
+        //
+        // WHY THE 19.8.4 SCAN FOUND NOTHING on Nia's machine (only the
+        // radio toggle worked): the old session watched
+        // BluetoothDevice.GetDeviceSelector() and
+        // BluetoothLEDevice.GetDeviceSelector(). Those selectors match
+        // devices Windows already knows (paired / in the local device
+        // store) — an unpaired phone sitting in pairing mode is in
+        // NEITHER list, so a "scan" built on them can only ever show
+        // known devices, and on a machine whose known devices were not
+        // enumerated it showed nothing at all. Real discovery:
+        //   • "Paired list"  — DeviceWatchers over
+        //     GetDeviceSelectorFromPairingState(true), classic + LE.
+        //   • "Discovery"    — DeviceWatchers over
+        //     GetDeviceSelectorFromPairingState(false), classic + LE:
+        //     devices Windows can see but has not paired; their
+        //     DeviceInformation is what PairAsync pairs.
+        //   • "LE advertisement" — BluetoothLEAdvertisementWatcher
+        //     (address + name only; the panel resolves each new
+        //     address to a DeviceInformation — see ResolveLeAsync).
+        //   • "Classic inquiry" — not a watcher: the panel also runs
+        //     the classic bluetoothapis inquiry
+        //     (BluetoothService.ScanNearby, plain Win32, no WinRT
+        //     permission surface) and merges its results the same way.
+        // Permission gating is logged, never silent: every watcher's
+        // EnumerationCompleted / Stopped is logged with its Status,
+        // Start() failures log their HRESULT, and a watcher abort or
+        // an 0x80070005 raises AccessIssue so the panel can say that
+        // Windows may be blocking app access to Bluetooth.
+        // ---------------------------------------------------------------
+
+        /// <summary>Owns the discovery sources for one panel session:
+        /// four DeviceWatchers (classic/LE × paired/unpaired) plus the
+        /// LE advertisement watcher. Events fire on watcher threads —
+        /// subscribers must marshal to the UI thread themselves.</summary>
         public sealed class WatcherSession : IDisposable
         {
+            private const int E_ACCESSDENIED = unchecked((int)0x80070005);
+
             private readonly List<DeviceWatcher> _watchers = new();
+            private BluetoothLEAdvertisementWatcher? _advWatcher;
             private bool _disposed;
+
+            /// <summary>How many DeviceWatchers the session runs (the
+            /// advertisement watcher has no enumeration-complete concept
+            /// and is not counted).</summary>
+            public int WatcherCount => _watchers.Count;
 
             public event Action<BtDevice>? DeviceSeen;
             public event Action<string>? DeviceGone;
             public event Action? EnumerationDone;
+            public event Action<ulong, string>? AdvertisementSeen;
+            public event Action<string>? AccessIssue;
 
             public void Start()
             {
-                AddWatcher(BluetoothDevice.GetDeviceSelector(), "Classic");
-                AddWatcher(BluetoothLEDevice.GetDeviceSelector(), "LE");
+                AddWatcher(BluetoothDevice.GetDeviceSelectorFromPairingState(true), "Classic", "Paired list");
+                AddWatcher(BluetoothDevice.GetDeviceSelectorFromPairingState(false), "Classic", "Discovery");
+                AddWatcher(BluetoothLEDevice.GetDeviceSelectorFromPairingState(true), "LE", "Paired list");
+                AddWatcher(BluetoothLEDevice.GetDeviceSelectorFromPairingState(false), "LE", "Discovery");
+                StartAdvWatcher();
             }
 
-            private void AddWatcher(string selector, string kind)
+            public void Restart()
+            {
+                Stop();
+                if (!_disposed) Start();
+            }
+
+            private void AddWatcher(string selector, string kind, string source)
             {
                 try
                 {
                     var watcher = DeviceInformation.CreateWatcher(selector);
+                    int seenCount = 0;
                     watcher.Added += (s, info) =>
                     {
                         if (_disposed) return;
                         try
                         {
                             if (string.IsNullOrWhiteSpace(info.Name)) return; // unnamed LE noise
+                            seenCount++;
                             DeviceSeen?.Invoke(new BtDevice
                             {
                                 Id = info.Id,
                                 Name = info.Name,
                                 IsPaired = info.Pairing?.IsPaired ?? false,
                                 Kind = kind,
+                                Source = source,
                                 Info = info
                             });
                         }
-                        catch (Exception ex) { LogBt($"Watcher Added ({kind}) failed: {ex.Message}"); }
+                        catch (Exception ex) { LogBt($"Watcher Added ({kind}/{source}) failed: {ex.Message}"); }
                     };
                     watcher.Updated += (s, update) =>
                     {
                         if (_disposed) return;
-                        try
-                        {
-                            // Re-read through a fresh FindAll for this id is
-                            // overkill; pairing state changes arrive via
-                            // Updated — re-fetch the DeviceInformation.
-                            _ = RefreshOneAsync(update.Id, kind);
-                        }
-                        catch { }
+                        _ = RefreshOneAsync(update.Id, kind, source);
                     };
                     watcher.Removed += (s, update) => { if (!_disposed) DeviceGone?.Invoke(update.Id); };
-                    watcher.EnumerationCompleted += (s, e) => { if (!_disposed) EnumerationDone?.Invoke(); };
+                    watcher.EnumerationCompleted += (s, e) =>
+                    {
+                        LogBt($"Watcher {kind}/{source}: enumeration completed, Status={s.Status}, {seenCount} device(s) seen.");
+                        if (!_disposed) EnumerationDone?.Invoke();
+                    };
+                    watcher.Stopped += (s, e) =>
+                    {
+                        LogBt($"Watcher {kind}/{source}: stopped, Status={s.Status}.");
+                        if (!_disposed && s.Status == DeviceWatcherStatus.Aborted)
+                            AccessIssue?.Invoke($"The {kind} device watcher stopped abnormally (Status=Aborted).");
+                    };
                     _watchers.Add(watcher);
                     watcher.Start();
+                    LogBt($"Watcher {kind}/{source}: started.");
                 }
-                catch (Exception ex) { LogBt($"Watcher start ({kind}) failed: {ex.Message}"); }
+                catch (Exception ex)
+                {
+                    LogBt($"Watcher start ({kind}/{source}) failed: {ex.Message} (HRESULT 0x{ex.HResult:X8}).");
+                    if (ex.HResult == E_ACCESSDENIED)
+                        AccessIssue?.Invoke($"Windows denied the {kind} device watcher (access denied, 0x80070005).");
+                }
             }
 
-            private async Task RefreshOneAsync(string id, string kind)
+            private void StartAdvWatcher()
+            {
+                try
+                {
+                    var adv = new BluetoothLEAdvertisementWatcher { ScanningMode = BluetoothLEScanningMode.Active };
+                    adv.Received += (s, args) =>
+                    {
+                        if (_disposed) return;
+                        try
+                        {
+                            string name = args.Advertisement?.LocalName ?? "";
+                            if (string.IsNullOrWhiteSpace(name)) return; // unnamed advertisers are mostly noise
+                            AdvertisementSeen?.Invoke(args.BluetoothAddress, name);
+                        }
+                        catch (Exception ex) { LogBt($"AdvWatcher Received failed: {ex.Message}"); }
+                    };
+                    adv.Stopped += (s, args) =>
+                    {
+                        LogBt($"LE advertisement watcher stopped: error {args?.Error}.");
+                        if (!_disposed && args?.Error is BluetoothError.DisabledByPolicy or BluetoothError.DisabledByUser)
+                            AccessIssue?.Invoke($"The LE advertisement watcher was stopped ({args.Error}).");
+                    };
+                    _advWatcher = adv;
+                    adv.Start();
+                    LogBt("LE advertisement watcher started (active scanning).");
+                }
+                catch (Exception ex)
+                {
+                    LogBt($"AdvWatcher start failed: {ex.Message} (HRESULT 0x{ex.HResult:X8}).");
+                    if (ex.HResult == E_ACCESSDENIED)
+                        AccessIssue?.Invoke("Windows denied the LE advertisement watcher (access denied, 0x80070005).");
+                }
+            }
+
+            private async Task RefreshOneAsync(string id, string kind, string source)
             {
                 try
                 {
@@ -307,6 +553,7 @@ namespace GrouvyaDesktop.Services
                         Name = info.Name ?? "",
                         IsPaired = info.Pairing?.IsPaired ?? false,
                         Kind = kind,
+                        Source = source,
                         Info = info
                     });
                 }
@@ -321,6 +568,8 @@ namespace GrouvyaDesktop.Services
                     catch { }
                 }
                 _watchers.Clear();
+                try { _advWatcher?.Stop(); } catch { }
+                _advWatcher = null;
             }
 
             public void Dispose()

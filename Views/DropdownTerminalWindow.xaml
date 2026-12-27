@@ -91,6 +91,13 @@
                     <Button x:Name="BtnTermPromptColor" Click="BtnTermPromptColor_Click" Padding="8,4" Margin="0,0,4,0" BorderThickness="1" Cursor="Hand" ToolTip="Change Prompt &amp; Accent Colour"/>
                     <Button x:Name="BtnTermErrorColor" Click="BtnTermErrorColor_Click" Padding="8,4" Margin="0,0,4,0" BorderThickness="1" Cursor="Hand" ToolTip="Change Error Colour"/>
                     <Button x:Name="BtnTermResetStyle" Click="BtnTermResetStyle_Click" Content="Reset Style" Padding="8,4" BorderThickness="1" Cursor="Hand"/>
+                    <!-- 19.9.0: named colour schemes + background opacity -->
+                    <TextBlock x:Name="LblTermScheme" Text="Scheme:" FontSize="11.5" VerticalAlignment="Center" Margin="10,0,6,0"/>
+                    <ComboBox x:Name="CmbTermScheme" Width="122" Padding="6,3" Margin="0,0,6,0"
+                              SelectionChanged="CmbTermScheme_SelectionChanged" ToolTip="Terminal Colour Scheme (background + ANSI palette)"/>
+                    <TextBlock x:Name="LblTermOpacity" Text="Opacity:" FontSize="11.5" VerticalAlignment="Center" Margin="4,0,6,0"/>
+                    <Slider x:Name="SldTermOpacity" Width="80" Minimum="55" Maximum="100" VerticalAlignment="Center"
+                            ValueChanged="SldTermOpacity_ValueChanged" ToolTip="Terminal Background Opacity (55–100%)"/>
                 </WrapPanel>
                 <WrapPanel x:Name="SnippetsBar" Orientation="Horizontal" Margin="0,6,0,0" VerticalAlignment="Center"/>
             </StackPanel>

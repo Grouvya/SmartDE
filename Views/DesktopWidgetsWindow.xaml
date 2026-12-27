@@ -36,8 +36,11 @@
                             Padding="6,3" Margin="0,0,3,0" BorderThickness="1" Cursor="Hand" ToolTip="Start / Pause Stopwatch"/>
                     <Button x:Name="BtnTimerReset" Click="BtnTimerReset_Click" Content="&#xE72C;" FontFamily="{StaticResource IconFont}"
                             Padding="6,3" Margin="0,0,3,0" BorderThickness="1" Cursor="Hand" ToolTip="Reset Stopwatch"/>
-                    <Button x:Name="BtnWidgetCollapse" Click="BtnWidgetCollapse_Click" Content="—" FontSize="10"
-                            Padding="6,2" BorderThickness="1" Cursor="Hand" ToolTip="Collapse / Expand Widgets"/>
+                    <!-- 19.9.0: the old collapse button is gone (widgets
+                         always show their full content); in its place, Pin
+                         locks the panel where it sits. -->
+                    <Button x:Name="BtnWidgetPin" Click="BtnWidgetPin_Click" Content="&#xE718;" FontFamily="{StaticResource IconFont}" FontSize="10"
+                            Padding="6,2" BorderThickness="1" Cursor="Hand" ToolTip="Pin Widgets in Place"/>
                 </StackPanel>
             </Grid>
 

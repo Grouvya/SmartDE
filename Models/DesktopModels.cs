@@ -34,6 +34,10 @@ namespace GrouvyaDesktop.Models
         public bool EnableAiAbstractBg { get; set; } = false;
         public string AiAbstractBgPrompt { get; set; } = "neon aurora ocean";
         public bool UseMonochromeIcons { get; set; } = false;
+        public string IconTintColor { get; set; } = "#7C3AED"; // 19.9.0 (item D): icon tint colour for Smart DE's menus + desktop icons (incl. inside fences)
+        public int IconTintStrength { get; set; } = 0; // 19.9.0 (item D): 0–100; 0 = off, icons untouched. One shared setting drives menus, desktop and fences.
+        public List<DesktopFence> DesktopFences { get; set; } = new(); // 19.9.0 (item E): desktop fence containers; membership lives here (icon paths per fence) — the single source of truth
+        public bool FencesLocked { get; set; } = false; // 19.9.0 (item E): global fence lock — no move/resize/rename/create/delete, no icon drag in/out
         public bool EnableSnapAssist { get; set; } = true;
         public bool EnableWindowAnimations { get; set; } = true;
         public bool StartWithWindows { get; set; } = false;
@@ -44,6 +48,9 @@ namespace GrouvyaDesktop.Models
         public bool ShowStoreApps { get; set; } = true;
         public List<string> RunHistory { get; set; } = new();
         public bool ShowDesktopWidgets { get; set; } = false;
+        public bool WidgetsPanelPinned { get; set; } = false; // 19.9.0: the desktop widgets panel is pinned in place (drag disabled) — the panel is the one desktop widget surface, so the pin is stored for it
+        public double WidgetsPanelLeft { get; set; } = double.NaN; // 19.9.0: last widgets-panel position (NaN = never moved, use the default spot); saved so a pinned panel is still where she left it after a restart
+        public double WidgetsPanelTop { get; set; } = double.NaN;
         public string StickyNoteText { get; set; } = "Welcome to Smart DE!\n• Drag icons between Desktop, Menu & Dock\n• Alt+Space: Search   Ctrl+`: Terminal   Alt+Q: Quick Settings";
         public Dictionary<int, string> WorkspaceNames { get; set; } = new()
         {
@@ -63,6 +70,8 @@ namespace GrouvyaDesktop.Models
         public string TerminalTextColor { get; set; } = "#E2E8F0";
         public string TerminalPromptColor { get; set; } = "#38BDF8";
         public string TerminalErrorColor { get; set; } = "#FB7185";
+        public string TerminalSchemeName { get; set; } = "Grouvya Dark"; // 19.9.0: named terminal colour scheme (Services/TerminalColorSchemes.cs) — drives the console background + the 16-colour ANSI palette; picking a scheme also writes its text/prompt/error colours into the three fields above
+        public int TerminalOpacityPercent { get; set; } = 100; // 19.9.0: terminal background translucency (55–100); 100 = fully opaque
         public List<string> TrayIconOrder { get; set; } = new();
         public List<string> HiddenTrayIcons { get; set; } = new();
         public List<AppSnapRule> AppSnapRules { get; set; } = new();
@@ -125,6 +134,25 @@ namespace GrouvyaDesktop.Models
         public double StickyNoteFontSize { get; set; } = 12.5;
     }
 
+    /// <summary>
+    /// A desktop fence (19.9.0, item E): a titled, translucent container on
+    /// the desktop holding a subset of the desktop icons. Membership is
+    /// stored HERE as the icons' full paths — the single source of truth
+    /// (desktop rendering, drag in/out and search all read it from here).
+    /// Geometry is in DIPs relative to the desktop canvas, already offset
+    /// for the Top Bar reserved area the same way free icon positions are.
+    /// </summary>
+    public class DesktopFence
+    {
+        public string Id { get; set; } = Guid.NewGuid().ToString("N");
+        public string Title { get; set; } = "New Fence";
+        public double X { get; set; }
+        public double Y { get; set; }
+        public double Width { get; set; } = 340;
+        public double Height { get; set; } = 230;
+        public List<string> IconPaths { get; set; } = new();
+    }
+
     public class ScheduledTaskItem
     {
         public string TimeHHmm { get; set; } = "09:00";
@@ -180,6 +208,10 @@ namespace GrouvyaDesktop.Models
         public string TargetPath { get; set; } = "";
         public string Arguments { get; set; } = "";
         public string Category { get; set; } = "App";
+        /// <summary>19.9.0 (item F): for search results that live inside a
+        /// desktop grouping — "in Fence: Games", "in Stack: Utilities",
+        /// "on Desktop". Empty for ordinary app results.</summary>
+        public string MembershipLabel { get; set; } = "";
         public ImageSource? Icon { get; set; }
         public bool IsSystemItem { get; set; }
     }

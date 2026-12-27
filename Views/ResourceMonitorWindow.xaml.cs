@@ -170,6 +170,15 @@ namespace GrouvyaDesktop.Views
 
         private async void ScanStorageAsync()
         {
+            // async-void guard (19.8.7 sweep): a scan failure must land in the
+            // status line, not escape to the app-level handler and leave the
+            // window stuck on "Scanning…" forever.
+            try { await ScanStorageCoreAsync(); }
+            catch (Exception ex) { TxtCleanupStatus.Text = $"Storage scan failed: {ex.Message}"; }
+        }
+
+        private async System.Threading.Tasks.Task ScanStorageCoreAsync()
+        {
             TxtCleanupStatus.Text = "Scanning user folders and temp storage...";
             CleanupListPanel.Children.Clear();
             var (folders, tempBytes) = await System.Threading.Tasks.Task.Run(() =>
@@ -217,6 +226,12 @@ namespace GrouvyaDesktop.Views
 
         private async void BtnScanLargeFiles_Click(object sender, RoutedEventArgs e)
         {
+            try { await ScanLargeFilesCoreAsync(); }
+            catch (Exception ex) { TxtCleanupStatus.Text = $"Large-file scan failed: {ex.Message}"; }
+        }
+
+        private async System.Threading.Tasks.Task ScanLargeFilesCoreAsync()
+        {
             TxtCleanupStatus.Text = "Scanning for files larger than 100 MB...";
             CleanupListPanel.Children.Clear();
             var files = await System.Threading.Tasks.Task.Run(() => StorageCleanupService.GetLargestUserFiles(15, 100L * 1024 * 1024));
@@ -245,6 +260,12 @@ namespace GrouvyaDesktop.Views
         }
 
         private async void BtnCleanTemp_Click(object sender, RoutedEventArgs e)
+        {
+            try { await CleanTempCoreAsync(); }
+            catch (Exception ex) { TxtCleanupStatus.Text = $"Temp cleanup failed: {ex.Message}"; }
+        }
+
+        private async System.Threading.Tasks.Task CleanTempCoreAsync()
         {
             TxtCleanupStatus.Text = "Cleaning temporary files...";
             var (count, freed) = await System.Threading.Tasks.Task.Run(() => StorageCleanupService.CleanTempFiles());

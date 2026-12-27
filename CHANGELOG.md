@@ -1,5 +1,154 @@
 # Smart DE — Changelog
 
+## What's new in 19.9.2
+
+Fence dragging, fixed properly:
+
+- **Drag icons inside fences** — you can now rearrange icons within
+  a fence: drag an icon to a different spot inside its fence and it
+  stays there (the order is saved). Dragging in from the desktop and
+  dragging back out work as before, in both desktop modes.
+- **No more accidental launches while dragging** — clicking an icon
+  once and then quickly dragging it no longer opens the app
+  mid-drag; double-clicking still opens it, as you'd expect.
+- **Locked fences now say so** — if fences are locked, trying to drag
+  an icon in or out tells you (and a note is written to the app log)
+  instead of silently doing nothing. Every fence drag outcome —
+  accepted, refused, dropped — is in the app log now, so any future
+  drag problem can be diagnosed from the log alone.
+- **Config safety** — if your settings file ever gets corrupted,
+  Smart DE now keeps a copy (`config.json.bad`) before falling back
+  to defaults, and a failed settings save is written to the app log
+  instead of being lost silently.
+
+## What's new in 19.9.1
+
+Fixes for the two 19.9.0 features that didn't work, plus a tidy-up:
+
+- **Fences work in Stacks mode too** — in 19.9.0, fences only existed
+  on the free-icon desktop: if your icons were grouped into Smart
+  Category Stacks, "New Fence" silently did nothing. Fences now
+  appear in both desktop modes; in Stacks mode, right-click an icon
+  inside a stack → "Add to Fence" (or drag it onto the fence).
+  Creating a fence is now logged, and if creation ever fails you'll
+  get a message instead of silence.
+- **Icon Tint actually tints** — the tint is now blended straight
+  into the icon pixels, so the colour and strength you pick in
+  Settings → Appearance are exactly what you see, in menus and on the
+  desktop. 100% is unmistakable; 0% is untouched icons, as before.
+- **Duplicate buttons removed** — Settings had two "About Me" buttons
+  (the sidebar one is the keeper) and two Emoji Folder Icon buttons;
+  the Start Menu listed User Folder / Windows Settings / Control
+  Panel twice (they stay in the Quick System strip at the top); and
+  the Wi-Fi/Bluetooth panels could show two buttons for the same
+  Windows Settings page (the panel footer's button is the keeper).
+  Nothing was the only way to reach a feature — every action is still
+  exactly where you'd expect it.
+
+## What's new in 19.9.0
+
+The big visual release — four new themes, a smoother dock, desktop
+fences, and search that looks inside your groups:
+
+- **Four new themes** — Aurora (teal-to-violet glass), Midnight
+  (true-black with a neon accent), Blush (warm rose-gold) and Sage
+  (calm green-grey), next to the existing light and dark themes in
+  Settings → Appearance. Each theme also tunes how strongly your
+  wallpaper is dimmed behind panels, and Midnight suggests its neon
+  accent when you switch to it.
+- **Dock, menu & terminal polish** — the dock now magnifies smoothly as
+  your cursor moves across it (with a subtle icon reflection), the
+  Start Menu opens with a soft staggered fade, has a Places column and
+  a glowing search box, and the terminal gets its own colour schemes
+  (Grouvya Dark / Grouvya Light), pill-shaped tabs, adjustable
+  transparency and a springy dropdown.
+- **Desktop Fences** — right-click the desktop → "New Fence" to create
+  a titled container; drag icons in and out, rename it, resize it,
+  organise it, and lock all fences from Settings when they're just
+  right. Discarding a fence returns its icons to the desktop.
+- **Icon Tint** — one Appearance setting washes the icons in Smart DE's
+  menus AND on the desktop (fences included) with a colour of your
+  choice, at the strength you choose. 0% = untouched icons.
+- **Search inside groups** — Start Menu search now also finds icons
+  that live inside a Fence or a Stack, and tells you where they live
+  ("in Fence: Games"). Collapsed groups are searched too.
+- **Widget pinning** — the desktop widgets panel can be pinned in place
+  (pin button in its header) so it never gets dragged by accident; its
+  position is now remembered, and the old collapse button is gone.
+- **Tray quit & kill** — right-click a tray icon in the Top Bar to quit
+  that app gracefully, or force-kill it if it won't close (with a
+  confirmation). System processes are protected and can't be touched.
+- **Window-shake fix** — windows no longer jitter or fight the Top Bar
+  and Dock when they're dragged or snapped near the screen edges.
+
+## What's new in 19.8.7
+
+A bug-fix release:
+
+- **Fixed the Dock deforming when auto-hide is turned off** — with
+  "Auto-Hide Bottom Dock" disabled, the dock could collapse into a flat,
+  squashed strip with clipped icons. The dock now always keeps its full
+  height and layout in both modes; auto-hide only changes whether it
+  slides away, nothing else.
+- **Under-the-hood hardening** — a full code review pass: the Resource
+  Monitor's storage scans can no longer leave the window stuck on
+  "Scanning…" if a scan fails, and your settings file is now saved
+  atomically, so Smart DE being closed at the wrong moment can no longer
+  corrupt it and reset everything to defaults.
+
+## What's new in 19.8.6
+
+Three fixes from real-world testing: a new rule for the taskbar-restore
+button, a rebuilt Wi-Fi engine, and a Bluetooth scan that actually finds
+devices.
+
+- **"Restore Windows Taskbar & Exit" is now disabled while the Smart DE
+  service is installed** — greyed out in Settings and in the Top Bar user
+  menu, with a short note explaining why. The moment you uninstall the
+  service (Settings → Windows Service), the button comes back — no app
+  restart needed. While the service is installed, closing Smart DE also
+  leaves the Windows taskbar as it is. Plain behaviour is otherwise
+  unchanged: with no service installed, exit restores the taskbar as
+  before.
+- **Wi-Fi rebuilt on the modern Windows Wi-Fi engine** — the same
+  Windows radio technology that works reliably for Bluetooth on your PC
+  now runs the Wi-Fi panel too: radio on/off, scanning, connecting with
+  a password, disconnecting. Connect results are real (Windows reports
+  success or exactly why not — wrong password, out of range, timed
+  out), and if Windows refuses the modern engine, the panel explains
+  why and falls back to the classic engine instead of failing quietly.
+- **Bluetooth discovery fixed** — the old scan could only ever list
+  devices Windows already knew, so new devices never appeared. The scan
+  now combines four sources (paired devices, unpaired classic and LE
+  discovery, LE advertisements, and a classic Windows inquiry), each
+  device labelled with how it was found, plus a Rescan button. Pairing
+  works from the discovered list, and if Windows is blocking app access
+  to Bluetooth, the panel says so and offers a button to the right
+  Settings page.
+
+## What's new in 19.8.5
+
+A startup-reliability fix.
+
+- **Fixed: the app could fail to start at all in 19.8.4** — on some
+  machines double-clicking the exe did literally nothing: no window, no
+  error. Startup is now protected end to end, and the packaging is back
+  to exactly the 19.8.3 recipe that started reliably (the 19.8.4 build
+  had quietly changed how the single-file exe is packed, in the same
+  release that added the Bluetooth support).
+- **If it ever fails to start again, it now leaves a
+  `startup-crash.txt`** — next to the exe (and a copy in the Windows
+  temp folder). The file records every launch and the full text of any
+  startup error, so a failed start is never invisible again: send us
+  that file and we can see exactly what happened.
+- **Bluetooth stays, but loads later** — the Windows Bluetooth support
+  added in 19.8.4 is now only loaded when you actually open the
+  Bluetooth panel, never while the app is starting.
+
+Everything else is unchanged from 19.8.4 (shell mode removed, Explorer
+never auto-started, first-run autostart question, Win-key block toggle,
+Wi-Fi and Bluetooth panels).
+
 ## What's new in 19.8.4
 
 A direction release: Smart DE stops trying to replace the Windows shell and

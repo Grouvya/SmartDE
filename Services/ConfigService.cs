@@ -32,7 +32,17 @@ namespace GrouvyaDesktop.Services
                     }
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                // 19.9.2: a corrupt config used to fall back to factory
+                // defaults SILENTLY, and the Save() below then overwrote
+                // the file — every setting, pin, fence and layout gone
+                // with no trace of why. Now the failure is logged and
+                // the bad file is preserved as config.json.bad so the
+                // settings are recoverable by hand.
+                AppLog.Write($"Config: LOAD FAILED ({ex.GetType().Name}: {ex.Message}) — falling back to defaults; original preserved as config.json.bad.");
+                try { if (File.Exists(ConfigPath)) File.Copy(ConfigPath, ConfigPath + ".bad", overwrite: true); } catch { }
+            }
 
             Current = CreateDefaultConfig();
             Save();
@@ -44,9 +54,23 @@ namespace GrouvyaDesktop.Services
             {
                 Directory.CreateDirectory(ConfigDir);
                 var json = JsonSerializer.Serialize(Current, new JsonSerializerOptions { WriteIndented = true });
-                File.WriteAllText(ConfigPath, json);
+                // Atomic swap (19.8.7 sweep): write to a temp file, then move it
+                // over config.json. Save() runs on every settings change, and a
+                // process kill mid-write previously truncated config.json —
+                // the next Load() then fell back to factory defaults and every
+                // setting, pin and layout was lost.
+                string tmpPath = ConfigPath + ".tmp";
+                File.WriteAllText(tmpPath, json);
+                File.Move(tmpPath, ConfigPath, overwrite: true);
             }
-            catch { }
+            catch (Exception ex)
+            {
+                // 19.9.2: a failed save (disk full, AV lock) used to be
+                // invisible — the setting appeared to change and was
+                // gone after restart. Log it (AppLog can never throw,
+                // so this adds no new failure path).
+                AppLog.Write($"Config: SAVE FAILED ({ex.GetType().Name}: {ex.Message}).");
+            }
         }
 
         public static void ExportToFile(string path)
@@ -97,6 +121,15 @@ namespace GrouvyaDesktop.Services
             cfg.LastSessionApps ??= new();
             cfg.TextSnippets ??= new() { [";date"] = "{date}", [";uuid"] = "{uuid}", [";sig"] = "Best regards, {user}" };
             cfg.FavoriteApps ??= new();
+            cfg.DesktopFences ??= new();
+            foreach (var fence in cfg.DesktopFences)
+            {
+                fence.IconPaths ??= new();
+                if (string.IsNullOrWhiteSpace(fence.Id)) fence.Id = Guid.NewGuid().ToString("N");
+                if (string.IsNullOrWhiteSpace(fence.Title)) fence.Title = "Fence";
+                if (fence.Width < 120) fence.Width = 340;
+                if (fence.Height < 90) fence.Height = 230;
+            }
             return cfg;
         }
 
