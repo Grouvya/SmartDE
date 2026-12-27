@@ -54,8 +54,20 @@ namespace GrouvyaDesktop.Views
                     QuickLookRequested?.Invoke(_lastClickedPath);
                     e.Handled = true;
                 }
+                else if (e.Key == Key.F && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
+                {
+                    DesktopSearchBar.Background = ThemeEngine.PanelBgBrush;
+                    DesktopSearchBar.BorderBrush = ThemeEngine.AccentBrush;
+                    TxtDesktopSearch.Foreground = ThemeEngine.TextBrush;
+                    TxtDesktopSearch.CaretBrush = ThemeEngine.TextBrush;
+                    BtnCloseDesktopSearch.Foreground = ThemeEngine.TextSecondaryBrush;
+                    DesktopSearchBar.Visibility = Visibility.Visible;
+                    TxtDesktopSearch.Focus();
+                    TxtDesktopSearch.SelectAll();
+                    e.Handled = true;
+                }
             };
-            ThemeEngine.ThemeChanged += () => Dispatcher.Invoke(RefreshIcons);
+            ThemeEngine.ThemeChanged += () => Dispatcher.BeginInvoke(RefreshIcons);
             ApplyDesktopWallpaper();
             RefreshIcons();
         }
@@ -823,7 +835,7 @@ namespace GrouvyaDesktop.Views
                 if (!isShellItem)
                 {
                     var miExplorer = new MenuItem { Header = "Show in Explorer" };
-                    miExplorer.Click += (_, _) => Win32ShellService.Launch("explorer.exe", $"/select,\"{item.FullPath}\"");
+                    miExplorer.Click += (_, _) => Win32ShellService.RevealInFileManager(item.FullPath);
                     menu.Items.Add(miExplorer);
                 }
 
@@ -1005,28 +1017,40 @@ namespace GrouvyaDesktop.Views
         private Border CreateFenceElement(DesktopFence fence, List<DesktopIconItem> memberItems)
         {
             bool locked = ConfigService.Current.FencesLocked;
+            bool classic = ThemeEngine.IsClassicRetroMode;
             var root = new Border
             {
                 Width = fence.Width,
-                Height = fence.Height,
-                CornerRadius = new CornerRadius(12),
-                Background = ThemeEngine.SurfaceBrush,
+                Height = fence.IsCollapsed ? double.NaN : fence.Height,
+                CornerRadius = new CornerRadius(classic ? 10 : 15),
+                Background = ThemeEngine.PanelBgBrush,
                 BorderBrush = ThemeEngine.BorderBrush,
-                BorderThickness = new Thickness(1),
+                BorderThickness = new Thickness(classic ? 2 : 1),
                 Tag = fence,
-                AllowDrop = true
+                AllowDrop = true,
+                Effect = classic
+                    ? ThemeEngine.CreateClassicShadowEffect()
+                    : new System.Windows.Media.Effects.DropShadowEffect
+                    {
+                        Color = Colors.Black,
+                        BlurRadius = 18,
+                        ShadowDepth = 4,
+                        Opacity = 0.36
+                    }
             };
             var grid = new Grid();
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             root.Child = grid;
 
-            // Header (title + count) — drag handle, rename target, menu host.
+            // Header (title + count pill) — drag handle, rename target, menu host.
             var header = new Border
             {
-                Background = ThemeEngine.ChipBrush,
-                CornerRadius = new CornerRadius(12, 12, 0, 0),
-                Padding = new Thickness(10, 6, 10, 6),
+                Background = classic ? ThemeEngine.BrushFromHex("#F3B755") : ThemeEngine.SurfaceBrush,
+                BorderBrush = ThemeEngine.BorderBrush,
+                BorderThickness = new Thickness(0, 0, 0, classic ? 2 : 1),
+                CornerRadius = new CornerRadius(classic ? 8 : 15, classic ? 8 : 15, 0, 0),
+                Padding = new Thickness(14, 9, 14, 9),
                 Cursor = locked ? Cursors.Arrow : Cursors.SizeAll
             };
             var headerGrid = new Grid();
@@ -1037,20 +1061,60 @@ namespace GrouvyaDesktop.Views
                 Text = fence.Title,
                 FontSize = 12.5,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = ThemeEngine.TextBrush,
+                Foreground = classic ? Brushes.Black : ThemeEngine.TextBrush,
                 VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis
             };
             headerGrid.Children.Add(titleText);
-            var countText = new TextBlock
+            if (classic)
             {
-                Text = memberItems.Count.ToString(),
-                FontSize = 11,
-                Foreground = ThemeEngine.TextSecondaryBrush,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            Grid.SetColumn(countText, 1);
-            headerGrid.Children.Add(countText);
+                var retroDots = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                retroDots.Children.Add(new Border
+                {
+                    CornerRadius = new CornerRadius(6),
+                    Background = ThemeEngine.SurfaceBrush,
+                    BorderBrush = ThemeEngine.BorderBrush,
+                    BorderThickness = new Thickness(1.2),
+                    Padding = new Thickness(6, 1, 6, 1),
+                    Margin = new Thickness(0, 0, 6, 0),
+                    Child = new TextBlock { Text = memberItems.Count.ToString(), FontSize = 9.5, FontWeight = FontWeights.Bold, Foreground = ThemeEngine.TextBrush }
+                });
+                foreach (var glyph in new[] { "○", "○", "✕" })
+                {
+                    retroDots.Children.Add(new Border
+                    {
+                        Width = 14,
+                        Height = 14,
+                        CornerRadius = new CornerRadius(7),
+                        Background = ThemeEngine.SurfaceBrush,
+                        BorderBrush = ThemeEngine.BorderBrush,
+                        BorderThickness = new Thickness(1.2),
+                        Margin = new Thickness(2, 0, 0, 0),
+                        Child = new TextBlock { Text = glyph, FontSize = 8, FontWeight = FontWeights.Bold, Foreground = ThemeEngine.TextBrush, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
+                    });
+                }
+                Grid.SetColumn(retroDots, 1);
+                headerGrid.Children.Add(retroDots);
+            }
+            else
+            {
+                var countPill = new Border
+                {
+                    CornerRadius = new CornerRadius(8),
+                    Background = ThemeEngine.AccentBrush,
+                    Padding = new Thickness(7, 1.5, 7, 1.5),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Child = new TextBlock
+                    {
+                        Text = memberItems.Count.ToString("D2"),
+                        FontSize = 10,
+                        FontWeight = FontWeights.Bold,
+                        Foreground = ThemeEngine.ContrastOnAccentBrush
+                    }
+                };
+                Grid.SetColumn(countPill, 1);
+                headerGrid.Children.Add(countPill);
+            }
             header.Child = headerGrid;
             Grid.SetRow(header, 0);
             grid.Children.Add(header);
@@ -1073,7 +1137,8 @@ namespace GrouvyaDesktop.Views
             {
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-                Content = contentPanel
+                Content = contentPanel,
+                Visibility = fence.IsCollapsed ? Visibility.Collapsed : Visibility.Visible
             };
             Grid.SetRow(scroll, 1);
             grid.Children.Add(scroll);
@@ -1221,6 +1286,15 @@ namespace GrouvyaDesktop.Views
                 var miRename = new MenuItem { Header = "Rename Fence", IsEnabled = !locked };
                 miRename.Click += (_, _) => BeginFenceRename(fence, titleText);
                 menu.Items.Add(miRename);
+                var miRoll = new MenuItem { Header = fence.IsCollapsed ? "Expand Fence" : "Roll Up Fence" };
+                miRoll.Click += (_, _) =>
+                {
+                    fence.IsCollapsed = !fence.IsCollapsed;
+                    scroll.Visibility = fence.IsCollapsed ? Visibility.Collapsed : Visibility.Visible;
+                    root.Height = fence.IsCollapsed ? double.NaN : fence.Height;
+                    ConfigService.Save();
+                };
+                menu.Items.Add(miRoll);
                 var miOrganise = new MenuItem { Header = "Organise Icons", IsEnabled = !locked };
                 miOrganise.Click += (_, _) => OrganiseFence(fence);
                 menu.Items.Add(miOrganise);
@@ -1471,7 +1545,7 @@ namespace GrouvyaDesktop.Views
             // the guaranteed Start Menu entry) is how a window is opened:
             // a deliberate click only, through the hardened Launch path.
             var miExplorer = new MenuItem { Header = "Open File Explorer" };
-            miExplorer.Click += (_, _) => Win32ShellService.Launch("explorer.exe");
+            miExplorer.Click += (_, _) => Win32ShellService.OpenFolder();
             menu.Items.Add(miExplorer);
 
             var miSettings = new MenuItem { Header = "Windows Settings" };
@@ -1487,11 +1561,11 @@ namespace GrouvyaDesktop.Views
             menu.Items.Add(miGod);
 
             var miPersonalize = new MenuItem { Header = "Personalize" };
-            miPersonalize.Click += (_, _) => Win32ShellService.Launch("ms-settings:personalization");
+            miPersonalize.Click += (_, _) => Win32ShellService.OpenWindowsSettings("ms-settings:personalization");
             menu.Items.Add(miPersonalize);
 
             var miDisplay = new MenuItem { Header = "Display Settings" };
-            miDisplay.Click += (_, _) => Win32ShellService.Launch("ms-settings:display");
+            miDisplay.Click += (_, _) => Win32ShellService.OpenWindowsSettings("ms-settings:display");
             menu.Items.Add(miDisplay);
 
             DesktopCanvas.ContextMenu = menu;
@@ -1766,6 +1840,52 @@ namespace GrouvyaDesktop.Views
                 // pattern); the drop itself stays best-effort.
                 AppLog.Write($"Desktop: text drop could not create a file ({ex.GetType().Name}: {ex.Message}).");
             }
+        }
+
+        private void TxtDesktopSearch_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            string q = (TxtDesktopSearch.Text ?? "").Trim();
+            foreach (UIElement child in DesktopCanvas.Children)
+            {
+                if (string.IsNullOrEmpty(q))
+                {
+                    child.Opacity = 1.0;
+                    continue;
+                }
+                string label = ExtractChildText(child);
+                child.Opacity = label.Contains(q, StringComparison.OrdinalIgnoreCase) ? 1.0 : 0.22;
+            }
+        }
+
+        private static string ExtractChildText(DependencyObject obj)
+        {
+            if (obj is TextBlock tb && !string.IsNullOrEmpty(tb.Text)) return tb.Text;
+            int count = VisualTreeHelper.GetChildrenCount(obj);
+            for (int i = 0; i < count; i++)
+            {
+                string t = ExtractChildText(VisualTreeHelper.GetChild(obj, i));
+                if (!string.IsNullOrEmpty(t)) return t;
+            }
+            return "";
+        }
+
+        private void TxtDesktopSearch_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Escape)
+            {
+                CloseDesktopSearch();
+                e.Handled = true;
+            }
+        }
+
+        private void BtnCloseDesktopSearch_Click(object sender, RoutedEventArgs e) => CloseDesktopSearch();
+
+        private void CloseDesktopSearch()
+        {
+            TxtDesktopSearch.Text = "";
+            DesktopSearchBar.Visibility = Visibility.Collapsed;
+            foreach (UIElement child in DesktopCanvas.Children)
+                child.Opacity = 1.0;
         }
     }
 }

@@ -42,9 +42,9 @@
     <!-- Motion scale (19.9.0): the one shared duration set. Code reads the
          same values via UiAnimationHelper constants; both are gated by
          MotionSettings (Smart DE setting AND Windows' animation setting). -->
-    <Duration x:Key="MotionFast">0:0:0.12</Duration>
-    <Duration x:Key="MotionStandard">0:0:0.18</Duration>
-    <Duration x:Key="MotionSlow">0:0:0.28</Duration>
+    <Duration x:Key="MotionFast">0:0:0.09</Duration>
+    <Duration x:Key="MotionStandard">0:0:0.135</Duration>
+    <Duration x:Key="MotionSlow">0:0:0.20</Duration>
 
     <!-- Theme-dependent brush seeds (dark theme; ThemeEngine refreshes them) -->
     <SolidColorBrush x:Key="HoverChipBrush" Color="#24FFFFFF"/>

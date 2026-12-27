@@ -24,6 +24,8 @@ namespace GrouvyaDesktop.Views
         private readonly TextBlock _lblHint;
         private readonly TextBlock _lblOpen;
         private readonly Button _btnBrowse;
+        private readonly Button _btnClearHist;
+        private readonly CheckBox _chkAdmin;
         private readonly Button _btnOk;
         private readonly Button _btnCancel;
 
@@ -31,7 +33,7 @@ namespace GrouvyaDesktop.Views
         {
             Title = "Run";
             Width = 470;
-            Height = 232;
+            Height = 262;
             WindowStyle = WindowStyle.None;
             AllowsTransparency = true;
             Background = Brushes.Transparent;
@@ -55,6 +57,7 @@ namespace GrouvyaDesktop.Views
             };
 
             var panel = new StackPanel();
+            panel.Children.Add(new Border { Height = 1, Margin = new Thickness(14, -15, 14, 14), Background = new SolidColorBrush(Color.FromArgb(34, 255, 255, 255)), IsHitTestVisible = false });
 
             _lblTitle = new TextBlock { Text = "Run", FontSize = 15, FontWeight = FontWeights.SemiBold };
             panel.Children.Add(_lblTitle);
@@ -98,11 +101,35 @@ namespace GrouvyaDesktop.Views
             inputRow.Children.Add(_btnBrowse);
             panel.Children.Add(inputRow);
 
+            _chkAdmin = new CheckBox
+            {
+                Content = "Run as Administrator",
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 10, 0, 0)
+            };
+            panel.Children.Add(_chkAdmin);
+
+            var footerGrid = new Grid { Margin = new Thickness(0, 12, 0, 0) };
+            _btnClearHist = new Button
+            {
+                Content = "Clear History",
+                Padding = new Thickness(10, 5, 10, 5),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                BorderThickness = new Thickness(1),
+                Cursor = Cursors.Hand
+            };
+            _btnClearHist.Click += (_, _) =>
+            {
+                ConfigService.Current.RunHistory.Clear();
+                ConfigService.Save();
+                _combo.Items.Clear();
+            };
+            footerGrid.Children.Add(_btnClearHist);
+
             var btnRow = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
-                HorizontalAlignment = HorizontalAlignment.Right,
-                Margin = new Thickness(0, 14, 0, 0)
+                HorizontalAlignment = HorizontalAlignment.Right
             };
             _btnCancel = new Button
             {
@@ -125,7 +152,8 @@ namespace GrouvyaDesktop.Views
             };
             _btnOk.Click += (_, _) => Execute();
             btnRow.Children.Add(_btnOk);
-            panel.Children.Add(btnRow);
+            footerGrid.Children.Add(btnRow);
+            panel.Children.Add(footerGrid);
 
             _root.Child = panel;
             Content = _root;
@@ -147,6 +175,11 @@ namespace GrouvyaDesktop.Views
             _combo.Items.Clear();
             foreach (var h in ConfigService.Current.RunHistory)
                 _combo.Items.Add(h);
+            foreach (var preset in new[] { "wt", "powershell", "cmd", "taskmgr", "regedit", "services.msc", "control", "ms-settings:" })
+            {
+                if (!ConfigService.Current.RunHistory.Contains(preset, StringComparer.OrdinalIgnoreCase))
+                    _combo.Items.Add(preset);
+            }
             _combo.Text = "";
             Show();
             UiAnimationHelper.AnimatePopIn(this, 140);
@@ -167,6 +200,10 @@ namespace GrouvyaDesktop.Views
             _btnBrowse.Background = ThemeEngine.SurfaceBrush;
             _btnBrowse.Foreground = ThemeEngine.TextBrush;
             _btnBrowse.BorderBrush = ThemeEngine.BorderBrush;
+            _chkAdmin.Foreground = ThemeEngine.TextBrush;
+            _btnClearHist.Background = ThemeEngine.SurfaceBrush;
+            _btnClearHist.Foreground = ThemeEngine.TextSecondaryBrush;
+            _btnClearHist.BorderBrush = ThemeEngine.BorderBrush;
             _btnCancel.Background = ThemeEngine.SurfaceBrush;
             _btnCancel.Foreground = ThemeEngine.TextBrush;
             _btnCancel.BorderBrush = ThemeEngine.BorderBrush;
@@ -247,8 +284,9 @@ namespace GrouvyaDesktop.Views
             while (hist.Count > 15) hist.RemoveAt(hist.Count - 1);
             ConfigService.Save();
 
+            bool asAdmin = _chkAdmin.IsChecked == true;
             Hide();
-            Win32ShellService.Launch(file, args, displayName: file);
+            Win32ShellService.Launch(file, args, asAdmin: asAdmin, displayName: file);
         }
     }
 }

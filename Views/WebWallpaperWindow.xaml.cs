@@ -286,8 +286,9 @@ namespace GrouvyaDesktop.Views
                         if (!string.IsNullOrEmpty(_servedRootDir))
                         {
                             if (string.IsNullOrEmpty(rel)) rel = "index.html";
+                            string rootFull = Path.GetFullPath(_servedRootDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
                             string full = Path.GetFullPath(Path.Combine(_servedRootDir, rel));
-                            if (full.StartsWith(_servedRootDir, StringComparison.OrdinalIgnoreCase) && File.Exists(full))
+                            if (full.StartsWith(rootFull, StringComparison.OrdinalIgnoreCase) && File.Exists(full))
                             {
                                 string ext = Path.GetExtension(full);
                                 ctx.Response.ContentType = MimeTypes.TryGetValue(ext, out var mime) ? mime : "application/octet-stream";
@@ -310,6 +311,7 @@ namespace GrouvyaDesktop.Views
         private void StopLocalServer()
         {
             try { _serverCts?.Cancel(); } catch { }
+            try { _serverCts?.Dispose(); } catch { }
             try { _localServer?.Stop(); _localServer?.Close(); } catch { }
             _localServer = null;
             _serverCts = null;

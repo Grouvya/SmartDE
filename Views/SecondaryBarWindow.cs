@@ -40,9 +40,18 @@ namespace GrouvyaDesktop.Views
                 VerticalAlignment = VerticalAlignment.Center
             };
 
+            var sysTxt = new TextBlock
+            {
+                Text = "",
+                FontSize = 11,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+
             var grid = new Grid();
             grid.Children.Add(_screenTxt);
             grid.Children.Add(_clockTxt);
+            grid.Children.Add(sysTxt);
 
             _root = new Border
             {
@@ -64,11 +73,33 @@ namespace GrouvyaDesktop.Views
             Loaded += (_, _) => PositionToScreen(screen);
 
             ApplyTheme();
-            ThemeEngine.ThemeChanged += () => Dispatcher.BeginInvoke(ApplyTheme);
+            Action themeHandler = () => Dispatcher.BeginInvoke(() => { ApplyTheme(); sysTxt.Foreground = ThemeEngine.TextSecondaryBrush; });
+            ThemeEngine.ThemeChanged += themeHandler;
 
+            void UpdateSys()
+            {
+                _clockTxt.Text = DateTime.Now.ToString("HH:mm  ddd d");
+                try
+                {
+                    var ps = System.Windows.Forms.SystemInformation.PowerStatus;
+                    int bat = (int)Math.Round(ps.BatteryLifePercent * 100);
+                    string batStr = ps.BatteryChargeStatus.HasFlag(System.Windows.Forms.BatteryChargeStatus.NoSystemBattery)
+                        ? ""
+                        : $"  •  {(ps.PowerLineStatus == System.Windows.Forms.PowerLineStatus.Online ? "⚡" : "🔋")}{bat}%";
+                    sysTxt.Foreground = ThemeEngine.TextSecondaryBrush;
+                    sysTxt.Text = $"{ThemeEngine.CurrentTheme}{batStr}";
+                }
+                catch { }
+            }
+            UpdateSys();
             var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-            timer.Tick += (_, _) => _clockTxt.Text = DateTime.Now.ToString("HH:mm  ddd d");
+            timer.Tick += (_, _) => UpdateSys();
             timer.Start();
+            Closed += (_, _) =>
+            {
+                timer.Stop();
+                ThemeEngine.ThemeChanged -= themeHandler;
+            };
         }
 
         private void PositionToScreen(System.Windows.Forms.Screen screen)

@@ -31,6 +31,25 @@ namespace GrouvyaDesktop.Models
         public bool StyleWindowsWithTheme { get; set; } = true;
         public string WindowLayoutStyle { get; set; } = "Floating (Themed)"; // Floating (Themed), Master-Stack, 2-Column Split, Grid Layout, Centered Cascade
         public string WindowBackdropStyle { get; set; } = "Auto (By Theme)"; // Auto (By Theme), Acrylic Glass, Mica, Tabbed Mica, Solid Theme
+        public bool ClassicRetroMode { get; set; } = false;
+        public bool ClassicRetroDark { get; set; } = false;
+        public bool ReplaceWindowsExplorer { get; set; } = false;
+        public List<string> FileManagerBookmarks { get; set; } = new();
+        public List<string> FileManagerSessionTabs { get; set; } = new();
+        public string FileManagerViewMode { get; set; } = "Details";
+        public string FileManagerSortMode { get; set; } = "NameAsc";
+        public int FileManagerGridIconSize { get; set; } = 48;
+        public Dictionary<string, string> FileManagerTags { get; set; } = new();
+        public List<string> FileManagerNetworkPaths { get; set; } = new();
+        public Dictionary<string, List<string>> FileManagerTabWorkspaces { get; set; } = new();
+        public Dictionary<string, string> FileManagerSmartSearches { get; set; } = new();
+        public Dictionary<string, string> FileManagerFolderEmojis { get; set; } = new();
+        public bool EnableWslDesktopIntegration { get; set; } = true;
+        public bool EnableWslSmartDeWindowChrome { get; set; } = true;
+        public string WslDefaultDistro { get; set; } = "";
+        public string WslTerminalShell { get; set; } = "Auto";
+        public List<string> WslStartupCommands { get; set; } = new();
+        public Dictionary<string, string> WslSharedEnvVars { get; set; } = new();
         public bool EnableAiAbstractBg { get; set; } = false;
         public string AiAbstractBgPrompt { get; set; } = "neon aurora ocean";
         public bool UseMonochromeIcons { get; set; } = false;
@@ -59,6 +78,8 @@ namespace GrouvyaDesktop.Models
             [3] = "WS 3"
         };
         public Dictionary<int, string> WorkspaceThemes { get; set; } = new();
+        public Dictionary<int, string> WorkspaceWallpapers { get; set; } = new();
+        public List<string> RecentFolderEmojis { get; set; } = new();
         public bool SnapDesktopToGrid { get; set; } = true;
         public bool UseSmartDesktopCategories { get; set; } = false;
         public string DesktopSortBy { get; set; } = "Name";
@@ -117,6 +138,8 @@ namespace GrouvyaDesktop.Models
         public int NightStartHour { get; set; } = 19;
         public int WallpaperMonitorIndex { get; set; } = 0;
         public bool MinimizeOthersOnFocus { get; set; } = false;
+        public bool AutoGameModeOnFullscreen { get; set; } = false;
+        public List<SavedWorkspaceLayout> SavedLayouts { get; set; } = new();
         public List<ScheduledTaskItem> ScheduledTasks { get; set; } = new();
         public List<string> LastSessionApps { get; set; } = new();
         public Dictionary<string, string> TextSnippets { get; set; } = new()
@@ -150,6 +173,7 @@ namespace GrouvyaDesktop.Models
         public double Y { get; set; }
         public double Width { get; set; } = 340;
         public double Height { get; set; } = 230;
+        public bool IsCollapsed { get; set; } = false;
         public List<string> IconPaths { get; set; } = new();
     }
 
@@ -334,6 +358,25 @@ namespace GrouvyaDesktop.Models
         public string Title { get; set; } = "";
         public string Body { get; set; } = "";
         public DateTime Timestamp { get; set; } = DateTime.Now;
+        public string? ActionLabel { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore]
+        public Action? ActionCallback { get; set; }
+    }
+
+    public class SavedLayoutWindow
+    {
+        public string ProcessName { get; set; } = "";
+        public string ExecutablePath { get; set; } = "";
+        public double NormX { get; set; }
+        public double NormY { get; set; }
+        public double NormW { get; set; } = 0.5;
+        public double NormH { get; set; } = 1.0;
+    }
+
+    public class SavedWorkspaceLayout
+    {
+        public string Name { get; set; } = "Layout";
+        public List<SavedLayoutWindow> Windows { get; set; } = new();
     }
 
     public class ReminderItem

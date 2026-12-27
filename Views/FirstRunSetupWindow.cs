@@ -68,6 +68,7 @@ namespace GrouvyaDesktop.Views
             };
 
             var stack = new StackPanel();
+            stack.Children.Add(new Border { Height = 1, Margin = new Thickness(14, -19, 14, 18), Background = new SolidColorBrush(Color.FromArgb(34, 255, 255, 255)), IsHitTestVisible = false });
             stack.Children.Add(new TextBlock
             {
                 Text = "Start Smart DE with Windows?",
@@ -89,8 +90,52 @@ namespace GrouvyaDesktop.Views
                 Text = "You can still do this in Settings later.",
                 FontSize = 11,
                 Foreground = ThemeEngine.TextSecondaryBrush,
-                Margin = new Thickness(0, 0, 0, 16)
+                Margin = new Thickness(0, 0, 0, 12)
             });
+
+            var presetLabel = new TextBlock
+            {
+                Text = "Optional Style Preset:",
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ThemeEngine.TextSecondaryBrush,
+                Margin = new Thickness(0, 0, 0, 6)
+            };
+            stack.Children.Add(presetLabel);
+
+            var presetRow = new System.Windows.Controls.Primitives.UniformGrid { Columns = 3, Margin = new Thickness(0, 0, 0, 14) };
+            foreach (var (pName, theme, accent, iconSize) in new[]
+            {
+                ("Minimalist", "Light", "#0F766E", 42),
+                ("Developer", "Dark", "#6200EA", 46),
+                ("Creator", "Dark", "#D97706", 52)
+            })
+            {
+                string capTheme = theme, capAccent = accent, capName = pName;
+                int capSize = iconSize;
+                var pb = new Button
+                {
+                    Content = capName,
+                    Padding = new Thickness(8, 5, 8, 5),
+                    Margin = new Thickness(2, 0, 2, 0),
+                    Background = ThemeEngine.SurfaceBrush,
+                    Foreground = ThemeEngine.TextBrush,
+                    BorderBrush = ThemeEngine.BorderBrush,
+                    BorderThickness = new Thickness(1),
+                    Cursor = Cursors.Hand
+                };
+                pb.Click += (_, _) =>
+                {
+                    ConfigService.Current.ThemeName = capTheme;
+                    ConfigService.Current.AccentColor = capAccent;
+                    ConfigService.Current.DockIconSize = capSize;
+                    ConfigService.Save();
+                    ThemeEngine.SetTheme(capTheme, capAccent, ConfigService.Current.TransparencyPercent);
+                    NotificationService.AddToast("Preset Applied", $"{capName} Preset", $"{capTheme} theme ready.");
+                };
+                presetRow.Children.Add(pb);
+            }
+            stack.Children.Add(presetRow);
 
             var btnRow = new Grid();
             btnRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -192,6 +237,7 @@ namespace GrouvyaDesktop.Views
 
             SourceInitialized += (_, _) => { Win32ShellService.PinToAllWorkspaces(this); ThemeEngine.ApplyGlassBackdrop(this, rounded: true); };
             Loaded += (_, _) => UiAnimationHelper.AnimatePopIn(this, 160);
+            KeyDown += (_, e) => { if (e.Key == Key.Escape) { MarkPromptAnswered(); Close(); } };
             // Safety net: however this window goes away — a button, an
             // Alt+F4, a windowing error — the question counts as
             // answered, so it can never nag on every launch. (Both

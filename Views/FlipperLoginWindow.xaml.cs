@@ -16,7 +16,7 @@ namespace GrouvyaDesktop.Views
             InitializeComponent();
             SourceInitialized += (_, _) => { Win32ShellService.PinToAllWorkspaces(this); ThemeEngine.ApplyGlassBackdrop(this, rounded: true); };
             Closing += (_, e) => { if (!App.IsShuttingDown) { e.Cancel = true; Hide(); } };
-            MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed) DragMove(); };
+            MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed) try { DragMove(); } catch { } };
 
             ChkLockOnUnplug.IsChecked = ConfigService.Current.FlipperLockOnUnplug;
             _initializing = false;

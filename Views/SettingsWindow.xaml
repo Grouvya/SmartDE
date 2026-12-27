@@ -20,6 +20,8 @@
              SectionCardCornerRadius 12 + SpacePad12) via the token style. -->
         <Style x:Key="SettingsSectionCard" TargetType="Border" BasedOn="{StaticResource CardBorderStyle}">
             <Setter Property="Background" Value="{DynamicResource ThemeSurfaceBrush}"/>
+            <Setter Property="CornerRadius" Value="14"/>
+            <Setter Property="Padding" Value="16"/>
             <Setter Property="Margin" Value="0,0,0,10"/>
         </Style>
     </Window.Resources>
@@ -33,22 +35,25 @@
                 <RowDefinition Height="*"/>
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
+            <Border Grid.Row="0" Height="1" VerticalAlignment="Top" Margin="14,-15,14,0" Background="#22FFFFFF" IsHitTestVisible="False"/>
 
             <!-- Header -->
-            <Grid Grid.Row="0" Margin="0,0,0,14">
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <Image x:Name="ImgSettingsLogo" Width="24" Height="24" Margin="0,0,10,0"/>
-                    <TextBlock x:Name="TxtTitle" Text="Smart DE Settings" FontSize="16" FontWeight="Bold" VerticalAlignment="Center"/>
-                </StackPanel>
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                    <!-- 19.9.1: the header "About Me" button that used to
-                         sit here duplicated the sidebar's About Me nav
-                         item (Tag 6) — same view, two buttons in one
-                         window. The nav item is the one About entry. -->
-                    <Button x:Name="BtnClose" Click="BtnClose_Click" Content="&#xE8BB;" FontFamily="{StaticResource IconFont}"
-                            Padding="8,5" BorderThickness="1" Cursor="Hand"/>
-                </StackPanel>
-            </Grid>
+            <Border x:Name="HeaderStrip" Grid.Row="0" Margin="0,0,0,14">
+                <Grid>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Image x:Name="ImgSettingsLogo" Width="24" Height="24" Margin="0,0,10,0"/>
+                        <TextBlock x:Name="TxtTitle" Text="Smart DE Settings" FontSize="16" FontWeight="Bold" VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                        <!-- 19.9.1: the header "About Me" button that used to
+                             sit here duplicated the sidebar's About Me nav
+                             item (Tag 6) — same view, two buttons in one
+                             window. The nav item is the one About entry. -->
+                        <Button x:Name="BtnClose" Click="BtnClose_Click" Content="&#xE8BB;" FontFamily="{StaticResource IconFont}"
+                                Padding="8,5" BorderThickness="1" Cursor="Hand"/>
+                    </StackPanel>
+                </Grid>
+            </Border>
 
             <!-- Main 2-Column Body: Sidebar + Content -->
             <Grid Grid.Row="1">
@@ -58,8 +63,14 @@
                 </Grid.ColumnDefinitions>
 
                 <!-- Left Navigation Rail -->
-                <Border x:Name="SidebarRail" Grid.Column="0" CornerRadius="12" BorderThickness="1" Padding="8" Margin="0,0,14,0">
+                <Border x:Name="SidebarRail" Grid.Column="0" CornerRadius="14" BorderThickness="1" Padding="10" Margin="0,0,14,0">
                     <StackPanel>
+                        <Grid Margin="0,0,0,8">
+                            <TextBox x:Name="TxtSettingsSearch" Padding="8,5" FontSize="12"
+                                     TextChanged="TxtSettingsSearch_TextChanged" ToolTip="Search settings across all tabs"/>
+                            <TextBlock x:Name="TxtSettingsSearchPlaceholder" Text="Search settings..." FontSize="11.5"
+                                       Margin="10,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False" Opacity="0.55"/>
+                        </Grid>
                         <Button x:Name="BtnNavThemes" Click="BtnNav_Click" Tag="0" Content="Themes &amp; Colors" HorizontalContentAlignment="Left" Padding="10,8" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand"/>
                         <Button x:Name="BtnNavWallpaper" Click="BtnNav_Click" Tag="1" Content="Wallpaper &amp; AI" HorizontalContentAlignment="Left" Padding="10,8" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand"/>
                         <Button x:Name="BtnNavDesktop" Click="BtnNav_Click" Tag="2" Content="Desktop &amp; Dock" HorizontalContentAlignment="Left" Padding="10,8" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand"/>
@@ -85,8 +96,6 @@
                                             <TextBlock x:Name="TxtAboutSub" Text="About Grouvya!" FontSize="12" Opacity="0.8"/>
                                         </StackPanel>
                                     </StackPanel>
-                                    <Button x:Name="BtnAboutBack" Click="BtnAboutBack_Click" Content="← Back to Settings"
-                                            HorizontalAlignment="Right" VerticalAlignment="Center" Padding="10,6" BorderThickness="1" Cursor="Hand"/>
                                 </Grid>
                                 <Grid Margin="0,0,0,14">
                                     <Grid.ColumnDefinitions>
@@ -146,10 +155,20 @@
                                     <StackPanel>
                                         <TextBlock x:Name="LblThemes" Text="Billtracker Theme Palette" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,8"/>
                                         <WrapPanel x:Name="ThemesPanel" Margin="0,0,0,10"/>
+                                        <TextBlock x:Name="LblPresets" Text="Quick Profile Presets" FontSize="12.5" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                            <Button x:Name="BtnPresetMinimal" Click="BtnPresetMinimal_Click" Content="Minimalist" Padding="10,5" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand"/>
+                                            <Button x:Name="BtnPresetProd" Click="BtnPresetProd_Click" Content="Productivity" Padding="10,5" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand"/>
+                                            <Button x:Name="BtnPresetGlass" Click="BtnPresetGlass_Click" Content="Glass Studio" Padding="10,5" BorderThickness="1" Cursor="Hand"/>
+                                        </StackPanel>
                                         <TextBlock x:Name="LblAccents" Text="Accent Color" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,8"/>
                                         <WrapPanel x:Name="AccentsPanel" Margin="0,0,0,8"/>
                                         <CheckBox x:Name="ChkMonochromeIcons" Content="Monochrome Icon Mode (Generate Monochrome Icons instead of Colourful)" FontSize="12.5"
                                                   Checked="ChkMonochromeIcons_Changed" Unchecked="ChkMonochromeIcons_Changed" Margin="0,4,0,0"/>
+                                        <CheckBox x:Name="ChkClassicRetroMode" Content="Classic Retro Mode (Outlined Window &amp; Fence Style)" FontSize="12.5"
+                                                  Checked="ChkClassicRetroMode_Changed" Unchecked="ChkClassicRetroMode_Changed" Margin="0,6,0,0"/>
+                                        <CheckBox x:Name="ChkClassicRetroDark" Content="Classic Retro Dark Mode" FontSize="12.5"
+                                                  Checked="ChkClassicRetroDark_Changed" Unchecked="ChkClassicRetroDark_Changed" Margin="20,4,0,0"/>
                                     </StackPanel>
                                 </Border>
 
@@ -238,6 +257,7 @@
                                             <Button x:Name="BtnDesktopVideo" Click="BtnDesktopVideo_Click" Content="Video..." Padding="10,6" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand"/>
                                             <CheckBox x:Name="ChkWallpaperMute" Content="Mute Video" VerticalAlignment="Center" Margin="4,0,6,0"
                                                       Checked="ChkWallpaperMute_Changed" Unchecked="ChkWallpaperMute_Changed"/>
+                                            <Button x:Name="BtnReloadDesktopWallpaper" Click="BtnReloadDesktopWallpaper_Click" Content="Reload" Padding="10,6" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand" ToolTip="Reload Desktop Wallpaper"/>
                                             <Button x:Name="BtnClearDesktopWallpaper" Click="BtnClearDesktopWallpaper_Click" Content="Clear" Padding="10,6" BorderThickness="1" Cursor="Hand"/>
                                         </StackPanel>
                                         <Grid Margin="0,0,0,4">
@@ -327,6 +347,8 @@
                                         </UniformGrid>
                                         <CheckBox x:Name="ChkStyleWindows" Content="Apply Smart DE Layout &amp; Theme Style to All Windows (Explorer, Apps)" FontSize="13"
                                                   Checked="ChkStyleWindows_Changed" Unchecked="ChkStyleWindows_Changed" Margin="0,0,0,8"/>
+                                        <CheckBox x:Name="ChkAutoGameMode" Content="Auto Game Mode (Boost Power &amp; Focus on Fullscreen Apps)" FontSize="13"
+                                                  Checked="ChkAutoGameMode_Changed" Unchecked="ChkAutoGameMode_Changed" Margin="0,0,0,8"/>
                                         <Grid>
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*"/>
@@ -389,6 +411,25 @@
                                     <StackPanel>
                                         <CheckBox x:Name="ChkReplaceTaskbar" Content="Replace Standard Windows Taskbar &amp; Menu" FontSize="13"
                                                   Checked="ChkReplaceTaskbar_Changed" Unchecked="ChkReplaceTaskbar_Changed" Margin="0,0,0,8"/>
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                            <CheckBox x:Name="ChkReplaceExplorer" Content="Replace Windows Explorer with Built-in File Manager (Smart DE Files)" FontSize="13"
+                                                      VerticalAlignment="Center"
+                                                      Checked="ChkReplaceExplorer_Changed" Unchecked="ChkReplaceExplorer_Changed" Margin="0,0,10,0"/>
+                                            <Button x:Name="BtnOpenFileManager" Click="BtnOpenFileManager_Click" Content="Open Files" Padding="9,3" FontSize="11.5" BorderThickness="1" Cursor="Hand"/>
+                                        </StackPanel>
+                                        <CheckBox x:Name="ChkWslSmartDeChrome" Content="Render WSL GUI Apps inside Smart DE Window Frame &amp; Style" FontSize="13"
+                                                  Checked="ChkWslSmartDeChrome_Changed" Unchecked="ChkWslSmartDeChrome_Changed" Margin="0,0,0,8"/>
+                                        <WrapPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                            <ComboBox x:Name="CmbConnectorDistro" Width="150" Height="28" Margin="0,0,8,4"
+                                                      SelectionChanged="CmbConnectorDistro_SelectionChanged"/>
+                                            <Button x:Name="BtnInstallWslConnector" Click="BtnInstallWslConnector_Click"
+                                                    Content="Install WSL Connector (.deb / .rpm)" Padding="10,3" FontSize="11.5" BorderThickness="1" Cursor="Hand" Margin="0,0,8,4"/>
+                                            <Button x:Name="BtnSyncWslTheme" Click="BtnSyncWslTheme_Click"
+                                                    Content="Sync Theme" Padding="9,3" FontSize="11.5" BorderThickness="1" Cursor="Hand" Margin="0,0,8,4"/>
+                                            <Button x:Name="BtnForceWslDefault" Click="BtnForceWslDefault_Click"
+                                                    Content="Force Default DE" Padding="9,3" FontSize="11.5" BorderThickness="1" Cursor="Hand" Margin="0,0,8,4"/>
+                                            <TextBlock x:Name="TxtWslConnectorStatus" Text="Checking..." FontSize="11.5" VerticalAlignment="Center" Margin="0,0,0,4"/>
+                                        </WrapPanel>
                                         <CheckBox x:Name="ChkStartWithWindows" Content="Start Smart DE with Windows" FontSize="13"
                                                   Checked="ChkStartWithWindows_Changed" Unchecked="ChkStartWithWindows_Changed" Margin="0,0,0,8"/>
                                         <CheckBox x:Name="ChkBlockWinKey" Content="Block Windows key from opening the Windows Start menu" FontSize="13"
@@ -445,6 +486,8 @@
                                             <Button x:Name="BtnUserFolder" Click="BtnUserFolder_Click" Content="User Folder" Padding="10,8" Margin="3" BorderThickness="1" Cursor="Hand"/>
                                             <Button x:Name="BtnExportProfile" Click="BtnExportProfile_Click" Content="Export Settings (.json)" Padding="10,8" Margin="3" BorderThickness="1" Cursor="Hand"/>
                                             <Button x:Name="BtnImportProfile" Click="BtnImportProfile_Click" Content="Import Settings..." Padding="10,8" Margin="3" BorderThickness="1" Cursor="Hand"/>
+                                            <Button x:Name="BtnOpenConfigDir" Click="BtnOpenConfigDir_Click" Content="Open Config Folder" Padding="10,8" Margin="3" BorderThickness="1" Cursor="Hand"/>
+                                            <Button x:Name="BtnResetProfile" Click="BtnResetProfile_Click" Content="Reset All Settings" Padding="10,8" Margin="3" BorderThickness="1" Cursor="Hand"/>
                                             <Button x:Name="BtnViewLog" Click="BtnViewLog_Click" Content="View App Log" Padding="10,8" Margin="3" BorderThickness="1" Cursor="Hand"/>
                                             <Button x:Name="BtnResetDesktopLayout" Click="BtnResetDesktopLayout_Click" Content="Reset Desktop Positions" Padding="10,8" Margin="3" BorderThickness="1" Cursor="Hand"/>
                                             <!-- 19.9.1: the "Emoji Folder Icon..." tool
@@ -542,7 +585,10 @@
                                                 <TextBox x:Name="TxtHkRun" Padding="6,4" IsReadOnly="True" PreviewKeyDown="HotkeyBox_PreviewKeyDown"/>
                                             </StackPanel>
                                         </UniformGrid>
-                                        <Button x:Name="BtnApplyHotkeys" Click="BtnApplyHotkeys_Click" Content="Apply Global Hotkeys" HorizontalAlignment="Left" Padding="10,5" BorderThickness="1" Cursor="Hand"/>
+                                        <StackPanel Orientation="Horizontal">
+                                            <Button x:Name="BtnApplyHotkeys" Click="BtnApplyHotkeys_Click" Content="Apply Global Hotkeys" Padding="10,5" Margin="0,0,8,0" BorderThickness="1" Cursor="Hand"/>
+                                            <Button x:Name="BtnResetHotkeys" Click="BtnResetHotkeys_Click" Content="Reset Defaults" Padding="10,5" BorderThickness="1" Cursor="Hand"/>
+                                        </StackPanel>
                                     </StackPanel>
                                 </Border>
                             </StackPanel>

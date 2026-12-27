@@ -26,6 +26,7 @@
                 <RowDefinition Height="*"/>
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
+            <Border Grid.Row="0" Height="1" VerticalAlignment="Top" Margin="14,-13,14,0" Background="#22FFFFFF" IsHitTestVisible="False"/>
 
             <!-- Header + Focus Timer -->
             <Grid Grid.Row="0" Margin="0,0,0,8">
@@ -36,16 +37,20 @@
                             Padding="6,3" Margin="0,0,3,0" BorderThickness="1" Cursor="Hand" ToolTip="Start / Pause Stopwatch"/>
                     <Button x:Name="BtnTimerReset" Click="BtnTimerReset_Click" Content="&#xE72C;" FontFamily="{StaticResource IconFont}"
                             Padding="6,3" Margin="0,0,3,0" BorderThickness="1" Cursor="Hand" ToolTip="Reset Stopwatch"/>
+                    <Button x:Name="BtnTimerAdd5" Click="BtnTimerAdd5_Click" Content="+5m" FontSize="10"
+                            Padding="5,2" Margin="0,0,3,0" BorderThickness="1" Cursor="Hand" ToolTip="Add 5m Countdown Timer"/>
                     <!-- 19.9.0: the old collapse button is gone (widgets
                          always show their full content); in its place, Pin
                          locks the panel where it sits. -->
                     <Button x:Name="BtnWidgetPin" Click="BtnWidgetPin_Click" Content="&#xE718;" FontFamily="{StaticResource IconFont}" FontSize="10"
-                            Padding="6,2" BorderThickness="1" Cursor="Hand" ToolTip="Pin Widgets in Place"/>
+                            Padding="6,2" Margin="0,0,3,0" BorderThickness="1" Cursor="Hand" ToolTip="Pin Widgets in Place"/>
+                    <Button x:Name="BtnWidgetCompact" Click="BtnWidgetCompact_Click" Content="&#xE73F;" FontFamily="{StaticResource IconFont}" FontSize="10"
+                            Padding="6,2" BorderThickness="1" Cursor="Hand" ToolTip="Toggle Compact Mini Mode"/>
                 </StackPanel>
             </Grid>
 
             <!-- Now Playing Media Card -->
-            <Border x:Name="MediaCard" Grid.Row="1" CornerRadius="10" BorderThickness="1" Padding="9,7" Margin="0,0,0,8">
+            <Border x:Name="MediaCard" Grid.Row="1" CornerRadius="12" BorderThickness="1" Padding="9,7" Margin="0,0,0,8">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
@@ -64,7 +69,7 @@
             </Border>
 
             <!-- Mini Resource & Date Strip -->
-            <Border x:Name="StatsStrip" Grid.Row="2" CornerRadius="8" BorderThickness="1" Padding="8,5" Margin="0,0,0,8">
+            <Border x:Name="StatsStrip" Grid.Row="2" CornerRadius="12" BorderThickness="1" Padding="8,5" Margin="0,0,0,8">
                 <StackPanel>
                     <Grid>
                         <TextBlock x:Name="TxtWidgetDate" Text="Sat, Dec 26" FontSize="11" VerticalAlignment="Center"/>
@@ -73,7 +78,9 @@
                     </Grid>
                     <TextBlock x:Name="TxtWorldClock" Text="ZRH 00:00  •  LON 00:00  •  NYC 00:00  •  TYO 00:00"
                                FontFamily="{StaticResource MonoFont}" FontSize="10" Opacity="0.78" Margin="0,3,0,0"/>
-                    <Grid Margin="0,5,0,0">
+                    <TextBlock x:Name="TxtWidgetNetPing" Text="↓ 0.0 Mbps  ↑ 0.0 Mbps  •  Ping -- ms"
+                               FontFamily="{StaticResource MonoFont}" FontSize="10" Opacity="0.78" Margin="0,2,0,0"/>
+                    <Grid x:Name="MiniCalcRow" Margin="0,5,0,0">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
@@ -86,7 +93,7 @@
                 </StackPanel>
             </Border>
 
-            <Grid Grid.Row="3" Margin="0,0,0,4">
+            <Grid x:Name="NoteHeaderRow" Grid.Row="3" Margin="0,0,0,4">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock x:Name="LblNote" Text="Sticky Note" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,8,0"/>
                     <Button x:Name="BtnNote1" Click="BtnNoteTab_Click" Tag="0" Content="1" Padding="6,1" Margin="0,0,3,0" FontSize="10" BorderThickness="1" Cursor="Hand"/>
@@ -94,20 +101,36 @@
                     <Button x:Name="BtnNote3" Click="BtnNoteTab_Click" Tag="2" Content="3" Padding="6,1" Margin="0,0,5,0" FontSize="10" BorderThickness="1" Cursor="Hand"/>
                     <Button x:Name="BtnNoteFontDec" Click="BtnNoteFontDec_Click" Content="A-" Padding="4,1" Margin="0,0,2,0" FontSize="9.5" BorderThickness="1" Cursor="Hand" ToolTip="Smaller Note Font"/>
                     <Button x:Name="BtnNoteFontInc" Click="BtnNoteFontInc_Click" Content="A+" Padding="4,1" Margin="0,0,2,0" FontSize="9.5" BorderThickness="1" Cursor="Hand" ToolTip="Larger Note Font"/>
-                    <Button x:Name="BtnNoteCopy" Click="BtnNoteCopy_Click" Content="Copy" Padding="5,1" FontSize="9.5" BorderThickness="1" Cursor="Hand" ToolTip="Copy Note Text"/>
+                    <Button x:Name="BtnNoteCopy" Click="BtnNoteCopy_Click" Content="Copy" Padding="5,1" Margin="0,0,2,0" FontSize="9.5" BorderThickness="1" Cursor="Hand" ToolTip="Copy Note Text"/>
+                    <Button x:Name="BtnNoteSaveMd" Click="BtnNoteSaveMd_Click" Content=".md" Padding="5,1" FontSize="9.5" BorderThickness="1" Cursor="Hand" ToolTip="Export Note to Markdown on Desktop"/>
+                    <Button x:Name="BtnNoteClear" Click="BtnNoteClear_Click" Content="Clear" Padding="5,1" Margin="2,0,0,0" FontSize="9.5" BorderThickness="1" Cursor="Hand" ToolTip="Clear Current Note"/>
                 </StackPanel>
                 <StackPanel x:Name="NoteColorDots" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center"/>
             </Grid>
 
-            <Border x:Name="NoteBox" Grid.Row="4" CornerRadius="10" BorderThickness="1" Padding="8" MinHeight="85">
-                <TextBox x:Name="TxtStickyNote"
-                         Background="Transparent"
-                         BorderThickness="0"
-                         AcceptsReturn="True"
-                         TextWrapping="Wrap"
-                         VerticalScrollBarVisibility="Auto"
-                         FontSize="12.5"
-                         TextChanged="TxtStickyNote_TextChanged"/>
+            <Border x:Name="NoteBox" Grid.Row="4" CornerRadius="12" BorderThickness="1" Padding="8" MinHeight="85">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <TextBox x:Name="TxtStickyNote"
+                             Grid.Row="0"
+                             Background="Transparent"
+                             BorderThickness="0"
+                             AcceptsReturn="True"
+                             TextWrapping="Wrap"
+                             VerticalScrollBarVisibility="Auto"
+                             FontSize="12.5"
+                             TextChanged="TxtStickyNote_TextChanged"/>
+                    <TextBlock x:Name="TxtNoteStats"
+                               Grid.Row="1"
+                               Text="0 words · 0 chars"
+                               FontSize="10"
+                               HorizontalAlignment="Right"
+                               Margin="0,4,0,0"
+                               Opacity="0.7"/>
+                </Grid>
             </Border>
 
             <!-- Upcoming Reminders & Custom Command Widgets -->
@@ -116,7 +139,10 @@
                     <TextBlock Text="Upcoming Reminders" FontSize="11" FontWeight="SemiBold" Opacity="0.75" Margin="0,0,0,3"/>
                     <StackPanel x:Name="RemindersPanel"/>
                 </StackPanel>
-                <TextBlock x:Name="LblCustomWidgets" Text="Custom Command Widgets" FontSize="11.5" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                <Grid Margin="0,0,0,4">
+                    <TextBlock x:Name="LblCustomWidgets" Text="Custom Command Widgets" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                    <Button x:Name="BtnRefreshCustomWidgets" Click="BtnRefreshCustomWidgets_Click" Content="↻" FontSize="11" Padding="6,1" BorderThickness="1" Cursor="Hand" HorizontalAlignment="Right" ToolTip="Refresh Custom Widgets Now"/>
+                </Grid>
                 <Grid Margin="0,0,0,6">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="75"/>

@@ -122,6 +122,24 @@ namespace GrouvyaDesktop.Views
                 Grid.SetColumn(title, 1);
                 top.Children.Add(title);
 
+                var cardActions = new StackPanel { Orientation = Orientation.Horizontal };
+                var minBtn = new Button
+                {
+                    Content = "—",
+                    Padding = new Thickness(6, 1, 6, 1),
+                    Margin = new Thickness(4, 0, 0, 0),
+                    Background = ThemeEngine.BgBrush,
+                    Foreground = ThemeEngine.TextSecondaryBrush,
+                    BorderBrush = ThemeEngine.BorderBrush,
+                    Cursor = Cursors.Hand,
+                    ToolTip = "Minimize Window"
+                };
+                minBtn.Click += (_, e) =>
+                {
+                    e.Handled = true;
+                    Win32ShellService.MinimizeWindow(w.Hwnd);
+                    HideSwitcher();
+                };
                 var closeBtn = new Button
                 {
                     Content = "✕",
@@ -138,8 +156,10 @@ namespace GrouvyaDesktop.Views
                     Win32ShellService.CloseWindow(w.Hwnd);
                     HideSwitcher();
                 };
-                Grid.SetColumn(closeBtn, 2);
-                top.Children.Add(closeBtn);
+                cardActions.Children.Add(minBtn);
+                cardActions.Children.Add(closeBtn);
+                Grid.SetColumn(cardActions, 2);
+                top.Children.Add(cardActions);
                 sp.Children.Add(top);
 
                 var thumbSlot = new Border
@@ -195,6 +215,15 @@ namespace GrouvyaDesktop.Views
                     bool sel = i == _selectedIndex;
                     b.BorderBrush = sel ? ThemeEngine.AccentBrush : ThemeEngine.BorderBrush;
                     b.BorderThickness = new Thickness(sel ? 2 : 1);
+                    b.Effect = sel
+                        ? new System.Windows.Media.Effects.DropShadowEffect
+                        {
+                            Color = ThemeEngine.AccentBrush.Color,
+                            BlurRadius = 14,
+                            ShadowDepth = 0,
+                            Opacity = 0.5
+                        }
+                        : null;
                 }
             }
         }

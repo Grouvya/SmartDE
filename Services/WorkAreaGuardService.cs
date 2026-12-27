@@ -349,8 +349,10 @@ namespace GrouvyaDesktop.Services
                 // (previously only some callers checked one mouse button).
                 if (IsUserInteracting()) return;
                 if (!IsWindow(hwnd) || !IsWindowVisible(hwnd)) return;
+                if (IsHungAppWindow(hwnd)) return;
                 GetWindowThreadProcessId(hwnd, out uint pid);
                 if (pid == (uint)Environment.ProcessId) return; // our own shell windows
+                if (WslAppHostService.IsHosted(hwnd)) return; // guarded via WslAppHostWindow
 
                 long style = GetWindowLongPtr(hwnd, GWL_STYLE).ToInt64();
                 long exStyle = GetWindowLongPtr(hwnd, GWL_EXSTYLE).ToInt64();
@@ -514,7 +516,7 @@ namespace GrouvyaDesktop.Services
                     }
 
                     bool placed = SetWindowPos(hwnd, IntPtr.Zero, newX, newY, newW, newH,
-                        SWP_NOZORDER | SWP_NOACTIVATE);
+                        SWP_NOZORDER | SWP_NOACTIVATE | 0x4000 /* SWP_ASYNCWINDOWPOS */);
                     // A failed SetWindowPos (e.g. an elevated app's window
                     // while Smart DE runs unelevated) counts exactly like
                     // a clamp that didn't take: its timestamp is already
@@ -753,6 +755,9 @@ namespace GrouvyaDesktop.Services
 
         [DllImport("user32.dll")]
         private static extern bool ShowWindow(IntPtr hwnd, int nCmdShow);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsHungAppWindow(IntPtr hwnd);
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         private static extern int GetWindowText(IntPtr hwnd, System.Text.StringBuilder lpString, int nMaxCount);

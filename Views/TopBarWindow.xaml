@@ -12,7 +12,7 @@
         <!-- UI polish pass: every clickable bar item shares the one hover chip. -->
         <Style TargetType="Button" BasedOn="{StaticResource HoverChipButtonStyle}"/>
     </Window.Resources>
-    <Border x:Name="BarRoot" CornerRadius="0,0,14,14" BorderThickness="1,0,1,1" Margin="6,0,6,0" Padding="8,0" ClipToBounds="True">
+    <Border x:Name="BarRoot" CornerRadius="0,0,16,16" BorderThickness="1,0,1,1" Margin="8,0,8,0" Padding="10,0" ClipToBounds="True">
         <Border.Effect>
             <DropShadowEffect Color="Black" BlurRadius="14" ShadowDepth="2" Opacity="0.35"/>
         </Border.Effect>
@@ -35,6 +35,9 @@
                 <RowDefinition x:Name="MainRow" Height="40" />
                 <RowDefinition x:Name="SecondRow" Height="40" />
             </Grid.RowDefinitions>
+            <Border x:Name="RowZeroStrip" Grid.Row="0" Grid.ColumnSpan="3" Margin="-10,0,-10,0" IsHitTestVisible="False"/>
+            <Border x:Name="RowDivider" Grid.Row="1" Grid.ColumnSpan="3" Height="1" VerticalAlignment="Top" Margin="12,0,12,0" Opacity="0.16"
+                    Background="{DynamicResource ThemeBorderBrush}" IsHitTestVisible="False"/>
             <!-- 19.9.0: the top hairline now follows the theme accent
                  (ApplyTheme rebuilds this gradient from the accent colour);
                  it used to be a fixed white sheen in every theme. -->
@@ -124,6 +127,19 @@
                         <Image x:Name="ImgTopTerminal" Width="15" Height="15" VerticalAlignment="Center" Margin="0,0,5,0"/>
                         <TextBlock Text="Terminal" FontSize="11.5" VerticalAlignment="Center"/>
                     </StackPanel>
+                </Button>
+                <!-- Built-in File Manager -->
+                <Button x:Name="BtnFiles" Click="BtnFiles_Click" ToolTip="Smart DE Files (Built-in Explorer Replacement)"
+                        Padding="5,3" Margin="0,0,2,0" Cursor="Hand" BorderThickness="0">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="&#xE8B7;" FontFamily="{StaticResource IconFont}" FontSize="13" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                        <TextBlock Text="Files" FontSize="11.5" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+                <!-- WSL Control Center -->
+                <Button x:Name="BtnWslPill" Click="BtnWslPill_Click" ToolTip="WSL Distros, Ports, Packages, Systemd &amp; USB"
+                        Padding="6,3" Margin="0,0,2,0" Cursor="Hand" BorderThickness="0">
+                    <TextBlock Text="WSL" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
                 </Button>
             </StackPanel>
 
@@ -244,32 +260,14 @@
                             <Image x:Name="ImgTopClipboard" Width="15" Height="15" VerticalAlignment="Center"/>
                         </Button>
 
-                        <!-- File Drop Shelf -->
-                        <Button x:Name="BtnDropShelf" Click="BtnDropShelf_Click" ToolTip="File Drop Shelf (Drag files here to hold across workspaces)"
+                        <!-- More Tools Drawer (Drop Shelf, Scratchpad, Flipper Login, Emoji Picker) -->
+                        <Button x:Name="BtnMoreTools" Click="BtnMoreTools_Click" ToolTip="More Tools (Drop Shelf, Scratchpad, Flipper Login, Emoji Picker — also accepts dropped files)"
                                 AllowDrop="True" DragOver="BtnDropShelf_DragOver" Drop="BtnDropShelf_Drop"
                                 Padding="5,3" Margin="0,0,1,0" Cursor="Hand" BorderThickness="0">
                             <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="&#xE8F4;" FontFamily="{StaticResource IconFont}" FontSize="13" VerticalAlignment="Center"/>
+                                <TextBlock Text="&#xE712;" FontFamily="{StaticResource IconFont}" FontSize="13" VerticalAlignment="Center"/>
                                 <TextBlock x:Name="TxtDropCount" Text="" FontSize="10" FontWeight="Bold" Margin="2,0,0,0" VerticalAlignment="Center" Visibility="Collapsed"/>
                             </StackPanel>
-                        </Button>
-
-                        <!-- Quick Scratchpad & Checklist -->
-                        <Button x:Name="BtnScratchpad" Click="BtnScratchpad_Click" ToolTip="Quick Scratchpad &amp; Checklist"
-                                Padding="5,3" Margin="0,0,1,0" Cursor="Hand" BorderThickness="0">
-                            <TextBlock Text="&#xE70B;" FontFamily="{StaticResource IconFont}" FontSize="13" VerticalAlignment="Center"/>
-                        </Button>
-
-                        <!-- Flipper Login (Hardware Key & Lock) -->
-                        <Button x:Name="BtnFlipperLogin" Click="BtnFlipperLogin_Click" ToolTip="Flipper Login (USB Key &amp; Unplug Lock)"
-                                Padding="5,3" Margin="0,0,1,0" Cursor="Hand" BorderThickness="0">
-                            <TextBlock Text="&#xE8D7;" FontFamily="{StaticResource IconFont}" FontSize="13" VerticalAlignment="Center"/>
-                        </Button>
-
-                        <!-- Quick Emoji Picker -->
-                        <Button x:Name="BtnEmojiPicker" Click="BtnEmojiPicker_Click" ToolTip="Quick Emoji Picker (Click to copy)"
-                                Padding="5,3" Margin="0,0,1,0" Cursor="Hand" BorderThickness="0">
-                            <TextBlock Text="&#xE76E;" FontFamily="{StaticResource IconFont}" FontSize="13" VerticalAlignment="Center"/>
                         </Button>
 
                         <!-- Custom Quick-Launch Pinned Apps -->

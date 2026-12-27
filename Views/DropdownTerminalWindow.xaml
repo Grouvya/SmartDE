@@ -27,6 +27,7 @@
                 <RowDefinition Height="*"/>
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
+            <Border Grid.Row="0" Height="1" VerticalAlignment="Top" Margin="14,-13,14,0" Background="#22FFFFFF" IsHitTestVisible="False"/>
 
             <!-- Row 0: Title, WSL Service Status + Window Actions -->
             <Grid Grid.Row="0" Margin="0,0,0,8">
@@ -50,6 +51,9 @@
                             ToolTip="Restart active shell session"/>
                     <Button x:Name="BtnOpenExternal" Click="BtnOpenExternal_Click" Content="Open Window" Padding="9,4" Margin="2,0" BorderThickness="1" Cursor="Hand"
                             ToolTip="Open selected shell or WSL instance in a standalone Administrator window"/>
+                    <Button x:Name="BtnCopyOutput" Click="BtnCopyOutput_Click" Content="Copy Out" Padding="8,4" Margin="2,0" BorderThickness="1" Cursor="Hand" ToolTip="Copy terminal output to clipboard"/>
+                    <Button x:Name="BtnSaveOutput" Click="BtnSaveOutput_Click" Content="Save" Padding="8,4" Margin="2,0" BorderThickness="1" Cursor="Hand" ToolTip="Save terminal log to Desktop"/>
+                    <Button x:Name="BtnHistory" Click="BtnHistory_Click" Content="History" Padding="8,4" Margin="2,0" BorderThickness="1" Cursor="Hand" ToolTip="Browse &amp; search command history (Ctrl+R)"/>
                     <Button x:Name="BtnClear" Click="BtnClear_Click" Content="Clear" Padding="8,4" Margin="2,0" BorderThickness="1" Cursor="Hand"/>
                     <Button x:Name="BtnClose" Click="BtnClose_Click" Content="&#xE8BB;" FontFamily="{StaticResource IconFont}" Padding="8,4" Margin="4,0,0,0" BorderThickness="1" Cursor="Hand"/>
                 </StackPanel>
@@ -65,8 +69,10 @@
                     </StackPanel>
                 </Border>
 
-                <ComboBox x:Name="CmbWslDistro" Width="160" Margin="0,0,4,0" Padding="6,4" VerticalAlignment="Center"
+                <ComboBox x:Name="CmbWslDistro" Width="150" Margin="0,0,4,0" Padding="6,4" VerticalAlignment="Center"
                           SelectionChanged="CmbWslDistro_SelectionChanged" ToolTip="Select WSL Instance"/>
+                <ComboBox x:Name="CmbWslShellProfile" Width="82" Margin="0,0,4,0" Padding="6,4" VerticalAlignment="Center"
+                          SelectionChanged="CmbWslShellProfile_SelectionChanged" ToolTip="WSL Shell Preset (Auto, bash, zsh, fish, tmux)"/>
                 <Button x:Name="BtnRefreshWsl" Click="BtnRefreshWsl_Click" Content="&#xE72C;" FontFamily="{StaticResource IconFont}"
                         Padding="7,5" BorderThickness="1" Cursor="Hand" ToolTip="Refresh WSL Service &amp; Instances"/>
                 <StackPanel x:Name="TabsBar" Orientation="Horizontal" Margin="10,0,0,0" VerticalAlignment="Center"/>
@@ -179,8 +185,46 @@
                     <TextBox x:Name="TxtCommand" Grid.Column="1" Background="Transparent" BorderThickness="0"
                              FontFamily="{StaticResource MonoFont}" FontSize="13" VerticalAlignment="Center"
                              AllowDrop="True" PreviewDragOver="Terminal_PreviewDragOver" Drop="Terminal_Drop"
-                             KeyDown="TxtCommand_KeyDown"/>
+                             PreviewKeyDown="TxtCommand_PreviewKeyDown" KeyDown="TxtCommand_KeyDown"/>
+                    <PasswordBox x:Name="TxtPassword" Grid.Column="1" Background="Transparent" BorderThickness="0"
+                                 FontFamily="{StaticResource MonoFont}" FontSize="13" VerticalAlignment="Center"
+                                 Visibility="Collapsed" KeyDown="TxtPassword_KeyDown"/>
                     <Button x:Name="BtnRun" Grid.Column="2" Click="BtnRun_Click" Content="Send" Padding="12,4" Margin="8,0,0,0" BorderThickness="0" Cursor="Hand"/>
+
+                    <!-- Autocomplete Popup -->
+                    <Popup x:Name="AutocompletePopup" PlacementTarget="{Binding ElementName=InputBorder}" Placement="Top"
+                           VerticalOffset="-4" StaysOpen="False" AllowsTransparency="True">
+                        <Border x:Name="AutocompleteBorder" CornerRadius="8" BorderThickness="1" Padding="4" MinWidth="360" MaxWidth="680" MaxHeight="220">
+                            <ListBox x:Name="LstAutocomplete" BorderThickness="0" Background="Transparent"
+                                     FontFamily="{StaticResource MonoFont}" FontSize="12.5"
+                                     MouseDoubleClick="LstAutocomplete_MouseDoubleClick"
+                                     PreviewKeyDown="LstAutocomplete_PreviewKeyDown"/>
+                        </Border>
+                    </Popup>
+
+                    <!-- History Search & Manager Popup -->
+                    <Popup x:Name="HistoryPopup" PlacementTarget="{Binding ElementName=InputBorder}" Placement="Top"
+                           VerticalOffset="-4" StaysOpen="False" AllowsTransparency="True">
+                        <Border x:Name="HistoryBorder" CornerRadius="10" BorderThickness="1" Padding="10" Width="560" MaxHeight="320">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="*"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+                                <TextBox x:Name="TxtHistorySearch" Grid.Row="0" Padding="8,5" Margin="0,0,0,6" BorderThickness="1"
+                                         FontFamily="{StaticResource MonoFont}" FontSize="12.5"
+                                         TextChanged="TxtHistorySearch_TextChanged" KeyDown="TxtHistorySearch_KeyDown"/>
+                                <ListBox x:Name="LstHistory" Grid.Row="1" BorderThickness="0" Background="Transparent" MaxHeight="210"
+                                         FontFamily="{StaticResource MonoFont}" FontSize="12"
+                                         MouseDoubleClick="LstHistory_MouseDoubleClick"/>
+                                <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
+                                    <Button x:Name="BtnHistoryClear" Click="BtnHistoryClear_Click" Content="Clear History" Padding="9,4" Margin="0,0,8,0" BorderThickness="1" Cursor="Hand"/>
+                                    <Button x:Name="BtnHistoryRun" Click="BtnHistoryRun_Click" Content="Run Selected" Padding="10,4" BorderThickness="0" Cursor="Hand"/>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                    </Popup>
                 </Grid>
             </Border>
         </Grid>

@@ -30,13 +30,14 @@ namespace GrouvyaDesktop.Services
         private static readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(1500) };
         private static bool _started = false;
         private static readonly HashSet<IntPtr> _styledHandles = new();
+        private static readonly HashSet<IntPtr> _wslgResizableEnsured = new();
         private static IntPtr _lastActiveHwnd = IntPtr.Zero;
 
         public static void Start()
         {
             if (_started) return;
             _started = true;
-            ThemeEngine.ThemeChanged += () => ApplyToAllWindows(force: true);
+            ThemeEngine.ThemeChanged += () => System.Windows.Application.Current?.Dispatcher?.BeginInvoke(() => ApplyToAllWindows(force: true));
             _timer.Tick += (_, _) =>
             {
                 if (ConfigService.Current.StyleWindowsWithTheme)
@@ -88,22 +89,29 @@ namespace GrouvyaDesktop.Services
                 var openSet = new HashSet<IntPtr>(open.Count);
                 foreach (var w in open) openSet.Add(w.Hwnd);
                 _styledHandles.RemoveWhere(h => !openSet.Contains(h));
+                _wslgResizableEnsured.RemoveWhere(h => !openSet.Contains(h));
 
                 IntPtr currentActive = IntPtr.Zero;
                 foreach (var win in open)
                 {
                     if (win.Hwnd == IntPtr.Zero) continue;
+                    if (Win32ShellService.IsWindowHung(win.Hwnd)) continue;
                     if (win.IsActive) currentActive = win.Hwnd;
+
+                    bool isWslg = Win32ShellService.IsWslgWindow(win.Hwnd);
+                    if (isWslg && _wslgResizableEnsured.Add(win.Hwnd))
+                        Win32ShellService.EnsureWslgWindowResizable(win.Hwnd);
 
                     bool wasLastActive = win.Hwnd == _lastActiveHwnd && !win.IsActive;
                     if (!force && !win.IsActive && !wasLastActive && _styledHandles.Contains(win.Hwnd)) continue;
 
                     _styledHandles.Add(win.Hwnd);
-                    int bColor = win.IsActive ? accentRef : borderRef;
+                    int bColor = win.IsActive ? ResolveWindowBorderRef(win.Title, isWslg, accentRef) : borderRef;
 
                     DwmSetWindowAttribute(win.Hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref darkMode, sizeof(int));
                     DwmSetWindowAttribute(win.Hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref cornerPref, sizeof(int));
-                    DwmSetWindowAttribute(win.Hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref backdrop, sizeof(int));
+                    if (!isWslg)
+                        DwmSetWindowAttribute(win.Hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref backdrop, sizeof(int));
                     DwmSetWindowAttribute(win.Hwnd, DWMWA_CAPTION_COLOR, ref captionRef, sizeof(int));
                     DwmSetWindowAttribute(win.Hwnd, DWMWA_TEXT_COLOR, ref textRef, sizeof(int));
                     DwmSetWindowAttribute(win.Hwnd, DWMWA_BORDER_COLOR, ref bColor, sizeof(int));
@@ -123,6 +131,7 @@ namespace GrouvyaDesktop.Services
                 foreach (var win in Win32ShellService.GetOpenWindows())
                 {
                     if (win.Hwnd == IntPtr.Zero) continue;
+                    if (Win32ShellService.IsWindowHung(win.Hwnd)) continue;
                     DwmSetWindowAttribute(win.Hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref defCorner, sizeof(int));
                     DwmSetWindowAttribute(win.Hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref defBackdrop, sizeof(int));
                     DwmSetWindowAttribute(win.Hwnd, DWMWA_CAPTION_COLOR, ref defColor, sizeof(int));
@@ -158,6 +167,18 @@ namespace GrouvyaDesktop.Services
             (byte)Math.Clamp(a.R + (b.R - a.R) * t, 0, 255),
             (byte)Math.Clamp(a.G + (b.G - a.G) * t, 0, 255),
             (byte)Math.Clamp(a.B + (b.B - a.B) * t, 0, 255));
+
+        private static int ResolveWindowBorderRef(string? title, bool isWslg, int defaultAccentRef)
+        {
+            if (!isWslg) return defaultAccentRef;
+            string t = title ?? "";
+            if (t.Contains("ubuntu", StringComparison.OrdinalIgnoreCase)) return ToColorRef(Color.FromRgb(233, 84, 32));
+            if (t.Contains("fedora", StringComparison.OrdinalIgnoreCase)) return ToColorRef(Color.FromRgb(60, 110, 180));
+            if (t.Contains("debian", StringComparison.OrdinalIgnoreCase)) return ToColorRef(Color.FromRgb(168, 0, 48));
+            if (t.Contains("kali", StringComparison.OrdinalIgnoreCase)) return ToColorRef(Color.FromRgb(38, 139, 238));
+            if (t.Contains("arch", StringComparison.OrdinalIgnoreCase)) return ToColorRef(Color.FromRgb(23, 147, 209));
+            return defaultAccentRef;
+        }
 
         private static int ToColorRef(Color c) => c.R | (c.G << 8) | (c.B << 16);
     }

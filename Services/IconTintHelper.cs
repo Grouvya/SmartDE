@@ -38,10 +38,8 @@ namespace GrouvyaDesktop.Services
     /// </summary>
     public static class IconTintHelper
     {
-        private static readonly Dictionary<ImageSource, ImageSource> Cache =
-            new(ReferenceEqualityComparer.Instance);
-
-        private static readonly HashSet<string> LoggedFailureTypes = new();
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ImageSource, ImageSource> Cache = new();
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> LoggedFailureTypes = new();
         private static string _lastLoggedSetting = "";
 
         public static bool IsActive => Math.Clamp(ConfigService.Current.IconTintStrength, 0, 100) > 0;
@@ -66,7 +64,7 @@ namespace GrouvyaDesktop.Services
                 var rendered = RenderTinted(source,
                     ThemeEngine.ParseColor(colourHex),
                     strength / 100.0);
-                Cache[source] = rendered;
+                Cache.AddOrUpdate(source, rendered);
                 string key = $"{colourHex}@{strength}";
                 if (_lastLoggedSetting != key)
                 {
@@ -80,7 +78,7 @@ namespace GrouvyaDesktop.Services
                 // Never cost the icon — but never fail silently either:
                 // one app.log line per source type, then the original.
                 string typeName = source.GetType().Name;
-                if (LoggedFailureTypes.Add(typeName))
+                if (LoggedFailureTypes.TryAdd(typeName, 0))
                     AppLog.Write($"IconTint: tint failed for a {typeName} icon ({ex.GetType().Name}: {ex.Message}); showing the original icon. Further failures of this type are not logged.");
                 return source;
             }

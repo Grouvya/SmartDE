@@ -14,7 +14,7 @@ namespace GrouvyaDesktop.Services
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
         private static extern int SHGetKnownFolderPath(ref Guid rfid, uint dwFlags, IntPtr hToken, out IntPtr pszPath);
 
-        private static readonly Dictionary<string, string> KnownFolderCache = new(StringComparer.OrdinalIgnoreCase);
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> KnownFolderCache = new(StringComparer.OrdinalIgnoreCase);
 
         public static List<TrayAppItem> GetActiveTrayIcons()
         {

@@ -29,8 +29,7 @@ namespace GrouvyaDesktop.Views
             IsHitTestVisible = false;
             ResizeMode = ResizeMode.NoResize;
 
-            var bounds = System.Windows.Forms.Screen.PrimaryScreen?.Bounds
-                ?? new System.Drawing.Rectangle(0, 0, 1920, 1080);
+            var bounds = System.Windows.Forms.SystemInformation.VirtualScreen;
             Left = bounds.Left;
             Top = bounds.Top;
             Width = bounds.Width;

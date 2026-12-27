@@ -27,6 +27,9 @@ namespace GrouvyaDesktop.Views
             Height = 68;
 
             _icons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var pillWrap = new Grid();
+            pillWrap.Children.Add(new Border { Height = 1, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(12, -5, 12, 0), Background = new SolidColorBrush(Color.FromArgb(36, 255, 255, 255)), IsHitTestVisible = false });
+            pillWrap.Children.Add(_icons);
             _pill = new Border
             {
                 HorizontalAlignment = HorizontalAlignment.Center,
@@ -35,7 +38,7 @@ namespace GrouvyaDesktop.Views
                 BorderThickness = new Thickness(1),
                 Margin = new Thickness(0, 0, 0, 6),
                 Padding = new Thickness(10, 6, 10, 6),
-                Child = _icons
+                Child = pillWrap
             };
             Content = new Grid { Children = { _pill } };
 
@@ -50,7 +53,9 @@ namespace GrouvyaDesktop.Views
 
             ApplyTheme();
             RenderPinned();
-            ThemeEngine.ThemeChanged += () => Dispatcher.BeginInvoke(() => { ApplyTheme(); RenderPinned(); });
+            Action themeHandler = () => Dispatcher.BeginInvoke(() => { ApplyTheme(); RenderPinned(); });
+            ThemeEngine.ThemeChanged += themeHandler;
+            Closed += (_, _) => ThemeEngine.ThemeChanged -= themeHandler;
         }
 
         private void PositionToScreen()
@@ -67,6 +72,9 @@ namespace GrouvyaDesktop.Views
         {
             _pill.Background = ThemeEngine.BlendedBgBrush;
             _pill.BorderBrush = ThemeEngine.BorderBrush;
+            _pill.BorderThickness = new Thickness(ThemeEngine.IsClassicRetroMode ? 2 : 1);
+            _pill.CornerRadius = new CornerRadius(ThemeEngine.IsClassicRetroMode ? 12 : 18);
+            _pill.Effect = ThemeEngine.IsClassicRetroMode ? ThemeEngine.CreateClassicShadowEffect() : null;
         }
 
         private void RenderPinned()
@@ -94,9 +102,17 @@ namespace GrouvyaDesktop.Views
                 };
                 RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
                 tile.Child = img;
-                tile.MouseEnter += (_, _) => tile.Background = ThemeEngine.SurfaceBrush;
+                tile.MouseEnter += (_, _) => tile.Background = ThemeEngine.SurfaceHoverBrush;
                 tile.MouseLeave += (_, _) => tile.Background = Brushes.Transparent;
                 tile.MouseLeftButtonUp += (_, _) => Win32ShellService.Launch(pin.ExecutablePath, pin.Arguments, displayName: pin.Name);
+                tile.MouseDown += (_, me) =>
+                {
+                    if (me.ChangedButton == MouseButton.Middle)
+                    {
+                        Win32ShellService.Launch(pin.ExecutablePath, pin.Arguments, displayName: pin.Name);
+                        me.Handled = true;
+                    }
+                };
                 _icons.Children.Add(tile);
             }
         }

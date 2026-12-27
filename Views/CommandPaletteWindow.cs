@@ -41,6 +41,7 @@ namespace GrouvyaDesktop.Views
             var grid = new Grid();
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            grid.Children.Add(new Border { Height = 1, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(14, -13, 14, 0), Background = new SolidColorBrush(Color.FromArgb(34, 255, 255, 255)), IsHitTestVisible = false });
 
             _txtSearch = new TextBox
             {
@@ -101,15 +102,127 @@ namespace GrouvyaDesktop.Views
         private void Filter(string q)
         {
             string s = q.Trim();
+            var all = new List<(string Title, string Category, Action Run)>(_commands);
+            foreach (var w in Win32ShellService.GetOpenWindows())
+            {
+                if (w.ProcessName.Equals("GrouvyaDesktop", StringComparison.OrdinalIgnoreCase)) continue;
+                var hwnd = w.Hwnd;
+                all.Add(($"Switch to: {w.Title}", w.ProcessName, () => Win32ShellService.FocusWindow(hwnd)));
+            }
+            foreach (var qs in ConfigService.Current.QuickScripts)
+            {
+                var sc = qs;
+                all.Add(($"Run Script: {sc.Name}", $"Script ({sc.Shell})", () => SearchActionService.RunQuickScript(sc.Shell, sc.Command)));
+            }
+            foreach (var snap in ConfigService.Current.WorkspaceSnapshots)
+            {
+                var sp = snap;
+                all.Add(($"Snapshot: {sp.Name}", "Layout", () =>
+                {
+                    foreach (var entry in sp.Windows)
+                    {
+                        if (!string.IsNullOrEmpty(entry.ExecutablePath) && System.IO.File.Exists(entry.ExecutablePath))
+                            Win32ShellService.Launch(entry.ExecutablePath);
+                    }
+                }));
+            }
+
             _filtered = string.IsNullOrEmpty(s)
-                ? _commands.ToList()
-                : _commands.Where(c => c.Title.Contains(s, StringComparison.OrdinalIgnoreCase) ||
-                                       c.Category.Contains(s, StringComparison.OrdinalIgnoreCase)).ToList();
+                ? all
+                : all.Where(c => c.Title.Contains(s, StringComparison.OrdinalIgnoreCase) ||
+                                 c.Category.Contains(s, StringComparison.OrdinalIgnoreCase)).ToList();
+
+            if (!string.IsNullOrEmpty(s))
+            {
+                // Hex color evaluator (#RRGGBB)
+                if (System.Text.RegularExpressions.Regex.IsMatch(s, "^#?[0-9a-fA-F]{6}$"))
+                {
+                    string hex = s.StartsWith('#') ? s.ToUpperInvariant() : "#" + s.ToUpperInvariant();
+                    try
+                    {
+                        var col = (Color)ColorConverter.ConvertFromString(hex);
+                        string rgb = $"rgb({col.R}, {col.G}, {col.B})";
+                        _filtered.Insert(0, ($"🎨 {hex}  →  {rgb}", "Copy RGB Color", () =>
+                        {
+                            ClipboardService.CopyToClipboard(rgb);
+                            NotificationService.AddToast("Command Palette", "Color Copied", rgb);
+                        }));
+                    }
+                    catch { }
+                }
+                // Quick math evaluator
+                else if (s.Any(char.IsDigit) && (s.Contains('+') || s.Contains('-') || s.Contains('*') || s.Contains('/')))
+                {
+                    try
+                    {
+                        var dt = new System.Data.DataTable();
+                        var res = dt.Compute(s, "");
+                        if (res != null && res != DBNull.Value)
+                        {
+                            string ans = Convert.ToString(res, System.Globalization.CultureInfo.InvariantCulture) ?? "";
+                            if (!string.IsNullOrEmpty(ans))
+                            {
+                                _filtered.Insert(0, ($"= {ans}", "Calculator (Copy)", () =>
+                                {
+                                    ClipboardService.CopyToClipboard(ans);
+                                    NotificationService.AddToast("Calculator", "Result Copied", $"{s} = {ans}");
+                                }));
+                            }
+                        }
+                    }
+                    catch { }
+                }
+
+                // Quick '>' system commands
+                if (s.StartsWith(">"))
+                {
+                    string cmd = s.TrimStart('>').Trim().ToLowerInvariant();
+                    var quickCmds = new List<(string Key, string Title, string Cat, Action Run)>
+                    {
+                        ("lock", ">lock — Lock Windows Screen", "System", () => Win32ShellService.LockScreen()),
+                        ("restart", ">restart — Restart PC", "Power", () => Win32ShellService.Restart()),
+                        ("sleep", ">sleep — Put PC to Sleep", "Power", () => Win32ShellService.Sleep()),
+                        ("theme dark", ">theme dark — Switch to Dark Theme", "Theme", () => { ConfigService.Current.UseCustomColors = false; ConfigService.Current.ThemeName = "Dark"; ConfigService.Save(); ThemeEngine.SetCustomColors(false); ThemeEngine.SetTheme("Dark"); }),
+                        ("theme light", ">theme light — Switch to Light Theme", "Theme", () => { ConfigService.Current.UseCustomColors = false; ConfigService.Current.ThemeName = "Light"; ConfigService.Save(); ThemeEngine.SetCustomColors(false); ThemeEngine.SetTheme("Light"); }),
+                        ("files", ">files — Open Built-in File Manager (Smart DE Files)", "Shell", () => (System.Windows.Application.Current as App)?.OpenFileManager()),
+                        ("this pc", ">this pc — Open This PC & Drives in Smart DE Files", "Shell", () => (System.Windows.Application.Current as App)?.OpenFileManager(FileManagerWindow.ThisPcPath)),
+                        ("bin", ">bin — Open Recycle Bin", "Shell", () => Win32ShellService.Launch("explorer.exe", "shell:RecycleBinFolder")),
+                        ("settings", ">settings — Open Windows Settings", "System", () => Win32ShellService.OpenWindowsSettings()),
+                        ("cascade", ">cascade — Cascade Open Windows", "Windows", () => Win32ShellService.CascadeStackWindows(Win32ShellService.GetOpenWindows())),
+                        ("tile", ">tile — Grid Tile Open Windows", "Windows", () => Win32ShellService.TileWindowsGrid(Win32ShellService.GetOpenWindows())),
+                        ("clean temp", ">clean temp — Clean Temporary Files", "Storage", () =>
+                        {
+                            var (n, b) = StorageCleanupService.CleanTempFiles();
+                            NotificationService.AddToast("Cleanup", "Temp Cleaned", $"Deleted {n} item(s), freed {StorageCleanupService.FormatBytes(b)}.");
+                        }),
+                        ("timer 5m", ">timer 5m — 5 Minute Countdown", "Timer", () => StartQuickTimer(5)),
+                        ("timer 15m", ">timer 15m — 15 Minute Countdown", "Timer", () => StartQuickTimer(15)),
+                        ("timer 25m", ">timer 25m — 25 Minute Countdown", "Timer", () => StartQuickTimer(25))
+                    };
+                    foreach (var qc in quickCmds.Where(x => string.IsNullOrEmpty(cmd) || x.Key.Contains(cmd)))
+                        _filtered.Insert(0, (qc.Title, qc.Cat, qc.Run));
+
+                    if (cmd.StartsWith("clip"))
+                    {
+                        foreach (var clip in ClipboardService.GetHistory().Where(c => !c.IsImage && !string.IsNullOrWhiteSpace(c.Text)).Take(5).Reverse())
+                        {
+                            string txt = clip.Text;
+                            string prev = txt.Replace("\r", " ").Replace("\n", " ").Trim();
+                            if (prev.Length > 52) prev = prev[..52] + "…";
+                            _filtered.Insert(0, ($"📋 {prev}", "Clipboard", () =>
+                            {
+                                ClipboardService.CopyToClipboard(txt);
+                                NotificationService.AddToast("Command Palette", "Copied", prev);
+                            }));
+                        }
+                    }
+                }
+            }
 
             _list.Items.Clear();
             foreach (var c in _filtered)
             {
-                var row = new Grid { Margin = new Thickness(2, 3, 2, 3) };
+                var row = new Grid { Margin = new Thickness(4, 5, 4, 5) };
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 row.Children.Add(new TextBlock { Text = c.Title, FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextBrush });
@@ -119,6 +232,17 @@ namespace GrouvyaDesktop.Views
                 _list.Items.Add(row);
             }
             if (_list.Items.Count > 0) _list.SelectedIndex = 0;
+        }
+
+        private static void StartQuickTimer(int minutes)
+        {
+            NotificationService.AddToast("Timer Started", $"{minutes}m Countdown", $"Will alert in {minutes} minute(s).");
+            _ = System.Threading.Tasks.Task.Run(async () =>
+            {
+                await System.Threading.Tasks.Task.Delay(TimeSpan.FromMinutes(minutes));
+                try { System.Media.SystemSounds.Exclamation.Play(); } catch { }
+                NotificationService.AddToast("Timer Finished", $"{minutes}m Countdown Done!", "Time's up.");
+            });
         }
 
         private void OnKeyDown(object sender, KeyEventArgs e)

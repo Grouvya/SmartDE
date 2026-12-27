@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Threading;
 
 namespace GrouvyaDesktop.Services
 {
@@ -20,9 +21,9 @@ namespace GrouvyaDesktop.Services
     public static class UiAnimationHelper
     {
         /// <summary>Shared durations (ms) — keep in sync with Tokens.xaml.</summary>
-        public const double FastMs = 120;
-        public const double StandardMs = 180;
-        public const double SlowMs = 280;
+        public const double FastMs = 100;
+        public const double StandardMs = 140;
+        public const double SlowMs = 200;
 
         /// <summary>The one shared easing for window/flyout entrances
         /// (cached instance — easings are only read by animations).</summary>
@@ -37,55 +38,71 @@ namespace GrouvyaDesktop.Services
         /// flyouts close on deactivation, and animating the close would
         /// leave them visible-but-unfocused for a beat.
         /// </summary>
+        private static void ResetContent(Window window)
+        {
+            window.Opacity = 1;
+            if (window.Content is FrameworkElement fe)
+            {
+                fe.BeginAnimation(UIElement.OpacityProperty, null);
+                fe.Opacity = 1;
+                fe.RenderTransform = Transform.Identity;
+            }
+        }
+
         public static void AnimateFlyoutIn(Window window, double durationMs = StandardMs)
         {
             try
             {
                 if (!MotionSettings.AnimationsEnabled)
                 {
-                    window.Opacity = 1;
+                    ResetContent(window);
                     return;
                 }
 
-                window.Opacity = 0;
-                var ease = SharedEase;
-                var dur = TimeSpan.FromMilliseconds(durationMs);
-                window.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, dur) { EasingFunction = ease });
-
+                window.Opacity = 1;
                 if (window.Content is FrameworkElement fe)
                 {
-                    var scale = new ScaleTransform(0.98, 0.98);
+                    fe.BeginAnimation(UIElement.OpacityProperty, null);
+                    fe.Opacity = 0;
+                    var scale = new ScaleTransform(0.97, 0.97);
                     fe.RenderTransform = scale;
                     fe.RenderTransformOrigin = new Point(0.5, 0.5);
-                    scale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.98, 1.0, dur) { EasingFunction = ease });
-                    scale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.98, 1.0, dur) { EasingFunction = ease });
+
+                    window.Dispatcher.BeginInvoke(DispatcherPriority.Render, () =>
+                    {
+                        try
+                        {
+                            var ease = SharedEase;
+                            var dur = TimeSpan.FromMilliseconds(durationMs);
+                            fe.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, dur) { EasingFunction = ease });
+                            scale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.97, 1.0, dur) { EasingFunction = ease });
+                            scale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.97, 1.0, dur) { EasingFunction = ease });
+                        }
+                        catch { ResetContent(window); }
+                    });
                 }
             }
-            catch
-            {
-                try { window.Opacity = 1; } catch { }
-            }
+            catch { ResetContent(window); }
         }
 
         public static void AnimateFadeIn(Window window, double durationMs = StandardMs)
             => AnimateFlyoutIn(window, durationMs);
 
-        public static void AnimatePopIn(Window window, double durationMs = 160, double slideY = 12, double startScale = 0.95)
+        public static void AnimatePopIn(Window window, double durationMs = 125, double slideY = 10, double startScale = 0.96)
         {
             try
             {
                 if (!MotionSettings.AnimationsEnabled)
                 {
-                    window.Opacity = 1;
+                    ResetContent(window);
                     return;
                 }
 
-                window.Opacity = 0;
-                var ease = SharedEase;
-                window.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(durationMs)) { EasingFunction = ease });
-
+                window.Opacity = 1;
                 if (window.Content is FrameworkElement fe)
                 {
+                    fe.BeginAnimation(UIElement.OpacityProperty, null);
+                    fe.Opacity = 0;
                     var scale = new ScaleTransform(startScale, startScale);
                     var trans = new TranslateTransform(0, slideY);
                     var tg = new TransformGroup();
@@ -94,44 +111,56 @@ namespace GrouvyaDesktop.Services
                     fe.RenderTransformOrigin = new Point(0.5, 0.5);
                     fe.RenderTransform = tg;
 
-                    var dur = TimeSpan.FromMilliseconds(durationMs);
-                    scale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(startScale, 1.0, dur) { EasingFunction = ease });
-                    scale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(startScale, 1.0, dur) { EasingFunction = ease });
-                    trans.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(slideY, 0, dur) { EasingFunction = ease });
+                    window.Dispatcher.BeginInvoke(DispatcherPriority.Render, () =>
+                    {
+                        try
+                        {
+                            var ease = SharedEase;
+                            var dur = TimeSpan.FromMilliseconds(durationMs);
+                            fe.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, dur) { EasingFunction = ease });
+                            scale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(startScale, 1.0, dur) { EasingFunction = ease });
+                            scale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(startScale, 1.0, dur) { EasingFunction = ease });
+                            trans.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(slideY, 0, dur) { EasingFunction = ease });
+                        }
+                        catch { ResetContent(window); }
+                    });
                 }
             }
-            catch
-            {
-                try { window.Opacity = 1; } catch { }
-            }
+            catch { ResetContent(window); }
         }
 
-        public static void AnimateSlideDown(Window window, double durationMs = StandardMs, double fromY = -32)
+        public static void AnimateSlideDown(Window window, double durationMs = StandardMs, double fromY = -24)
         {
             try
             {
                 if (!MotionSettings.AnimationsEnabled)
                 {
-                    window.Opacity = 1;
+                    ResetContent(window);
                     return;
                 }
 
-                window.Opacity = 0;
-                var ease = SharedEase;
-                var dur = TimeSpan.FromMilliseconds(durationMs);
-                window.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, dur) { EasingFunction = ease });
-
+                window.Opacity = 1;
                 if (window.Content is FrameworkElement fe)
                 {
+                    fe.BeginAnimation(UIElement.OpacityProperty, null);
+                    fe.Opacity = 0;
                     var trans = new TranslateTransform(0, fromY);
                     fe.RenderTransform = trans;
-                    trans.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(fromY, 0, dur) { EasingFunction = ease });
+
+                    window.Dispatcher.BeginInvoke(DispatcherPriority.Render, () =>
+                    {
+                        try
+                        {
+                            var ease = SharedEase;
+                            var dur = TimeSpan.FromMilliseconds(durationMs);
+                            fe.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, dur) { EasingFunction = ease });
+                            trans.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(fromY, 0, dur) { EasingFunction = ease });
+                        }
+                        catch { ResetContent(window); }
+                    });
                 }
             }
-            catch
-            {
-                try { window.Opacity = 1; } catch { }
-            }
+            catch { ResetContent(window); }
         }
 
         /// <summary>
@@ -139,46 +168,52 @@ namespace GrouvyaDesktop.Services
         /// BackEase gives the panel a soft overshoot-and-settle instead of a
         /// plain ease-out. Hide stays instant (the caller just calls Hide()).
         /// </summary>
-        public static void AnimateSlideDownSpring(Window window, double durationMs = SlowMs, double fromY = -36)
+        public static void AnimateSlideDownSpring(Window window, double durationMs = SlowMs, double fromY = -28)
         {
             try
             {
                 if (!MotionSettings.AnimationsEnabled)
                 {
-                    window.Opacity = 1;
+                    ResetContent(window);
                     return;
                 }
 
-                window.Opacity = 0;
-                var dur = TimeSpan.FromMilliseconds(durationMs);
-                window.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, dur) { EasingFunction = SharedEase });
-
+                window.Opacity = 1;
                 if (window.Content is FrameworkElement fe)
                 {
+                    fe.BeginAnimation(UIElement.OpacityProperty, null);
+                    fe.Opacity = 0;
                     var trans = new TranslateTransform(0, fromY);
                     fe.RenderTransform = trans;
-                    var spring = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.45 };
-                    trans.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(fromY, 0, dur) { EasingFunction = spring });
+
+                    window.Dispatcher.BeginInvoke(DispatcherPriority.Render, () =>
+                    {
+                        try
+                        {
+                            var dur = TimeSpan.FromMilliseconds(durationMs);
+                            fe.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, dur) { EasingFunction = SharedEase });
+                            var spring = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.25 };
+                            trans.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(fromY, 0, dur) { EasingFunction = spring });
+                        }
+                        catch { ResetContent(window); }
+                    });
                 }
             }
-            catch
-            {
-                try { window.Opacity = 1; } catch { }
-            }
+            catch { ResetContent(window); }
         }
 
-        public static void AnimateWorkspaceSwitch(FrameworkElement target, int direction, double durationMs = 160)
+        public static void AnimateWorkspaceSwitch(FrameworkElement target, int direction, double durationMs = 120)
         {
             try
             {
                 if (!MotionSettings.AnimationsEnabled) return;
-                double fromX = direction >= 0 ? 18 : -18;
+                double fromX = direction >= 0 ? 14 : -14;
                 var ease = SharedEase;
                 var dur = TimeSpan.FromMilliseconds(durationMs);
                 var trans = new TranslateTransform(fromX, 0);
                 target.RenderTransform = trans;
                 trans.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(fromX, 0, dur) { EasingFunction = ease });
-                target.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.55, 1.0, dur) { EasingFunction = ease });
+                target.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.65, 1.0, dur) { EasingFunction = ease });
             }
             catch { }
         }
@@ -193,10 +228,10 @@ namespace GrouvyaDesktop.Services
 
                 var kf = new DoubleAnimationUsingKeyFrames();
                 kf.KeyFrames.Add(new EasingDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.Zero)));
-                kf.KeyFrames.Add(new EasingDoubleKeyFrame(-13, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(120)), new QuadraticEase { EasingMode = EasingMode.EaseOut }));
-                kf.KeyFrames.Add(new EasingDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(240)), new QuadraticEase { EasingMode = EasingMode.EaseIn }));
-                kf.KeyFrames.Add(new EasingDoubleKeyFrame(-5, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(330)), new QuadraticEase { EasingMode = EasingMode.EaseOut }));
-                kf.KeyFrames.Add(new EasingDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(420)), new QuadraticEase { EasingMode = EasingMode.EaseIn }));
+                kf.KeyFrames.Add(new EasingDoubleKeyFrame(-12, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(85)), new QuadraticEase { EasingMode = EasingMode.EaseOut }));
+                kf.KeyFrames.Add(new EasingDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(170)), new QuadraticEase { EasingMode = EasingMode.EaseIn }));
+                kf.KeyFrames.Add(new EasingDoubleKeyFrame(-4, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(235)), new QuadraticEase { EasingMode = EasingMode.EaseOut }));
+                kf.KeyFrames.Add(new EasingDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(300)), new QuadraticEase { EasingMode = EasingMode.EaseIn }));
                 tt.BeginAnimation(TranslateTransform.YProperty, kf);
             }
             catch { }

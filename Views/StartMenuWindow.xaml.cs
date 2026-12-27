@@ -27,7 +27,6 @@ namespace GrouvyaDesktop.Views
         private List<AppEntry> _filtered = new();
         private SpotlightResult? _spotlightAction;
         private string _selectedCategory = "All";
-        private bool _staggerNextRender = false;
         private readonly List<Button> _placeButtons = new();
         private Point _dragStart;
         private DateTime _lastDeactivatedUtc = DateTime.MinValue;
@@ -60,7 +59,7 @@ namespace GrouvyaDesktop.Views
         public StartMenuWindow()
         {
             InitializeComponent();
-            _searchDebounce = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(75) };
+            _searchDebounce = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(30) };
             _searchDebounce.Tick += (_, _) =>
             {
                 _searchDebounce.Stop();
@@ -73,7 +72,7 @@ namespace GrouvyaDesktop.Views
             LoadFooterUser();
             BuildPlaces();
             ApplyTheme();
-            ThemeEngine.ThemeChanged += () => Dispatcher.Invoke(() =>
+            ThemeEngine.ThemeChanged += () => Dispatcher.BeginInvoke(() =>
             {
                 ApplyTheme();
                 RenderApps();
@@ -130,7 +129,6 @@ namespace GrouvyaDesktop.Views
             }
             _selectedCategory = "All";
             TxtSearch.Text = "";
-            _staggerNextRender = true; // 19.9.0: tiles stagger in on open only
             FilterApps("");
 
             var wa = System.Windows.Forms.Screen.PrimaryScreen?.Bounds
@@ -142,18 +140,28 @@ namespace GrouvyaDesktop.Views
             Left = (wa.Left / scaleX) + 16;
             Top = (wa.Top / scaleY) + 46;
 
-            Show();
             UiAnimationHelper.AnimateFlyoutIn(this);
+            Show();
             Activate();
             if (focusSearch) TxtSearch.Focus();
         }
 
         public void ApplyTheme()
         {
+            bool classic = ThemeEngine.IsClassicRetroMode;
             MenuRoot.Background = ThemeEngine.PanelBgBrush;
             MenuRoot.BorderBrush = ThemeEngine.BorderBrush;
-            SearchBoxBorder.Background = ThemeEngine.SurfaceBrush;
+            MenuRoot.BorderThickness = new Thickness(classic ? 2 : 1);
+            MenuRoot.CornerRadius = new CornerRadius(classic ? 10 : 16);
+            MenuRoot.Effect = classic
+                ? ThemeEngine.CreateClassicShadowEffect()
+                : new System.Windows.Media.Effects.DropShadowEffect { Color = Colors.Black, BlurRadius = 22, ShadowDepth = 5, Opacity = 0.45 };
+            SearchBoxBorder.Background = classic ? ThemeEngine.BrushFromHex("#74B9DA") : ThemeEngine.SurfaceBrush;
             SearchBoxBorder.BorderBrush = ThemeEngine.BorderBrush;
+            SearchBoxBorder.BorderThickness = new Thickness(classic ? 2 : 1);
+            SearchBoxBorder.CornerRadius = new CornerRadius(classic ? 8 : 12);
+            PlacesPane.BorderThickness = new Thickness(classic ? 2 : 1);
+            PlacesPane.CornerRadius = new CornerRadius(classic ? 8 : 12);
             FooterBorder.BorderBrush = ThemeEngine.BorderBrush;
 
             var fg = ThemeEngine.TextBrush;
@@ -164,6 +172,7 @@ namespace GrouvyaDesktop.Views
             TxtSearch.Foreground = fg;
             TxtSearch.CaretBrush = fg;
             TxtSearchPlaceholder.Foreground = fgSec;
+            BtnClearSearch.Foreground = fgSec;
             LblQuickSystem.Foreground = fgSec;
             LblAppsHint.Foreground = fgSec;
             PlacesPane.Background = surf;
@@ -262,12 +271,18 @@ namespace GrouvyaDesktop.Views
             // action in one surface. The strip (top of the menu, one
             // click, no scrolling) is the survivor; Places is now
             // purely the folder places the strip doesn't have.
-            AddPlace("Desktop", "folder", () => Win32ShellService.Launch("explorer.exe", $"\"{Folder(Environment.SpecialFolder.DesktopDirectory)}\""));
-            AddPlace("Documents", "folder", () => Win32ShellService.Launch("explorer.exe", $"\"{Folder(Environment.SpecialFolder.MyDocuments)}\""));
-            AddPlace("Downloads", "folder", () => Win32ShellService.Launch("explorer.exe", $"\"{System.IO.Path.Combine(Folder(Environment.SpecialFolder.UserProfile), "Downloads")}\""));
-            AddPlace("Pictures", "folder", () => Win32ShellService.Launch("explorer.exe", $"\"{Folder(Environment.SpecialFolder.MyPictures)}\""));
-            AddPlace("Music", "folder", () => Win32ShellService.Launch("explorer.exe", $"\"{Folder(Environment.SpecialFolder.MyMusic)}\""));
-            AddPlace("This PC", "folder", () => Win32ShellService.Launch("explorer.exe", "shell:MyComputerFolder"));
+            AddPlace("Desktop", "folder", () => Win32ShellService.OpenFolder(Folder(Environment.SpecialFolder.DesktopDirectory)));
+            AddPlace("Documents", "folder", () => Win32ShellService.OpenFolder(Folder(Environment.SpecialFolder.MyDocuments)));
+            AddPlace("Downloads", "folder", () => Win32ShellService.OpenFolder(System.IO.Path.Combine(Folder(Environment.SpecialFolder.UserProfile), "Downloads")));
+            AddPlace("Pictures", "folder", () => Win32ShellService.OpenFolder(Folder(Environment.SpecialFolder.MyPictures)));
+            AddPlace("Music", "folder", () => Win32ShellService.OpenFolder(Folder(Environment.SpecialFolder.MyMusic)));
+            AddPlace("This PC", "folder", () =>
+            {
+                if (ConfigService.Current.ReplaceWindowsExplorer)
+                    (System.Windows.Application.Current as App)?.OpenFileManager(FileManagerWindow.ThisPcPath);
+                else
+                    Win32ShellService.Launch("explorer.exe", "shell:MyComputerFolder");
+            });
         }
 
         /// <summary>Recent apps as compact rows in the right pane — the
@@ -375,45 +390,55 @@ namespace GrouvyaDesktop.Views
         /// OpenMenu and consumed here.</summary>
         private void ApplyOpenStagger()
         {
-            if (!_staggerNextRender) return;
-            _staggerNextRender = false;
-            if (!MotionSettings.AnimationsEnabled) return;
-            try
-            {
-                var tiles = new List<Border>();
-                foreach (var child in AppsCategoriesPanel.Children)
-                {
-                    if (child is WrapPanel wp)
-                        foreach (var t in wp.Children)
-                            if (t is Border b) tiles.Add(b);
-                }
-                for (int i = 0; i < tiles.Count; i++)
-                {
-                    var tile = tiles[i];
-                    var begin = TimeSpan.FromMilliseconds(Math.Min(i * 20, 400));
-                    var dur = TimeSpan.FromMilliseconds(170);
-                    var ease = UiAnimationHelper.SharedEase;
-                    tile.Opacity = 0;
-                    var trans = new TranslateTransform(0, 8);
-                    tile.RenderTransform = trans;
-                    tile.BeginAnimation(UIElement.OpacityProperty,
-                        new DoubleAnimation(0, 1, dur) { BeginTime = begin, EasingFunction = ease });
-                    trans.BeginAnimation(TranslateTransform.YProperty,
-                        new DoubleAnimation(8, 0, dur) { BeginTime = begin, EasingFunction = ease });
-                }
-            }
-            catch { }
         }
+
+        private int _selectedAppIndex = -1;
+        private readonly List<(Border Tile, Models.AppEntry App)> _renderedAppTiles = new();
 
         private void TxtSearch_TextChanged(object sender, TextChangedEventArgs e)
         {
-            TxtSearchPlaceholder.Visibility = string.IsNullOrEmpty(TxtSearch.Text) ? Visibility.Visible : Visibility.Collapsed;
+            bool empty = string.IsNullOrEmpty(TxtSearch.Text);
+            TxtSearchPlaceholder.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
+            BtnClearSearch.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
+            _selectedAppIndex = -1;
             _searchDebounce.Stop();
             _searchDebounce.Start();
         }
 
+        private void BtnClearSearch_Click(object sender, RoutedEventArgs e)
+        {
+            TxtSearch.Text = "";
+            TxtSearch.Focus();
+        }
+
+        private void UpdateSelectedTileVisual()
+        {
+            for (int i = 0; i < _renderedAppTiles.Count; i++)
+            {
+                bool sel = i == _selectedAppIndex;
+                _renderedAppTiles[i].Tile.BorderBrush = sel ? ThemeEngine.AccentBrush : Brushes.Transparent;
+                _renderedAppTiles[i].Tile.Background = sel ? ThemeEngine.SurfaceHoverBrush : Brushes.Transparent;
+            }
+            if (_selectedAppIndex >= 0 && _renderedAppTiles.Count > _selectedAppIndex)
+                _renderedAppTiles[_selectedAppIndex].Tile.BringIntoView();
+        }
+
         private void TxtSearch_KeyDown(object sender, KeyEventArgs e)
         {
+            if (e.Key == Key.Down && _renderedAppTiles.Count > 0)
+            {
+                _selectedAppIndex = (_selectedAppIndex + 1) % _renderedAppTiles.Count;
+                UpdateSelectedTileVisual();
+                e.Handled = true;
+                return;
+            }
+            if (e.Key == Key.Up && _renderedAppTiles.Count > 0)
+            {
+                _selectedAppIndex = _selectedAppIndex <= 0 ? _renderedAppTiles.Count - 1 : _selectedAppIndex - 1;
+                UpdateSelectedTileVisual();
+                e.Handled = true;
+                return;
+            }
             if (e.Key == Key.Enter)
             {
                 if (_spotlightAction != null)
@@ -421,34 +446,37 @@ namespace GrouvyaDesktop.Views
                     ExecuteSpotlightAction();
                     return;
                 }
-                if (_filtered.Count > 0)
+                var chosen = (_selectedAppIndex >= 0 && _selectedAppIndex < _renderedAppTiles.Count)
+                    ? _renderedAppTiles[_selectedAppIndex].App
+                    : (_filtered.Count > 0 ? _filtered[0] : null);
+                if (chosen != null)
                 {
-                    if (_filtered[0].TargetPath == "smartde://emoji-folder-icon")
+                    if (chosen.TargetPath == "smartde://emoji-folder-icon")
                     {
                         Hide();
                         EmojiFolderIconRequested?.Invoke();
                         return;
                     }
-                    if (_filtered[0].TargetPath == "smartde://batch-rename")
+                    if (chosen.TargetPath == "smartde://batch-rename")
                     {
                         Hide();
                         BatchRenameRequested?.Invoke();
                         return;
                     }
-                    if (_filtered[0].TargetPath == "smartde://command-palette")
+                    if (chosen.TargetPath == "smartde://command-palette")
                     {
                         Hide();
                         CommandPaletteRequested?.Invoke();
                         return;
                     }
-                    if (_filtered[0].TargetPath == "smartde://run-dialog")
+                    if (chosen.TargetPath == "smartde://run-dialog")
                     {
                         Hide();
                         RunDialogRequested?.Invoke();
                         return;
                     }
-                    RecordRecentApp(_filtered[0].TargetPath);
-                    Win32ShellService.Launch(_filtered[0].TargetPath, _filtered[0].Arguments, displayName: _filtered[0].Name);
+                    RecordRecentApp(chosen.TargetPath);
+                    Win32ShellService.Launch(chosen.TargetPath, chosen.Arguments, displayName: chosen.Name);
                     Hide();
                 }
             }
@@ -640,6 +668,8 @@ namespace GrouvyaDesktop.Views
         {
             RenderCategoryChips();
             AppsCategoriesPanel.Children.Clear();
+            _renderedAppTiles.Clear();
+            _selectedAppIndex = -1;
 
             if (_selectedCategory.Equals("All", StringComparison.OrdinalIgnoreCase) && string.IsNullOrWhiteSpace(TxtSearch.Text))
             {
@@ -789,7 +819,29 @@ namespace GrouvyaDesktop.Views
                     Margin = new Thickness(0, 2, 0, 0)
                 });
             }
+            else if (!string.IsNullOrEmpty(app.TargetPath) &&
+                     !app.TargetPath.StartsWith("smartde://", StringComparison.OrdinalIgnoreCase) &&
+                     System.IO.File.Exists(app.TargetPath))
+            {
+                try
+                {
+                    if ((DateTime.UtcNow - System.IO.File.GetCreationTimeUtc(app.TargetPath)).TotalDays <= 7)
+                    {
+                        stack.Children.Add(new TextBlock
+                        {
+                            Text = "NEW",
+                            Foreground = ThemeEngine.AccentBrush,
+                            FontSize = 8.5,
+                            FontWeight = FontWeights.Bold,
+                            TextAlignment = TextAlignment.Center,
+                            Margin = new Thickness(0, 2, 0, 0)
+                        });
+                    }
+                }
+                catch { }
+            }
             card.Child = stack;
+            _renderedAppTiles.Add((card, app));
 
             card.MouseEnter += (_, _) =>
             {
@@ -901,6 +953,31 @@ namespace GrouvyaDesktop.Views
                     miPin.Click += (_, _) => PinToDockRequested?.Invoke(app);
                     menu.Items.Add(miPin);
 
+                    var miTopPin = new MenuItem { Header = "Pin to Top Bar Quick Apps" };
+                    miTopPin.Click += (_, _) =>
+                    {
+                        if (!ConfigService.Current.TopBarQuickApps.Any(a => a.ExecutablePath.Equals(app.TargetPath, StringComparison.OrdinalIgnoreCase)))
+                        {
+                            ConfigService.Current.TopBarQuickApps.Add(new PinnedApp { Name = app.Name, ExecutablePath = app.TargetPath, Arguments = app.Arguments });
+                            ConfigService.Save();
+                            (Application.Current.MainWindow as TopBarWindow)?.RenderTopBarQuickApps();
+                        }
+                    };
+                    menu.Items.Add(miTopPin);
+
+                    if (System.IO.Directory.Exists(app.TargetPath))
+                    {
+                        var miTerm = new MenuItem { Header = "Open in Terminal" };
+                        miTerm.Click += (_, _) => { Win32ShellService.Launch("wt.exe", $"-d \"{app.TargetPath}\""); Hide(); };
+                        menu.Items.Add(miTerm);
+                    }
+                    if (System.IO.File.Exists(app.TargetPath))
+                    {
+                        var miLoc = new MenuItem { Header = "Open File Location" };
+                        miLoc.Click += (_, _) => Win32ShellService.Launch("explorer.exe", $"/select,\"{app.TargetPath}\"");
+                        menu.Items.Add(miLoc);
+                    }
+
                     var miDesk = new MenuItem { Header = "Add Shortcut to Desktop" };
                     miDesk.Click += (_, _) =>
                     {
@@ -912,6 +989,14 @@ namespace GrouvyaDesktop.Views
                     var miAdmin = new MenuItem { Header = "Run as Administrator" };
                     miAdmin.Click += (_, _) => { Win32ShellService.Launch(app.TargetPath, app.Arguments, true, app.Name); Hide(); };
                     menu.Items.Add(miAdmin);
+
+                    var miCopyPath = new MenuItem { Header = "Copy Path" };
+                    miCopyPath.Click += (_, _) =>
+                    {
+                        ClipboardService.CopyToClipboard(app.TargetPath);
+                        NotificationService.AddToast("Start Menu", "Path Copied", app.TargetPath);
+                    };
+                    menu.Items.Add(miCopyPath);
                 }
 
                 card.ContextMenu = menu;

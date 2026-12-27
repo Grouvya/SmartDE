@@ -30,7 +30,7 @@ namespace GrouvyaDesktop.Views
             InitializeComponent();
             SourceInitialized += (_, _) => { Win32ShellService.PinToAllWorkspaces(this); ThemeEngine.ApplyGlassBackdrop(this, rounded: true); };
             Closing += (_, e) => { if (!App.IsShuttingDown) { e.Cancel = true; Hide(); } };
-            MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed) DragMove(); };
+            MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed) try { DragMove(); } catch { } };
 
             foreach (var (label, _) in BadgeOptions) CmbBadgeColor.Items.Add(label);
             CmbBadgeColor.SelectedIndex = 0;
@@ -46,15 +46,22 @@ namespace GrouvyaDesktop.Views
             if (!string.IsNullOrWhiteSpace(folderPath) && System.IO.Directory.Exists(folderPath))
                 TxtFolderPath.Text = folderPath;
 
+            Topmost = true;
+            UiAnimationHelper.AnimatePopIn(this, 130);
             Show();
-            UiAnimationHelper.AnimatePopIn(this, 160);
             Activate();
         }
 
         public void ApplyTheme()
         {
+            bool classic = ThemeEngine.IsClassicRetroMode;
             RootBorder.Background = ThemeEngine.BlendedBgBrush;
             RootBorder.BorderBrush = ThemeEngine.BorderBrush;
+            RootBorder.BorderThickness = new Thickness(classic ? 2 : 1);
+            RootBorder.CornerRadius = new CornerRadius(classic ? 10 : 16);
+            RootBorder.Effect = classic
+                ? ThemeEngine.CreateClassicShadowEffect()
+                : new System.Windows.Media.Effects.DropShadowEffect { Color = System.Windows.Media.Colors.Black, BlurRadius = 22, ShadowDepth = 5, Opacity = 0.45 };
             TargetCard.Background = ThemeEngine.SurfaceBrush;
             TargetCard.BorderBrush = ThemeEngine.BorderBrush;
             PreviewBorder.Background = ThemeEngine.BgBrush;
@@ -67,6 +74,7 @@ namespace GrouvyaDesktop.Views
             TxtTitle.Foreground = fg;
             LblFolder.Foreground = fgSec;
             LblBadge.Foreground = fgSec;
+            LblRecent.Foreground = fgSec;
             TxtStatus.Foreground = fgSec;
 
             TxtFolderPath.Background = ThemeEngine.BgBrush;
@@ -76,7 +84,7 @@ namespace GrouvyaDesktop.Views
             TxtEmojiSearch.Foreground = fg;
             TxtEmojiSearch.BorderBrush = ThemeEngine.BorderBrush;
 
-            foreach (var b in new[] { BtnClose, BtnBrowseFolder, BtnResetIcon })
+            foreach (var b in new[] { BtnClose, BtnBrowseFolder, BtnOpenFolder, BtnResetIcon })
             {
                 b.Background = ThemeEngine.SurfaceBrush;
                 b.Foreground = fg;
@@ -85,6 +93,44 @@ namespace GrouvyaDesktop.Views
             BtnApplyIcon.Background = ThemeEngine.AccentBrush;
             BtnApplyIcon.Foreground = ThemeEngine.ContrastOnAccentBrush;
             BtnApplyIcon.BorderBrush = ThemeEngine.AccentBrush;
+            RenderRecentEmojis();
+        }
+
+        private void RenderRecentEmojis()
+        {
+            RecentEmojiPanel.Children.Clear();
+            var recent = ConfigService.Current.RecentFolderEmojis;
+            if (recent == null || recent.Count == 0)
+            {
+                RecentSection.Visibility = Visibility.Collapsed;
+                return;
+            }
+            RecentSection.Visibility = Visibility.Visible;
+            foreach (var emoji in recent)
+            {
+                string captured = emoji;
+                var btn = new Button
+                {
+                    Content = captured,
+                    FontFamily = new FontFamily("Segoe UI Emoji"),
+                    FontSize = 19,
+                    Width = 36,
+                    Height = 36,
+                    Margin = new Thickness(3),
+                    Background = captured == _selectedEmoji ? ThemeEngine.AccentBrush : ThemeEngine.BgBrush,
+                    BorderBrush = captured == _selectedEmoji ? ThemeEngine.AccentBrush : ThemeEngine.BorderBrush,
+                    BorderThickness = new Thickness(1),
+                    Cursor = Cursors.Hand
+                };
+                btn.Click += (_, _) =>
+                {
+                    _selectedEmoji = captured;
+                    UpdatePreview();
+                    RenderRecentEmojis();
+                    RenderEmojis(TxtEmojiSearch.Text);
+                };
+                RecentEmojiPanel.Children.Add(btn);
+            }
         }
 
         private void RenderEmojis(string query)
@@ -110,6 +156,7 @@ namespace GrouvyaDesktop.Views
                 {
                     _selectedEmoji = captured;
                     UpdatePreview();
+                    RenderRecentEmojis();
                     RenderEmojis(TxtEmojiSearch.Text);
                 };
                 EmojiPanel.Children.Add(btn);
@@ -140,6 +187,17 @@ namespace GrouvyaDesktop.Views
                 TxtFolderPath.Text = dlg.SelectedPath;
         }
 
+        private void BtnOpenFolder_Click(object sender, RoutedEventArgs e)
+        {
+            string folder = TxtFolderPath.Text.Trim();
+            if (string.IsNullOrWhiteSpace(folder) || !System.IO.Directory.Exists(folder))
+            {
+                TxtStatus.Text = "Please choose a valid folder first.";
+                return;
+            }
+            Win32ShellService.Launch("explorer.exe", $"\"{folder}\"");
+        }
+
         private void BtnApplyIcon_Click(object sender, RoutedEventArgs e)
         {
             string folder = TxtFolderPath.Text.Trim();
@@ -151,6 +209,12 @@ namespace GrouvyaDesktop.Views
             try
             {
                 EmojiFolderIconService.ApplyEmojiToFolder(folder, _selectedEmoji, _selectedBgHex);
+                var recent = ConfigService.Current.RecentFolderEmojis;
+                recent.Remove(_selectedEmoji);
+                recent.Insert(0, _selectedEmoji);
+                if (recent.Count > 8) recent.RemoveRange(8, recent.Count - 8);
+                ConfigService.Save();
+                RenderRecentEmojis();
                 TxtStatus.Text = $"Applied {_selectedEmoji} to {System.IO.Path.GetFileName(folder)}!";
                 NotificationService.AddToast("Emoji Folder Icon", "Folder Icon Updated", $"{_selectedEmoji} applied to {System.IO.Path.GetFileName(folder)}");
                 FolderIconApplied?.Invoke();
@@ -183,10 +247,25 @@ namespace GrouvyaDesktop.Views
         private void Window_Drop(object sender, DragEventArgs e)
         {
             if (e.Data.GetDataPresent(DataFormats.FileDrop) &&
-                e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0 &&
-                System.IO.Directory.Exists(files[0]))
+                e.Data.GetData(DataFormats.FileDrop) is string[] files)
             {
-                TxtFolderPath.Text = files[0];
+                var dirs = Array.FindAll(files, System.IO.Directory.Exists);
+                if (dirs.Length == 1)
+                {
+                    TxtFolderPath.Text = dirs[0];
+                }
+                else if (dirs.Length > 1)
+                {
+                    TxtFolderPath.Text = dirs[0];
+                    int ok = 0;
+                    foreach (var d in dirs)
+                    {
+                        try { EmojiFolderIconService.ApplyEmojiToFolder(d, _selectedEmoji, _selectedBgHex); ok++; } catch { }
+                    }
+                    TxtStatus.Text = $"Applied {_selectedEmoji} to {ok} dropped folder(s)!";
+                    NotificationService.AddToast("Emoji Folder Icon", "Batch Applied", $"{_selectedEmoji} applied to {ok} folder(s).");
+                    FolderIconApplied?.Invoke();
+                }
             }
         }
 

@@ -16,46 +16,125 @@ namespace GrouvyaDesktop.Services
         [DllImport("user32.dll")]
         private static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
 
+        private static readonly object _notifLock = new();
         private static readonly List<NotificationItem> _notifications = new();
         private static readonly HashSet<string> _seenSignatures = new();
         private static bool _listenerStarted = false;
+        private static System.Windows.Threading.DispatcherTimer? _wslBridgeTimer;
+
+        public static void StartWslNotificationBridge()
+        {
+            if (_wslBridgeTimer != null) return;
+            _wslBridgeTimer = new System.Windows.Threading.DispatcherTimer
+            {
+                Interval = TimeSpan.FromSeconds(2)
+            };
+            _wslBridgeTimer.Tick += (_, _) => PollWslNotifications();
+            _wslBridgeTimer.Start();
+        }
+
+        private static void PollWslNotifications()
+        {
+            try
+            {
+                string dir = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                    "GrouvyaDesktop", "wsl_notifications");
+                if (!Directory.Exists(dir)) return;
+
+                foreach (var file in Directory.EnumerateFiles(dir, "*.json"))
+                {
+                    try
+                    {
+                        string json = File.ReadAllText(file);
+                        File.Delete(file);
+                        using var doc = System.Text.Json.JsonDocument.Parse(json);
+                        var root = doc.RootElement;
+                        string app = root.TryGetProperty("app", out var a) ? a.GetString() ?? "WSL Linux" : "WSL Linux";
+                        string title = root.TryGetProperty("title", out var t) ? t.GetString() ?? "Notification" : "Notification";
+                        string body = root.TryGetProperty("body", out var b) ? b.GetString() ?? "" : "";
+                        AddToast(app, title, body);
+                    }
+                    catch { }
+                }
+
+                string openDir = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                    "GrouvyaDesktop", "wsl_open");
+                if (Directory.Exists(openDir))
+                {
+                    foreach (var file in Directory.EnumerateFiles(openDir, "*.json"))
+                    {
+                        try
+                        {
+                            string json = File.ReadAllText(file);
+                            File.Delete(file);
+                            using var doc = System.Text.Json.JsonDocument.Parse(json);
+                            if (doc.RootElement.TryGetProperty("target", out var t))
+                            {
+                                string? target = t.GetString();
+                                if (!string.IsNullOrWhiteSpace(target))
+                                    Win32ShellService.Launch(target);
+                            }
+                        }
+                        catch { }
+                    }
+                }
+            }
+            catch { }
+        }
 
         public static event Action? NotificationsChanged;
+        public static event Action<NotificationItem>? ToastAdded;
         public static int UnreadCount { get; private set; }
         public static bool IsFocusMode { get; set; } = false;
 
-        public static IReadOnlyList<NotificationItem> GetNotifications() => _notifications.ToList();
+        public static IReadOnlyList<NotificationItem> GetNotifications()
+        {
+            lock (_notifLock) return _notifications.ToList();
+        }
 
         public static void MarkAllRead()
         {
-            UnreadCount = 0;
+            lock (_notifLock) UnreadCount = 0;
             NotificationsChanged?.Invoke();
         }
 
         public static void ClearAll()
         {
-            _notifications.Clear();
-            UnreadCount = 0;
+            lock (_notifLock)
+            {
+                _notifications.Clear();
+                UnreadCount = 0;
+            }
             NotificationsChanged?.Invoke();
         }
 
         public static void RemoveNotification(NotificationItem item)
         {
-            _notifications.Remove(item);
+            lock (_notifLock) _notifications.Remove(item);
             NotificationsChanged?.Invoke();
         }
 
-        public static void AddToast(string appName, string title, string body)
+        public static void AddToast(string appName, string title, string body, string? actionLabel = null, Action? actionCallback = null)
         {
-            _notifications.Insert(0, new NotificationItem
+            var item = new NotificationItem
             {
                 AppName = appName,
                 Title = title,
                 Body = body,
-                Timestamp = DateTime.Now
-            });
-            if (!IsFocusMode) UnreadCount++;
+                Timestamp = DateTime.Now,
+                ActionLabel = actionLabel,
+                ActionCallback = actionCallback
+            };
+            lock (_notifLock)
+            {
+                _notifications.Insert(0, item);
+                if (_notifications.Count > 200) _notifications.RemoveRange(200, _notifications.Count - 200);
+                if (!IsFocusMode) UnreadCount++;
+            }
             NotificationsChanged?.Invoke();
+            if (!IsFocusMode) ToastAdded?.Invoke(item);
         }
 
         public static void Start()

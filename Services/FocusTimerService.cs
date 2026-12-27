@@ -6,6 +6,8 @@ namespace GrouvyaDesktop.Services
     public static class FocusTimerService
     {
         private static readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(1) };
+        private static readonly DispatcherTimer _reminderTimer = new() { Interval = TimeSpan.FromSeconds(45) };
+        private static readonly System.Collections.Generic.HashSet<string> _notifiedReminders = new();
         private static int _workMinutes = 25;
         private static int _breakMinutes = 5;
 
@@ -21,6 +23,26 @@ namespace GrouvyaDesktop.Services
         static FocusTimerService()
         {
             _timer.Tick += OnTick;
+            _reminderTimer.Tick += (_, _) => CheckDueReminders();
+            _reminderTimer.Start();
+        }
+
+        private static void CheckDueReminders()
+        {
+            try
+            {
+                string today = DateTime.Today.ToString("yyyy-MM-dd");
+                foreach (var r in ConfigService.Current.Reminders)
+                {
+                    if (r.Done || !string.Equals(r.Date, today, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (_notifiedReminders.Add(r.Id))
+                    {
+                        NotificationService.AddToast("Reminder", r.Title, $"Scheduled for today ({r.Date})",
+                            "Mark Done", () => { r.Done = true; ConfigService.Save(); });
+                    }
+                }
+            }
+            catch { }
         }
 
         public static void Configure(int workMinutes, int breakMinutes)
@@ -84,7 +106,9 @@ namespace GrouvyaDesktop.Services
                 NotificationService.AddToast(
                     "Focus Timer",
                     IsBreak ? "Focus session complete!" : "Break finished!",
-                    IsBreak ? $"Take a {_breakMinutes}-minute break." : $"Starting {_workMinutes}-minute focus session.");
+                    IsBreak ? $"Take a {_breakMinutes}-minute break." : $"Starting {_workMinutes}-minute focus session.",
+                    IsBreak ? "Skip Break" : "Pause",
+                    () => { if (IsBreak) { IsBreak = false; RemainingSeconds = _workMinutes * 60; Updated?.Invoke(); } else Pause(); });
                 if (ConfigService.Current.SyncDndWithPomodoro)
                     FocusDndSyncRequested?.Invoke(!IsBreak);
             }

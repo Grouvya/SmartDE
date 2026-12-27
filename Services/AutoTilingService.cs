@@ -76,7 +76,7 @@ namespace GrouvyaDesktop.Services
         private static List<Models.RunningWindowInfo> GetTileableWindows()
         {
             return Win32ShellService.GetOpenWindows()
-                .Where(w => !w.IsMinimized && !w.IsMaximized && !string.IsNullOrWhiteSpace(w.Title))
+                .Where(w => !w.IsMinimized && !w.IsMaximized && !string.IsNullOrWhiteSpace(w.Title) && !Win32ShellService.IsWindowHung(w.Hwnd))
                 .ToList();
         }
 
@@ -95,7 +95,7 @@ namespace GrouvyaDesktop.Services
             int areaH = Math.Max(300, (wa.Bottom - topOffset) - gap * 2);
 
             const uint SWP_NOZORDER = 0x0004;
-            const uint SWP_NOACTIVATE = 0x0010;
+            const uint SWP_NOACTIVATE = 0x0010 | 0x4000; // include SWP_ASYNCWINDOWPOS
             string style = ConfigService.Current.WindowLayoutStyle;
 
             if (style.Equals("2-Column Split", StringComparison.OrdinalIgnoreCase) && wins.Count >= 2)

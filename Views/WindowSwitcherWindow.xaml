@@ -25,6 +25,7 @@
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="*"/>
             </Grid.RowDefinitions>
+            <Border Grid.Row="0" Height="1" VerticalAlignment="Top" Margin="14,-17,14,0" Background="#22FFFFFF" IsHitTestVisible="False"/>
 
             <Grid Grid.Row="0" Margin="0,0,0,12">
                 <Grid.ColumnDefinitions>

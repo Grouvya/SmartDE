@@ -116,6 +116,61 @@ namespace GrouvyaDesktop.Services
             catch { return false; }
         }
 
+        private static readonly Guid AudioSinkServiceUuid = new("0000110b-0000-1000-8000-00805f9b34fb");
+        private static readonly Guid HandsFreeServiceUuid = new("0000111e-0000-1000-8000-00805f9b34fb");
+        private static readonly Guid HeadsetServiceUuid = new("00001108-0000-1000-8000-00805f9b34fb");
+        private static readonly Guid HidServiceUuid = new("00001124-0000-1000-8000-00805f9b34fb");
+
+        /// <summary>
+        /// Enables or disables Bluetooth Classic services (A2DP Audio Sink,
+        /// Hands-Free, Headset, HID, plus any installed services) via
+        /// BluetoothSetServiceState. This is the Win32 mechanism Windows
+        /// uses to connect/disconnect paired audio &amp; peripheral devices.
+        /// </summary>
+        public static bool SetDeviceServicesEnabled(ulong address, bool enable)
+        {
+            if (address == 0) return false;
+            try
+            {
+                var devInfo = new BLUETOOTH_DEVICE_INFO
+                {
+                    dwSize = (uint)Marshal.SizeOf<BLUETOOTH_DEVICE_INFO>(),
+                    Address = address
+                };
+                uint flags = enable ? 0x01u /* BLUETOOTH_SERVICE_ENABLE */ : 0x00u /* BLUETOOTH_SERVICE_DISABLE */;
+                bool anySucceeded = false;
+
+                var targets = new HashSet<Guid>
+                {
+                    AudioSinkServiceUuid,
+                    HandsFreeServiceUuid,
+                    HeadsetServiceUuid,
+                    HidServiceUuid
+                };
+
+                try
+                {
+                    uint count = 32;
+                    var installed = new Guid[count];
+                    if (BluetoothEnumerateInstalledServices(IntPtr.Zero, ref devInfo, ref count, installed) == 0)
+                    {
+                        for (int i = 0; i < count && i < installed.Length; i++)
+                            targets.Add(installed[i]);
+                    }
+                }
+                catch { }
+
+                foreach (var svc in targets)
+                {
+                    Guid g = svc;
+                    uint rc = BluetoothSetServiceState(IntPtr.Zero, ref devInfo, ref g, flags);
+                    if (rc == 0) anySucceeded = true;
+                }
+                return anySucceeded;
+            }
+            catch { return false; }
+        }
+
         public static string FormatAddress(ulong address)
         {
             var bytes = new StringBuilder();
@@ -213,6 +268,12 @@ namespace GrouvyaDesktop.Services
 
         [DllImport("bluetoothapis.dll", SetLastError = true)]
         private static extern uint BluetoothRemoveDevice(ref ulong pAddress);
+
+        [DllImport("bluetoothapis.dll", SetLastError = true)]
+        private static extern uint BluetoothEnumerateInstalledServices(IntPtr hRadio, ref BLUETOOTH_DEVICE_INFO pbtdi, ref uint pcServiceInout, [Out] Guid[] pGuidServices);
+
+        [DllImport("bluetoothapis.dll", SetLastError = true)]
+        private static extern uint BluetoothSetServiceState(IntPtr hRadio, ref BLUETOOTH_DEVICE_INFO pbtdi, ref Guid pGuidService, uint dwServiceFlags);
 
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool CloseHandle(IntPtr hObject);

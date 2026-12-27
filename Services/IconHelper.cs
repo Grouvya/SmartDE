@@ -62,6 +62,9 @@ namespace GrouvyaDesktop.Services
         [DllImport("user32.dll", CharSet = CharSet.Auto)]
         private static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam, uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
 
+        [DllImport("user32.dll")]
+        private static extern bool IsHungAppWindow(IntPtr hwnd);
+
         [DllImport("user32.dll", EntryPoint = "GetClassLongPtrW")]
         private static extern IntPtr GetClassLongPtr64(IntPtr hWnd, int nIndex);
 
@@ -148,19 +151,22 @@ namespace GrouvyaDesktop.Services
             ImageSource? icon = null;
             try
             {
-                const uint SMTO_ABORTIFHUNG = 0x0002;
-                const uint SMTO_BLOCK = 0x0001;
-                IntPtr hIcon = IntPtr.Zero;
-                SendMessageTimeout(hwnd, 0x007F /* WM_GETICON */, (IntPtr)1 /* ICON_BIG */, IntPtr.Zero, SMTO_ABORTIFHUNG | SMTO_BLOCK, 60, out hIcon);
-                if (hIcon == IntPtr.Zero)
-                    SendMessageTimeout(hwnd, 0x007F, (IntPtr)2 /* ICON_SMALL2 */, IntPtr.Zero, SMTO_ABORTIFHUNG | SMTO_BLOCK, 60, out hIcon);
-                if (hIcon == IntPtr.Zero)
-                    SendMessageTimeout(hwnd, 0x007F, IntPtr.Zero, IntPtr.Zero, SMTO_ABORTIFHUNG | SMTO_BLOCK, 60, out hIcon);
-                if (hIcon == IntPtr.Zero)
-                    hIcon = IntPtr.Size == 8 ? GetClassLongPtr64(hwnd, -14 /* GCLP_HICON */) : (IntPtr)GetClassLong32(hwnd, -14);
+                if (!IsHungAppWindow(hwnd))
+                {
+                    const uint SMTO_ABORTIFHUNG = 0x0002;
+                    const uint SMTO_BLOCK = 0x0001;
+                    IntPtr hIcon = IntPtr.Zero;
+                    SendMessageTimeout(hwnd, 0x007F /* WM_GETICON */, (IntPtr)1 /* ICON_BIG */, IntPtr.Zero, SMTO_ABORTIFHUNG | SMTO_BLOCK, 25, out hIcon);
+                    if (hIcon == IntPtr.Zero)
+                        SendMessageTimeout(hwnd, 0x007F, (IntPtr)2 /* ICON_SMALL2 */, IntPtr.Zero, SMTO_ABORTIFHUNG | SMTO_BLOCK, 25, out hIcon);
+                    if (hIcon == IntPtr.Zero)
+                        SendMessageTimeout(hwnd, 0x007F, IntPtr.Zero, IntPtr.Zero, SMTO_ABORTIFHUNG | SMTO_BLOCK, 25, out hIcon);
+                    if (hIcon == IntPtr.Zero)
+                        hIcon = IntPtr.Size == 8 ? GetClassLongPtr64(hwnd, -14 /* GCLP_HICON */) : (IntPtr)GetClassLong32(hwnd, -14);
 
-                if (hIcon != IntPtr.Zero)
-                    icon = FromHIcon(hIcon);
+                    if (hIcon != IntPtr.Zero)
+                        icon = FromHIcon(hIcon);
+                }
             }
             catch { }
 
@@ -236,11 +242,27 @@ namespace GrouvyaDesktop.Services
                 dynamic? shell = Activator.CreateInstance(shellType);
                 if (shell == null) return false;
                 dynamic shortcut = shell.CreateShortcut(lnkFile);
-                shortcut.TargetPath = targetPath;
-                if (!string.IsNullOrWhiteSpace(arguments))
-                    shortcut.Arguments = arguments;
-                if (File.Exists(targetPath))
-                    shortcut.WorkingDirectory = Path.GetDirectoryName(targetPath) ?? "";
+                if (targetPath.StartsWith("wsl-app://", StringComparison.OrdinalIgnoreCase) ||
+                    targetPath.StartsWith("wsl-term://", StringComparison.OrdinalIgnoreCase))
+                {
+                    bool isTerm = targetPath.StartsWith("wsl-term://", StringComparison.OrdinalIgnoreCase);
+                    string rest = targetPath.Substring(isTerm ? "wsl-term://".Length : "wsl-app://".Length);
+                    int slash = rest.IndexOf('/');
+                    string distro = slash > 0 ? rest.Substring(0, slash) : rest;
+                    string exec = slash > 0 ? rest.Substring(slash + 1) : "bash";
+                    shortcut.TargetPath = WslService.GetWslExePath();
+                    shortcut.Arguments = isTerm
+                        ? $"-d {distro} --cd ~ -- bash -lc \"{exec}; exec bash\""
+                        : $"-d {distro} --cd ~ -- bash -lc \"if command -v smartde-wsl-connector >/dev/null 2>&1; then exec smartde-wsl-connector launch {exec}; else exec {exec}; fi\"";
+                }
+                else
+                {
+                    shortcut.TargetPath = targetPath;
+                    if (!string.IsNullOrWhiteSpace(arguments))
+                        shortcut.Arguments = arguments;
+                    if (File.Exists(targetPath))
+                        shortcut.WorkingDirectory = Path.GetDirectoryName(targetPath) ?? "";
+                }
                 shortcut.Save();
                 Marshal.FinalReleaseComObject(shortcut);
                 Marshal.FinalReleaseComObject(shell);

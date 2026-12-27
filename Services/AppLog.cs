@@ -14,6 +14,8 @@ namespace GrouvyaDesktop.Services
     /// </summary>
     public static class AppLog
     {
+        private static readonly object _lock = new();
+
         public static void Write(string message)
         {
             try
@@ -21,9 +23,12 @@ namespace GrouvyaDesktop.Services
                 string dir = Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
                     "GrouvyaDesktop");
-                Directory.CreateDirectory(dir);
-                File.AppendAllText(Path.Combine(dir, "app.log"),
-                    $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {message}{Environment.NewLine}");
+                lock (_lock)
+                {
+                    Directory.CreateDirectory(dir);
+                    File.AppendAllText(Path.Combine(dir, "app.log"),
+                        $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {message}{Environment.NewLine}");
+                }
             }
             catch { }
         }

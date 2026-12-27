@@ -15,5 +15,16 @@
                       Stretch="UniformToFill" IsMuted="True" Visibility="Collapsed" IsHitTestVisible="False"
                       MediaEnded="WallpaperVideo_MediaEnded" MediaFailed="WallpaperVideo_MediaFailed"/>
         <Canvas x:Name="DesktopCanvas" Background="#01000000" MouseRightButtonUp="DesktopCanvas_MouseRightButtonUp"/>
+        <Border x:Name="DesktopSearchBar" VerticalAlignment="Top" HorizontalAlignment="Center" Margin="0,18,0,0"
+                CornerRadius="12" BorderThickness="1" Padding="10,6" Visibility="Collapsed">
+            <StackPanel Orientation="Horizontal">
+                <TextBlock Text="🔍" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                <TextBox x:Name="TxtDesktopSearch" Width="220" BorderThickness="0" Background="Transparent"
+                         FontSize="12.5" TextChanged="TxtDesktopSearch_TextChanged" KeyDown="TxtDesktopSearch_KeyDown"
+                         ToolTip="Filter desktop icons (Esc to close)"/>
+                <Button x:Name="BtnCloseDesktopSearch" Click="BtnCloseDesktopSearch_Click" Content="✕" Padding="6,2" Margin="6,0,0,0"
+                        BorderThickness="0" Background="Transparent" Cursor="Hand"/>
+            </StackPanel>
+        </Border>
     </Grid>
 </Window>

@@ -22,10 +22,11 @@ namespace GrouvyaDesktop.Views
             Topmost = true;
             ShowInTaskbar = false;
             ShowActivated = false;
-            IsHitTestVisible = false;
+            IsHitTestVisible = true;
+            Cursor = System.Windows.Input.Cursors.Hand;
             ResizeMode = ResizeMode.NoResize;
-            Width = 210;
-            Height = 46;
+            Width = 224;
+            Height = 48;
 
             _lbl = new TextBlock { FontSize = 12, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
             _barFill = new Border { Height = 6, CornerRadius = new CornerRadius(3), HorizontalAlignment = HorizontalAlignment.Left };
@@ -37,16 +38,36 @@ namespace GrouvyaDesktop.Views
 
             _root = new Border
             {
-                CornerRadius = new CornerRadius(14),
+                CornerRadius = new CornerRadius(22),
                 BorderThickness = new Thickness(1),
-                Padding = new Thickness(12, 6, 12, 6),
-                Margin = new Thickness(4),
-                Child = sp
+                Padding = new Thickness(14, 6, 14, 6),
+                Margin = new Thickness(6),
+                Child = sp,
+                Effect = new System.Windows.Media.Effects.DropShadowEffect
+                {
+                    Color = Colors.Black,
+                    BlurRadius = 16,
+                    ShadowDepth = 3,
+                    Opacity = 0.42
+                }
             };
             Content = _root;
 
             _hideTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1100) };
             _hideTimer.Tick += (_, _) => { _hideTimer.Stop(); Hide(); };
+            MouseLeftButtonUp += (_, _) =>
+            {
+                var (v, m) = AudioService.GetMasterVolume();
+                AudioService.SetMute(!m);
+                ShowVolume(v, !m);
+            };
+            MouseWheel += (_, e) =>
+            {
+                var (v, m) = AudioService.GetMasterVolume();
+                int next = Math.Clamp(v + (e.Delta > 0 ? 4 : -4), 0, 100);
+                AudioService.SetMasterVolume(next);
+                ShowVolume(next, m);
+            };
             SourceInitialized += (_, _) => Win32ShellService.PinToAllWorkspaces(this);
         }
 

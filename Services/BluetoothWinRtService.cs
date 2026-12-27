@@ -20,6 +20,7 @@ namespace GrouvyaDesktop.Services
         public string Id { get; set; } = "";
         public string Name { get; set; } = "";
         public bool IsPaired { get; set; }
+        public bool IsConnected { get; set; }
         /// <summary>"Classic" or "LE".</summary>
         public string Kind { get; set; } = "Classic";
         /// <summary>Which discovery source found this device (19.8.6):
@@ -145,6 +146,11 @@ namespace GrouvyaDesktop.Services
                         case DevicePairingKinds.ConfirmPinMatch:
                             args.Accept();
                             break;
+                        case DevicePairingKinds.DisplayPin:
+                            LogBt($"Pair {device.Name}: DisplayPin '{args.Pin}' — accepting.");
+                            NotificationService.AddToast("Bluetooth Pairing PIN", device.Name, $"Enter PIN on device: {args.Pin}");
+                            args.Accept();
+                            break;
                         case DevicePairingKinds.ProvidePin:
                             string? pin = pinProvider != null ? await pinProvider() : null;
                             if (!string.IsNullOrEmpty(pin)) args.Accept(pin);
@@ -164,9 +170,15 @@ namespace GrouvyaDesktop.Services
             try
             {
                 var result = await custom.PairAsync(
-                    DevicePairingKinds.ConfirmOnly | DevicePairingKinds.ConfirmPinMatch | DevicePairingKinds.ProvidePin,
-                    DevicePairingProtectionLevel.EncryptionAndAuthentication);
+                    DevicePairingKinds.ConfirmOnly | DevicePairingKinds.ConfirmPinMatch | DevicePairingKinds.DisplayPin | DevicePairingKinds.ProvidePin,
+                    DevicePairingProtectionLevel.Default);
                 LogBt($"Pair {device.Name}: status {result.Status}, protection level used {result.ProtectionLevelUsed}.");
+                if (result.Status is DevicePairingResultStatus.ProtectionLevelCouldNotBeMet or DevicePairingResultStatus.Failed)
+                {
+                    var fallback = await pairing.PairAsync();
+                    LogBt($"Pair {device.Name} fallback PairAsync: status {fallback.Status}.");
+                    result = fallback;
+                }
                 return result.Status switch
                 {
                     DevicePairingResultStatus.Paired => "ok",
@@ -192,11 +204,22 @@ namespace GrouvyaDesktop.Services
                 return "This listing has no device object yet — keep the device nearby and tap Rescan so it can be resolved, then unpair.";
             try
             {
+                await DisconnectAsync(device);
                 var result = await device.Info.Pairing.UnpairAsync();
                 LogBt($"Unpair {device.Name}: status {result.Status}.");
-                return result.Status is DeviceUnpairingResultStatus.Unpaired or DeviceUnpairingResultStatus.AlreadyUnpaired
-                    ? "ok"
-                    : $"Unpair did not complete ({result.Status}).";
+                if (result.Status is DeviceUnpairingResultStatus.Unpaired or DeviceUnpairingResultStatus.AlreadyUnpaired)
+                {
+                    device.IsPaired = false;
+                    device.IsConnected = false;
+                    return "ok";
+                }
+                if (device.Address != 0 && BluetoothService.RemoveDevice(device.Address))
+                {
+                    device.IsPaired = false;
+                    device.IsConnected = false;
+                    return "ok";
+                }
+                return $"Unpair did not complete ({result.Status}).";
             }
             catch (Exception ex)
             {
@@ -205,14 +228,93 @@ namespace GrouvyaDesktop.Services
             }
         }
 
+        private static readonly Dictionary<string, GattSession> _activeLeSessions = new(StringComparer.OrdinalIgnoreCase);
+
+        public static async Task RefreshConnectionStateAsync(BtDevice device)
+        {
+            if (device.Info == null || !device.IsPaired) { device.IsConnected = false; return; }
+            try
+            {
+                if (device.Kind == "LE")
+                {
+                    using var le = await BluetoothLEDevice.FromIdAsync(device.Id);
+                    if (le != null)
+                    {
+                        device.IsConnected = le.ConnectionStatus == BluetoothConnectionStatus.Connected || _activeLeSessions.ContainsKey(device.Id);
+                        if (device.Address == 0 && le.BluetoothAddress != 0) device.Address = le.BluetoothAddress;
+                    }
+                }
+                else
+                {
+                    using var classic = await BluetoothDevice.FromIdAsync(device.Id);
+                    if (classic != null)
+                    {
+                        device.IsConnected = classic.ConnectionStatus == BluetoothConnectionStatus.Connected;
+                        if (device.Address == 0 && classic.BluetoothAddress != 0) device.Address = classic.BluetoothAddress;
+                    }
+                }
+            }
+            catch { }
+        }
+
+        public static async Task<string> DisconnectAsync(BtDevice device)
+        {
+            try
+            {
+                if (_activeLeSessions.TryGetValue(device.Id, out var sess))
+                {
+                    _activeLeSessions.Remove(device.Id);
+                    try { sess.MaintainConnection = false; sess.Dispose(); } catch { }
+                }
+
+                if (device.Kind == "LE")
+                {
+                    if (device.Address != 0)
+                        await System.Threading.Tasks.Task.Run(() => BluetoothService.SetDeviceServicesEnabled(device.Address, enable: false));
+                    device.IsConnected = false;
+                    LogBt($"Disconnect LE {device.Name}: session closed.");
+                    return "ok";
+                }
+
+                ulong addr = device.Address;
+                if (addr == 0 && device.Info != null)
+                {
+                    using var classic = await BluetoothDevice.FromIdAsync(device.Id);
+                    if (classic != null) addr = classic.BluetoothAddress;
+                }
+
+                if (addr != 0)
+                {
+                    bool ok = await System.Threading.Tasks.Task.Run(() => BluetoothService.SetDeviceServicesEnabled(addr, enable: false));
+                    LogBt($"Disconnect classic {device.Name}: SetDeviceServicesEnabled(false) -> {ok}.");
+                    if (device.Info != null)
+                    {
+                        await System.Threading.Tasks.Task.Delay(350);
+                        using var classic = await BluetoothDevice.FromIdAsync(device.Id);
+                        if (classic != null)
+                        {
+                            device.IsConnected = classic.ConnectionStatus == BluetoothConnectionStatus.Connected;
+                            if (!device.IsConnected) return "ok";
+                        }
+                    }
+                    if (ok) { device.IsConnected = false; return "ok"; }
+                }
+                return $"Windows kept '{device.Name}' connected. Use Bluetooth Settings to disconnect system audio devices if needed.";
+            }
+            catch (Exception ex)
+            {
+                LogBt($"Disconnect {device.Name} exception: {ex.Message}");
+                return $"Disconnect failed: {ex.Message}";
+            }
+        }
+
         // ---------------------------------------------------------------
         // Connect (best effort, honest)
         // ---------------------------------------------------------------
 
         /// <summary>Attempts the connection an app is actually allowed to
-        /// make: LE → open a GATT session; classic → read live connection
-        /// status and enumerate RFCOMM services (which nudges the stack).
-        /// Returns user-readable status.</summary>
+        /// make: LE → open a GATT session; classic → enable Bluetooth
+        /// services (A2DP/HFP/HID) or open an RFCOMM channel.</summary>
         public static async Task<string> ConnectAsync(BtDevice device)
         {
             if (device.Info == null)
@@ -225,11 +327,25 @@ namespace GrouvyaDesktop.Services
                     if (le == null) return "The device did not answer. Make sure it is on and nearby.";
                     using (le)
                     {
+                        try
+                        {
+                            var gattSession = await GattSession.FromDeviceIdAsync(le.BluetoothDeviceId);
+                            if (gattSession != null)
+                            {
+                                gattSession.MaintainConnection = true;
+                                if (_activeLeSessions.TryGetValue(device.Id, out var prev)) { try { prev.Dispose(); } catch { } }
+                                _activeLeSessions[device.Id] = gattSession;
+                            }
+                        }
+                        catch { }
                         var gatt = await le.GetGattServicesAsync(BluetoothCacheMode.Uncached);
                         LogBt($"Connect LE {device.Name}: GATT status {gatt.Status}, services {gatt.Services?.Count ?? 0}.");
-                        return gatt.Status == GattCommunicationStatus.Success
-                            ? "ok"
-                            : "The device did not open a session. Make sure it is on and nearby.";
+                        if (gatt.Status == GattCommunicationStatus.Success)
+                        {
+                            device.IsConnected = true;
+                            return "ok";
+                        }
+                        return "The device did not open a session. Make sure it is on and nearby.";
                     }
                 }
                 else
@@ -238,9 +354,30 @@ namespace GrouvyaDesktop.Services
                     if (classic == null) return "The device did not answer. Make sure it is on and nearby.";
                     using (classic)
                     {
+                        if (device.Address == 0 && classic.BluetoothAddress != 0) device.Address = classic.BluetoothAddress;
                         var status = classic.ConnectionStatus;
                         LogBt($"Connect classic {device.Name}: status {status}.");
-                        if (status == BluetoothConnectionStatus.Connected) return "ok";
+                        if (status == BluetoothConnectionStatus.Connected)
+                        {
+                            device.IsConnected = true;
+                            return "ok";
+                        }
+
+                        if (device.Address != 0)
+                        {
+                            bool svcOk = await System.Threading.Tasks.Task.Run(() => BluetoothService.SetDeviceServicesEnabled(device.Address, enable: true));
+                            LogBt($"Connect classic {device.Name}: SetDeviceServicesEnabled(true) -> {svcOk}.");
+                            if (svcOk)
+                            {
+                                await System.Threading.Tasks.Task.Delay(600);
+                                using var recheck = await BluetoothDevice.FromIdAsync(device.Id);
+                                if (recheck != null && recheck.ConnectionStatus == BluetoothConnectionStatus.Connected)
+                                {
+                                    device.IsConnected = true;
+                                    return "ok";
+                                }
+                            }
+                        }
                         // 19.8.6: make a REAL connection attempt, not just
                         // an enumeration. Enumerate the RFCOMM services,
                         // resolve the first one to a service object via
@@ -470,7 +607,7 @@ namespace GrouvyaDesktop.Services
                             {
                                 Id = info.Id,
                                 Name = info.Name,
-                                IsPaired = info.Pairing?.IsPaired ?? false,
+                                IsPaired = (info.Pairing?.IsPaired ?? false) || source == "Paired list",
                                 Kind = kind,
                                 Source = source,
                                 Info = info

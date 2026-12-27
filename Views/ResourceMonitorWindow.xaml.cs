@@ -23,9 +23,9 @@ namespace GrouvyaDesktop.Views
             InitializeComponent();
             SourceInitialized += (_, _) => { Win32ShellService.PinToAllWorkspaces(this); ThemeEngine.ApplyGlassBackdrop(this, rounded: true); };
             Closing += (_, e) => { if (!App.IsShuttingDown) { e.Cancel = true; Hide(); } };
-            MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed) DragMove(); };
+            MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed) try { DragMove(); } catch { } };
             ApplyTheme();
-            ThemeEngine.ThemeChanged += () => Dispatcher.Invoke(ApplyTheme);
+            ThemeEngine.ThemeChanged += () => Dispatcher.BeginInvoke(ApplyTheme);
 
             _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
             _timer.Tick += (_, _) => RefreshStats();
@@ -86,10 +86,18 @@ namespace GrouvyaDesktop.Views
             TxtNetDown.Foreground = ThemeEngine.SuccessBrush;
             TxtNetUp.Foreground = ThemeEngine.AccentBrush;
 
-            foreach (var card in new[] { CardCpu, CardGpu, CardRam, CardNet, CardDisks, TabPillBar })
+            bool classic = ThemeEngine.IsClassicRetroMode;
+            RootBorder.BorderThickness = new Thickness(classic ? 2 : 1);
+            RootBorder.CornerRadius = new CornerRadius(classic ? 10 : 16);
+            RootBorder.Effect = classic
+                ? ThemeEngine.CreateClassicShadowEffect()
+                : new System.Windows.Media.Effects.DropShadowEffect { Color = Colors.Black, BlurRadius = 22, ShadowDepth = 5, Opacity = 0.45 };
+            foreach (var card in new[] { CardCpu, CardGpu, CardRam, CardNet, CardDisks, CardProcesses, TabPillBar })
             {
                 card.Background = surf;
                 card.BorderBrush = border;
+                card.BorderThickness = new Thickness(classic ? 1.5 : 1);
+                card.CornerRadius = new CornerRadius(classic ? 8 : 12);
             }
             ProgCpu.Background = ThemeEngine.BgBrush;
             ProgCpu.Foreground = ThemeEngine.AccentBrush;
@@ -98,7 +106,7 @@ namespace GrouvyaDesktop.Views
             ProgRam.Background = ThemeEngine.BgBrush;
             ProgRam.Foreground = ThemeEngine.WarningBrush;
 
-            foreach (var btn in new[] { BtnClose, BtnTaskMgr, BtnResMon,
+            foreach (var btn in new[] { BtnClose, BtnCopyProcs, BtnTaskMgr, BtnResMon,
                 BtnRefreshPorts, BtnRefreshStartup, BtnOpenStartupFolder, BtnScanStorage, BtnScanLargeFiles, BtnCleanTemp, BtnEmptyRecycle, BtnCopySpecs })
             {
                 btn.Background = surf;
@@ -113,6 +121,11 @@ namespace GrouvyaDesktop.Views
             TxtPortFilter.Background = surf;
             TxtPortFilter.Foreground = fg;
             TxtPortFilter.BorderBrush = border;
+            TxtPortFilterPlaceholder.Foreground = fgSec;
+            TxtStartupFilter.Background = surf;
+            TxtStartupFilter.Foreground = fg;
+            TxtStartupFilter.BorderBrush = border;
+            TxtStartupFilterPlaceholder.Foreground = fgSec;
         }
 
         private void UpdateTabButtons(int activeIdx)
@@ -280,7 +293,11 @@ namespace GrouvyaDesktop.Views
         }
 
         private void BtnRefreshPorts_Click(object sender, RoutedEventArgs e) => RefreshPortsList();
-        private void TxtPortFilter_TextChanged(object sender, TextChangedEventArgs e) => RefreshPortsList();
+        private void TxtPortFilter_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            TxtPortFilterPlaceholder.Visibility = string.IsNullOrEmpty(TxtPortFilter.Text) ? Visibility.Visible : Visibility.Collapsed;
+            RefreshPortsList();
+        }
 
         private void RefreshPortsList()
         {
@@ -327,6 +344,25 @@ namespace GrouvyaDesktop.Views
                 Grid.SetColumn(info, 0);
                 row.Children.Add(info);
 
+                var portBtns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                string endpoint = $"{p.LocalAddress}:{p.Port}";
+                var copyPortBtn = new Button
+                {
+                    Content = "Copy",
+                    Background = ThemeEngine.BgBrush,
+                    Foreground = ThemeEngine.TextBrush,
+                    BorderBrush = ThemeEngine.BorderBrush,
+                    BorderThickness = new Thickness(1),
+                    Padding = new Thickness(8, 4, 8, 4),
+                    Margin = new Thickness(0, 0, 5, 0),
+                    Cursor = Cursors.Hand,
+                    ToolTip = $"Copy {endpoint}"
+                };
+                copyPortBtn.Click += (_, _) =>
+                {
+                    ClipboardService.CopyToClipboard(endpoint);
+                    NotificationService.AddToast("Ports", "Endpoint Copied", endpoint);
+                };
                 var killBtn = new Button
                 {
                     Content = "Kill",
@@ -334,8 +370,7 @@ namespace GrouvyaDesktop.Views
                     Foreground = ThemeEngine.ContrastOnAccentBrush,
                     BorderThickness = new Thickness(0),
                     Padding = new Thickness(10, 4, 10, 4),
-                    Cursor = Cursors.Hand,
-                    VerticalAlignment = VerticalAlignment.Center
+                    Cursor = Cursors.Hand
                 };
                 int pid = p.Pid;
                 killBtn.Click += (_, _) =>
@@ -343,8 +378,10 @@ namespace GrouvyaDesktop.Views
                     PortAndStartupService.KillProcess(pid);
                     RefreshPortsList();
                 };
-                Grid.SetColumn(killBtn, 1);
-                row.Children.Add(killBtn);
+                portBtns.Children.Add(copyPortBtn);
+                portBtns.Children.Add(killBtn);
+                Grid.SetColumn(portBtns, 1);
+                row.Children.Add(portBtns);
 
                 card.Child = row;
                 PortsListPanel.Children.Add(card);
@@ -352,6 +389,11 @@ namespace GrouvyaDesktop.Views
         }
 
         private void BtnRefreshStartup_Click(object sender, RoutedEventArgs e) => RefreshStartupList();
+        private void TxtStartupFilter_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            TxtStartupFilterPlaceholder.Visibility = string.IsNullOrEmpty(TxtStartupFilter.Text) ? Visibility.Visible : Visibility.Collapsed;
+            RefreshStartupList();
+        }
         private void BtnOpenStartupFolder_Click(object sender, RoutedEventArgs e)
         {
             try
@@ -365,7 +407,11 @@ namespace GrouvyaDesktop.Views
         private void RefreshStartupList()
         {
             StartupListPanel.Children.Clear();
-            var items = PortAndStartupService.GetStartupEntries();
+            string filter = TxtStartupFilter.Text?.Trim() ?? "";
+            var items = PortAndStartupService.GetStartupEntries()
+                .Where(x => string.IsNullOrEmpty(filter)
+                         || x.Name.Contains(filter, StringComparison.OrdinalIgnoreCase)
+                         || x.Command.Contains(filter, StringComparison.OrdinalIgnoreCase));
             foreach (var item in items)
             {
                 var card = new Border
@@ -399,6 +445,27 @@ namespace GrouvyaDesktop.Views
                 Grid.SetColumn(info, 0);
                 row.Children.Add(info);
 
+                var stBtns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                string capCmd = item.Command;
+                var copyCmdBtn = new Button
+                {
+                    Content = "Copy",
+                    Background = ThemeEngine.BgBrush,
+                    Foreground = ThemeEngine.TextBrush,
+                    BorderBrush = ThemeEngine.BorderBrush,
+                    BorderThickness = new Thickness(1),
+                    Padding = new Thickness(8, 4, 8, 4),
+                    Margin = new Thickness(0, 0, 5, 0),
+                    Cursor = Cursors.Hand,
+                    ToolTip = "Copy Startup Command"
+                };
+                copyCmdBtn.Click += (_, _) =>
+                {
+                    ClipboardService.CopyToClipboard(capCmd);
+                    NotificationService.AddToast("Startup", "Command Copied", capCmd);
+                };
+                stBtns.Children.Add(copyCmdBtn);
+
                 if (item.CanRemove)
                 {
                     var remBtn = new Button
@@ -409,8 +476,7 @@ namespace GrouvyaDesktop.Views
                         BorderBrush = ThemeEngine.BorderBrush,
                         BorderThickness = new Thickness(1),
                         Padding = new Thickness(8, 4, 8, 4),
-                        Cursor = Cursors.Hand,
-                        VerticalAlignment = VerticalAlignment.Center
+                        Cursor = Cursors.Hand
                     };
                     var captured = item;
                     remBtn.Click += (_, _) =>
@@ -418,9 +484,10 @@ namespace GrouvyaDesktop.Views
                         PortAndStartupService.RemoveStartupEntry(captured);
                         RefreshStartupList();
                     };
-                    Grid.SetColumn(remBtn, 1);
-                    row.Children.Add(remBtn);
+                    stBtns.Children.Add(remBtn);
                 }
+                Grid.SetColumn(stBtns, 1);
+                row.Children.Add(stBtns);
 
                 card.Child = row;
                 StartupListPanel.Children.Add(card);
@@ -458,19 +525,35 @@ namespace GrouvyaDesktop.Views
             DisksPanel.Children.Clear();
             foreach (var d in s.Disks)
             {
-                var row = new StackPanel { Margin = new Thickness(0, 0, 0, 8) };
+                bool isCritical = d.UsedPercent >= 90;
+                var card = new Border
+                {
+                    Background = Brushes.Transparent,
+                    CornerRadius = new CornerRadius(6),
+                    Padding = new Thickness(6, 4, 6, 6),
+                    Margin = new Thickness(0, 0, 0, 4),
+                    Cursor = System.Windows.Input.Cursors.Hand,
+                    ToolTip = $"Click to open {d.Name} in File Explorer"
+                };
+                string drivePath = d.Name;
+                card.MouseEnter += (_, _) => card.Background = ThemeEngine.SurfaceHoverBrush;
+                card.MouseLeave += (_, _) => card.Background = Brushes.Transparent;
+                card.MouseLeftButtonUp += (_, _) => Win32ShellService.OpenFolder(drivePath);
+
+                var row = new StackPanel();
                 var top = new Grid();
                 top.Children.Add(new TextBlock
                 {
                     Text = $"{d.Name} ({d.Label})",
-                    Foreground = ThemeEngine.TextBrush,
+                    Foreground = isCritical ? ThemeEngine.DangerBrush : ThemeEngine.TextBrush,
                     FontWeight = FontWeights.SemiBold,
                     FontSize = 12
                 });
                 top.Children.Add(new TextBlock
                 {
                     Text = $"{d.UsedGb:F0} / {d.TotalGb:F0} GB ({d.UsedPercent:F0}%)",
-                    Foreground = ThemeEngine.TextSecondaryBrush,
+                    Foreground = isCritical ? ThemeEngine.DangerBrush : ThemeEngine.TextSecondaryBrush,
+                    FontWeight = isCritical ? FontWeights.Bold : FontWeights.Normal,
                     HorizontalAlignment = HorizontalAlignment.Right,
                     FontSize = 11.5
                 });
@@ -483,13 +566,100 @@ namespace GrouvyaDesktop.Views
                     Value = d.UsedPercent,
                     Height = 7,
                     Margin = new Thickness(0, 4, 0, 0),
-                    Foreground = d.UsedPercent > 88 ? ThemeEngine.DangerBrush : ThemeEngine.AccentBrush,
+                    Foreground = isCritical ? ThemeEngine.DangerBrush : ThemeEngine.AccentBrush,
                     Background = ThemeEngine.BgBrush,
                     BorderThickness = new Thickness(0)
                 };
                 row.Children.Add(pb);
-                DisksPanel.Children.Add(row);
+                card.Child = row;
+                DisksPanel.Children.Add(card);
             }
+
+            TopProcsPanel.Children.Clear();
+            try
+            {
+                var topProcs = System.Diagnostics.Process.GetProcesses()
+                    .Select(p => { try { return (Proc: p, Mem: p.WorkingSet64, Name: p.ProcessName); } catch { return (Proc: (System.Diagnostics.Process?)null, Mem: 0L, Name: ""); } })
+                    .Where(x => x.Proc != null && x.Mem > 0)
+                    .OrderByDescending(x => x.Mem)
+                    .Take(5)
+                    .ToList();
+
+                foreach (var tp in topProcs)
+                {
+                    var row = new Grid { Margin = new Thickness(0, 2, 0, 2) };
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    row.Children.Add(new TextBlock
+                    {
+                        Text = tp.Name,
+                        FontSize = 11.5,
+                        Foreground = ThemeEngine.TextBrush,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        TextTrimming = TextTrimming.CharacterEllipsis
+                    });
+                    var memTb = new TextBlock
+                    {
+                        Text = $"{tp.Mem / (1024.0 * 1024):F0} MB",
+                        FontFamily = (FontFamily)Application.Current.Resources["MonoFont"],
+                        FontSize = 11,
+                        Foreground = ThemeEngine.TextSecondaryBrush,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Margin = new Thickness(8, 0, 8, 0)
+                    };
+                    Grid.SetColumn(memTb, 1);
+                    row.Children.Add(memTb);
+                    int pid = tp.Proc!.Id;
+                    string pName = tp.Name;
+                    var actRow = new StackPanel { Orientation = Orientation.Horizontal };
+                    var locBtn = new Button
+                    {
+                        Content = "Loc",
+                        FontSize = 10,
+                        Padding = new Thickness(6, 2, 6, 2),
+                        Margin = new Thickness(0, 0, 4, 0),
+                        Background = ThemeEngine.BgBrush,
+                        Foreground = ThemeEngine.TextSecondaryBrush,
+                        BorderBrush = ThemeEngine.BorderBrush,
+                        BorderThickness = new Thickness(1),
+                        Cursor = Cursors.Hand,
+                        ToolTip = $"Open {pName} file location"
+                    };
+                    locBtn.Click += (_, _) =>
+                    {
+                        try
+                        {
+                            string? exePath = System.Diagnostics.Process.GetProcessById(pid).MainModule?.FileName;
+                            if (!string.IsNullOrEmpty(exePath))
+                                Win32ShellService.Launch("explorer.exe", $"/select,\"{exePath}\"");
+                        }
+                        catch { NotificationService.AddToast("Task Manager", "Cannot Inspect Process", $"Access denied for {pName}."); }
+                    };
+                    var endBtn = new Button
+                    {
+                        Content = "End",
+                        FontSize = 10,
+                        Padding = new Thickness(7, 2, 7, 2),
+                        Background = ThemeEngine.BgBrush,
+                        Foreground = ThemeEngine.DangerBrush,
+                        BorderBrush = ThemeEngine.BorderBrush,
+                        BorderThickness = new Thickness(1),
+                        Cursor = Cursors.Hand
+                    };
+                    endBtn.Click += (_, _) =>
+                    {
+                        try { System.Diagnostics.Process.GetProcessById(pid).Kill(); row.Visibility = Visibility.Collapsed; }
+                        catch { NotificationService.AddToast("Task Manager", "Cannot End Process", $"Access denied for {pName}."); }
+                    };
+                    actRow.Children.Add(locBtn);
+                    actRow.Children.Add(endBtn);
+                    Grid.SetColumn(actRow, 2);
+                    row.Children.Add(actRow);
+                    TopProcsPanel.Children.Add(row);
+                }
+            }
+            catch { }
         }
 
         private static void PushPoint(List<double> list, double v)
@@ -521,6 +691,22 @@ namespace GrouvyaDesktop.Views
         }
 
         private void BtnClose_Click(object sender, RoutedEventArgs e) => Hide();
+        private void BtnCopyProcs_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                var top5 = System.Diagnostics.Process.GetProcesses()
+                    .Select(p => { try { return (Name: p.ProcessName, Mem: p.WorkingSet64); } catch { return (Name: "", Mem: 0L); } })
+                    .Where(x => x.Mem > 0 && !string.IsNullOrEmpty(x.Name))
+                    .OrderByDescending(x => x.Mem)
+                    .Take(5)
+                    .Select(x => $"{x.Name}: {x.Mem / (1024.0 * 1024):F0} MB");
+                string text = string.Join(Environment.NewLine, top5);
+                ClipboardService.CopyToClipboard(text);
+                NotificationService.AddToast("Task Manager", "Top Processes Copied", "Top 5 memory consumers copied.");
+            }
+            catch { }
+        }
         private void BtnCopySpecs_Click(object sender, RoutedEventArgs e)
         {
             var up = TimeSpan.FromMilliseconds(Environment.TickCount64);

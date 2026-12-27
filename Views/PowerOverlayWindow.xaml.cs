@@ -15,7 +15,17 @@ namespace GrouvyaDesktop.Views
                 ThemeEngine.ApplyGlassBackdrop(this, rounded: true);
             };
             Closing += (_, e) => { if (!App.IsShuttingDown) { e.Cancel = true; Hide(); } };
-            IsVisibleChanged += (_, _) => { if (IsVisible) UiAnimationHelper.AnimateFadeIn(this, 130); };
+            IsVisibleChanged += (_, _) =>
+            {
+                if (IsVisible)
+                {
+                    var up = System.TimeSpan.FromMilliseconds(System.Environment.TickCount64);
+                    TxtUptime.Text = up.TotalHours >= 1
+                        ? $"OS Uptime: {(int)up.TotalHours}h {up.Minutes}m"
+                        : $"OS Uptime: {up.Minutes}m";
+                    UiAnimationHelper.AnimateFadeIn(this, 130);
+                }
+            };
             Deactivated += (_, _) => Hide();
             ThemeEngine.ThemeChanged += () => Dispatcher.BeginInvoke(ApplyTheme);
             ApplyTheme();
@@ -26,8 +36,9 @@ namespace GrouvyaDesktop.Views
             RootBorder.Background = ThemeEngine.BlendedBgBrush;
             RootBorder.BorderBrush = ThemeEngine.BorderBrush;
             TxtTitle.Foreground = ThemeEngine.TextBrush;
+            TxtUptime.Foreground = ThemeEngine.TextSecondaryBrush;
 
-            foreach (var b in new[] { BtnLock, BtnSleep, BtnSignOut, BtnRestart, BtnShutdown, BtnTaskMgr, BtnCancel })
+            foreach (var b in new[] { BtnLock, BtnSleep, BtnSignOut, BtnRestart, BtnShutdown, BtnTaskMgr, BtnHibernate, BtnTimerShutdown, BtnTimerCancel, BtnCancel })
             {
                 b.Background = ThemeEngine.SurfaceBrush;
                 b.Foreground = ThemeEngine.TextBrush;
@@ -47,6 +58,31 @@ namespace GrouvyaDesktop.Views
         private void BtnRestart_Click(object sender, RoutedEventArgs e) { Hide(); Win32ShellService.Restart(); }
         private void BtnShutdown_Click(object sender, RoutedEventArgs e) { Hide(); Win32ShellService.Shutdown(); }
         private void BtnTaskMgr_Click(object sender, RoutedEventArgs e) { Hide(); Win32ShellService.OpenTaskManager(); }
+        private void BtnHibernate_Click(object sender, RoutedEventArgs e)
+        {
+            Hide();
+            try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("shutdown.exe", "/h") { CreateNoWindow = true, UseShellExecute = false }); } catch { }
+        }
+        private void BtnTimerShutdown_Click(object sender, RoutedEventArgs e)
+        {
+            Hide();
+            try
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("shutdown.exe", "/s /t 1800") { CreateNoWindow = true, UseShellExecute = false });
+                NotificationService.AddToast("Power Timer", "Shutdown Scheduled", "PC will shut down in 30 minutes.");
+            }
+            catch { }
+        }
+        private void BtnTimerCancel_Click(object sender, RoutedEventArgs e)
+        {
+            Hide();
+            try
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("shutdown.exe", "/a") { CreateNoWindow = true, UseShellExecute = false });
+                NotificationService.AddToast("Power Timer", "Timer Cancelled", "Scheduled shutdown cancelled.");
+            }
+            catch { }
+        }
         private void BtnCancel_Click(object sender, RoutedEventArgs e) => Hide();
     }
 }

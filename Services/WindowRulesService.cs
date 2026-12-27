@@ -11,6 +11,7 @@ namespace GrouvyaDesktop.Services
         private static readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(2) };
         private static readonly HashSet<IntPtr> _processedWindows = new();
         private static bool _started = false;
+        private static bool _autoFullscreenGameActive = false;
 
         public static event Action<int>? SwitchWorkspaceRequested;
 
@@ -24,6 +25,27 @@ namespace GrouvyaDesktop.Services
 
         public static void EvaluateRules()
         {
+            if (ConfigService.Current.AutoGameModeOnFullscreen)
+            {
+                try
+                {
+                    IntPtr fg = Win32ShellService.GetForegroundWindowHandle();
+                    bool isFs = fg != IntPtr.Zero && IsFullscreenAppWindow(fg);
+                    if (isFs && !_autoFullscreenGameActive && !PowerPlanService.IsGameModeActive)
+                    {
+                        _autoFullscreenGameActive = true;
+                        _ = System.Threading.Tasks.Task.Run(() => PowerPlanService.ToggleGameMode());
+                    }
+                    else if (!isFs && _autoFullscreenGameActive)
+                    {
+                        _autoFullscreenGameActive = false;
+                        if (PowerPlanService.IsGameModeActive)
+                            _ = System.Threading.Tasks.Task.Run(() => PowerPlanService.ToggleGameMode());
+                    }
+                }
+                catch { }
+            }
+
             var rules = ConfigService.Current.WindowRules;
             if (rules == null || rules.Count == 0) return;
 
@@ -38,7 +60,9 @@ namespace GrouvyaDesktop.Services
 
                 var rule = rules.FirstOrDefault(r =>
                     !string.IsNullOrWhiteSpace(r.ProcessName) &&
-                    win.ProcessName.Contains(r.ProcessName.Trim(), StringComparison.OrdinalIgnoreCase));
+                    (win.ProcessName.Contains(r.ProcessName.Trim(), StringComparison.OrdinalIgnoreCase) ||
+                     (Win32ShellService.IsWslgWindow(win.Hwnd) &&
+                      win.Title.Contains(r.ProcessName.Trim(), StringComparison.OrdinalIgnoreCase))));
 
                 if (rule == null) continue;
 
@@ -58,6 +82,27 @@ namespace GrouvyaDesktop.Services
                 if (rule.TargetWorkspace > 0)
                     SwitchWorkspaceRequested?.Invoke(rule.TargetWorkspace);
             }
+        }
+
+        private static bool IsFullscreenAppWindow(IntPtr hwnd)
+        {
+            var wins = Win32ShellService.GetOpenWindows();
+            var w = wins.FirstOrDefault(x => x.Hwnd == hwnd);
+            if (w == null || w.ProcessName.Equals("GrouvyaDesktop", StringComparison.OrdinalIgnoreCase)) return false;
+            return GetWindowRectAndCompare(hwnd);
+        }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        private struct RECT { public int Left, Top, Right, Bottom; }
+
+        private static bool GetWindowRectAndCompare(IntPtr hwnd)
+        {
+            if (!GetWindowRect(hwnd, out var r)) return false;
+            var scr = System.Windows.Forms.Screen.FromHandle(hwnd).Bounds;
+            return r.Left <= scr.Left && r.Top <= scr.Top && r.Right >= scr.Right && r.Bottom >= scr.Bottom;
         }
 
         public static void ToggleActiveAlwaysOnTop()

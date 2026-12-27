@@ -21,8 +21,12 @@
                 <RowDefinition Height="*"/>
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
+            <Border Grid.Row="0" Height="1" VerticalAlignment="Top" Margin="14,-23,14,0" Background="#22FFFFFF" IsHitTestVisible="False"/>
 
-            <TextBlock x:Name="TxtTitle" Text="Power &amp; Session Actions" FontSize="17" FontWeight="Bold" HorizontalAlignment="Center" Margin="0,0,0,16"/>
+            <StackPanel Margin="0,0,0,14">
+                <TextBlock x:Name="TxtTitle" Text="Power &amp; Session Actions" FontSize="17" FontWeight="Bold" HorizontalAlignment="Center"/>
+                <TextBlock x:Name="TxtUptime" Text="" FontSize="11" HorizontalAlignment="Center" Margin="0,3,0,0"/>
+            </StackPanel>
 
             <UniformGrid Grid.Row="1" Columns="3">
                 <Button x:Name="BtnLock" Click="BtnLock_Click" Margin="5" Padding="10" BorderThickness="1" Cursor="Hand">
@@ -63,8 +67,16 @@
                 </Button>
             </UniformGrid>
 
-            <Button x:Name="BtnCancel" Grid.Row="2" Click="BtnCancel_Click" Content="Cancel (Esc)"
-                    HorizontalAlignment="Center" Padding="24,7" Margin="0,14,0,0" BorderThickness="1" Cursor="Hand"/>
+            <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,14,0,0">
+                <Button x:Name="BtnHibernate" Click="BtnHibernate_Click" Content="Hibernate"
+                        Padding="12,7" Margin="0,0,8,0" BorderThickness="1" Cursor="Hand"/>
+                <Button x:Name="BtnTimerShutdown" Click="BtnTimerShutdown_Click" Content="Shutdown in 30m"
+                        Padding="12,7" Margin="0,0,8,0" BorderThickness="1" Cursor="Hand"/>
+                <Button x:Name="BtnTimerCancel" Click="BtnTimerCancel_Click" Content="Cancel Timer"
+                        Padding="12,7" Margin="0,0,8,0" BorderThickness="1" Cursor="Hand"/>
+                <Button x:Name="BtnCancel" Click="BtnCancel_Click" Content="Cancel (Esc)"
+                        Padding="18,7" BorderThickness="1" Cursor="Hand"/>
+            </StackPanel>
         </Grid>
     </Border>
 </Window>

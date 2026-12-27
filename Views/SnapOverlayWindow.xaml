@@ -12,5 +12,6 @@
         <Border.Effect>
             <DropShadowEffect Color="Black" BlurRadius="16" ShadowDepth="2" Opacity="0.35"/>
         </Border.Effect>
+        <TextBlock x:Name="TxtZonePct" FontSize="24" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" Opacity="0.85"/>
     </Border>
 </Window>

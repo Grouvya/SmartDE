@@ -490,6 +490,22 @@ namespace GrouvyaDesktop.Services
         private static readonly Dictionary<uint, int> _preDuckVolumes = new();
         private static bool _isDucked = false;
 
+        public static void TickAutoDucking()
+        {
+            try
+            {
+                var sessions = GetAudioSessions();
+                bool commsActive = sessions.Any(s =>
+                {
+                    if (s.IsMuted || s.VolumePercent <= 0) return false;
+                    string n = s.DisplayName.ToLowerInvariant();
+                    return n.Contains("discord") || n.Contains("teams") || n.Contains("zoom") || n.Contains("skype") || n.Contains("webex");
+                });
+                SetAudioDucking(commsActive);
+            }
+            catch { }
+        }
+
         public static void SetAudioDucking(bool duck)
         {
             if (duck == _isDucked) return;

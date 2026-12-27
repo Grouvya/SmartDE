@@ -10,8 +10,10 @@ namespace GrouvyaDesktop.Services
 {
     public static class AppDiscoveryService
     {
+        private static readonly object _cacheLock = new();
         private static List<AppEntry>? _cachedApps;
         private static bool _cacheIncludesStoreApps;
+        private static bool _cacheIncludesWslApps;
 
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
         private struct NETRESOURCE
@@ -37,12 +39,15 @@ namespace GrouvyaDesktop.Services
 
         public static List<AppEntry> GetAllApps(bool forceRefresh = false)
         {
-            bool wantStoreApps = ConfigService.Current.ShowStoreApps;
-            if (_cachedApps != null && !forceRefresh && _cacheIncludesStoreApps == wantStoreApps)
-                return _cachedApps;
+            lock (_cacheLock)
+            {
+                bool wantStoreApps = ConfigService.Current.ShowStoreApps;
+                bool wantWslApps = ConfigService.Current.EnableWslDesktopIntegration;
+                if (_cachedApps != null && !forceRefresh && _cacheIncludesStoreApps == wantStoreApps && _cacheIncludesWslApps == wantWslApps)
+                    return _cachedApps;
 
-            var apps = new List<AppEntry>();
-            var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var apps = new List<AppEntry>();
+                var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             AddSystemApp(apps, seenNames, "Windows Settings", "ms-settings:", "System & Admin");
             AddSystemApp(apps, seenNames, "Control Panel", "control.exe", "System & Admin");
@@ -108,13 +113,89 @@ namespace GrouvyaDesktop.Services
                 catch { }
             }
 
-            _cacheIncludesStoreApps = wantStoreApps;
-            _cachedApps = apps
-                .OrderByDescending(a => a.IsSystemItem)
-                .ThenBy(a => a.Name, StringComparer.OrdinalIgnoreCase)
-                .ToList();
+            // WSL Linux Apps & Desktop Environment integration
+            if (wantWslApps)
+            {
+                try
+                {
+                    var wslIcon = IconHelper.GetIconForPath(WslService.GetWslExePath());
+                    foreach (var d in WslService.GetDistros())
+                    {
+                        if (d.Name.StartsWith("docker-desktop", StringComparison.OrdinalIgnoreCase))
+                            continue;
 
-            return _cachedApps;
+                        string termName = $"WSL Terminal ({d.Name})";
+                        if (seenNames.Add(termName))
+                        {
+                            apps.Add(new AppEntry
+                            {
+                                Name = termName,
+                                TargetPath = $"wsl-term://{d.Name}/bash",
+                                Category = "WSL Linux Apps",
+                                Icon = wslIcon,
+                                IsSystemItem = false
+                            });
+                        }
+
+                        string filesName = $"WSL Files ({d.Name})";
+                        if (seenNames.Add(filesName))
+                        {
+                            apps.Add(new AppEntry
+                            {
+                                Name = filesName,
+                                TargetPath = $"wsl-files://{d.Name}",
+                                Category = "WSL Linux Apps",
+                                Icon = wslIcon,
+                                IsSystemItem = false
+                            });
+                        }
+                    }
+
+                    foreach (var wslApp in WslService.GetAllWslApps(forceRefresh))
+                    {
+                        string displayName = $"{wslApp.Name} (WSL: {wslApp.Distro})";
+                        if (!seenNames.Add(displayName)) continue;
+
+                        System.Windows.Media.ImageSource? appIcon = wslIcon;
+                        if (!string.IsNullOrWhiteSpace(wslApp.IconPath) && File.Exists(wslApp.IconPath))
+                        {
+                            try
+                            {
+                                var bmp = new System.Windows.Media.Imaging.BitmapImage();
+                                bmp.BeginInit();
+                                bmp.UriSource = new Uri(wslApp.IconPath, UriKind.Absolute);
+                                bmp.DecodePixelWidth = 48;
+                                bmp.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+                                bmp.EndInit();
+                                bmp.Freeze();
+                                appIcon = bmp;
+                            }
+                            catch { }
+                        }
+
+                        string scheme = wslApp.IsTerminal ? "wsl-term" : "wsl-app";
+                        apps.Add(new AppEntry
+                        {
+                            Name = displayName,
+                            TargetPath = $"{scheme}://{wslApp.Distro}/{wslApp.Exec}",
+                            Category = "WSL Linux Apps",
+                            Icon = appIcon,
+                            IsSystemItem = false
+                        });
+                    }
+                }
+                catch { }
+            }
+
+                _cacheIncludesStoreApps = wantStoreApps;
+                _cacheIncludesWslApps = wantWslApps;
+                _cachedApps = apps
+                    .OrderByDescending(a => a.IsSystemItem)
+                    .ThenBy(a => a.Name, StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+
+                return _cachedApps;
+            }
         }
 
         internal static string InferCategoryByName(string name) => InferCategory(name, "", "");

@@ -58,6 +58,17 @@ namespace GrouvyaDesktop.Services
         private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
 
         [DllImport("user32.dll")]
+        private static extern bool IsHungAppWindow(IntPtr hwnd);
+
+        public static bool IsWindowHung(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero) return false;
+            try { return IsHungAppWindow(hwnd); } catch { return false; }
+        }
+
+        private const uint SWP_ASYNCWINDOWPOS = 0x4000;
+
+        [DllImport("user32.dll")]
         private static extern IntPtr PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
 
         [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
@@ -128,7 +139,16 @@ namespace GrouvyaDesktop.Services
         private const int SW_RESTORE = 9;
         private const uint WM_CLOSE = 0x0010;
         private const uint WM_INPUTLANGCHANGEREQUEST = 0x0050;
+        private const int WS_THICKFRAME = 0x00040000;
+        private const int WS_MINIMIZEBOX = 0x00020000;
+        private const int WS_MAXIMIZEBOX = 0x00010000;
+        private const int WS_SYSMENU = 0x00080000;
+        private const int WS_CHILD = 0x40000000;
+        private const uint SWP_NOSIZE = 0x0001;
+        private const uint SWP_NOMOVE = 0x0002;
         private const uint SWP_NOZORDER = 0x0004;
+        private const uint SWP_NOACTIVATE = 0x0010;
+        private const uint SWP_FRAMECHANGED = 0x0020;
         private const uint SWP_SHOWWINDOW = 0x0040;
 
         /// <summary>The callback message both bars register with ABM_NEW. Windows
@@ -183,6 +203,7 @@ namespace GrouvyaDesktop.Services
         [DllImport("kernel32.dll")]
         private static extern bool CloseHandle(IntPtr hObject);
 
+        private const uint SEE_MASK_INVOKEIDLIST = 0x0000000C;
         private const uint SEE_MASK_NOCLOSEPROCESS = 0x00000040;
         private const uint SEE_MASK_NOASYNC = 0x00000100;
         private const uint SEE_MASK_FLAG_NO_UI = 0x00000400;
@@ -242,6 +263,7 @@ namespace GrouvyaDesktop.Services
         };
 
         private static readonly System.Collections.Concurrent.ConcurrentDictionary<uint, (string ProcName, string ExePath)> _procCache = new();
+        private static readonly object _openWindowsLock = new();
         private static List<RunningWindowInfo> _cachedWindows = new();
         private static DateTime _lastWindowsScanUtc = DateTime.MinValue;
         private static bool _taskbarHiddenByUs = false;
@@ -505,79 +527,82 @@ namespace GrouvyaDesktop.Services
 
         public static List<RunningWindowInfo> GetOpenWindows(bool forceRefresh = false)
         {
-            if (!forceRefresh && (DateTime.UtcNow - _lastWindowsScanUtc).TotalMilliseconds < 350 && _cachedWindows.Count > 0)
-                return _cachedWindows;
-
-            var result = new List<RunningWindowInfo>();
-            IntPtr fg = GetForegroundWindow();
-            uint currentPid = (uint)Environment.ProcessId;
-
-            EnumWindows((hwnd, _) =>
+            lock (_openWindowsLock)
             {
-                if (!IsWindowVisible(hwnd)) return true;
+                if (!forceRefresh && (DateTime.UtcNow - _lastWindowsScanUtc).TotalMilliseconds < 350 && _cachedWindows.Count > 0)
+                    return _cachedWindows;
 
-                int len = GetWindowTextLength(hwnd);
-                if (len == 0) return true;
+                var result = new List<RunningWindowInfo>();
+                IntPtr fg = GetForegroundWindow();
+                uint currentPid = (uint)Environment.ProcessId;
 
-                int exStyle = GetWindowLong(hwnd, GWL_EXSTYLE);
-                if ((exStyle & WS_EX_TOOLWINDOW) != 0 && (exStyle & WS_EX_APPWINDOW) == 0)
-                    return true;
-
-                if (GetWindow(hwnd, GW_OWNER) != IntPtr.Zero && (exStyle & WS_EX_APPWINDOW) == 0)
-                    return true;
-
-                if (DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, out int cloaked, sizeof(int)) == 0 && cloaked != 0)
-                    return true;
-
-                var cls = new StringBuilder(128);
-                GetClassName(hwnd, cls, cls.Capacity);
-                string clsName = cls.ToString();
-                if (IgnoredClasses.Contains(clsName))
-                    return true;
-
-                GetWindowThreadProcessId(hwnd, out uint pid);
-                if (pid == currentPid) return true;
-
-                var sb = new StringBuilder(len + 1);
-                GetWindowText(hwnd, sb, sb.Capacity);
-                string title = sb.ToString().Trim();
-                if (string.IsNullOrEmpty(title)) return true;
-
-                if (!_procCache.TryGetValue(pid, out var procInfo))
+                EnumWindows((hwnd, _) =>
                 {
-                    string procName = "";
-                    string exePath = "";
-                    try
+                    if (!IsWindowVisible(hwnd)) return true;
+
+                    int len = GetWindowTextLength(hwnd);
+                    if (len == 0) return true;
+
+                    int exStyle = GetWindowLong(hwnd, GWL_EXSTYLE);
+                    if ((exStyle & WS_EX_TOOLWINDOW) != 0 && (exStyle & WS_EX_APPWINDOW) == 0)
+                        return true;
+
+                    if (GetWindow(hwnd, GW_OWNER) != IntPtr.Zero && (exStyle & WS_EX_APPWINDOW) == 0)
+                        return true;
+
+                    if (DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, out int cloaked, sizeof(int)) == 0 && cloaked != 0)
+                        return true;
+
+                    var cls = new StringBuilder(128);
+                    GetClassName(hwnd, cls, cls.Capacity);
+                    string clsName = cls.ToString();
+                    if (IgnoredClasses.Contains(clsName))
+                        return true;
+
+                    GetWindowThreadProcessId(hwnd, out uint pid);
+                    if (pid == currentPid) return true;
+
+                    var sb = new StringBuilder(len + 1);
+                    GetWindowText(hwnd, sb, sb.Capacity);
+                    string title = sb.ToString().Trim();
+                    if (string.IsNullOrEmpty(title)) return true;
+
+                    if (!_procCache.TryGetValue(pid, out var procInfo))
                     {
-                        using var p = Process.GetProcessById((int)pid);
-                        procName = p.ProcessName;
-                        exePath = p.MainModule?.FileName ?? "";
+                        string procName = "";
+                        string exePath = "";
+                        try
+                        {
+                            using var p = Process.GetProcessById((int)pid);
+                            procName = p.ProcessName;
+                            exePath = p.MainModule?.FileName ?? "";
+                        }
+                        catch { }
+                        procInfo = (procName, exePath);
+                        if (_procCache.Count > 256) _procCache.Clear();
+                        _procCache[pid] = procInfo;
                     }
-                    catch { }
-                    procInfo = (procName, exePath);
-                    if (_procCache.Count > 256) _procCache.Clear();
-                    _procCache[pid] = procInfo;
-                }
 
-                result.Add(new RunningWindowInfo
-                {
-                    Hwnd = hwnd,
-                    Title = title,
-                    ProcessName = procInfo.ProcName,
-                    ExecutablePath = procInfo.ExePath,
-                    ProcessId = pid,
-                    IsMinimized = IsIconic(hwnd),
-                    IsMaximized = IsZoomed(hwnd),
-                    IsActive = hwnd == fg,
-                    Icon = IconHelper.GetWindowIcon(hwnd, procInfo.ExePath)
-                });
+                    result.Add(new RunningWindowInfo
+                    {
+                        Hwnd = hwnd,
+                        Title = title,
+                        ProcessName = procInfo.ProcName,
+                        ExecutablePath = procInfo.ExePath,
+                        ProcessId = pid,
+                        IsMinimized = IsIconic(hwnd),
+                        IsMaximized = IsZoomed(hwnd),
+                        IsActive = hwnd == fg,
+                        Icon = IconHelper.GetWindowIcon(hwnd, procInfo.ExePath)
+                    });
 
-                return true;
-            }, IntPtr.Zero);
+                    return true;
+                }, IntPtr.Zero);
 
-            _cachedWindows = result;
-            _lastWindowsScanUtc = DateTime.UtcNow;
-            return result;
+                _cachedWindows = result;
+                _lastWindowsScanUtc = DateTime.UtcNow;
+                return result;
+            }
         }
 
         public static void FocusOrToggleWindow(IntPtr hwnd)
@@ -659,15 +684,58 @@ namespace GrouvyaDesktop.Services
             return (r.Left, r.Top, Math.Max(100, r.Right - r.Left), Math.Max(100, r.Bottom - r.Top));
         }
 
+        public static bool IsWslgWindow(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero) return false;
+            var cls = new StringBuilder(64);
+            GetClassName(hwnd, cls, cls.Capacity);
+            if (cls.ToString().Equals("RAIL_WINDOW", StringComparison.OrdinalIgnoreCase))
+                return true;
+            try
+            {
+                GetWindowThreadProcessId(hwnd, out uint pid);
+                if (pid != 0)
+                {
+                    if (_procCache.TryGetValue(pid, out var info))
+                        return info.ProcName.Equals("msrdc", StringComparison.OrdinalIgnoreCase);
+                    using var p = Process.GetProcessById((int)pid);
+                    return p.ProcessName.Equals("msrdc", StringComparison.OrdinalIgnoreCase);
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        public static void EnsureWslgWindowResizable(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero || !IsWslgWindow(hwnd)) return;
+            try
+            {
+                int style = GetWindowLong(hwnd, GWL_STYLE);
+                if ((style & WS_CHILD) != 0) return;
+                int desired = style | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU;
+                if (desired != style)
+                {
+                    SetWindowLong(hwnd, GWL_STYLE, desired);
+                    SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_ASYNCWINDOWPOS);
+                }
+            }
+            catch { }
+        }
+
         public static void MoveResizeWindow(IntPtr hwnd, int x, int y, int width, int height)
         {
             if (hwnd == IntPtr.Zero) return;
             if (IsIconic(hwnd) || IsZoomed(hwnd)) ShowWindow(hwnd, SW_RESTORE);
 
-            var cur = ConfigService.Current.EnableWindowAnimations ? GetWindowBounds(hwnd) : null;
+            bool isWslg = IsWslgWindow(hwnd);
+            if (isWslg) EnsureWslgWindowResizable(hwnd);
+
+            var cur = (!isWslg && ConfigService.Current.EnableWindowAnimations) ? GetWindowBounds(hwnd) : null;
             if (cur == null)
             {
-                SetWindowPos(hwnd, IntPtr.Zero, x, y, width, height, SWP_NOZORDER | SWP_SHOWWINDOW);
+                SetWindowPos(hwnd, IntPtr.Zero, x, y, width, height, SWP_NOZORDER | SWP_SHOWWINDOW | SWP_ASYNCWINDOWPOS);
                 return;
             }
 
@@ -683,7 +751,7 @@ namespace GrouvyaDesktop.Services
                     int iy = start.Y + (int)Math.Round((y - start.Y) * ease);
                     int iw = start.Width + (int)Math.Round((width - start.Width) * ease);
                     int ih = start.Height + (int)Math.Round((height - start.Height) * ease);
-                    SetWindowPos(hwnd, IntPtr.Zero, ix, iy, iw, ih, SWP_NOZORDER | 0x0010 | SWP_SHOWWINDOW);
+                    SetWindowPos(hwnd, IntPtr.Zero, ix, iy, iw, ih, SWP_NOZORDER | 0x0010 | SWP_SHOWWINDOW | SWP_ASYNCWINDOWPOS);
                     if (i < steps) await System.Threading.Tasks.Task.Delay(14);
                 }
             });
@@ -721,6 +789,45 @@ namespace GrouvyaDesktop.Services
             catch { }
         }
 
+        private static readonly List<(IntPtr Hwnd, int X, int Y, int W, int H, bool WasMinimized)> _lastArrangementSnapshot = new();
+        public static bool HasSavedArrangement => _lastArrangementSnapshot.Count > 0;
+
+        public static void SaveWindowBoundsSnapshot(IEnumerable<RunningWindowInfo> windows)
+        {
+            _lastArrangementSnapshot.Clear();
+            foreach (var w in windows)
+            {
+                if (w.Hwnd == IntPtr.Zero) continue;
+                var b = GetWindowBounds(w.Hwnd);
+                if (b.HasValue)
+                {
+                    _lastArrangementSnapshot.Add((w.Hwnd, b.Value.X, b.Value.Y, b.Value.Width, b.Value.Height, w.IsMinimized));
+                }
+            }
+        }
+
+        public static int UndoLastArrangement()
+        {
+            if (_lastArrangementSnapshot.Count == 0) return 0;
+            int restored = 0;
+            foreach (var snap in _lastArrangementSnapshot)
+            {
+                if (!GetWindowRect(snap.Hwnd, out _)) continue;
+                if (snap.WasMinimized)
+                {
+                    ShowWindow(snap.Hwnd, 6);
+                }
+                else
+                {
+                    ShowWindow(snap.Hwnd, SW_RESTORE);
+                    SetWindowPos(snap.Hwnd, IntPtr.Zero, snap.X, snap.Y, snap.W, snap.H, SWP_NOZORDER | SWP_SHOWWINDOW | SWP_ASYNCWINDOWPOS);
+                }
+                restored++;
+            }
+            _lastArrangementSnapshot.Clear();
+            return restored;
+        }
+
         public static void CascadeStackWindows(List<RunningWindowInfo> windows)
         {
             var targets = windows.Where(w => !w.IsMinimized).ToList();
@@ -738,7 +845,7 @@ namespace GrouvyaDesktop.Services
                 ShowWindow(win.Hwnd, SW_RESTORE);
                 int x = wa.Left + 24 + (i * step) % Math.Max(100, wa.Width - wWidth - 48);
                 int y = wa.Top + 18 + (i * step) % Math.Max(80, wa.Height - wHeight - 36);
-                SetWindowPos(win.Hwnd, IntPtr.Zero, x, y, wWidth, wHeight, SWP_SHOWWINDOW);
+                SetWindowPos(win.Hwnd, IntPtr.Zero, x, y, wWidth, wHeight, SWP_SHOWWINDOW | SWP_ASYNCWINDOWPOS);
                 SetForegroundWindow(win.Hwnd);
             }
         }
@@ -752,7 +859,7 @@ namespace GrouvyaDesktop.Services
             for (int i = 0; i < targets.Count; i++)
             {
                 ShowWindow(targets[i].Hwnd, SW_RESTORE);
-                SetWindowPos(targets[i].Hwnd, IntPtr.Zero, wa.Left + i * colWidth, wa.Top, colWidth, wa.Height, SWP_NOZORDER | SWP_SHOWWINDOW);
+                SetWindowPos(targets[i].Hwnd, IntPtr.Zero, wa.Left + i * colWidth, wa.Top, colWidth, wa.Height, SWP_NOZORDER | SWP_SHOWWINDOW | SWP_ASYNCWINDOWPOS);
             }
         }
 
@@ -771,7 +878,7 @@ namespace GrouvyaDesktop.Services
                 int r = i / cols;
                 int c = i % cols;
                 ShowWindow(targets[i].Hwnd, SW_RESTORE);
-                SetWindowPos(targets[i].Hwnd, IntPtr.Zero, wa.Left + c * cellW, wa.Top + r * cellH, cellW, cellH, SWP_NOZORDER | SWP_SHOWWINDOW);
+                SetWindowPos(targets[i].Hwnd, IntPtr.Zero, wa.Left + c * cellW, wa.Top + r * cellH, cellW, cellH, SWP_NOZORDER | SWP_SHOWWINDOW | SWP_ASYNCWINDOWPOS);
             }
         }
 
@@ -797,6 +904,18 @@ namespace GrouvyaDesktop.Services
         public static void CreateWorkspace() => SendKeyCombo(VK_CONTROL, VK_LWIN, VK_D);
         public static void CloseWorkspace() => SendKeyCombo(VK_CONTROL, VK_LWIN, VK_F4);
         public static void OpenTaskView() => SendKeyCombo(VK_LWIN, VK_TAB);
+
+        public static void SendPasteShortcut()
+        {
+            try
+            {
+                keybd_event(VK_CONTROL, 0, 0, UIntPtr.Zero);
+                keybd_event(0x56 /* VK_V */, 0, 0, UIntPtr.Zero);
+                keybd_event(0x56, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+                keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+            }
+            catch { }
+        }
 
         #endregion
 
@@ -972,6 +1091,51 @@ namespace GrouvyaDesktop.Services
                 return;
             }
             target = target.Trim();
+
+            if (target.StartsWith("wsl-app://", StringComparison.OrdinalIgnoreCase) ||
+                target.StartsWith("wsl-term://", StringComparison.OrdinalIgnoreCase))
+            {
+                bool isTerm = target.StartsWith("wsl-term://", StringComparison.OrdinalIgnoreCase);
+                string rest = target.Substring(isTerm ? "wsl-term://".Length : "wsl-app://".Length);
+                int slash = rest.IndexOf('/');
+                if (slash > 0)
+                {
+                    string distro = rest.Substring(0, slash);
+                    string exec = rest.Substring(slash + 1);
+                    WslService.LaunchWslApp(distro, exec, isTerm);
+                }
+                else
+                {
+                    WslService.LaunchWslTerminalInFolder("~", rest);
+                }
+                return;
+            }
+
+            if (target.StartsWith("wsl-files://", StringComparison.OrdinalIgnoreCase))
+            {
+                string distro = target.Substring("wsl-files://".Length).Trim('/');
+                OpenFolder(WslService.GetWslUncRoot(distro), forceBuiltIn: true);
+                return;
+            }
+
+            if (target.StartsWith("wsl-session://", StringComparison.OrdinalIgnoreCase))
+            {
+                string distro = target.Substring("wsl-session://".Length).Trim('/');
+                WslService.LaunchWslDesktopSession(string.IsNullOrWhiteSpace(distro) ? null : distro);
+                return;
+            }
+
+            if (!asAdmin && ConfigService.Current.ReplaceWindowsExplorer && OpenFolderRequested != null &&
+                (target.Equals("explorer.exe", StringComparison.OrdinalIgnoreCase) ||
+                 target.EndsWith("\\explorer.exe", StringComparison.OrdinalIgnoreCase)) &&
+                !arguments.StartsWith("shell:", StringComparison.OrdinalIgnoreCase))
+            {
+                string? folder = string.IsNullOrWhiteSpace(arguments) ? null : arguments.Trim().Trim('"');
+                if (folder != null && folder.StartsWith("/select,", StringComparison.OrdinalIgnoreCase))
+                    folder = folder.Substring("/select,".Length).Trim().Trim('"');
+                OpenFolder(folder, forceBuiltIn: true);
+                return;
+            }
 
             // 19.8.3 — resolve .lnk shortcuts OURSELVES before anything
             // else. Surfaces hand us both raw .lnk paths (desktop icons)
@@ -1149,34 +1313,19 @@ namespace GrouvyaDesktop.Services
             string uri = NormalizeSettingsUri(pageOrUri);
             try
             {
-                var first = PackagedAppActivator.Activate(SettingsAppAumid, uri);
-                if (first.Success) return true;
-                LogLaunchFailure(uri, "", new COMException(
-                    $"Settings activation failed (HRESULT 0x{first.HResult:X8}).", first.HResult));
-
-                // Bring the shell plumbing up, then retry activation once.
+                // Protocol-launch the ms-settings: URI directly so Windows
+                // navigates straight to the requested subpage (display,
+                // personalization, network-wifi, bluetooth, sound, etc.).
+                // IApplicationActivationManager.ActivateApplication ignores
+                // ms-settings: URIs in its arguments and always lands on
+                // Settings Home.
                 try
                 {
-                    ShellCompatService.EnsureExperienceHostsRunning();
-                    ShellCompatService.StartExplorerCompanionIfNeeded();
-                }
-                catch { }
-                var second = PackagedAppActivator.Activate(SettingsAppAumid, uri);
-                if (second.Success)
-                {
-                    LogLaunchFailure(uri, "", new InvalidOperationException(
-                        "Settings opened on the retry after ensuring experience hosts / Explorer companion."));
+                    Process.Start(new ProcessStartInfo(uri) { UseShellExecute = true });
                     return true;
                 }
-                LogLaunchFailure(uri, "", new COMException(
-                    $"Settings activation retry failed (HRESULT 0x{second.HResult:X8}).", second.HResult));
+                catch (Exception ex) { LogLaunchFailure(uri, "", ex); }
 
-                // Last resort: explorer.exe with the URI as its argument,
-                // started via CreateProcess (UseShellExecute = false) so
-                // this attempt cannot raise a shell error dialog either.
-                // (Explorer is the shell again since 19.8.4, so this
-                // fallback is an ordinary user-visible Settings open, not
-                // a background start.)
                 try
                 {
                     string explorer = Path.Combine(
@@ -1188,6 +1337,11 @@ namespace GrouvyaDesktop.Services
                     return true;
                 }
                 catch (Exception ex) { LogLaunchFailure($"explorer.exe \"{uri}\"", "", ex); }
+
+                var fallback = PackagedAppActivator.Activate(SettingsAppAumid, uri);
+                if (fallback.Success) return true;
+                LogLaunchFailure(uri, "", new COMException(
+                    $"Settings activation failed (HRESULT 0x{fallback.HResult:X8}).", fallback.HResult));
             }
             catch (Exception ex) { LogLaunchFailure(uri, "", ex); }
             return false;
@@ -1358,7 +1512,38 @@ namespace GrouvyaDesktop.Services
             catch { return null; }
         }
 
-        public static void OpenUserFolder() => Launch("explorer.exe", Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+        public static event Action<string?>? OpenFolderRequested;
+
+        public static void OpenFolder(string? path = null, bool forceBuiltIn = false)
+        {
+            if ((forceBuiltIn || ConfigService.Current.ReplaceWindowsExplorer) && OpenFolderRequested != null)
+            {
+                var app = System.Windows.Application.Current;
+                if (app != null)
+                    app.Dispatcher.BeginInvoke(new Action(() => OpenFolderRequested?.Invoke(path)));
+                else
+                    OpenFolderRequested.Invoke(path);
+                return;
+            }
+            if (string.IsNullOrWhiteSpace(path))
+                Launch("explorer.exe");
+            else if (path.StartsWith("shell:", StringComparison.OrdinalIgnoreCase))
+                Launch("explorer.exe", path);
+            else
+                Launch("explorer.exe", $"\"{path}\"");
+        }
+
+        public static void RevealInFileManager(string filePath)
+        {
+            if (ConfigService.Current.ReplaceWindowsExplorer && OpenFolderRequested != null)
+            {
+                OpenFolder(filePath, forceBuiltIn: true);
+                return;
+            }
+            Launch("explorer.exe", $"/select,\"{filePath}\"");
+        }
+
+        public static void OpenUserFolder() => OpenFolder(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
 
         /// <summary>Opens a Windows Settings page through the dedicated
         /// activation route (19.8.3) — never ShellExecute on the URI.</summary>
@@ -1525,6 +1710,79 @@ namespace GrouvyaDesktop.Services
                 SetWindowLong(hwnd, -20, ex & ~0x00080000);
             }
         }
+
+        #region Built-in File Manager & Shell Properties
+
+        public static bool ShowFileProperties(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return false;
+            try
+            {
+                var sei = new SHELLEXECUTEINFO
+                {
+                    cbSize = Marshal.SizeOf<SHELLEXECUTEINFO>(),
+                    fMask = SEE_MASK_INVOKEIDLIST,
+                    hwnd = IntPtr.Zero,
+                    lpVerb = "properties",
+                    lpFile = path,
+                    nShow = SW_SHOWNORMAL
+                };
+                return ShellExecuteEx(ref sei);
+            }
+            catch { return false; }
+        }
+
+        public static bool IsDefaultFileManagerEnabled()
+        {
+            try
+            {
+                using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Classes\Directory\shell", false);
+                return string.Equals(key?.GetValue("") as string, "SmartDEFileManager", StringComparison.OrdinalIgnoreCase);
+            }
+            catch { return false; }
+        }
+
+        public static bool SetAsDefaultFileManager(bool enable)
+        {
+            try
+            {
+                string? exe = Environment.ProcessPath;
+                if (string.IsNullOrWhiteSpace(exe)) return false;
+
+                string[] classes = { @"Software\Classes\Directory\shell", @"Software\Classes\Drive\shell" };
+                foreach (var cls in classes)
+                {
+                    if (enable)
+                    {
+                        using var shellKey = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(cls);
+                        if (shellKey == null) continue;
+                        shellKey.SetValue("", "SmartDEFileManager", Microsoft.Win32.RegistryValueKind.String);
+                        using var verbKey = shellKey.CreateSubKey("SmartDEFileManager");
+                        verbKey?.SetValue("", "Open in Smart DE Files", Microsoft.Win32.RegistryValueKind.String);
+                        verbKey?.SetValue("Icon", $"\"{exe}\",0", Microsoft.Win32.RegistryValueKind.String);
+                        using var cmdKey = verbKey?.CreateSubKey("command");
+                        string argPattern = cls.Contains("Drive", StringComparison.OrdinalIgnoreCase) ? "%1." : "%1";
+                        cmdKey?.SetValue("", $"\"{exe}\" --open-folder \"{argPattern}\"", Microsoft.Win32.RegistryValueKind.String);
+                    }
+                    else
+                    {
+                        using var shellKey = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(cls, true);
+                        if (shellKey == null) continue;
+                        if (string.Equals(shellKey.GetValue("") as string, "SmartDEFileManager", StringComparison.OrdinalIgnoreCase))
+                            shellKey.SetValue("", "none", Microsoft.Win32.RegistryValueKind.String);
+                        try { shellKey.DeleteSubKeyTree("SmartDEFileManager", false); } catch { }
+                    }
+                }
+                return true;
+            }
+            catch (Exception ex)
+            {
+                StartupCrashLog.WriteCrash($"SetAsDefaultFileManager({enable})", ex);
+                return false;
+            }
+        }
+
+        #endregion
 
         #endregion
     }

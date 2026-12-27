@@ -18,6 +18,7 @@
              without the spring (it starts at 0.94 scale, near-invisible
              difference). -->
         <Style TargetType="ToolTip">
+            <Setter Property="Opacity" Value="0"/>
             <Setter Property="RenderTransformOrigin" Value="0.5,1"/>
             <Setter Property="RenderTransform">
                 <Setter.Value>
@@ -29,17 +30,17 @@
                     <BeginStoryboard>
                         <Storyboard>
                             <DoubleAnimation Storyboard.TargetProperty="Opacity"
-                                             From="0" To="1" Duration="0:0:0.16"/>
+                                             From="0" To="1" Duration="0:0:0.12"/>
                             <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)"
-                                             From="0.94" To="1" Duration="0:0:0.22">
+                                             From="0.96" To="1" Duration="0:0:0.14">
                                 <DoubleAnimation.EasingFunction>
-                                    <BackEase EasingMode="EaseOut" Amplitude="0.6"/>
+                                    <CubicEase EasingMode="EaseOut"/>
                                 </DoubleAnimation.EasingFunction>
                             </DoubleAnimation>
                             <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)"
-                                             From="0.94" To="1" Duration="0:0:0.22">
+                                             From="0.96" To="1" Duration="0:0:0.14">
                                 <DoubleAnimation.EasingFunction>
-                                    <BackEase EasingMode="EaseOut" Amplitude="0.6"/>
+                                    <CubicEase EasingMode="EaseOut"/>
                                 </DoubleAnimation.EasingFunction>
                             </DoubleAnimation>
                         </Storyboard>
@@ -62,10 +63,10 @@
         <Border x:Name="DockPill"
                 HorizontalAlignment="Center"
                 VerticalAlignment="Bottom"
-                CornerRadius="20"
+                CornerRadius="18"
                 BorderThickness="1"
-                Margin="0,0,0,6"
-                Padding="10,6"
+                Margin="0,0,0,8"
+                Padding="12,7"
                 AllowDrop="True"
                 DragOver="DockPill_DragOver"
                 Drop="DockPill_Drop">
@@ -75,38 +76,25 @@
             <Border.RenderTransform>
                 <TranslateTransform x:Name="DockSlideTransform" Y="0"/>
             </Border.RenderTransform>
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <!-- Quick System Buttons -->
-                <Button x:Name="BtnDockStart" Click="BtnDockStart_Click" ToolTip="Start Menu"
-                        Width="44" Height="44" Margin="2,0" BorderThickness="0" Cursor="Hand">
-                    <TextBlock Text="&#xE700;" FontFamily="{StaticResource IconFont}" FontSize="18"/>
-                </Button>
-                <Button x:Name="BtnDockSearch" Click="BtnDockSearch_Click" ToolTip="Search"
-                        Width="44" Height="44" Margin="2,0" BorderThickness="0" Cursor="Hand">
-                    <TextBlock Text="&#xE721;" FontFamily="{StaticResource IconFont}" FontSize="17"/>
-                </Button>
-                <Button x:Name="BtnDockTaskView" Click="BtnDockTaskView_Click" ToolTip="Workspaces &amp; Task View"
-                        Width="44" Height="44" Margin="2,0,6,0" BorderThickness="0" Cursor="Hand">
-                    <TextBlock Text="&#xE7C4;" FontFamily="{StaticResource IconFont}" FontSize="17"/>
-                </Button>
+            <Grid>
+                <Border Height="1" VerticalAlignment="Top" Margin="14,-5,14,0" Background="#24FFFFFF" IsHitTestVisible="False"/>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <!-- Pinned & Running App Icons -->
+                    <StackPanel x:Name="AppIconsPanel" Orientation="Horizontal" VerticalAlignment="Center"/>
 
-                <Border x:Name="SepLeft" Width="1" Height="34" Margin="2,0,6,0"/>
+                    <Border x:Name="SepRight" Width="1" Height="26" CornerRadius="1" Opacity="0.4" Margin="6,0,4,0"/>
 
-                <!-- Pinned & Running App Icons -->
-                <StackPanel x:Name="AppIconsPanel" Orientation="Horizontal" VerticalAlignment="Center"/>
-
-                <Border x:Name="SepRight" Width="1" Height="34" Margin="6,0,4,0"/>
-
-                <!-- Recycle Bin & Show Desktop -->
-                <Button x:Name="BtnTrash" Click="BtnTrash_Click" ToolTip="Recycle Bin"
-                        Width="42" Height="44" Margin="2,0" BorderThickness="0" Cursor="Hand">
-                    <TextBlock Text="&#xE74D;" FontFamily="{StaticResource IconFont}" FontSize="17"/>
-                </Button>
-                <Button x:Name="BtnShowDesktop" Click="BtnShowDesktop_Click" ToolTip="Show Desktop (Minimize All)"
-                        Width="26" Height="44" Margin="4,0,0,0" BorderThickness="1" Cursor="Hand">
-                    <TextBlock Text="&#xE73E;" FontFamily="{StaticResource IconFont}" FontSize="11"/>
-                </Button>
-            </StackPanel>
+                    <!-- Recycle Bin & Show Desktop -->
+                    <Button x:Name="BtnTrash" Click="BtnTrash_Click" ToolTip="Recycle Bin"
+                            Width="42" Height="44" Margin="2,0" BorderThickness="0" Cursor="Hand">
+                        <TextBlock Text="&#xE74D;" FontFamily="{StaticResource IconFont}" FontSize="17"/>
+                    </Button>
+                    <Button x:Name="BtnShowDesktop" Click="BtnShowDesktop_Click" ToolTip="Show Desktop (Minimize All)"
+                            Width="26" Height="44" Margin="4,0,0,0" BorderThickness="1" Cursor="Hand">
+                        <TextBlock Text="&#xE73E;" FontFamily="{StaticResource IconFont}" FontSize="11"/>
+                    </Button>
+                </StackPanel>
+            </Grid>
         </Border>
     </Grid>
 </Window>

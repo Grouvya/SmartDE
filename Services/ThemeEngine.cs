@@ -60,6 +60,7 @@ namespace GrouvyaDesktop.Services
         public static readonly Dictionary<string, string> BilltrackerAccents = new()
         {
             { "Billtracker Purple", "#6200ea" },
+            { "Lavender Indigo", "#7B74D4" },
             { "SkyBlue", "#60CDFF" },
             { "AeroCyan", "#22D3EE" },
             { "Emerald", "#34D399" },
@@ -230,6 +231,22 @@ namespace GrouvyaDesktop.Services
                 GlassGradientFrom = "#26332A",
                 GlassGradientTo = "#3A4436",
                 WallpaperScrimPercent = 30
+            },
+            ["Slate Bento"] = new ThemePalette
+            {
+                Name = "Slate Bento",
+                Bg = "#1D1E26",
+                Surface = "#252632",
+                Text = "#F3F4F8",
+                TextSecondary = "#9CA3B8",
+                Border = "#323444",
+                Success = "#2DD4BF",
+                Danger = "#F87171",
+                Warning = "#F59E0B",
+                GlassGradientFrom = "#20212B",
+                GlassGradientTo = "#191A22",
+                WallpaperScrimPercent = 35,
+                SuggestedAccentHex = "#7B74D4"
             }
         };
 
@@ -401,13 +418,66 @@ namespace GrouvyaDesktop.Services
             ThemeChanged?.Invoke();
         }
 
+        public static bool IsClassicRetroMode => ConfigService.Current.ClassicRetroMode;
+        public static bool IsClassicRetroDark => ConfigService.Current.ClassicRetroMode && ConfigService.Current.ClassicRetroDark;
+
+        public static ThemePalette ClassicRetroPalette { get; } = new()
+        {
+            Name = "Classic Retro",
+            Bg = "#FFFFFF",
+            Surface = "#FFFFFF",
+            Text = "#000000",
+            TextSecondary = "#27272A",
+            Border = "#000000",
+            Success = "#9DE074",
+            Danger = "#D96B84",
+            Warning = "#F3B755",
+            SuggestedAccentHex = "#74B9DA",
+            WallpaperScrimPercent = 0
+        };
+
+        public static ThemePalette ClassicRetroDarkPalette { get; } = new()
+        {
+            Name = "Classic Retro Dark",
+            Bg = "#121318",
+            Surface = "#1C1D26",
+            Text = "#FFFFFF",
+            TextSecondary = "#D4D4D8",
+            Border = "#E4E4E7",
+            Success = "#9DE074",
+            Danger = "#D96B84",
+            Warning = "#F3B755",
+            SuggestedAccentHex = "#74B9DA",
+            WallpaperScrimPercent = 0
+        };
+
+        public static void SetClassicRetroMode(bool enabled, bool? dark = null)
+        {
+            ConfigService.Current.ClassicRetroMode = enabled;
+            if (dark.HasValue) ConfigService.Current.ClassicRetroDark = dark.Value;
+            ConfigService.Current.WindowLayoutStyle = enabled ? "Centered Cascade" : "Floating (Themed)";
+            ConfigService.Save();
+            UpdateAppResources();
+            ThemeChanged?.Invoke();
+        }
+
+        public static System.Windows.Media.Effects.DropShadowEffect CreateClassicShadowEffect() => new()
+        {
+            Color = IsClassicRetroDark ? Color.FromRgb(116, 185, 218) : Colors.Black,
+            BlurRadius = 0,
+            ShadowDepth = 4,
+            Direction = 315,
+            Opacity = 1.0
+        };
+
         public static ThemePalette GetPalette()
         {
+            if (IsClassicRetroMode) return IsClassicRetroDark ? ClassicRetroDarkPalette : ClassicRetroPalette;
             if (UseCustomColors) return CustomPalette;
             return Palettes.TryGetValue(CurrentTheme, out var p) ? p : Palettes["Dark"];
         }
 
-        public static double OpacityFactor => (100.0 - TransparencyPercent) / 100.0;
+        public static double OpacityFactor => IsClassicRetroMode ? 1.0 : (100.0 - TransparencyPercent) / 100.0;
 
         public static Color ParseColor(string hex, byte? overrideAlpha = null)
         {
@@ -478,6 +548,7 @@ namespace GrouvyaDesktop.Services
         {
             get
             {
+                if (IsClassicRetroMode) return IsClassicRetroDark ? BrushFromHex("#121318") : Brushes.White;
                 Brush baseBrush;
                 if (ConfigService.Current.EnableAiAbstractBg)
                 {
@@ -526,7 +597,7 @@ namespace GrouvyaDesktop.Services
                 return db;
             }
         }
-        public static SolidColorBrush SurfaceBrush => BrushFromHex(GetPalette().Surface, Math.Clamp(OpacityFactor * 0.92, 0.15, 0.96));
+        public static SolidColorBrush SurfaceBrush => IsClassicRetroMode ? (IsClassicRetroDark ? BrushFromHex("#1C1D26") : Brushes.White) : BrushFromHex(GetPalette().Surface, Math.Clamp(OpacityFactor * 0.92, 0.15, 0.96));
         public static SolidColorBrush SurfaceHoverBrush
         {
             get
@@ -550,6 +621,7 @@ namespace GrouvyaDesktop.Services
         {
             get
             {
+                if (IsClassicRetroMode) return IsClassicRetroDark ? Brushes.White : Brushes.Black;
                 var bg = GetEffectiveBackgroundColor();
                 var pref = ParseColor(GetPalette().Text);
                 var c = EnsureContrastColor(bg, pref, isSecondary: false);
@@ -600,7 +672,7 @@ namespace GrouvyaDesktop.Services
             return baseCol;
         }
 
-        private static double RelativeLuminance(Color c)
+        public static double RelativeLuminance(Color c)
         {
             static double Lin(byte ch)
             {
@@ -621,19 +693,17 @@ namespace GrouvyaDesktop.Services
         private static Color EnsureContrastColor(Color bg, Color preferred, bool isSecondary)
         {
             bool bgIsLight = RelativeLuminance(bg) > 0.34;
-            bool prefIsLight = RelativeLuminance(preferred) > 0.45;
-            double minRatio = isSecondary ? 3.8 : 5.0;
+            if (!isSecondary)
+                return bgIsLight ? Color.FromRgb(0, 0, 0) : Color.FromRgb(255, 255, 255);
 
-            if (bgIsLight != prefIsLight && ContrastRatio(bg, preferred) >= minRatio)
+            bool prefIsLight = RelativeLuminance(preferred) > 0.45;
+            if (bgIsLight != prefIsLight && ContrastRatio(bg, preferred) >= 3.8)
                 return preferred;
 
-            if (bgIsLight)
-                return isSecondary ? Color.FromRgb(51, 65, 85) : Color.FromRgb(15, 23, 42);
-            else
-                return isSecondary ? Color.FromRgb(203, 213, 225) : Color.FromRgb(248, 250, 252);
+            return bgIsLight ? Color.FromRgb(39, 39, 42) : Color.FromRgb(176, 182, 200);
         }
-        public static SolidColorBrush BorderBrush => BrushFromHex(GetPalette().Border, 0.75);
-        public static SolidColorBrush AccentBrush => BrushFromHex(AccentHex);
+        public static SolidColorBrush BorderBrush => IsClassicRetroMode ? (IsClassicRetroDark ? BrushFromHex("#E4E4E7") : Brushes.Black) : BrushFromHex(GetPalette().Border, 0.75);
+        public static SolidColorBrush AccentBrush => IsClassicRetroMode ? BrushFromHex("#74B9DA") : BrushFromHex(AccentHex);
 
         /// <summary>The theme accent at 55% alpha — the "resting" state of
         /// accent indicators (e.g. Dock running dots for inactive apps,
@@ -652,17 +722,25 @@ namespace GrouvyaDesktop.Services
             }
         }
 
+        private static readonly SolidColorBrush _hoverChipLight = CreateFrozenBrush(Color.FromArgb(26, 15, 23, 42));
+        private static readonly SolidColorBrush _hoverChipDark = CreateFrozenBrush(Color.FromArgb(36, 255, 255, 255));
+        private static readonly SolidColorBrush _chipLight = CreateFrozenBrush(Color.FromArgb(16, 15, 23, 42));
+        private static readonly SolidColorBrush _chipDark = CreateFrozenBrush(Color.FromArgb(20, 255, 255, 255));
+
+        private static SolidColorBrush CreateFrozenBrush(Color c)
+        {
+            var b = new SolidColorBrush(c);
+            b.Freeze();
+            return b;
+        }
+
         /// <summary>The one shared hover highlight ("chip") for bar/dock items.
         /// White-alpha on dark themes, black-alpha on light themes.</summary>
-        public static SolidColorBrush HoverChipBrush => IsLightTheme
-            ? new SolidColorBrush(Color.FromArgb(26, 15, 23, 42))
-            : new SolidColorBrush(Color.FromArgb(36, 255, 255, 255));
+        public static SolidColorBrush HoverChipBrush => IsLightTheme ? _hoverChipLight : _hoverChipDark;
 
         /// <summary>Subtle always-on chip background that groups small icons
         /// (e.g. tray tiles) into one visual family.</summary>
-        public static SolidColorBrush ChipBrush => IsLightTheme
-            ? new SolidColorBrush(Color.FromArgb(16, 15, 23, 42))
-            : new SolidColorBrush(Color.FromArgb(20, 255, 255, 255));
+        public static SolidColorBrush ChipBrush => IsLightTheme ? _chipLight : _chipDark;
 
         /// <summary>Dark scrim used behind desktop icon labels/tiles. It sits on
         /// the wallpaper (not on a themed surface), so it stays dark in both
@@ -777,10 +855,11 @@ namespace GrouvyaDesktop.Services
         {
             get
             {
+                if (IsClassicRetroMode) return IsClassicRetroDark ? Brushes.White : Brushes.Black;
                 var c = ParseColor(AccentHex);
                 return RelativeLuminance(c) > 0.35
-                    ? new SolidColorBrush(Color.FromRgb(15, 23, 42))
-                    : new SolidColorBrush(Color.FromRgb(248, 250, 252));
+                    ? Brushes.Black
+                    : Brushes.White;
             }
         }
 

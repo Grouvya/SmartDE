@@ -18,6 +18,10 @@ namespace GrouvyaDesktop.Views
         private readonly TextBox _txtPrefix;
         private readonly TextBox _txtSuffix;
         private readonly CheckBox _chkNumber;
+        private readonly CheckBox _chkRegex;
+        private readonly ComboBox _cmbCase;
+        private readonly Button _btnUndo;
+        private readonly Stack<List<(string OldPath, string NewPath)>> _undoStack = new();
         private readonly ListBox _previewList;
         private readonly TextBlock _txtStatus;
 
@@ -45,6 +49,7 @@ namespace GrouvyaDesktop.Views
             };
 
             var grid = new Grid();
+            grid.Children.Add(new Border { Height = 1, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(14, -15, 14, 0), Background = new SolidColorBrush(Color.FromArgb(34, 255, 255, 255)), IsHitTestVisible = false });
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -73,15 +78,36 @@ namespace GrouvyaDesktop.Views
             controls.Children.Add(row2);
 
             var row3 = new StackPanel { Orientation = Orientation.Horizontal };
-            _chkNumber = new CheckBox { Content = "Add 01, 02... numbering", Foreground = ThemeEngine.TextBrush, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
+            _chkNumber = new CheckBox { Content = "01, 02...", Foreground = ThemeEngine.TextBrush, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
             _chkNumber.Checked += (_, _) => RefreshPreview();
             _chkNumber.Unchecked += (_, _) => RefreshPreview();
+            _chkRegex = new CheckBox { Content = "Use Regex", Foreground = ThemeEngine.TextBrush, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
+            _chkRegex.Checked += (_, _) => RefreshPreview();
+            _chkRegex.Unchecked += (_, _) => RefreshPreview();
+            _cmbCase = new ComboBox
+            {
+                Width = 105,
+                Margin = new Thickness(0, 0, 8, 0),
+                Background = ThemeEngine.SurfaceBrush,
+                Foreground = ThemeEngine.TextBrush,
+                BorderBrush = ThemeEngine.BorderBrush,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            foreach (var cOpt in new[] { "Keep Case", "Title Case", "lowercase", "UPPERCASE" }) _cmbCase.Items.Add(cOpt);
+            _cmbCase.SelectedIndex = 0;
+            _cmbCase.SelectionChanged += (_, _) => RefreshPreview();
             var btnAddFiles = MakeBtn("Add Files...", false);
             btnAddFiles.Click += (_, _) => PickFiles();
+            var btnReverse = MakeBtn("⇅", false);
+            btnReverse.ToolTip = "Reverse File Order";
+            btnReverse.Click += (_, _) => { _files.Reverse(); RefreshPreview(); };
             var btnClear = MakeBtn("Clear", false);
             btnClear.Click += (_, _) => { _files.Clear(); RefreshPreview(); };
             row3.Children.Add(_chkNumber);
+            row3.Children.Add(_chkRegex);
+            row3.Children.Add(_cmbCase);
             row3.Children.Add(btnAddFiles);
+            row3.Children.Add(btnReverse);
             row3.Children.Add(btnClear);
             controls.Children.Add(row3);
 
@@ -100,11 +126,16 @@ namespace GrouvyaDesktop.Views
 
             var footer = new Grid { Margin = new Thickness(0, 10, 0, 0) };
             _txtStatus = new TextBlock { Text = "Drop files or click Add Files...", FontSize = 11.5, Foreground = ThemeEngine.TextSecondaryBrush, VerticalAlignment = VerticalAlignment.Center };
+            var btnRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+            _btnUndo = MakeBtn("↩ Undo", false);
+            _btnUndo.IsEnabled = false;
+            _btnUndo.Click += (_, _) => UndoLastRename();
             var btnApply = MakeBtn("Rename Files", true);
-            btnApply.HorizontalAlignment = HorizontalAlignment.Right;
             btnApply.Click += (_, _) => ApplyRename();
+            btnRow.Children.Add(_btnUndo);
+            btnRow.Children.Add(btnApply);
             footer.Children.Add(_txtStatus);
-            footer.Children.Add(btnApply);
+            footer.Children.Add(btnRow);
             Grid.SetRow(footer, 3);
             grid.Children.Add(footer);
 
@@ -113,7 +144,7 @@ namespace GrouvyaDesktop.Views
 
             SourceInitialized += (_, _) => Win32ShellService.PinToAllWorkspaces(this);
             Closing += (_, e) => { if (!App.IsShuttingDown) { e.Cancel = true; Hide(); } };
-            MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed) DragMove(); };
+            MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed) try { DragMove(); } catch { } };
             DragOver += (_, e) => { if (e.Data.GetDataPresent(DataFormats.FileDrop)) { e.Effects = DragDropEffects.Copy; e.Handled = true; } };
             Drop += (_, e) =>
             {
@@ -132,6 +163,7 @@ namespace GrouvyaDesktop.Views
             {
                 Background = ThemeEngine.SurfaceBrush,
                 Foreground = ThemeEngine.TextBrush,
+                CaretBrush = ThemeEngine.TextBrush,
                 BorderBrush = ThemeEngine.BorderBrush,
                 Padding = new Thickness(8, 5, 8, 5),
                 Margin = new Thickness(2),
@@ -177,7 +209,23 @@ namespace GrouvyaDesktop.Views
             string stem = Path.GetFileNameWithoutExtension(path);
             string ext = Path.GetExtension(path);
             if (!string.IsNullOrEmpty(_txtFind.Text))
-                stem = stem.Replace(_txtFind.Text, _txtReplace.Text ?? "");
+            {
+                if (_chkRegex.IsChecked == true)
+                {
+                    try { stem = System.Text.RegularExpressions.Regex.Replace(stem, _txtFind.Text, _txtReplace.Text ?? ""); }
+                    catch { }
+                }
+                else
+                {
+                    stem = stem.Replace(_txtFind.Text, _txtReplace.Text ?? "");
+                }
+            }
+            switch (_cmbCase.SelectedIndex)
+            {
+                case 1: stem = System.Globalization.CultureInfo.CurrentCulture.TextInfo.ToTitleCase(stem.ToLower()); break;
+                case 2: stem = stem.ToLowerInvariant(); break;
+                case 3: stem = stem.ToUpperInvariant(); break;
+            }
             string num = _chkNumber.IsChecked == true ? $"{index + 1:D2}_" : "";
             return $"{_txtPrefix.Text}{num}{stem}{_txtSuffix.Text}{ext}";
         }
@@ -185,14 +233,28 @@ namespace GrouvyaDesktop.Views
         private void RefreshPreview()
         {
             _previewList.Items.Clear();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            int collisions = 0;
             for (int i = 0; i < _files.Count; i++)
-                _previewList.Items.Add($"{Path.GetFileName(_files[i])}  →  {ComputeNewName(_files[i], i)}");
-            _txtStatus.Text = $"{_files.Count} file(s) queued";
+            {
+                string nextName = ComputeNewName(_files[i], i);
+                string destPath = Path.Combine(Path.GetDirectoryName(_files[i]) ?? "", nextName);
+                bool collides = !seen.Add(destPath) || (!destPath.Equals(_files[i], StringComparison.OrdinalIgnoreCase) && File.Exists(destPath));
+                if (collides) collisions++;
+                _previewList.Items.Add(collides
+                    ? $"⚠️ {Path.GetFileName(_files[i])}  →  {nextName} (COLLISION)"
+                    : $"{Path.GetFileName(_files[i])}  →  {nextName}");
+            }
+            _txtStatus.Foreground = collisions > 0 ? ThemeEngine.DangerBrush : ThemeEngine.TextSecondaryBrush;
+            _txtStatus.Text = collisions > 0
+                ? $"{_files.Count} file(s) queued  •  ⚠️ {collisions} name collision(s)!"
+                : $"{_files.Count} file(s) queued";
         }
 
         private void ApplyRename()
         {
             int renamed = 0;
+            var batch = new List<(string OldPath, string NewPath)>();
             for (int i = 0; i < _files.Count; i++)
             {
                 string src = _files[i];
@@ -200,11 +262,46 @@ namespace GrouvyaDesktop.Views
                 string dest = Path.Combine(Path.GetDirectoryName(src) ?? "", ComputeNewName(src, i));
                 if (!src.Equals(dest, StringComparison.OrdinalIgnoreCase) && !File.Exists(dest))
                 {
-                    try { File.Move(src, dest); _files[i] = dest; renamed++; } catch { }
+                    try
+                    {
+                        File.Move(src, dest);
+                        batch.Add((src, dest));
+                        _files[i] = dest;
+                        renamed++;
+                    }
+                    catch { }
                 }
+            }
+            if (batch.Count > 0)
+            {
+                _undoStack.Push(batch);
+                _btnUndo.IsEnabled = true;
             }
             RefreshPreview();
             _txtStatus.Text = $"Renamed {renamed} file(s).";
+        }
+
+        private void UndoLastRename()
+        {
+            if (_undoStack.Count == 0) return;
+            var batch = _undoStack.Pop();
+            int undone = 0;
+            for (int i = batch.Count - 1; i >= 0; i--)
+            {
+                var (oldPath, newPath) = batch[i];
+                if (!File.Exists(newPath) || File.Exists(oldPath)) continue;
+                try
+                {
+                    File.Move(newPath, oldPath);
+                    int idx = _files.FindIndex(f => f.Equals(newPath, StringComparison.OrdinalIgnoreCase));
+                    if (idx >= 0) _files[idx] = oldPath;
+                    undone++;
+                }
+                catch { }
+            }
+            _btnUndo.IsEnabled = _undoStack.Count > 0;
+            RefreshPreview();
+            _txtStatus.Text = $"Undid {undone} rename(s).";
         }
     }
 }

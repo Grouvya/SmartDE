@@ -27,6 +27,9 @@ namespace GrouvyaDesktop.Views
 
             GhostBorder.Background = ThemeEngine.BrushFromHex(ThemeEngine.AccentHex, 0.24);
             GhostBorder.BorderBrush = ThemeEngine.AccentBrush;
+            int areaPct = (int)Math.Round(wRatio * hRatio * 100);
+            TxtZonePct.Foreground = ThemeEngine.TextBrush;
+            TxtZonePct.Text = $"{areaPct}%";
 
             if (!IsVisible) Show();
         }

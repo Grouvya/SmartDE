@@ -17,9 +17,6 @@ namespace GrouvyaDesktop.Views
 {
     public partial class DockWindow : Window
     {
-        public event Action? StartMenuRequested;
-        public event Action? SearchRequested;
-
         [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
         private struct POINT { public int X, Y; }
 
@@ -63,18 +60,37 @@ namespace GrouvyaDesktop.Views
             AppIconsPanel.MouseLeave += (_, _) => ResetDockMagnification();
 
             ApplyTheme();
-            ThemeEngine.ThemeChanged += () => Dispatcher.Invoke(() =>
+            ThemeEngine.ThemeChanged += () => Dispatcher.BeginInvoke(() =>
             {
                 ApplyTheme();
                 RefreshDock(force: true);
             });
 
-            _refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(900) };
+            _refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(550) };
             _refreshTimer.Tick += (_, _) => RefreshDock(force: false);
             _refreshTimer.Start();
             RefreshDock(force: true);
 
-            _autoHideTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(90) };
+            BtnTrash.MouseRightButtonUp += (_, e) =>
+            {
+                e.Handled = true;
+                var m = new ContextMenu();
+                var miOpen = new MenuItem { Header = "Open Recycle Bin" };
+                miOpen.Click += (_, _) => Win32ShellService.Launch("explorer.exe", "shell:RecycleBinFolder");
+                var miEmpty = new MenuItem { Header = "Empty Recycle Bin" };
+                miEmpty.Click += (_, _) =>
+                {
+                    StorageCleanupService.EmptyRecycleBin();
+                    BtnTrash.ToolTip = "Recycle Bin (Empty)";
+                    NotificationService.AddToast("Recycle Bin", "Emptied", "All items removed.");
+                };
+                m.Items.Add(miOpen);
+                m.Items.Add(miEmpty);
+                BtnTrash.ContextMenu = m;
+                m.IsOpen = true;
+            };
+
+            _autoHideTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
             _autoHideTimer.Tick += (_, _) => UpdateAutoHide();
             _autoHideTimer.Start();
         }
@@ -182,14 +198,14 @@ namespace GrouvyaDesktop.Views
                 if ((DateTime.UtcNow - _lastDockAppBarAssertUtc).TotalMilliseconds > 600)
                 {
                     _lastDockAppBarAssertUtc = DateTime.UtcNow;
-                    ReassertDockAppBar();
+                    Dispatcher.BeginInvoke(ReassertDockAppBar);
                 }
             }
             else if (msg == Win32ShellService.TaskbarCreatedMessageId)
             {
                 // Explorer (re)started: AppBar registrations were lost — redo them.
                 _lastDockAppBarAssertUtc = DateTime.UtcNow;
-                ApplyDockAppBar();
+                Dispatcher.BeginInvoke(ApplyDockAppBar);
             }
             return IntPtr.Zero;
         }
@@ -227,7 +243,7 @@ namespace GrouvyaDesktop.Views
                 _lastHoverUtc = DateTime.UtcNow;
                 if (!_isDockShown) SlideDock(show: true);
             }
-            else if (_isDockShown && (DateTime.UtcNow - _lastHoverUtc).TotalMilliseconds > 650)
+            else if (_isDockShown && (DateTime.UtcNow - _lastHoverUtc).TotalMilliseconds > 420)
             {
                 SlideDock(show: false);
             }
@@ -239,9 +255,15 @@ namespace GrouvyaDesktop.Views
             PeekHandle.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
             DockPill.IsHitTestVisible = show;
             double targetY = show ? 0 : 88;
-            var anim = new DoubleAnimation(targetY, TimeSpan.FromMilliseconds(show ? 180 : 220))
+            if (!MotionSettings.AnimationsEnabled)
             {
-                EasingFunction = new QuadraticEase { EasingMode = show ? EasingMode.EaseOut : EasingMode.EaseIn }
+                DockSlideTransform.BeginAnimation(TranslateTransform.YProperty, null);
+                DockSlideTransform.Y = targetY;
+                return;
+            }
+            var anim = new DoubleAnimation(targetY, TimeSpan.FromMilliseconds(show ? 140 : 150))
+            {
+                EasingFunction = new CubicEase { EasingMode = show ? EasingMode.EaseOut : EasingMode.EaseIn }
             };
             DockSlideTransform.BeginAnimation(TranslateTransform.YProperty, anim);
         }
@@ -250,12 +272,16 @@ namespace GrouvyaDesktop.Views
         {
             DockPill.Background = ThemeEngine.BlendedBgBrush;
             DockPill.BorderBrush = ThemeEngine.BorderBrush;
+            DockPill.BorderThickness = new Thickness(ThemeEngine.IsClassicRetroMode ? 2 : 1);
+            DockPill.CornerRadius = new CornerRadius(ThemeEngine.IsClassicRetroMode ? 12 : 18);
+            DockPill.Effect = ThemeEngine.IsClassicRetroMode
+                ? ThemeEngine.CreateClassicShadowEffect()
+                : new System.Windows.Media.Effects.DropShadowEffect { Color = Colors.Black, BlurRadius = 18, ShadowDepth = 4, Opacity = 0.45 };
             PeekHandle.Background = ThemeEngine.AccentBrush;
-            SepLeft.Background = ThemeEngine.BorderBrush;
             SepRight.Background = ThemeEngine.BorderBrush;
 
             var fg = ThemeEngine.TextBrush;
-            foreach (var b in new[] { BtnDockStart, BtnDockSearch, BtnDockTaskView, BtnTrash, BtnShowDesktop })
+            foreach (var b in new[] { BtnTrash, BtnShowDesktop })
             {
                 b.Background = Brushes.Transparent;
                 b.Foreground = fg;
@@ -292,6 +318,17 @@ namespace GrouvyaDesktop.Views
         public void RefreshDock(bool force)
         {
             _dockTickCount++;
+            if (force || _dockTickCount % 6 == 0)
+            {
+                _ = System.Threading.Tasks.Task.Run(() =>
+                {
+                    var (items, bytes) = StorageCleanupService.GetRecycleBinInfo();
+                    string tip = items > 0
+                        ? $"Recycle Bin ({items} item{(items == 1 ? "" : "s")} • {StorageCleanupService.FormatBytes(bytes)})"
+                        : "Recycle Bin (Empty)";
+                    _ = Dispatcher.BeginInvoke(() => BtnTrash.ToolTip = tip);
+                });
+            }
             if (force || _dockTickCount % 3 == 0)
             {
                 _ = System.Threading.Tasks.Task.Run(() =>
@@ -510,7 +547,7 @@ namespace GrouvyaDesktop.Views
                     e.Handled = true;
                     Win32ShellService.CloseWindow(hwndCopy);
                     CloseDockThumbnails();
-                    _ = Dispatcher.BeginInvoke(RefreshDock, DispatcherPriority.Background);
+                    _ = Dispatcher.BeginInvoke(() => RefreshDock(force: true), DispatcherPriority.Background);
                 };
                 Grid.SetColumn(closeBtn, 1);
 
@@ -921,6 +958,15 @@ namespace GrouvyaDesktop.Views
                 }
             };
 
+            container.MouseDown += (_, me) =>
+            {
+                if (me.ChangedButton == MouseButton.Middle && !string.IsNullOrEmpty(item.ExecutablePath))
+                {
+                    Win32ShellService.Launch(item.ExecutablePath, item.Arguments, displayName: item.Name);
+                    me.Handled = true;
+                }
+            };
+
             return container;
         }
 
@@ -1250,7 +1296,7 @@ namespace GrouvyaDesktop.Views
             };
             openBtn.Click += (_, _) =>
             {
-                Win32ShellService.Launch("explorer.exe", folderPath);
+                Win32ShellService.OpenFolder(folderPath);
                 _stackFlyout?.CloseSafe();
             };
             panel.Children.Add(openBtn);
@@ -1288,10 +1334,10 @@ namespace GrouvyaDesktop.Views
             else if (exeLow == "explorer")
             {
                 var miDl = new MenuItem { Header = "Open Downloads" };
-                miDl.Click += (_, _) => Win32ShellService.Launch("explorer.exe", Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads"));
+                miDl.Click += (_, _) => Win32ShellService.OpenFolder(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads"));
                 menu.Items.Add(miDl);
                 var miDocs = new MenuItem { Header = "Open Documents" };
-                miDocs.Click += (_, _) => Win32ShellService.Launch("explorer.exe", Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments));
+                miDocs.Click += (_, _) => Win32ShellService.OpenFolder(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments));
                 menu.Items.Add(miDocs);
             }
             else if (exeLow is "wt" or "windowsterminal" or "powershell" or "pwsh" or "cmd")
@@ -1309,6 +1355,31 @@ namespace GrouvyaDesktop.Views
 
             if (item.IsPinned)
             {
+                var pinnedList = ConfigService.Current.PinnedApps;
+                int pIdx = pinnedList.FindIndex(p => p.ExecutablePath.Equals(item.ExecutablePath, StringComparison.OrdinalIgnoreCase));
+                if (pIdx > 0)
+                {
+                    var miLeft = new MenuItem { Header = "← Move Left" };
+                    miLeft.Click += (_, _) =>
+                    {
+                        (pinnedList[pIdx - 1], pinnedList[pIdx]) = (pinnedList[pIdx], pinnedList[pIdx - 1]);
+                        ConfigService.Save();
+                        RefreshDock(true);
+                    };
+                    menu.Items.Add(miLeft);
+                }
+                if (pIdx >= 0 && pIdx < pinnedList.Count - 1)
+                {
+                    var miRight = new MenuItem { Header = "→ Move Right" };
+                    miRight.Click += (_, _) =>
+                    {
+                        (pinnedList[pIdx], pinnedList[pIdx + 1]) = (pinnedList[pIdx + 1], pinnedList[pIdx]);
+                        ConfigService.Save();
+                        RefreshDock(true);
+                    };
+                    menu.Items.Add(miRight);
+                }
+
                 var miUnpin = new MenuItem { Header = "Unpin from Dock" };
                 miUnpin.Click += (_, _) => UnpinApp(item.ExecutablePath);
                 menu.Items.Add(miUnpin);
@@ -1338,6 +1409,13 @@ namespace GrouvyaDesktop.Views
                 var miStack = new MenuItem { Header = "Cascade Stack Windows" };
                 miStack.Click += (_, _) => Win32ShellService.CascadeStackWindows(item.Windows);
                 menu.Items.Add(miStack);
+
+                var miCloseAll = new MenuItem { Header = $"Close All ({item.Windows.Count}) Windows" };
+                miCloseAll.Click += (_, _) =>
+                {
+                    foreach (var w in item.Windows.ToList()) Win32ShellService.CloseWindow(w.Hwnd);
+                };
+                menu.Items.Add(miCloseAll);
             }
 
             if (item.IsRunning)
@@ -1437,9 +1515,6 @@ namespace GrouvyaDesktop.Views
 
         #endregion
 
-        private void BtnDockStart_Click(object sender, RoutedEventArgs e) => StartMenuRequested?.Invoke();
-        private void BtnDockSearch_Click(object sender, RoutedEventArgs e) => SearchRequested?.Invoke();
-        private void BtnDockTaskView_Click(object sender, RoutedEventArgs e) => Win32ShellService.OpenTaskView();
         private void BtnTrash_Click(object sender, RoutedEventArgs e) => Win32ShellService.Launch("explorer.exe", "shell:RecycleBinFolder");
         private void BtnShowDesktop_Click(object sender, RoutedEventArgs e) => Win32ShellService.MinimizeAllWindows();
     }

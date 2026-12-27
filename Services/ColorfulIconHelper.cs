@@ -13,7 +13,7 @@ namespace GrouvyaDesktop.Services
     /// </summary>
     public static class ColorfulIconHelper
     {
-        private static readonly Dictionary<string, ImageSource> Cache = new(StringComparer.OrdinalIgnoreCase);
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, ImageSource> Cache = new(StringComparer.OrdinalIgnoreCase);
 
         static ColorfulIconHelper()
         {

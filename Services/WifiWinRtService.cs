@@ -194,16 +194,20 @@ namespace GrouvyaDesktop.Services
         {
             try
             {
-                // WiFiAdapter has no connected-profile property in the
-                // 22621 projection; the sync source is the internet
-                // connection profile, cross-checked against this
-                // adapter's id so a wired/other connection never
-                // masquerades as this adapter's Wi-Fi.
+                var adapterId = adapter.NetworkAdapter?.NetworkAdapterId;
+                foreach (var p in NetworkInformation.GetConnectionProfiles())
+                {
+                    if (p == null || !p.IsWlanConnectionProfile) continue;
+                    if (p.GetNetworkConnectivityLevel() == NetworkConnectivityLevel.None) continue;
+                    if (adapterId != null && p.NetworkAdapter?.NetworkAdapterId != adapterId) continue;
+                    string? ssid = p.WlanConnectionProfileDetails?.GetConnectedSsid();
+                    if (!string.IsNullOrWhiteSpace(ssid)) return ssid;
+                }
+
                 var profile = NetworkInformation.GetInternetConnectionProfile();
                 var details = profile?.WlanConnectionProfileDetails;
                 if (profile == null || details == null) return "";
                 var profileAdapterId = profile.NetworkAdapter?.NetworkAdapterId;
-                var adapterId = adapter.NetworkAdapter?.NetworkAdapterId;
                 if (profileAdapterId != null && adapterId != null && profileAdapterId != adapterId) return "";
                 return details.GetConnectedSsid() ?? "";
             }

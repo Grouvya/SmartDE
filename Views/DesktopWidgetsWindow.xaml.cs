@@ -49,7 +49,7 @@ namespace GrouvyaDesktop.Views
             {
                 if (e.ButtonState == MouseButtonState.Pressed &&
                     !ConfigService.Current.WidgetsPanelPinned)
-                    DragMove();
+                    try { DragMove(); } catch { }
             };
             LocationChanged += (_, _) =>
             {
@@ -84,8 +84,25 @@ namespace GrouvyaDesktop.Views
             _swTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
             _swTimer.Tick += (_, _) =>
             {
-                _elapsedSeconds++;
-                TxtTimer.Text = TimeSpan.FromSeconds(_elapsedSeconds).ToString(@"mm\:ss");
+                if (_countdownMode)
+                {
+                    if (_elapsedSeconds > 0) _elapsedSeconds--;
+                    TxtTimer.Text = TimeSpan.FromSeconds(_elapsedSeconds).ToString(@"mm\:ss");
+                    if (_elapsedSeconds == 0)
+                    {
+                        _swTimer.Stop();
+                        _swRunning = false;
+                        _countdownMode = false;
+                        BtnTimerToggle.Content = "\uE768";
+                        try { System.Media.SystemSounds.Exclamation.Play(); } catch { }
+                        NotificationService.AddToast("Desktop Timer", "Time's Up!", "Countdown reached 00:00.");
+                    }
+                }
+                else
+                {
+                    _elapsedSeconds++;
+                    TxtTimer.Text = TimeSpan.FromSeconds(_elapsedSeconds).ToString(@"mm\:ss");
+                }
             };
 
             _widgetInfoTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
@@ -95,6 +112,21 @@ namespace GrouvyaDesktop.Views
                 if (IsVisible) { UpdateWidgetInfo(); RefreshCustomWidgetsAsync(); _widgetInfoTimer.Start(); }
                 else _widgetInfoTimer.Stop();
             };
+        }
+
+        private bool _compactMode = false;
+
+        private void BtnWidgetCompact_Click(object sender, RoutedEventArgs e)
+        {
+            _compactMode = !_compactMode;
+            var vis = _compactMode ? Visibility.Collapsed : Visibility.Visible;
+            NoteHeaderRow.Visibility = vis;
+            NoteBox.Visibility = vis;
+            CustomWidgetsSection.Visibility = vis;
+            MiniCalcRow.Visibility = vis;
+            Height = _compactMode ? 175 : 490;
+            BtnWidgetCompact.Background = _compactMode ? ThemeEngine.AccentBrush : ThemeEngine.SurfaceBrush;
+            BtnWidgetCompact.Foreground = _compactMode ? ThemeEngine.ContrastOnAccentBrush : ThemeEngine.TextBrush;
         }
 
         private void UpdateWidgetInfo()
@@ -114,6 +146,29 @@ namespace GrouvyaDesktop.Views
                 TxtWorldClock.Text = $"ZRH {zrh}  •  LON {lon}  •  NYC {nyc}  •  TYO {tyo}";
             }
             catch { }
+
+            _ = System.Threading.Tasks.Task.Run(() =>
+            {
+                try
+                {
+                    var snap = SystemMonitorService.Capture();
+                    long pingMs = -1;
+                    try
+                    {
+                        using var ping = new System.Net.NetworkInformation.Ping();
+                        var reply = ping.Send("1.1.1.1", 800);
+                        if (reply.Status == System.Net.NetworkInformation.IPStatus.Success)
+                            pingMs = reply.RoundtripTime;
+                    }
+                    catch { }
+                    string pingStr = pingMs >= 0 ? $"{pingMs} ms" : "-- ms";
+                    Dispatcher.BeginInvoke(() =>
+                    {
+                        TxtWidgetNetPing.Text = $"↓ {snap.NetworkDownMbps:F1} Mbps  ↑ {snap.NetworkUpMbps:F1} Mbps  •  Ping {pingStr}";
+                    });
+                }
+                catch { }
+            });
         }
 
         private void PositionDefault()
@@ -142,12 +197,22 @@ namespace GrouvyaDesktop.Views
 
         public void ApplyTheme()
         {
+            bool classic = ThemeEngine.IsClassicRetroMode;
             RootBorder.Background = ThemeEngine.BlendedBgBrush;
             RootBorder.BorderBrush = ThemeEngine.BorderBrush;
+            RootBorder.BorderThickness = new Thickness(classic ? 2 : 1);
+            RootBorder.CornerRadius = new CornerRadius(classic ? 10 : 16);
+            RootBorder.Effect = classic
+                ? ThemeEngine.CreateClassicShadowEffect()
+                : new System.Windows.Media.Effects.DropShadowEffect { Color = Colors.Black, BlurRadius = 18, ShadowDepth = 4, Opacity = 0.4 };
             ApplyNoteColor();
             NoteBox.BorderBrush = ThemeEngine.BorderBrush;
-            MediaCard.Background = ThemeEngine.SurfaceBrush;
+            NoteBox.BorderThickness = new Thickness(classic ? 1.5 : 1);
+            NoteBox.CornerRadius = new CornerRadius(classic ? 8 : 12);
+            MediaCard.Background = classic ? ThemeEngine.BrushFromHex("#74B9DA") : ThemeEngine.SurfaceBrush;
             MediaCard.BorderBrush = ThemeEngine.BorderBrush;
+            MediaCard.BorderThickness = new Thickness(classic ? 1.5 : 1);
+            MediaCard.CornerRadius = new CornerRadius(classic ? 8 : 12);
             StatsStrip.Background = ThemeEngine.SurfaceBrush;
             StatsStrip.BorderBrush = ThemeEngine.BorderBrush;
 
@@ -176,12 +241,14 @@ namespace GrouvyaDesktop.Views
                 tb.BorderBrush = ThemeEngine.BorderBrush;
             }
 
-            foreach (var b in new[] { BtnTimerToggle, BtnTimerReset, BtnAddCustomWidget, BtnNoteFontDec, BtnNoteFontInc, BtnNoteCopy })
+            foreach (var b in new[] { BtnTimerToggle, BtnTimerReset, BtnTimerAdd5, BtnAddCustomWidget, BtnRefreshCustomWidgets, BtnNoteFontDec, BtnNoteFontInc, BtnNoteCopy, BtnNoteSaveMd, BtnNoteClear })
             {
                 b.Background = ThemeEngine.SurfaceBrush;
                 b.Foreground = fg;
                 b.BorderBrush = ThemeEngine.BorderBrush;
             }
+            TxtNoteStats.Foreground = ThemeEngine.TextSecondaryBrush;
+            UpdateNoteStats();
             foreach (var b in new[] { BtnWPrev, BtnWPlay, BtnWNext })
             {
                 b.Background = Brushes.Transparent;
@@ -192,13 +259,31 @@ namespace GrouvyaDesktop.Views
 
         private void TxtStickyNote_TextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
         {
+            UpdateNoteStats();
             if (_loading) return;
-            ConfigService.Current.StickyNoteText = TxtStickyNote.Text;
             ConfigService.Current.StickyNoteText = TxtStickyNote.Text;
             int noteIdx = Math.Clamp(ConfigService.Current.ActiveStickyNoteIndex, 0, 2);
             if (ConfigService.Current.StickyNotes.Count > noteIdx)
                 ConfigService.Current.StickyNotes[noteIdx] = TxtStickyNote.Text;
             ConfigService.Save();
+        }
+
+        private void UpdateNoteStats()
+        {
+            string txt = TxtStickyNote.Text ?? "";
+            int chars = txt.Length;
+            int words = string.IsNullOrWhiteSpace(txt)
+                ? 0
+                : txt.Split(new[] { ' ', '\r', '\n', '\t' }, StringSplitOptions.RemoveEmptyEntries).Length;
+            TxtNoteStats.Text = $"{words} {(words == 1 ? "word" : "words")} · {chars} chars";
+        }
+
+        private void BtnNoteClear_Click(object sender, RoutedEventArgs e)
+        {
+            if (string.IsNullOrEmpty(TxtStickyNote.Text)) return;
+            TxtStickyNote.Clear();
+            UpdateNoteStats();
+            NotificationService.AddToast("Sticky Note", "Note Cleared", "Sticky note cleared.");
         }
 
         private void BtnNoteFontDec_Click(object sender, RoutedEventArgs e)
@@ -222,6 +307,20 @@ namespace GrouvyaDesktop.Views
             NotificationService.AddToast("Sticky Note", "Note Copied", "Copied to clipboard.");
         }
 
+        private void BtnNoteSaveMd_Click(object sender, RoutedEventArgs e)
+        {
+            if (string.IsNullOrWhiteSpace(TxtStickyNote.Text)) return;
+            try
+            {
+                string dest = System.IO.Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+                    $"StickyNote-{DateTime.Now:yyyyMMdd-HHmmss}.md");
+                System.IO.File.WriteAllText(dest, TxtStickyNote.Text);
+                NotificationService.AddToast("Sticky Note", "Exported to Desktop", System.IO.Path.GetFileName(dest));
+            }
+            catch { }
+        }
+
         private void BtnNoteTab_Click(object sender, RoutedEventArgs e)
         {
             if (sender is Button b && int.TryParse(b.Tag?.ToString(), out int idx))
@@ -232,6 +331,7 @@ namespace GrouvyaDesktop.Views
                 _loading = false;
                 ConfigService.Save();
                 UpdateNoteTabStyles();
+                UpdateNoteStats();
             }
         }
 
@@ -301,10 +401,30 @@ namespace GrouvyaDesktop.Views
             BtnTimerToggle.Content = _swRunning ? "\uE769" : "\uE768";
         }
 
+        private bool _countdownMode;
+
+        private void BtnTimerAdd5_Click(object sender, RoutedEventArgs e)
+        {
+            if (!_countdownMode)
+            {
+                _countdownMode = true;
+                _elapsedSeconds = 0;
+            }
+            _elapsedSeconds += 300;
+            TxtTimer.Text = TimeSpan.FromSeconds(_elapsedSeconds).ToString(@"mm\:ss");
+            if (!_swRunning)
+            {
+                _swRunning = true;
+                _swTimer.Start();
+                BtnTimerToggle.Content = "\uE769";
+            }
+        }
+
         private void BtnTimerReset_Click(object sender, RoutedEventArgs e)
         {
             _swTimer.Stop();
             _swRunning = false;
+            _countdownMode = false;
             _elapsedSeconds = 0;
             TxtTimer.Text = "00:00";
             BtnTimerToggle.Content = "\uE768";
@@ -418,6 +538,8 @@ namespace GrouvyaDesktop.Views
 
         private bool _customWidgetsInFlight = false;
 
+        private void BtnRefreshCustomWidgets_Click(object sender, RoutedEventArgs e) => RefreshCustomWidgetsAsync();
+
         private async void RefreshCustomWidgetsAsync()
         {
             if (_customWidgetsInFlight) return;
@@ -482,6 +604,26 @@ namespace GrouvyaDesktop.Views
                     System.Windows.Controls.Grid.SetColumn(sp, 0);
                     g.Children.Add(sp);
 
+                    var btnsRow = new System.Windows.Controls.StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top };
+                    string capOut = output;
+                    string capTitle = cfg.Title;
+                    var copyW = new System.Windows.Controls.Button
+                    {
+                        Content = "📋",
+                        Background = Brushes.Transparent,
+                        Foreground = ThemeEngine.TextSecondaryBrush,
+                        BorderThickness = new Thickness(0),
+                        Padding = new Thickness(4, 0, 4, 0),
+                        Cursor = Cursors.Hand,
+                        ToolTip = "Copy Widget Output"
+                    };
+                    copyW.Click += (_, _) =>
+                    {
+                        ClipboardService.CopyToClipboard(capOut);
+                        NotificationService.AddToast("Widget", $"{capTitle} Copied", capOut);
+                    };
+                    btnsRow.Children.Add(copyW);
+
                     var del = new System.Windows.Controls.Button
                     {
                         Content = "✕",
@@ -499,8 +641,9 @@ namespace GrouvyaDesktop.Views
                         ConfigService.Save();
                         RefreshCustomWidgetsAsync();
                     };
-                    System.Windows.Controls.Grid.SetColumn(del, 1);
-                    g.Children.Add(del);
+                    btnsRow.Children.Add(del);
+                    System.Windows.Controls.Grid.SetColumn(btnsRow, 1);
+                    g.Children.Add(btnsRow);
 
                     card.Child = g;
                     CustomWidgetsPanel.Children.Add(card);

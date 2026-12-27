@@ -74,7 +74,7 @@ namespace GrouvyaDesktop.Services
             if (string.IsNullOrWhiteSpace(guid)) return;
             try
             {
-                Process.Start(new ProcessStartInfo("powercfg.exe", $"/setactive {guid}")
+                using var _ = Process.Start(new ProcessStartInfo("powercfg.exe", $"/setactive {guid}")
                 {
                     UseShellExecute = false,
                     CreateNoWindow = true
@@ -111,7 +111,7 @@ namespace GrouvyaDesktop.Services
         {
             try
             {
-                Process.Start(new ProcessStartInfo("DisplaySwitch.exe", switchArg)
+                using var _ = Process.Start(new ProcessStartInfo("DisplaySwitch.exe", switchArg)
                 {
                     UseShellExecute = false,
                     CreateNoWindow = true

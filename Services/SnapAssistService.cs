@@ -107,6 +107,7 @@ namespace GrouvyaDesktop.Services
             bool left = pt.X <= bounds.Left + edge;
             bool right = pt.X >= bounds.Right - edge;
             bool top = pt.Y <= bounds.Top + 46;
+            bool bottom = pt.Y >= bounds.Bottom - edge;
             bool nearTopCorner = pt.Y <= bounds.Top + corner;
             bool nearBottomCorner = pt.Y >= bounds.Bottom - corner;
 
@@ -117,6 +118,9 @@ namespace GrouvyaDesktop.Services
             else if (right && nearBottomCorner) _pendingZone = (0.5, 0.5, 0.5, 0.5);
             else if (left) _pendingZone = (0, 0, 0.5, 1.0);
             else if (right) _pendingZone = (0.5, 0, 0.5, 1.0);
+            else if (bottom && pt.X < bounds.Left + bounds.Width / 3) _pendingZone = (0, 0, 0.333, 1.0);
+            else if (bottom && pt.X > bounds.Left + (bounds.Width * 2) / 3) _pendingZone = (0.667, 0, 0.333, 1.0);
+            else if (bottom) _pendingZone = (0.333, 0, 0.334, 1.0);
             else if (top) { _pendingZone = (0, 0, 1.0, 1.0); _pendingMaximize = true; }
             else _pendingZone = null;
 

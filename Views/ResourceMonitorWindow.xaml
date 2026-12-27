@@ -25,6 +25,7 @@
                 <RowDefinition Height="*"/>
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
+            <Border Grid.Row="0" Height="1" VerticalAlignment="Top" Margin="14,-17,14,0" Background="#22FFFFFF" IsHitTestVisible="False"/>
 
             <!-- Header -->
             <Grid Grid.Row="0" Margin="0,0,0,10">
@@ -95,10 +96,21 @@
                     </UniformGrid>
 
                     <!-- Disks -->
-                    <Border x:Name="CardDisks" CornerRadius="12" BorderThickness="1" Padding="12">
+                    <Border x:Name="CardDisks" CornerRadius="12" BorderThickness="1" Padding="12" Margin="0,0,0,8">
                         <StackPanel>
                             <TextBlock x:Name="LblDisks" Text="Disks &amp; Storage" FontSize="12.5" FontWeight="SemiBold" Margin="0,0,0,8"/>
                             <StackPanel x:Name="DisksPanel"/>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Top Processes -->
+                    <Border x:Name="CardProcesses" CornerRadius="12" BorderThickness="1" Padding="12">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,6">
+                                <TextBlock x:Name="LblTopProcs" Text="Top Memory Consumers" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                <Button x:Name="BtnCopyProcs" Click="BtnCopyProcs_Click" Content="Copy" FontSize="10" Padding="7,2" BorderThickness="1" Cursor="Hand" HorizontalAlignment="Right" ToolTip="Copy Top 5 Memory Consumers"/>
+                            </Grid>
+                            <StackPanel x:Name="TopProcsPanel"/>
                         </StackPanel>
                     </Border>
                 </StackPanel>
@@ -112,6 +124,7 @@
                 </Grid.RowDefinitions>
                 <Grid Grid.Row="0" Margin="0,0,0,8">
                     <TextBox x:Name="TxtPortFilter" TextChanged="TxtPortFilter_TextChanged" Padding="8,5" Margin="0,0,84,0" ToolTip="Filter by port or process name"/>
+                    <TextBlock x:Name="TxtPortFilterPlaceholder" Text="Filter port or process..." Margin="10,0,90,0" VerticalAlignment="Center" IsHitTestVisible="False" Opacity="0.55" FontSize="11.5"/>
                     <Button x:Name="BtnRefreshPorts" Click="BtnRefreshPorts_Click" Content="Refresh" HorizontalAlignment="Right" Padding="10,5" BorderThickness="1" Cursor="Hand"/>
                 </Grid>
                 <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
@@ -125,10 +138,17 @@
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
                 </Grid.RowDefinitions>
-                <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,8">
-                    <Button x:Name="BtnRefreshStartup" Click="BtnRefreshStartup_Click" Content="Refresh Startup Items" Padding="10,5" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand"/>
-                    <Button x:Name="BtnOpenStartupFolder" Click="BtnOpenStartupFolder_Click" Content="Open Startup Folder" Padding="10,5" BorderThickness="1" Cursor="Hand"/>
-                </StackPanel>
+                <Grid Grid.Row="0" Margin="0,0,0,8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBox x:Name="TxtStartupFilter" Grid.Column="0" TextChanged="TxtStartupFilter_TextChanged" Padding="8,5" Margin="0,0,6,0" ToolTip="Filter startup apps"/>
+                    <TextBlock x:Name="TxtStartupFilterPlaceholder" Grid.Column="0" Text="Filter startup apps..." Margin="10,0,12,0" VerticalAlignment="Center" IsHitTestVisible="False" Opacity="0.55" FontSize="11.5"/>
+                    <Button x:Name="BtnRefreshStartup" Grid.Column="1" Click="BtnRefreshStartup_Click" Content="Refresh Startup Items" Padding="10,5" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand"/>
+                    <Button x:Name="BtnOpenStartupFolder" Grid.Column="2" Click="BtnOpenStartupFolder_Click" Content="Open Startup Folder" Padding="10,5" BorderThickness="1" Cursor="Hand"/>
+                </Grid>
                 <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
                     <StackPanel x:Name="StartupListPanel"/>
                 </ScrollViewer>

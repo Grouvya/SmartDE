@@ -395,7 +395,7 @@ namespace GrouvyaDesktop.Services
 
         public static void OpenDriveContent(string driveLetter)
         {
-            Win32ShellService.Launch("explorer.exe", driveLetter.TrimEnd('\\') + "\\");
+            Win32ShellService.OpenFolder(driveLetter.TrimEnd('\\') + "\\");
         }
 
         private static string GetStringProp(IntPtr devInfo, ref SP_DEVINFO_DATA data, uint prop)

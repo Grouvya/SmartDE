@@ -20,9 +20,9 @@
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <Product>Smart DE</Product>
     <Title>Smart DE</Title>
-    <Version>19.9.2</Version>
-    <AssemblyVersion>19.9.2.0</AssemblyVersion>
-    <FileVersion>19.9.2.0</FileVersion>
+    <Version>19.9.92</Version>
+    <AssemblyVersion>19.9.92.0</AssemblyVersion>
+    <FileVersion>19.9.92.0</FileVersion>
   </PropertyGroup>
 
   <ItemGroup>
@@ -33,7 +33,11 @@
   <ItemGroup>
     <EmbeddedResource Include="Assets\app.png" />
     <EmbeddedResource Include="Assets\settings.png" />
+    <Content Include="Assets\WslConnector\*">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
     <EmbeddedResource Include="Assets\about-author.png" />
+    <Resource Include="Assets\FileManager\*.png" />
   </ItemGroup>
 
   <!-- Custom entry point (Program.Main) dispatches the service modes

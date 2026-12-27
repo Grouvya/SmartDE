@@ -41,6 +41,55 @@ namespace GrouvyaDesktop.Services
             if (string.IsNullOrWhiteSpace(rawQuery)) return null;
             string q = rawQuery.Trim();
 
+            if (q.StartsWith("wslfind:", StringComparison.OrdinalIgnoreCase))
+            {
+                string term = q.Substring(8).Trim();
+                if (!string.IsNullOrEmpty(term))
+                {
+                    return new SpotlightResult
+                    {
+                        Title = $"Search WSL Home: {term}",
+                        Subtitle = "Find matching files inside your default WSL distro",
+                        IsScriptAction = true,
+                        ScriptShell = "WSL",
+                        ScriptCommand = $"find ~ -iname '*{term.Replace("'", "")}*' 2>/dev/null | head -n 40"
+                    };
+                }
+            }
+
+            // 0. WSL Quick Actions ("wsl: <cmd>", "apt: <pkg>", "dnf: <pkg>")
+            if (q.StartsWith("wsl:", StringComparison.OrdinalIgnoreCase))
+            {
+                string wslCmd = q.Substring(4).Trim();
+                if (!string.IsNullOrEmpty(wslCmd))
+                {
+                    return new SpotlightResult
+                    {
+                        Title = $"Run in WSL: {wslCmd}",
+                        Subtitle = "Execute command in your default WSL Linux distro",
+                        IsScriptAction = true,
+                        ScriptShell = "WSL",
+                        ScriptCommand = wslCmd
+                    };
+                }
+            }
+            if (q.StartsWith("apt:", StringComparison.OrdinalIgnoreCase) || q.StartsWith("dnf:", StringComparison.OrdinalIgnoreCase))
+            {
+                string pkg = q.Substring(4).Trim();
+                string mgr = q.StartsWith("apt:", StringComparison.OrdinalIgnoreCase) ? "sudo apt-get update && sudo apt-get install -y" : "sudo dnf install -y";
+                if (!string.IsNullOrEmpty(pkg))
+                {
+                    return new SpotlightResult
+                    {
+                        Title = $"Install Linux Package: {pkg}",
+                        Subtitle = $"Run '{mgr} {pkg}' in WSL",
+                        IsScriptAction = true,
+                        ScriptShell = "WSL",
+                        ScriptCommand = $"{mgr} {pkg}"
+                    };
+                }
+            }
+
             // 0. Quick Text Snippets (";alias")
             if (q.StartsWith(";") && ConfigService.Current.TextSnippets.TryGetValue(q, out var rawSnippet))
             {

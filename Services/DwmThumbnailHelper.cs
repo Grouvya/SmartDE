@@ -37,6 +37,8 @@ namespace GrouvyaDesktop.Services
         private const uint DWM_TNP_OPACITY = 0x00000004;
         private const uint DWM_TNP_SOURCECLIENTAREAONLY = 0x00000010;
 
+        private static readonly System.Collections.Generic.Dictionary<IntPtr, (FrameworkElement Slot, EventHandler Handler)> _activeHandlers = new();
+
         public static IntPtr AttachThumbnail(Window destWindow, IntPtr srcHwnd, FrameworkElement targetSlot)
         {
             try
@@ -46,6 +48,9 @@ namespace GrouvyaDesktop.Services
 
                 if (DwmRegisterThumbnail(destHwnd, srcHwnd, out IntPtr thumbId) != 0 || thumbId == IntPtr.Zero)
                     return IntPtr.Zero;
+
+                RECT lastRect = default;
+                bool hasLastRect = false;
 
                 void UpdateRect()
                 {
@@ -57,16 +62,27 @@ namespace GrouvyaDesktop.Services
                         double sx = src?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
                         double sy = src?.CompositionTarget?.TransformToDevice.M22 ?? 1.0;
 
+                        var nextRect = new RECT
+                        {
+                            Left = (int)(pt.X * sx),
+                            Top = (int)(pt.Y * sy),
+                            Right = (int)((pt.X + targetSlot.ActualWidth) * sx),
+                            Bottom = (int)((pt.Y + targetSlot.ActualHeight) * sy)
+                        };
+                        if (hasLastRect &&
+                            nextRect.Left == lastRect.Left &&
+                            nextRect.Top == lastRect.Top &&
+                            nextRect.Right == lastRect.Right &&
+                            nextRect.Bottom == lastRect.Bottom)
+                            return;
+
+                        lastRect = nextRect;
+                        hasLastRect = true;
+
                         var props = new DWM_THUMBNAIL_PROPERTIES
                         {
                             dwFlags = DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY | DWM_TNP_SOURCECLIENTAREAONLY,
-                            rcDestination = new RECT
-                            {
-                                Left = (int)(pt.X * sx),
-                                Top = (int)(pt.Y * sy),
-                                Right = (int)((pt.X + targetSlot.ActualWidth) * sx),
-                                Bottom = (int)((pt.Y + targetSlot.ActualHeight) * sy)
-                            },
+                            rcDestination = nextRect,
                             opacity = 255,
                             fVisible = true,
                             fSourceClientAreaOnly = true
@@ -76,7 +92,10 @@ namespace GrouvyaDesktop.Services
                     catch { }
                 }
 
-                targetSlot.LayoutUpdated += (_, _) => UpdateRect();
+                EventHandler handler = (_, _) => UpdateRect();
+                targetSlot.LayoutUpdated += handler;
+                _activeHandlers[thumbId] = (targetSlot, handler);
+                destWindow.Closed += (_, _) => DetachThumbnail(thumbId);
                 UpdateRect();
                 return thumbId;
             }
@@ -89,6 +108,11 @@ namespace GrouvyaDesktop.Services
         public static void DetachThumbnail(IntPtr thumbId)
         {
             if (thumbId == IntPtr.Zero) return;
+            if (_activeHandlers.TryGetValue(thumbId, out var entry))
+            {
+                try { entry.Slot.LayoutUpdated -= entry.Handler; } catch { }
+                _activeHandlers.Remove(thumbId);
+            }
             try { DwmUnregisterThumbnail(thumbId); } catch { }
         }
     }

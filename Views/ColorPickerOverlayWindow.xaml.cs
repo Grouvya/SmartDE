@@ -28,6 +28,13 @@ namespace GrouvyaDesktop.Views
             KeyDown += (_, e) =>
             {
                 if (e.Key == Key.Escape) HideOverlay();
+                else if (e.Key == Key.C)
+                {
+                    string css = $"--accent: #{_currentColor.R:X2}{_currentColor.G:X2}{_currentColor.B:X2};";
+                    try { Clipboard.SetText(css); } catch { }
+                    NotificationService.AddToast("Color Picker", "CSS Variable Copied", css);
+                    HideOverlay();
+                }
             };
             MouseMove += OnMouseMove;
             MouseLeftButtonDown += OnMouseLeftDown;
@@ -117,8 +124,24 @@ namespace GrouvyaDesktop.Views
             else
             {
                 string hex = $"#{_currentColor.R:X2}{_currentColor.G:X2}{_currentColor.B:X2}";
-                try { Clipboard.SetText(hex); } catch { }
-                NotificationService.AddToast("Color Picker", "HEX Color Copied", $"{hex}  •  rgb({_currentColor.R}, {_currentColor.G}, {_currentColor.B})");
+                if (Keyboard.Modifiers == ModifierKeys.Control)
+                {
+                    ConfigService.Current.AccentColor = hex;
+                    ConfigService.Save();
+                    ThemeEngine.SetTheme(ThemeEngine.CurrentTheme, hex);
+                    NotificationService.AddToast("Color Picker", "Smart DE Accent Updated", hex);
+                }
+                else if (Keyboard.Modifiers == ModifierKeys.Shift)
+                {
+                    string rgb = $"rgb({_currentColor.R}, {_currentColor.G}, {_currentColor.B})";
+                    try { Clipboard.SetText(rgb); } catch { }
+                    NotificationService.AddToast("Color Picker", "RGB Color Copied", rgb);
+                }
+                else
+                {
+                    try { Clipboard.SetText(hex); } catch { }
+                    NotificationService.AddToast("Color Picker", "HEX Color Copied", $"{hex}  •  rgb({_currentColor.R}, {_currentColor.G}, {_currentColor.B})");
+                }
             }
             HideOverlay();
         }
@@ -132,8 +155,13 @@ namespace GrouvyaDesktop.Views
 
             _currentColor = _screenBmp.GetPixel(px, py);
             string hex = $"#{_currentColor.R:X2}{_currentColor.G:X2}{_currentColor.B:X2}";
-            TxtHex.Text = hex;
-            TxtRgb.Text = $"rgb({_currentColor.R}, {_currentColor.G}, {_currentColor.B})";
+            double lum = RelativeLuminance(_currentColor);
+            double onWhite = (1.0 + 0.05) / (lum + 0.05);
+            double onBlack = (lum + 0.05) / 0.05;
+            double best = Math.Max(onWhite, onBlack);
+            string wcag = best >= 7.0 ? "AAA" : (best >= 4.5 ? "AA" : (best >= 3.0 ? "AA-Lg" : "Low"));
+            TxtHex.Text = $"{hex}  [{wcag}] (W {onWhite:F1}:1 / B {onBlack:F1}:1)";
+            TxtRgb.Text = $"rgb({_currentColor.R}, {_currentColor.G}, {_currentColor.B})  •  Ctrl+Click: Accent";
             TxtHsl.Text = ToHslString(_currentColor);
             SwatchPreview.Background = new System.Windows.Media.SolidColorBrush(
                 System.Windows.Media.Color.FromRgb(_currentColor.R, _currentColor.G, _currentColor.B));
@@ -181,6 +209,16 @@ namespace GrouvyaDesktop.Views
             if (cardTop + 210 > ActualHeight) cardTop = pos.Y - 220;
             Canvas.SetLeft(LoupeCard, Math.Max(4, cardLeft));
             Canvas.SetTop(LoupeCard, Math.Max(4, cardTop));
+        }
+
+        private static double RelativeLuminance(System.Drawing.Color c)
+        {
+            static double Chan(byte v)
+            {
+                double s = v / 255.0;
+                return s <= 0.03928 ? s / 12.92 : Math.Pow((s + 0.055) / 1.055, 2.4);
+            }
+            return 0.2126 * Chan(c.R) + 0.7152 * Chan(c.G) + 0.0722 * Chan(c.B);
         }
 
         private static string ToHslString(System.Drawing.Color c)

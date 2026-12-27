@@ -26,6 +26,7 @@
                 <RowDefinition Height="*"/>
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
+            <Border Grid.Row="0" Height="1" VerticalAlignment="Top" Margin="14,-15,14,0" Background="#22FFFFFF" IsHitTestVisible="False"/>
 
             <!-- Search Box -->
             <Border x:Name="SearchBoxBorder" Grid.Row="0" CornerRadius="12" BorderThickness="1" Padding="10,7" Margin="0,0,0,10">
@@ -33,6 +34,7 @@
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
                     <Image x:Name="ImgMenuSearch" Width="18" Height="18" VerticalAlignment="Center" Margin="0,0,10,0"/>
                     <TextBox x:Name="TxtSearch" Grid.Column="1" Background="Transparent" BorderThickness="0"
@@ -41,6 +43,10 @@
                              GotFocus="TxtSearch_GotFocus" LostFocus="TxtSearch_LostFocus"/>
                     <TextBlock x:Name="TxtSearchPlaceholder" Grid.Column="1" Text="Search apps, files, =math, g web search, settings..."
                                FontSize="13" IsHitTestVisible="False" VerticalAlignment="Center" Opacity="0.55"/>
+                    <Button x:Name="BtnClearSearch" Grid.Column="2" Click="BtnClearSearch_Click" Content="&#xE8BB;"
+                            FontFamily="{StaticResource IconFont}" FontSize="11" Padding="6,4" Margin="4,0,0,0"
+                            BorderThickness="0" Background="Transparent" Cursor="Hand" Visibility="Collapsed"
+                            ToolTip="Clear search"/>
                 </Grid>
             </Border>
 

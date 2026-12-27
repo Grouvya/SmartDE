@@ -47,5 +47,11 @@ namespace GrouvyaDesktop.Views
                 }
             };
         }
+
+        public void SetDimLevel(int percent)
+        {
+            byte alpha = (byte)(Math.Clamp(percent, 15, 85) * 255 / 100);
+            Background = new SolidColorBrush(Color.FromArgb(alpha, 4, 8, 18));
+        }
     }
 }

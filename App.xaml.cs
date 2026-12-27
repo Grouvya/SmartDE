@@ -51,16 +51,22 @@ namespace GrouvyaDesktop
         private CommandPaletteWindow? _commandPalette;
         private RunDialogWindow? _runDialog;
         private WebWallpaperWindow? _webWallpaper;
+        private FileManagerWindow? _fileManager;
         private readonly System.Collections.Generic.List<SecondaryBarWindow> _secondaryBars = new();
         private readonly System.Collections.Generic.List<SecondaryDockWindow> _secondaryDocks = new();
+
+        private static readonly object _logLock = new();
 
         private static void Log(string message)
         {
             try
             {
                 string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GrouvyaDesktop");
-                Directory.CreateDirectory(dir);
-                File.AppendAllText(Path.Combine(dir, "app.log"), $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {message}{Environment.NewLine}");
+                lock (_logLock)
+                {
+                    Directory.CreateDirectory(dir);
+                    File.AppendAllText(Path.Combine(dir, "app.log"), $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {message}{Environment.NewLine}");
+                }
             }
             catch { }
         }
@@ -78,6 +84,8 @@ namespace GrouvyaDesktop
             DispatcherUnhandledException += (_, args) =>
             {
                 StartupCrashLog.WriteCrash("App.DispatcherUnhandledException", args.Exception);
+                Log($"DispatcherUnhandledException (handled): {args.Exception}");
+                args.Handled = true;
             };
             try
             {
@@ -92,7 +100,46 @@ namespace GrouvyaDesktop
 
         private void OnStartupCore(StartupEventArgs e)
         {
-            bool isSmoke = Array.Exists(e.Args, a => a.Equals("--smoke-test", StringComparison.OrdinalIgnoreCase));
+            if (Array.Exists(e.Args, a => a.Equals("--install-wsl-connector", StringComparison.OrdinalIgnoreCase)))
+            {
+                ConfigService.Load();
+                WslService.EnsureConnectorInstalledAndSyncedAll();
+                Shutdown(0);
+                return;
+            }
+
+            bool isSmoke = Array.Exists(e.Args, a => a.Equals("--smoke-test", StringComparison.OrdinalIgnoreCase))
+                        || Array.Exists(e.Args, a => a.Equals("--stress-test", StringComparison.OrdinalIgnoreCase));
+            int openFolderIdx = Array.FindIndex(e.Args, a => a.Equals("--open-folder", StringComparison.OrdinalIgnoreCase));
+            if (openFolderIdx >= 0)
+            {
+                base.OnStartup(e);
+                ConfigService.Load();
+                ThemeEngine.SetTheme(
+                    ConfigService.Current.ThemeName,
+                    ConfigService.Current.AccentColor,
+                    ConfigService.Current.TransparencyPercent);
+                ThemeEngine.SetCustomColors(
+                    ConfigService.Current.UseCustomColors,
+                    ConfigService.Current.CustomBgHex,
+                    ConfigService.Current.CustomSurfaceHex,
+                    ConfigService.Current.CustomTextHex,
+                    ConfigService.Current.CustomBorderHex);
+                ThemeEngine.SetBackgroundPicture(
+                    ConfigService.Current.BackgroundImagePath,
+                    ConfigService.Current.BackgroundImageBlendPercent);
+                string? folderArg = (openFolderIdx + 1 < e.Args.Length) ? e.Args[openFolderIdx + 1] : null;
+                if (!string.IsNullOrWhiteSpace(folderArg))
+                {
+                    folderArg = folderArg.Trim().Trim('"');
+                    if (folderArg.Length == 2 && folderArg[1] == ':') folderArg += "\\";
+                }
+                var fm = new FileManagerWindow(folderArg, standalone: true);
+                fm.Closed += (_, _) => Environment.Exit(0);
+                fm.Show();
+                fm.Activate();
+                return;
+            }
             bool restoreOnly = Array.Exists(e.Args, a => a.Equals("--restore-taskbar", StringComparison.OrdinalIgnoreCase));
             if (restoreOnly)
             {
@@ -144,11 +191,6 @@ namespace GrouvyaDesktop
                 Log($"FATAL UnhandledException: {args.ExceptionObject}");
                 CleanupShell();
             };
-            DispatcherUnhandledException += (_, args) =>
-            {
-                Log($"DispatcherUnhandledException (handled): {args.Exception}");
-                args.Handled = true;
-            };
             System.Threading.Tasks.TaskScheduler.UnobservedTaskException += (_, args) =>
             {
                 Log($"UnobservedTaskException (observed): {args.Exception}");
@@ -171,6 +213,8 @@ namespace GrouvyaDesktop
             catch (Exception ex) { StartupCrashLog.WriteCrash("App.OnStartup/ShellCompatService.Start", ex); }
             try { WinKeyBlockService.ApplyFromConfig(); }
             catch (Exception ex) { StartupCrashLog.WriteCrash("App.OnStartup/WinKeyBlockService.ApplyFromConfig", ex); }
+            if (ConfigService.Current.ReplaceWindowsExplorer)
+                Win32ShellService.SetAsDefaultFileManager(true);
 
             ThemeEngine.SetTheme(
                 ConfigService.Current.ThemeName,
@@ -185,6 +229,8 @@ namespace GrouvyaDesktop
             ThemeEngine.SetBackgroundPicture(
                 ConfigService.Current.BackgroundImagePath,
                 ConfigService.Current.BackgroundImageBlendPercent);
+
+            Win32ShellService.OpenFolderRequested += p => OpenFileManager(p);
 
             // Normal mode only (19.8.4): the taskbar is hidden solely by
             // the "Replace Standard Windows Taskbar" overlay setting —
@@ -215,6 +261,7 @@ namespace GrouvyaDesktop
             _runDialog = new RunDialogWindow();
             _commandPalette = new CommandPaletteWindow();
             _commandPalette.RegisterCommand("Run Command...", "System", () => _runDialog.OpenDialog());
+            _commandPalette.RegisterCommand("Keyboard Shortcuts Cheatsheet", "Help", () => { var cs = new ShortcutCheatsheetWindow(); UiAnimationHelper.AnimatePopIn(cs, 130); cs.Show(); cs.Activate(); });
             _commandPalette.RegisterCommand("Open Settings", "System", () => { _settings.Show(); _settings.Activate(); });
             _commandPalette.RegisterCommand("Open Dropdown Terminal", "Tools", () => _terminal.ToggleDropdown());
             _commandPalette.RegisterCommand("Open Emoji Folder Icon", "Tools", () => _emojiFolderIcon.OpenForFolder());
@@ -257,9 +304,6 @@ namespace GrouvyaDesktop
                     _widgets.StartFocusTimerIfStopped();
                 }
             };
-
-            _dock.StartMenuRequested += () => _startMenu.OpenMenu(focusSearch: false);
-            _dock.SearchRequested += () => _startMenu.OpenMenu(focusSearch: true);
 
             _startMenu.PinToDockRequested += app => _dock.PinApp(app.Name, app.TargetPath, app.Arguments);
             _startMenu.DesktopRefreshRequested += () => _desktop.RefreshIcons();
@@ -377,8 +421,19 @@ namespace GrouvyaDesktop
 
             // Global Hotkeys, Window Rules, Window Styling, Auto-Tiling & Drag-to-Edge Snap Assist
             SnapAssistService.Start();
+            WslgResizeAssistService.Start();
             WindowRulesService.Start();
             WindowStylingService.Start();
+            WslAppHostService.Start();
+            NotificationService.StartWslNotificationBridge();
+            ThemeEngine.ThemeChanged += () => _ = System.Threading.Tasks.Task.Run(() => WslService.SyncThemeToWsl());
+            if (ConfigService.Current.EnableWslDesktopIntegration)
+                _ = System.Threading.Tasks.Task.Run(() =>
+                {
+                    WslService.EnsureConnectorInstalledAndSyncedAll();
+                    WslService.SyncSharedEnvToWsl();
+                    WslService.RunWslStartupCommands();
+                });
             AutoTilingService.Start();
             HotkeyService.Register(_topBar);
             HotkeyService.StartSearchHotkey += () => _startMenu.OpenMenu(focusSearch: true);
@@ -400,12 +455,78 @@ namespace GrouvyaDesktop
             // Pre-warm Start Menu app discovery in background so Menu/Search opens instantly
             _ = System.Threading.Tasks.Task.Run(() => AppDiscoveryService.GetAllApps());
 
+            NotificationService.ToastAdded += item => Dispatcher.BeginInvoke(() => ToastBannerWindow.ShowToast(item));
+
             if (openTerminal)
             {
                 _terminal.ToggleDropdown();
             }
 
-            if (Array.Exists(e.Args, a => a.Equals("--smoke-test", StringComparison.OrdinalIgnoreCase)))
+            if (Array.Exists(e.Args, a => a.Equals("--stress-test", StringComparison.OrdinalIgnoreCase)))
+            {
+                _ = System.Threading.Tasks.Task.Run(async () =>
+                {
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    try
+                    {
+                        Log("StressTest: starting...");
+                        for (int i = 0; i < 20; i++) ConfigService.Save();
+                        for (int i = 0; i < 20; i++) _ = SystemMonitorService.Capture();
+                        for (int i = 0; i < 20; i++) { _ = Win32ShellService.GetOpenWindows(); _ = Win32ShellService.GetInputLanguages(); }
+                        for (int i = 0; i < 10; i++) { _ = AudioService.GetMasterVolume(); _ = AudioService.GetOutputDevices(); _ = AudioService.GetAudioSessions(); }
+                        for (int i = 0; i < 10; i++) { await MediaService.RefreshSmtcAsync(); _ = MediaService.GetNowPlayingInfo(); }
+                        _ = BluetoothService.GetKnownDevices();
+                        var wifiAccess = await WifiWinRtService.RequestAccessAsync();
+                        var adapters = await WifiWinRtService.GetAdaptersAsync();
+                        var apps = AppDiscoveryService.GetAllApps();
+                        for (int i = 0; i < 10; i++) { _ = SearchActionService.EvaluateQuickAction("=2+2*10"); _ = QrCodeHelper.GenerateQr("https://example.com", 160); }
+
+                        string tmpFile = Path.Combine(Path.GetTempPath(), $"smartde_stress_{Environment.ProcessId}.txt");
+                        File.WriteAllText(tmpFile, "SmartDE-StressTest-Payload");
+                        string enc = FileCryptoService.EncryptFile(tmpFile, "test-pass-123");
+                        string dec = FileCryptoService.DecryptFile(enc, "test-pass-123");
+                        string decText = File.ReadAllText(dec);
+                        try { File.Delete(tmpFile); File.Delete(enc); File.Delete(dec); } catch { }
+                        if (decText != "SmartDE-StressTest-Payload")
+                            throw new InvalidOperationException("FileCryptoService roundtrip mismatch!");
+
+                        await Dispatcher.InvokeAsync(() =>
+                        {
+                            foreach (var tName in new[] { "Dark", "Light", "Shattered Glass", "Pastel Dream", ConfigService.Current.ThemeName })
+                                ThemeEngine.SetTheme(tName, ConfigService.Current.AccentColor, ConfigService.Current.TransparencyPercent);
+                            for (int i = 0; i < 6; i++)
+                                ToastBannerWindow.ShowToast(new Models.NotificationItem { AppName = "StressTest", Title = $"Toast {i + 1}", Body = "Concurrent toast reflow check" });
+                            var ov = new WorkspaceOverviewWindow(1);
+                            ov.Show();
+                            ov.Close();
+                            var lv = new LogViewerWindow();
+                            lv.Show();
+                            lv.Close();
+                            _startMenu.OpenMenu(focusSearch: true);
+                            _startMenu.Hide();
+                            _resourceMonitor.OpenNearTopRight();
+                            _resourceMonitor.Hide();
+                            _settings.Show();
+                            _settings.Hide();
+                            OpenFileManager(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+                            _fileManager?.RunSelfTest();
+                            _fileManager?.Hide();
+                        });
+
+                        sw.Stop();
+                        Log($"StressTest: PASSED in {sw.ElapsedMilliseconds} ms (apps={apps.Count}, wifi={wifiAccess.Status}, adapters={adapters.Count}).");
+                    }
+                    catch (Exception ex)
+                    {
+                        Log($"StressTest: FAILED — {ex}");
+                    }
+                    finally
+                    {
+                        _ = Dispatcher.BeginInvoke(RequestShutdown);
+                    }
+                });
+            }
+            else if (Array.Exists(e.Args, a => a.Equals("--smoke-test", StringComparison.OrdinalIgnoreCase)))
             {
                 _startMenu.OpenMenu(focusSearch: true);
                 _resourceMonitor.OpenNearTopRight();
@@ -502,6 +623,38 @@ namespace GrouvyaDesktop
                 return;
             }
             RequestShutdown();
+        }
+
+        public void OpenQuickLook(string path)
+        {
+            Dispatcher.Invoke(() => _quickLook?.PreviewPath(path));
+        }
+
+        public void OpenBatchRename()
+        {
+            Dispatcher.Invoke(() => _batchRename?.OpenWindow());
+        }
+
+        public void OpenFileManager(string? path = null)
+        {
+            Dispatcher.Invoke(() =>
+            {
+                _fileManager ??= new FileManagerWindow(path, standalone: false);
+                if (string.IsNullOrWhiteSpace(path))
+                {
+                    _fileManager.Show();
+                    if (_fileManager.WindowState == WindowState.Minimized) _fileManager.WindowState = WindowState.Normal;
+                    _fileManager.Activate();
+                }
+                else if (File.Exists(path))
+                {
+                    _fileManager.OpenPath(Path.GetDirectoryName(path), newTab: false, selectItemPath: path);
+                }
+                else
+                {
+                    _fileManager.OpenPath(path, newTab: false);
+                }
+            });
         }
 
         public static void RequestShutdown()
@@ -621,6 +774,8 @@ namespace GrouvyaDesktop
                 }
                 if (!ConfigService.Current.RunAsWindowsShellService)
                     WindowStylingService.ResetAllWindowsToDefault();
+                WslgResizeAssistService.Stop();
+                WslAppHostService.DetachAll();
             }
             catch { }
             // Exiting Smart DE restores the Windows taskbar — with ONE

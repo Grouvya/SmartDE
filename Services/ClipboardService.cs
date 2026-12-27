@@ -142,8 +142,32 @@ namespace GrouvyaDesktop.Services
                 _history.Insert(0, new ClipboardEntry { Text = txt, CopiedAt = DateTime.Now });
                 if (_history.Count > 30) _history.RemoveAt(_history.Count - 1);
                 HistoryChanged?.Invoke();
+
+                if (LooksLikeSecret(txt))
+                {
+                    string secretCopy = txt;
+                    _ = System.Threading.Tasks.Task.Run(async () =>
+                    {
+                        await System.Threading.Tasks.Task.Delay(TimeSpan.FromSeconds(60));
+                        Application.Current?.Dispatcher.BeginInvoke(() =>
+                        {
+                            if (_history.RemoveAll(h => h.Text == secretCopy) > 0)
+                                HistoryChanged?.Invoke();
+                        });
+                    });
+                }
             }
             catch { }
+        }
+
+        private static bool LooksLikeSecret(string txt)
+        {
+            string t = txt.Trim();
+            return t.StartsWith("sk-", StringComparison.Ordinal)
+                || t.StartsWith("ghp_", StringComparison.Ordinal)
+                || t.StartsWith("AIza", StringComparison.Ordinal)
+                || t.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
+                || t.Contains("PRIVATE KEY-----", StringComparison.Ordinal);
         }
     }
 }

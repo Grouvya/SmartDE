@@ -7,6 +7,7 @@
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"
+        Topmost="True"
         WindowStartupLocation="CenterScreen"
         ShowInTaskbar="False"
         AllowDrop="True"
@@ -24,6 +25,7 @@
                 <RowDefinition Height="*"/>
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
+            <Border Grid.Row="0" Height="1" VerticalAlignment="Top" Margin="14,-17,14,0" Background="#22FFFFFF" IsHitTestVisible="False"/>
 
             <!-- Header -->
             <Grid Grid.Row="0" Margin="0,0,0,12">
@@ -71,15 +73,26 @@
 
             <!-- Emoji Grid -->
             <Border x:Name="GridBorder" Grid.Row="3" CornerRadius="12" BorderThickness="1" Padding="8">
-                <ScrollViewer VerticalScrollBarVisibility="Auto">
-                    <WrapPanel x:Name="EmojiPanel" Orientation="Horizontal"/>
-                </ScrollViewer>
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+                    <StackPanel x:Name="RecentSection" Grid.Row="0" Margin="0,0,0,6" Visibility="Collapsed">
+                        <TextBlock x:Name="LblRecent" Text="Recently Used" FontSize="10.5" FontWeight="SemiBold" Margin="3,0,0,3"/>
+                        <WrapPanel x:Name="RecentEmojiPanel" Orientation="Horizontal"/>
+                    </StackPanel>
+                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                        <WrapPanel x:Name="EmojiPanel" Orientation="Horizontal"/>
+                    </ScrollViewer>
+                </Grid>
             </Border>
 
             <!-- Actions -->
             <Grid Grid.Row="4" Margin="0,12,0,0">
                 <TextBlock x:Name="TxtStatus" Text="Select an emoji and click Apply." FontSize="11.5" VerticalAlignment="Center"/>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button x:Name="BtnOpenFolder" Click="BtnOpenFolder_Click" Content="Open Folder" Padding="12,7" Margin="0,0,8,0" BorderThickness="1" Cursor="Hand" ToolTip="Open Folder in File Explorer"/>
                     <Button x:Name="BtnResetIcon" Click="BtnResetIcon_Click" Content="Reset Default" Padding="12,7" Margin="0,0,8,0" BorderThickness="1" Cursor="Hand"/>
                     <Button x:Name="BtnApplyIcon" Click="BtnApplyIcon_Click" Content="Apply Emoji Icon" Padding="14,7" FontWeight="SemiBold" BorderThickness="1" Cursor="Hand"/>
                 </StackPanel>
