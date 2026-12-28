@@ -1,5 +1,83 @@
 # Smart DE — Changelog
 
+## What's new in 19.9.131
+- Made Smart DE desktop integration a required installer task; setup cannot continue with it unchecked.
+
+## What's new in 19.9.130
+- Installer can enable the Smart DE desktop, taskbar, and Start menu with an optional checkbox and installs the watchdog when selected.
+- Uninstaller stops the watchdog and restores the native taskbar, Windows file manager, and shell settings.
+
+## What's new in 19.9.129
+- Window grow motion now runs on each focus activation, with a debounce for the initial show. Jelly movement strength increased about fivefold.
+
+## What's new in 19.9.128
+- Keep the Windows taskbar hidden while Smart DE desktop replacement is active during shutdown, avoiding a taskbar flash on elevated restart; the watchdog owns crash recovery.
+
+## What's new in 19.9.127
+- Strengthened jelly dragging with elastic scale, skew, and rotation spring-back.
+
+## What's new in 19.9.126
+- Centralized window motion: windows grow from their center when shown, shrink away when closed, and flex briefly while moved. Individual entrance animations no longer stack on global motion.
+
+## What's new in 19.9.124
+- Reduced background polling in the Top Bar and dock to lower recurring system queries while keeping status updates responsive.
+
+## What's new in 19.9.122
+- Removed the redundant standalone Windows taskbar replacement toggle. The Smart DE desktop, taskbar, and Start menu setting now owns that behavior.
+- Existing configurations with standalone taskbar replacement enabled migrate to the combined desktop setting and drop the obsolete setting on save.
+
+## What's new in 19.9.121
+- Flipper Login's elevated restart now carries the original user's roaming, local, and profile paths, so the elevated app reads the same settings and reapplies the configured taskbar mode.
+- Desktop replacement re-hides the Windows taskbar immediately after loading the saved setting and validating the watchdog, reducing the visible taskbar gap during relaunch.
+- Failed or corrupt config loads now preserve the original settings file instead of replacing it with defaults; save failures remain available through `ConfigService.LastSaveError` and the app log.
+- Consolidated module launchers in the Start Menu. Removed duplicate Flipper Login, Anivia, and Hardware Info launch buttons from the Top Bar, duplicate emoji/renamer shortcuts, and the matching Command Palette launch entries.
+- Removed the redundant Files button from Shell settings and repeated Settings entries from Top Bar context menus. Start Menu is the primary built-in launcher.
+- Centralized Start Menu app launching so Enter, tile clicks, and the context menu share one dispatch path.
+- Window entrances now reject stale queued animations, avoid transient bitmap-cache toggles, and clear transforms after completion. Dock motion no longer toggles bitmap caching, reducing flicker on repeat opens.
+
+## What's new in 19.9.120
+- Desktop image pastes and screenshot or recording captures now choose unique filenames, so a second save in the same second cannot overwrite the previous file.
+- Temp cleanup skips files modified in the last 24 hours and skips directory trees containing recent files or reparse points, reducing the chance of deleting active app data or following a junction.
+
+## What's new in 19.9.119
+- Tray app close now verifies the saved window handle still belongs to the exact process before sending WM_CLOSE, preventing a stale handle from closing an unrelated app.
+- Wallpaper file serving no longer grants every web origin cross-origin access, and large wallpaper assets stream from disk instead of loading fully into memory.
+- Update downloads now accept only Smart DE GitHub release assets and trusted GitHub download redirects, enforce an installer size limit, and clean up incomplete downloads.
+- Flipper Login no longer treats any same-named System32 DLL as its provider; status requires the bundled DLL or a registered provider at the expected path.
+
+## What's new in 19.9.118
+- Taskbar replacement now requires a running watchdog, prevents watchdog removal while active, and restores Windows taskbar and desktop surfaces if the watchdog stops.
+- WSL settings now preserve unrelated .wslconfig and /etc/wsl.conf values.
+- Moving a WSL distro now checks the destination before unregistering and attempts to restore the original distro if import fails; failed recovery exports are kept for manual recovery.
+- ZIP folder extraction rejects archive paths outside its destination.
+- Split operations no longer overwrite existing parts; merge reports missing parts instead of silently producing truncated output.
+- WSL clone checks destination collisions and keeps the source distro version.
+
+## What's new in 19.9.117
+- Dispatcher failures now exit with a failure status so the watchdog can restart the app. Taskbar restoration is guaranteed during cleanup even if an earlier shutdown step fails.
+- The watchdog adopts replacement UI processes before interpreting the old process exit and clears stale per-session handles on disconnect.
+- Empty Recycle Bin now asks for confirmation in the dock and resource monitor.
+- Folder copy and move operations reject destinations inside the source folder; cancelling a transfer no longer races task scheduling and leaves the progress UI stuck.
+- Desktop ZIP operations use new destination names instead of overwriting existing archives or extraction folders.
+- File encryption and decryption now create unique outputs and never truncate an existing output file.
+
+## What's new in 19.9.116
+- Smart DE desktop mode now requires its watchdog service, which is installed or started after confirmation and UAC approval as needed. It restarts the desktop after a crash and restores the Windows taskbar before relaunch.
+- Exit and restore-taskbar actions are disabled while Smart DE desktop mode is active. Disabling that mode restores the Windows taskbar and makes exit available again.
+- Removed duplicate system and power shortcuts from Settings and the top-bar user menu; the Start menu is the primary location for common launch and power actions. The extra power panel now contains only Task Manager, hibernate, and shutdown timer controls.
+- Removed the duplicate per-user startup toggle; the watchdog service is the single Start with Windows control and also provides crash recovery.
+- The desktop app and Windows startup now run with the signed-in user's normal token. Administrator approval is requested only for actions that need it, and the installer starts the app as the original user after setup.
+
+## What's new in 19.9.115
+
+- **Hardware Info layout** — removed the redundant Smart DE theme selector from the embedded title bar and sidebar. Hardware Info continues to receive and display its host theme.
+
+## What's new in 19.9.114
+
+- **Smart DE shell surfaces** — optional desktop, taskbar, and Start menu replacement. Explorer and Windows shell services stay running; this does not replace the Winlogon shell. Solo Windows-key and Ctrl+Esc presses open Smart DE Start, while Win+key shortcuts and Ctrl+Shift+Esc continue to work.
+- **Desktop icon restoration** — Explorer's desktop icon view is hidden only while the mode is active and its prior visibility is restored when the mode is turned off or Smart DE exits.
+- **Safer shell cleanup** — taskbar state is restored after Smart DE exits even when the watchdog service is installed; closing a hosted WSL app restores the target window's original styles before requesting close.
+
 ## What's new in 19.9.2
 
 Fence dragging, fixed properly:
@@ -439,3 +517,4 @@ Windows shell it replaces:
 - Enterprise (802.1X) WiFi networks still connect through Windows Wi-Fi Settings.
 - Store apps pinned to the Dock launch fine, but their running windows are matched
   to the app window list, not to the pinned icon.
+
