@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-19.9.99-6366F1?style=flat-square" alt="Version 19.9.99" />
+  <img src="https://img.shields.io/badge/Version-19.9.131-6366F1?style=flat-square" alt="Version 19.9.131" />
   <img src="https://img.shields.io/badge/Status-Alpha-EF4444?style=flat-square" alt="Alpha Release" />
   <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0EA5E9?style=flat-square" alt="Windows x64" />
   <img src="https://img.shields.io/badge/.NET-11.0%20WPF-6366F1?style=flat-square" alt=".NET 11 WPF" />
@@ -18,7 +18,7 @@
 </p>
 
 > [!WARNING]
-> **Alpha Software (`v19.9.99`)**: Smart DE is currently in **Alpha**. Features are actively evolving and may change between builds. Always run the installer/app with Administrator privileges (required for system-wide shell, WSL connector, and disk/service operations).
+> **Alpha Software (`v19.9.131`)**: Smart DE is currently in **Alpha**. Features are actively evolving and may change between builds. The installer requests administrator approval for installation. Smart DE itself runs with your normal account privileges and requests elevation for actions that need it, such as installing the watchdog service or launching an app as administrator.
 
 ---
 
@@ -72,15 +72,15 @@
 
 ## Installation (Alpha)
 
-1. Download **`SmartDE-v19.9.99-Setup.exe`** from the [Releases](../../releases) page.
+1. Download **`SmartDE-v19.9.131-Setup.exe`** from the [Releases](../../releases) page.
 2. Run the installer (runs elevated as Administrator) and optionally check **Install Smart DE WSL Connector (.deb / .rpm) into WSL distros**.
-3. Launch **Smart DE** (runs as Administrator).
+3. Launch **Smart DE**. It runs with your normal account privileges and requests elevation only for actions that need it.
 
 ### Build from Source
 
 ```powershell
 dotnet restore -r win-x64
-dotnet publish GrouvyaDesktop.csproj -c Release -r win-x64 --self-contained true --no-restore -p:PublishSingleFile=true -p:IncludeAllContentForSelfExtract=true -o publish/win-x64-v19.9.99
+dotnet publish GrouvyaDesktop.csproj -c Release -r win-x64 --self-contained true --no-restore -p:PublishSingleFile=true -p:IncludeAllContentForSelfExtract=true -o publish/win-x64-v19.9.131
 ```
 
 To compile the Inno Setup installer:
@@ -96,3 +96,5 @@ iscc installer.iss
 Created by **Grouvya!** (Lucerne, Switzerland)  
 - Website, apps & music: https://grouvya.site  
 - Donate: https://www.revolut.me/grouvya
+
+
