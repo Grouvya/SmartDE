@@ -36,8 +36,6 @@ Source: "Assets\FlipperLogin\FlipperCredentialProvider.dll"; DestDir: "{app}\Ass
 Source: "Assets\FlipperLogin\FlipperCredentialProvider.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "Assets\installer-restore.ico"; DestDir: "{app}\Assets"; Flags: ignoreversion
 Source: "Assets\installer-uninstall.ico"; DestDir: "{app}\Assets"; Flags: ignoreversion
-Source: "Assets\installer-folder.bmp"; Flags: dontcopy
-Source: "Assets\installer-startmenu.bmp"; Flags: dontcopy
 
 [Icons]
 Name: "{group}\Smart DE"; Filename: "{app}\GrouvyaDesktop.exe"
@@ -105,18 +103,6 @@ begin
   WizardForm.FilenameLabel.Font.Color := MutedColor;
   WizardForm.RunList.Color := SurfaceColor;
   WizardForm.RunList.Font.Color := CreamColor;
-
-  { Custom Ember icons for Select Folder & Start Menu pages (guarded so load can never crash) }
-  try
-    ExtractTemporaryFile('installer-folder.bmp');
-    WizardForm.SelectDirBitmapImage.Bitmap.LoadFromFile(ExpandConstant('{tmp}\installer-folder.bmp'));
-  except
-  end;
-  try
-    ExtractTemporaryFile('installer-startmenu.bmp');
-    WizardForm.SelectGroupBitmapImage.Bitmap.LoadFromFile(ExpandConstant('{tmp}\installer-startmenu.bmp'));
-  except
-  end;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
