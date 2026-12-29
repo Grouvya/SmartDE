@@ -41,7 +41,7 @@ namespace GrouvyaDesktop.Views
         public FirstRunSetupWindow()
         {
             Title = "Welcome to Smart DE";
-            Width = 470;
+            Width = 830;
             SizeToContent = SizeToContent.Height;
             WindowStyle = WindowStyle.None;
             AllowsTransparency = true;
@@ -50,91 +50,143 @@ namespace GrouvyaDesktop.Views
             ShowInTaskbar = false;
             Topmost = true;
 
+            bool classic = ThemeEngine.IsClassicRetroMode;
             var root = new Border
             {
-                CornerRadius = new CornerRadius(16),
-                Background = ThemeEngine.BlendedBgBrush,
-                BorderBrush = ThemeEngine.BorderBrush,
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(20),
-                Margin = new Thickness(8),
-                Effect = new System.Windows.Media.Effects.DropShadowEffect
-                {
-                    Color = Colors.Black,
-                    BlurRadius = 24,
-                    ShadowDepth = 5,
-                    Opacity = 0.45
-                }
+                CornerRadius = new CornerRadius(classic ? 0 : 14),
+                Background = ThemeEngine.PanelBgBrush,
+                BorderBrush = classic ? ThemeEngine.TextBrush : ThemeEngine.BorderBrush,
+                BorderThickness = new Thickness(classic ? 2 : 1),
+                Padding = new Thickness(28, 26, 28, 26),
+                Margin = new Thickness(12),
+                Effect = classic
+                    ? ThemeEngine.CreateClassicShadowEffect()
+                    : new System.Windows.Media.Effects.DropShadowEffect
+                    {
+                        Color = Colors.Black,
+                        BlurRadius = 28,
+                        ShadowDepth = 8,
+                        Opacity = 0.45
+                    }
             };
 
             var stack = new StackPanel();
-            stack.Children.Add(new Border { Height = 1, Margin = new Thickness(14, -19, 14, 18), Background = new SolidColorBrush(Color.FromArgb(34, 255, 255, 255)), IsHitTestVisible = false });
-            stack.Children.Add(new TextBlock
+            var titleRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 0, 6) };
+            var welcomeIcon = new Image
+            {
+                Source = new System.Windows.Media.Imaging.BitmapImage(new Uri("pack://application:,,,/Assets/FileManager/fm-welcome.png")),
+                Width = 30,
+                Height = 30,
+                Margin = new Thickness(0, 0, 12, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            RenderOptions.SetBitmapScalingMode(welcomeIcon, BitmapScalingMode.HighQuality);
+            titleRow.Children.Add(welcomeIcon);
+            var titleTb = new TextBlock
             {
                 Text = "Start Smart DE with Windows?",
-                FontSize = 17,
-                FontWeight = FontWeights.Bold,
+                FontSize = 22,
+                FontWeight = FontWeights.SemiBold,
                 Foreground = ThemeEngine.TextBrush,
-                Margin = new Thickness(0, 0, 0, 4)
-            });
-            stack.Children.Add(new TextBlock
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            titleRow.Children.Add(titleTb);
+            stack.Children.Add(titleRow);
+            var descTb = new TextBlock
             {
-                Text = "Smart DE can register itself as a Windows service so it starts automatically when you sign in. You can change this later in Settings.",
-                FontSize = 12,
+                Text = "You can change startup and desktop integration later in Settings.",
+                FontSize = 13.5,
                 Foreground = ThemeEngine.TextSecondaryBrush,
                 TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(0, 0, 0, 6)
-            });
-            stack.Children.Add(new TextBlock
-            {
-                Text = "You can still do this in Settings later.",
-                FontSize = 11,
-                Foreground = ThemeEngine.TextSecondaryBrush,
-                Margin = new Thickness(0, 0, 0, 12)
-            });
-
-            var presetLabel = new TextBlock
-            {
-                Text = "Optional Style Preset:",
-                FontSize = 11,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = ThemeEngine.TextSecondaryBrush,
-                Margin = new Thickness(0, 0, 0, 6)
+                Margin = new Thickness(0, 0, 0, 22)
             };
-            stack.Children.Add(presetLabel);
+            stack.Children.Add(descTb);
 
-            var presetRow = new System.Windows.Controls.Primitives.UniformGrid { Columns = 3, Margin = new Thickness(0, 0, 0, 14) };
-            foreach (var (pName, theme, accent, iconSize) in new[]
+            var presetCards = new System.Collections.Generic.List<(string Name, Border Card, TextBlock Label)>();
+            var presetRow = new System.Windows.Controls.Primitives.UniformGrid { Columns = 3, Margin = new Thickness(-6, 0, -6, 26) };
+            string selectedPreset = "Productivity";
+
+            void RefreshPresetHighlights()
             {
-                ("Minimalist", "Light", "#0F766E", 42),
-                ("Developer", "Dark", "#6200EA", 46),
-                ("Creator", "Dark", "#D97706", 52)
+                foreach (var (name, card, lbl) in presetCards)
+                {
+                    bool sel = name == selectedPreset;
+                    card.BorderBrush = sel ? ThemeEngine.AccentBrush : ThemeEngine.BorderBrush;
+                    card.BorderThickness = new Thickness(sel ? 2 : 1);
+                    lbl.Foreground = sel ? ThemeEngine.AccentBrush : ThemeEngine.TextBrush;
+                }
+            }
+
+            foreach (var (pName, theme, accent, transparency, iconSize, bars, sampleOpacity) in new[]
+            {
+                ("Minimalist", "Ember", "#FFAD75", 10, 42, 2, 0.96),
+                ("Productivity", "Ember", "#FFAD75", 15, 46, 3, 0.96),
+                ("Glass Studio", "Ember", "#88DDC1", 28, 50, 4, 0.64)
             })
             {
                 string capTheme = theme, capAccent = accent, capName = pName;
-                int capSize = iconSize;
-                var pb = new Button
+                int capSize = iconSize, capTrans = transparency;
+
+                var outer = new StackPanel { Margin = new Thickness(6, 0, 6, 0), Cursor = Cursors.Hand };
+                var barsStack = new StackPanel { Margin = new Thickness(16, 14, 16, 14) };
+                for (int k = 0; k < bars; k++)
                 {
-                    Content = capName,
-                    Padding = new Thickness(8, 5, 8, 5),
-                    Margin = new Thickness(2, 0, 2, 0),
-                    Background = ThemeEngine.SurfaceBrush,
-                    Foreground = ThemeEngine.TextBrush,
+                    barsStack.Children.Add(new Border
+                    {
+                        Height = 11,
+                        Width = 118 + k * 14,
+                        HorizontalAlignment = HorizontalAlignment.Left,
+                        CornerRadius = new CornerRadius(3),
+                        Margin = new Thickness(0, 0, 0, 10),
+                        Background = k == 0 ? ThemeEngine.AccentBrush : ThemeEngine.BorderBrush
+                    });
+                }
+                var miniWin = new Border
+                {
+                    Background = capName == "Productivity" ? ThemeEngine.InputBrush : ThemeEngine.SurfaceBrush,
+                    Opacity = sampleOpacity,
+                    CornerRadius = new CornerRadius(classic ? 0 : 7),
+                    Height = 108,
                     BorderBrush = ThemeEngine.BorderBrush,
                     BorderThickness = new Thickness(1),
-                    Cursor = Cursors.Hand
+                    Child = barsStack
                 };
-                pb.Click += (_, _) =>
+                var cardBorder = new Border
                 {
+                    Background = ThemeEngine.SurfaceBrush,
+                    CornerRadius = new CornerRadius(classic ? 0 : 9),
+                    Padding = new Thickness(16),
+                    BorderBrush = ThemeEngine.BorderBrush,
+                    BorderThickness = new Thickness(1),
+                    Child = miniWin
+                };
+                var labelTb = new TextBlock
+                {
+                    Text = capName,
+                    FontSize = 14,
+                    FontWeight = FontWeights.SemiBold,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    Margin = new Thickness(0, 10, 0, 0),
+                    Foreground = ThemeEngine.TextBrush
+                };
+                outer.Children.Add(cardBorder);
+                outer.Children.Add(labelTb);
+                outer.MouseLeftButtonUp += (_, _) =>
+                {
+                    selectedPreset = capName;
                     ConfigService.Current.ThemeName = capTheme;
                     ConfigService.Current.AccentColor = capAccent;
+                    ConfigService.Current.TransparencyPercent = capTrans;
                     ConfigService.Current.DockIconSize = capSize;
                     ConfigService.Save();
-                    ThemeEngine.SetTheme(capTheme, capAccent, ConfigService.Current.TransparencyPercent);
+                    ThemeEngine.SetTheme(capTheme, capAccent, capTrans);
+                    RefreshPresetHighlights();
                     NotificationService.AddToast("Preset Applied", $"{capName} Preset", $"{capTheme} theme ready.");
                 };
-                presetRow.Children.Add(pb);
+                presetCards.Add((capName, cardBorder, labelTb));
+                presetRow.Children.Add(outer);
             }
+            RefreshPresetHighlights();
             stack.Children.Add(presetRow);
 
             var btnRow = new Grid();
@@ -143,9 +195,11 @@ namespace GrouvyaDesktop.Views
 
             var btnNotNow = new Button
             {
-                Content = "Not now",
-                Padding = new Thickness(14, 7, 14, 7),
-                HorizontalAlignment = HorizontalAlignment.Left,
+                Content = EmptyStateCard.MakeIconText("Not now", "fm-exit.png"),
+                MinWidth = 140,
+                Padding = new Thickness(18, 9, 18, 9),
+                Margin = new Thickness(0, 0, 10, 0),
+                HorizontalAlignment = HorizontalAlignment.Right,
                 Background = ThemeEngine.SurfaceBrush,
                 Foreground = ThemeEngine.TextBrush,
                 BorderBrush = ThemeEngine.BorderBrush,
@@ -158,13 +212,14 @@ namespace GrouvyaDesktop.Views
                 Close();
                 NotificationService.AddToast("Smart DE",
                     "You can still do this in Settings later.",
-                    "Settings → Tray & Shell → Start with Windows (Service).");
+                    "Settings → Tray & Shell → Startup & Crash Recovery.");
             };
 
             var btnYes = new Button
             {
-                Content = "Yes, start with Windows",
-                Padding = new Thickness(16, 7, 16, 7),
+                Content = EmptyStateCard.MakeIconText("Start with Windows", "fm-run.png"),
+                MinWidth = 190,
+                Padding = new Thickness(20, 9, 20, 9),
                 FontWeight = FontWeights.SemiBold,
                 Background = ThemeEngine.AccentBrush,
                 Foreground = ThemeEngine.ContrastOnAccentBrush,
@@ -175,56 +230,47 @@ namespace GrouvyaDesktop.Views
             btnYes.Click += (_, _) =>
             {
                 MarkPromptAnswered();
-                try
+                Close();
+                _ = System.Threading.Tasks.Task.Run(() =>
                 {
-                    // Write the shared config from THIS process first (it
-                    // holds the user's real settings); the elevated copy
-                    // only creates it if missing.
-                    ServiceManager.WriteSharedConfig();
-                    if (ServiceManager.IsAdministrator())
+                    try
                     {
-                        var r = ServiceManager.Install();
-                        if (r.Ok)
+                        ServiceManager.WriteSharedConfig();
+                        if (ServiceManager.IsAdministrator())
                         {
-                            ServiceManager.Start();
-                            NotificationService.AddToast("Smart DE", "Start with Windows is ON",
-                                "The Smart DE service was installed — Smart DE will start automatically when you sign in.");
+                            var r = ServiceManager.Install();
+                            if (r.Ok)
+                            {
+                                ServiceManager.Start();
+                                NotificationService.AddToast("Smart DE", "Start with Windows is ON",
+                                    "The Smart DE service was installed — Smart DE will start automatically when you sign in.");
+                            }
+                            else
+                            {
+                                NotificationService.AddToast("Smart DE", "Service install failed",
+                                    string.IsNullOrWhiteSpace(r.Error)
+                                        ? "Smart DE will run normally; you can try again in Settings."
+                                        : r.Error);
+                            }
+                        }
+                        else if (ServiceManager.RunElevatedMode("--install-service"))
+                        {
+                            NotificationService.AddToast("Smart DE", "Approve the UAC prompt",
+                                "An elevated copy of Smart DE is installing the autostart service.");
                         }
                         else
                         {
-                            NotificationService.AddToast("Smart DE", "Service install failed",
-                                string.IsNullOrWhiteSpace(r.Error)
-                                    ? "Smart DE will run normally; you can try again in Settings."
-                                    : r.Error);
+                            NotificationService.AddToast("Smart DE", "Start with Windows not set up",
+                                "The administrator (UAC) prompt was cancelled, so nothing was installed. Smart DE will run normally.");
                         }
                     }
-                    else if (ServiceManager.RunElevatedMode("--install-service"))
+                    catch (Exception ex)
                     {
-                        NotificationService.AddToast("Smart DE", "Approve the UAC prompt",
-                            "An elevated copy of Smart DE is installing the autostart service.");
-                    }
-                    else
-                    {
+                        AppLog.Write($"FirstRun: autostart service install failed: {ex}");
                         NotificationService.AddToast("Smart DE", "Start with Windows not set up",
-                            "The administrator (UAC) prompt was cancelled, so nothing was installed. Smart DE will run normally.");
+                            "Something went wrong during the service install. Smart DE will run normally.");
                     }
-                }
-                catch (Exception ex)
-                {
-                    // Never block the app on this: log + toast, run normally.
-                    try
-                    {
-                        string dir = System.IO.Path.Combine(
-                            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GrouvyaDesktop");
-                        System.IO.Directory.CreateDirectory(dir);
-                        System.IO.File.AppendAllText(System.IO.Path.Combine(dir, "app.log"),
-                            $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] FirstRun: autostart service install failed: {ex}{Environment.NewLine}");
-                    }
-                    catch { }
-                    NotificationService.AddToast("Smart DE", "Start with Windows not set up",
-                        "Something went wrong during the service install. Smart DE will run normally.");
-                }
-                Close();
+                });
             };
             Grid.SetColumn(btnYes, 1);
 
@@ -235,7 +281,23 @@ namespace GrouvyaDesktop.Views
             root.Child = stack;
             Content = root;
 
-            SourceInitialized += (_, _) => { Win32ShellService.PinToAllWorkspaces(this); ThemeEngine.ApplyGlassBackdrop(this, rounded: true); };
+            Action themeHandler = () => Dispatcher.BeginInvoke(() =>
+            {
+                root.Background = ThemeEngine.PanelBgBrush;
+                root.BorderBrush = ThemeEngine.IsClassicRetroMode ? ThemeEngine.TextBrush : ThemeEngine.BorderBrush;
+                titleTb.Foreground = ThemeEngine.TextBrush;
+                descTb.Foreground = ThemeEngine.TextSecondaryBrush;
+                RefreshPresetHighlights();
+                btnNotNow.Background = ThemeEngine.SurfaceBrush;
+                btnNotNow.Foreground = ThemeEngine.TextBrush;
+                btnNotNow.BorderBrush = ThemeEngine.BorderBrush;
+                btnYes.Background = ThemeEngine.AccentBrush;
+                btnYes.Foreground = ThemeEngine.ContrastOnAccentBrush;
+                btnYes.BorderBrush = ThemeEngine.AccentBrush;
+            });
+            ThemeEngine.ThemeChanged += themeHandler;
+
+            SourceInitialized += (_, _) => { Win32ShellService.PinToAllWorkspaces(this); ThemeEngine.ApplyGlassBackdrop(this, rounded: !ThemeEngine.IsClassicRetroMode); };
             Loaded += (_, _) => UiAnimationHelper.AnimatePopIn(this, 160);
             KeyDown += (_, e) => { if (e.Key == Key.Escape) { MarkPromptAnswered(); Close(); } };
             // Safety net: however this window goes away — a button, an
@@ -243,7 +305,7 @@ namespace GrouvyaDesktop.Views
             // answered, so it can never nag on every launch. (Both
             // buttons already mark it before acting; this covers every
             // other exit path.)
-            Closed += (_, _) => { try { MarkPromptAnswered(); } catch { } };
+            Closed += (_, _) => { ThemeEngine.ThemeChanged -= themeHandler; try { MarkPromptAnswered(); } catch { } };
         }
 
         /// <summary>Either answer retires the question for good (and

@@ -21,7 +21,7 @@ namespace GrouvyaDesktop.Services
             try
             {
                 string dir = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                    UserDataPaths.RoamingAppData,
                     "GrouvyaDesktop");
                 lock (_lock)
                 {

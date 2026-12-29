@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <TargetFramework>net11.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <AssemblyName>AniviaKM180Light</AssemblyName>
+    <RootNamespace>AniviaKM180Light</RootNamespace>
+    <Version>1.3.1</Version>
+    <Authors>Grouvya</Authors>
+    <Product>Anivia KM180 Light</Product>
+    <Description>Turn on and keep on the keyboard backlight for the Anivia KM180 (via Scroll Lock LED, no admin required).</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Resource Include="app.ico" />
+    <Resource Include="icon.png" />
+  </ItemGroup>
+
+</Project>

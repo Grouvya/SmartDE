@@ -34,8 +34,8 @@ namespace GrouvyaDesktop.Services
     ///     launcher / Explorer companion / startup-item processor are
     ///     inert no-ops (kept only so existing call sites compile and
     ///     log honestly), and the watchdog timer is never created.
-    ///     Explorer is never auto-started by Smart DE anymore — it
-    ///     starts when Windows or the user starts it.
+    ///     Explorer is not auto-started for regular launches. The explicit
+    ///     surface-replacement setting may ensure its desktop shell exists.
     ///   • The detection helpers (DetectShellMode,
     ///     RegistryShellPointsAtSmartDe, ExtractShellExeCandidate) are
     ///     kept: the safety restore uses them, and they remain useful
@@ -598,6 +598,46 @@ namespace GrouvyaDesktop.Services
 
         private static bool _started;
 
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetShellWindow();
+
+        /// <summary>
+        /// Keeps the native Windows desktop shell available for the
+        /// additive integration mode. This does not change Winlogon or
+        /// replace Explorer; it only starts Explorer if Windows has no
+        /// desktop shell window in the current session.
+        /// </summary>
+        public static void EnsureWindowsShellAvailable()
+        {
+            try
+            {
+                if (GetShellWindow() != IntPtr.Zero)
+                {
+                    Log("Windows shell integration: Explorer desktop shell is already available.");
+                    return;
+                }
+
+                string explorer = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+                if (!File.Exists(explorer))
+                {
+                    Log($"Windows shell integration: explorer.exe not found at '{explorer}'.");
+                    return;
+                }
+
+                Process.Start(new ProcessStartInfo(explorer)
+                {
+                    UseShellExecute = false,
+                    WorkingDirectory = Path.GetDirectoryName(explorer) ?? Environment.SystemDirectory
+                });
+                Log("Windows shell integration: started Explorer to keep native Windows shell features available.");
+            }
+            catch (Exception ex)
+            {
+                Log($"Windows shell integration: could not ensure Explorer is available: {ex.Message}");
+            }
+        }
+
         /// <summary>Called once, early in App.OnStartup (right after the
         /// config loads, and again — as a no-op — at the historical call
         /// site). Since 19.8.4 this does exactly ONE thing: the startup
@@ -610,7 +650,7 @@ namespace GrouvyaDesktop.Services
             _started = true;
 
             PerformStartupSafetyRestore();
-            Log("Shell Compatibility layer is DISABLED (shell mode removed in 19.8.4): no experience-host launching, no Explorer companion, no startup-item processing. Smart DE always runs alongside the Windows shell.");
+            Log($"Winlogon shell replacement is disabled; Smart DE taskbar/Start surface replacement is {(ConfigService.Current.UseWindowsShellIntegration ? "enabled" : "disabled")}. Explorer and Windows shell services remain available.");
         }
 
         /// <summary>Kept for the existing App.CleanupShell call. There is

@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         WindowStyle="None"
         AllowsTransparency="True"
-        Background="#44000000"
+        Background="#A8191B1E"
         Topmost="True"
         ShowInTaskbar="False"
         ResizeMode="NoResize"
@@ -13,23 +13,73 @@
         MouseMove="Canvas_MouseMove"
         MouseLeftButtonUp="Canvas_MouseUp">
     <Canvas x:Name="OverlayCanvas">
-        <Border x:Name="SelectionRect" BorderBrush="#FF60CDFF" BorderThickness="2" Background="#2260CDFF" Visibility="Collapsed"/>
-        <Border x:Name="HintPill" CornerRadius="10" Background="#CC1E1E2D" Padding="14,7" Canvas.Top="18" Canvas.Left="18">
-            <TextBlock Text="Drag to capture region  •  Press F for Full Screen  •  Esc to Cancel"
-                       Foreground="White" FontSize="12.5" FontWeight="SemiBold"/>
+        <Border x:Name="SelectionRect" BorderThickness="2" Visibility="Collapsed"/>
+        <Border x:Name="RegionSizePill" Panel.ZIndex="98" CornerRadius="{DynamicResource PillCornerRadius}" Background="{DynamicResource ThemePanelBgBrush}" BorderBrush="{DynamicResource ThemeBorderBrush}" BorderThickness="1" Padding="9,4" Visibility="Collapsed">
+            <TextBlock x:Name="TxtRegionSize" FontSize="12" FontWeight="SemiBold"/>
         </Border>
-        <Border x:Name="ActionBar" Panel.ZIndex="99" CornerRadius="10" Background="#EE1E1E2D" BorderBrush="#44FFFFFF" BorderThickness="1" Padding="6,4" Visibility="Collapsed">
+        <Border x:Name="HintPill" CornerRadius="{DynamicResource PillCornerRadius}" Background="{DynamicResource ThemePanelBgBrush}" BorderBrush="{DynamicResource ThemeBorderBrush}" BorderThickness="1" Padding="14,7" Canvas.Top="18" Canvas.Left="18">
+            <TextBlock Text="Drag to capture region  •  Press F for Full Screen  •  Esc to Cancel"
+                       Foreground="{DynamicResource ThemeTextBrush}" FontSize="12.5" FontWeight="SemiBold"/>
+        </Border>
+        <Border x:Name="ActionBar" Panel.ZIndex="99" CornerRadius="{DynamicResource PillCornerRadius}" Background="{DynamicResource ThemePanelBgBrush}" BorderBrush="{DynamicResource ThemeBorderBrush}" BorderThickness="1" Padding="6,4" Visibility="Collapsed">
             <StackPanel Orientation="Horizontal">
-                <Button x:Name="BtnCapPen" Click="BtnCapPen_Click" Content="✏ Pen" Padding="8,4" Margin="2,0" Cursor="Hand" ToolTip="Draw Red Pen Annotation"/>
-                <Button x:Name="BtnCapHighlight" Click="BtnCapHighlight_Click" Content="🖍 Hi" Padding="8,4" Margin="2,0" Cursor="Hand" ToolTip="Yellow Highlighter Annotation"/>
-                <Button x:Name="BtnCapUndo" Click="BtnCapUndo_Click" Content="↩" Padding="8,4" Margin="2,0" Cursor="Hand" ToolTip="Undo Last Stroke"/>
-                <Button x:Name="BtnCapCopy" Click="BtnCapCopy_Click" Content="Copy" Padding="10,4" Margin="2,0" Cursor="Hand"/>
-                <Button x:Name="BtnCapSave" Click="BtnCapSave_Click" Content="Save" Padding="10,4" Margin="2,0" Cursor="Hand"/>
-                <Button x:Name="BtnCapDelay" Click="BtnCapDelay_Click" Content="⏱ 3s" Padding="8,4" Margin="2,0" Cursor="Hand" ToolTip="Hide overlay and capture region after 3 seconds"/>
-                <Button x:Name="BtnCapOcr" Click="BtnCapOcr_Click" Content="OCR" Padding="10,4" Margin="2,0" Cursor="Hand"/>
-                <Button x:Name="BtnCapPin" Click="BtnCapPin_Click" Content="Pin" Padding="10,4" Margin="2,0" Cursor="Hand"/>
-                <Button x:Name="BtnCapRecord" Click="BtnCapRecord_Click" Content="● Rec" Padding="10,4" Margin="2,0" Cursor="Hand" ToolTip="Record region with ffmpeg"/>
-                <Button x:Name="BtnCapCancel" Click="BtnCapCancel_Click" Content="✕" Padding="8,4" Margin="2,0" Cursor="Hand"/>
+                <Button x:Name="BtnCapPen" Click="BtnCapPen_Click" Padding="10,5" Margin="2,0" Cursor="Hand" ToolTip="Draw Pen Annotation">
+                    <StackPanel Orientation="Horizontal">
+                        <Image Source="pack://application:,,,/Assets/FileManager/fm-pen.png" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                        <TextBlock Text="Pen" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+                <Button x:Name="BtnCapHighlight" Click="BtnCapHighlight_Click" Padding="10,5" Margin="2,0" Cursor="Hand" ToolTip="Highlighter Annotation">
+                    <StackPanel Orientation="Horizontal">
+                        <Image Source="pack://application:,,,/Assets/FileManager/fm-highlight.png" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                        <TextBlock Text="Highlight" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+                <Button x:Name="BtnCapUndo" Click="BtnCapUndo_Click" Padding="10,5" Margin="2,0" Cursor="Hand" ToolTip="Undo Last Stroke">
+                    <StackPanel Orientation="Horizontal">
+                        <Image Source="pack://application:,,,/Assets/FileManager/fm-restore.png" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                        <TextBlock Text="Undo" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+                <Button x:Name="BtnCapDelay" Click="BtnCapDelay_Click" Padding="10,5" Margin="2,0" Cursor="Hand" ToolTip="Hide overlay and capture region after 3 seconds">
+                    <StackPanel Orientation="Horizontal">
+                        <Image Source="pack://application:,,,/Assets/FileManager/fm-timer.png" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                        <TextBlock Text="3s delay" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+                <Button x:Name="BtnCapOcr" Click="BtnCapOcr_Click" Padding="10,5" Margin="2,0" Cursor="Hand">
+                    <StackPanel Orientation="Horizontal">
+                        <Image Source="pack://application:,,,/Assets/FileManager/fm-ocr.png" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                        <TextBlock Text="OCR" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+                <Button x:Name="BtnCapPin" Click="BtnCapPin_Click" Padding="10,5" Margin="2,0" Cursor="Hand">
+                    <StackPanel Orientation="Horizontal">
+                        <Image Source="pack://application:,,,/Assets/FileManager/fm-pin.png" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                        <TextBlock Text="Pin" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+                <Button x:Name="BtnCapRecord" Click="BtnCapRecord_Click" Padding="10,5" Margin="2,0" Cursor="Hand" ToolTip="Record region with ffmpeg">
+                    <StackPanel Orientation="Horizontal">
+                        <Image Source="pack://application:,,,/Assets/FileManager/fm-record.png" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                        <TextBlock Text="Record" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+                <Button x:Name="BtnCapCopy" Click="BtnCapCopy_Click" Padding="12,5" Margin="6,0,2,0" Cursor="Hand">
+                    <StackPanel Orientation="Horizontal">
+                        <Image Source="pack://application:,,,/Assets/FileManager/fm-copy.png" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                        <TextBlock Text="Copy" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+                <Button x:Name="BtnCapSave" Click="BtnCapSave_Click" Padding="12,5" Margin="2,0" Cursor="Hand">
+                    <StackPanel Orientation="Horizontal">
+                        <Image Source="pack://application:,,,/Assets/FileManager/fm-downloads.png" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                        <TextBlock Text="Save" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+                <Button x:Name="BtnCapCancel" Click="BtnCapCancel_Click" Padding="9,5" Margin="2,0" Cursor="Hand" ToolTip="Cancel">
+                    <Image Source="pack://application:,,,/Assets/FileManager/fm-close.png" Width="12" Height="12" RenderOptions.BitmapScalingMode="HighQuality"/>
+                </Button>
             </StackPanel>
         </Border>
     </Canvas>

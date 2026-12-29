@@ -11,6 +11,7 @@ namespace GrouvyaDesktop.Views
 {
     public class SecondaryDockWindow : Window
     {
+        public bool AllowHostClose { get; set; }
         private readonly Border _pill;
         private readonly StackPanel _icons;
         private readonly System.Windows.Forms.Screen _screen;
@@ -24,17 +25,19 @@ namespace GrouvyaDesktop.Views
             Topmost = true;
             ShowInTaskbar = false;
             ResizeMode = ResizeMode.NoResize;
-            Height = 68;
+            Height = 80;
 
             _icons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             var pillWrap = new Grid();
-            pillWrap.Children.Add(new Border { Height = 1, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(12, -5, 12, 0), Background = new SolidColorBrush(Color.FromArgb(36, 255, 255, 255)), IsHitTestVisible = false });
+            var topHairline = new Border { Height = 1, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(12, -5, 12, 0), Opacity = 0.4, IsHitTestVisible = false };
+            topHairline.SetResourceReference(Border.BackgroundProperty, "ThemeBorderBrush");
+            pillWrap.Children.Add(topHairline);
             pillWrap.Children.Add(_icons);
             _pill = new Border
             {
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Bottom,
-                CornerRadius = new CornerRadius(18),
+                CornerRadius = new CornerRadius(ThemeEngine.IsClassicRetroMode ? 0 : 16),
                 BorderThickness = new Thickness(1),
                 Margin = new Thickness(0, 0, 0, 6),
                 Padding = new Thickness(10, 6, 10, 6),
@@ -42,7 +45,7 @@ namespace GrouvyaDesktop.Views
             };
             Content = new Grid { Children = { _pill } };
 
-            Closing += (_, e) => { if (!App.IsShuttingDown) e.Cancel = true; };
+            Closing += (_, e) => { if (!AllowHostClose && !App.IsShuttingDown) e.Cancel = true; };
             SourceInitialized += (_, _) =>
             {
                 Win32ShellService.PinToAllWorkspaces(this);
@@ -54,8 +57,20 @@ namespace GrouvyaDesktop.Views
             ApplyTheme();
             RenderPinned();
             Action themeHandler = () => Dispatcher.BeginInvoke(() => { ApplyTheme(); RenderPinned(); });
+            Action pinsChangedHandler = () => Dispatcher.BeginInvoke(RenderPinned);
             ThemeEngine.ThemeChanged += themeHandler;
-            Closed += (_, _) => ThemeEngine.ThemeChanged -= themeHandler;
+            DockWindow.PinnedAppsChanged += pinsChangedHandler;
+            Closed += (_, _) =>
+            {
+                ThemeEngine.ThemeChanged -= themeHandler;
+                DockWindow.PinnedAppsChanged -= pinsChangedHandler;
+            };
+        }
+
+        public void CloseForDisplayChange()
+        {
+            AllowHostClose = true;
+            Close();
         }
 
         private void PositionToScreen()
@@ -82,19 +97,25 @@ namespace GrouvyaDesktop.Views
             _icons.Children.Clear();
             foreach (var pin in ConfigService.Current.PinnedApps)
             {
+                ImageSource? icon = null;
+                if (!string.IsNullOrWhiteSpace(pin.IconPath))
+                    icon = IconHelper.GetIconForPath(pin.IconPath);
+                icon ??= IconHelper.GetIconForPath(pin.ExecutablePath, Directory.Exists(pin.ExecutablePath));
+                icon ??= ColorfulIconHelper.GetAppLogo();
+
                 var tile = new Border
                 {
                     Width = 44,
                     Height = 44,
                     Margin = new Thickness(3, 0, 3, 0),
-                    CornerRadius = new CornerRadius(10),
+                    CornerRadius = new CornerRadius(ThemeEngine.IsClassicRetroMode ? 0 : 10),
                     Background = Brushes.Transparent,
                     Cursor = Cursors.Hand,
                     ToolTip = pin.Name
                 };
                 var img = new Image
                 {
-                    Source = IconHelper.GetIconForPath(pin.ExecutablePath, Directory.Exists(pin.ExecutablePath)),
+                    Source = icon,
                     Width = 28,
                     Height = 28,
                     HorizontalAlignment = HorizontalAlignment.Center,

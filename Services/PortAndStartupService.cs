@@ -99,11 +99,21 @@ namespace GrouvyaDesktop.Services
                 .ToList();
         }
 
+        private static readonly HashSet<string> ProtectedSystemProcesses = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "system", "idle", "registry", "smss", "csrss", "wininit", "winlogon",
+            "services", "lsass", "lsaiso", "svchost", "dwm", "fontdrvhost",
+            "memory compression", "explorer", "sihost", "taskhostw"
+        };
+
         public static bool KillProcess(int pid)
         {
+            if (pid <= 4 || pid == Environment.ProcessId) return false;
             try
             {
                 using var p = Process.GetProcessById(pid);
+                if (ProtectedSystemProcesses.Contains(p.ProcessName))
+                    return false;
                 p.Kill();
                 return true;
             }
@@ -158,6 +168,18 @@ namespace GrouvyaDesktop.Services
                 {
                     foreach (var f in Directory.GetFiles(startupDir))
                     {
+                        string fileName = Path.GetFileName(f);
+                        if (fileName.Equals("desktop.ini", StringComparison.OrdinalIgnoreCase) ||
+                            fileName.EndsWith(".ini", StringComparison.OrdinalIgnoreCase))
+                            continue;
+                        try
+                        {
+                            var attrs = File.GetAttributes(f);
+                            if ((attrs & (FileAttributes.Hidden | FileAttributes.System)) != 0)
+                                continue;
+                        }
+                        catch { }
+
                         list.Add(new StartupEntry
                         {
                             Name = Path.GetFileNameWithoutExtension(f),
@@ -183,9 +205,16 @@ namespace GrouvyaDesktop.Services
                     hkcu?.DeleteValue(entry.Name, false);
                     return true;
                 }
-                if (entry.Source == "Startup Folder" && File.Exists(entry.Command))
+                if (entry.Source == "Startup Folder" && !string.IsNullOrWhiteSpace(entry.Command) && File.Exists(entry.Command))
                 {
-                    File.Delete(entry.Command);
+                    string startupDir = Path.GetFullPath(Environment.GetFolderPath(Environment.SpecialFolder.Startup));
+                    string target = Path.GetFullPath(entry.Command);
+                    string fileName = Path.GetFileName(target);
+                    if (fileName.Equals("desktop.ini", StringComparison.OrdinalIgnoreCase))
+                        return false;
+                    if (!target.StartsWith(startupDir.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                        return false;
+                    File.Delete(target);
                     return true;
                 }
             }

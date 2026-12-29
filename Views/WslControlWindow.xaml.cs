@@ -13,13 +13,17 @@ namespace GrouvyaDesktop.Views
     {
         private bool _loading;
         private bool _suppressDeactivateHide;
+        private int _detailsGeneration;
         private readonly Action _themeChangedHandler;
+        private Button? _activeSectionButton;
 
         public WslControlWindow()
         {
             InitializeComponent();
-            ContentAwareWindowHelper.Attach(this, preferredWidth: 660, preferredHeight: 700);
+            ContentAwareWindowHelper.Attach(this, preferredWidth: 900, preferredHeight: 680);
             ApplyTheme();
+            _activeSectionButton ??= NavDistributions;
+            ApplyNavigationTheme(ThemeEngine.TextBrush);
             _themeChangedHandler = () => Dispatcher.BeginInvoke(ApplyTheme);
             ThemeEngine.ThemeChanged += _themeChangedHandler;
             Deactivated += (_, _) => { if (!_suppressDeactivateHide) Hide(); };
@@ -39,8 +43,8 @@ namespace GrouvyaDesktop.Views
             var wa = ContentAwareWindowHelper.GetWorkAreaDip(this);
             MaxWidth = Math.Max(480, wa.Width - 16);
             MaxHeight = Math.Max(380, wa.Height - 16);
-            Width = Math.Clamp(660, MinWidth, MaxWidth);
-            Height = Math.Clamp(700, MinHeight, MaxHeight);
+            Width = Math.Clamp(900, MinWidth, MaxWidth);
+            Height = Math.Clamp(680, MinHeight, MaxHeight);
             double safeTop = Math.Max(wa.Top + 4, Win32ShellService.CurrentTopBarHeightDip + 4);
             Height = Math.Min(Height, Math.Max(MinHeight, wa.Bottom - safeTop - 10));
             Left = Math.Clamp(left, wa.Left + 8, Math.Max(wa.Left + 8, wa.Right - Width - 8));
@@ -57,12 +61,20 @@ namespace GrouvyaDesktop.Views
 
         private void ApplyTheme()
         {
-            RootBorder.Background = ThemeEngine.BgBrush;
+            bool classic = ThemeEngine.IsClassicRetroMode;
+            RootBorder.Background = ThemeEngine.BlendedBgBrush;
             RootBorder.BorderBrush = ThemeEngine.BorderBrush;
+            RootBorder.BorderThickness = new Thickness(classic ? 2 : 1);
+            RootBorder.CornerRadius = new CornerRadius(classic ? 0 : 16);
+            WslNavigationRail.Background = ThemeEngine.SurfaceBrush;
+            WslNavigationRail.BorderBrush = ThemeEngine.BorderBrush;
+            WslNavigationRail.BorderThickness = new Thickness(classic ? 2 : 1);
+            WslNavigationRail.CornerRadius = new CornerRadius(classic ? 0 : 12);
             PkgBorder.Background = ThemeEngine.SurfaceBrush;
             PkgBorder.BorderBrush = ThemeEngine.BorderBrush;
             CfgBorder.Background = ThemeEngine.SurfaceBrush;
             CfgBorder.BorderBrush = ThemeEngine.BorderBrush;
+            ThemeEngine.ApplyGlassBackdrop(this, rounded: !classic);
 
             var fg = ThemeEngine.TextBrush;
             TxtHeader.Foreground = fg;
@@ -84,6 +96,35 @@ namespace GrouvyaDesktop.Views
             LblProcs.Foreground = fg;
             LblLogs.Foreground = fg;
             TxtDiag.Foreground = ThemeEngine.TextSecondaryBrush;
+
+            ApplyNavigationTheme(fg);
+
+            IconWslRefresh.Source = EmptyStateCard.GetIcon("fm-sync.png");
+            IconWslRestart.Source = EmptyStateCard.GetIcon("fm-power.png");
+            IconNavContainers.Source = EmptyStateCard.GetIcon("fm-container.png");
+            IconNavPorts.Source = EmptyStateCard.GetIcon("fm-ports.png");
+            IconNavServices.Source = EmptyStateCard.GetIcon("fm-sliders.png");
+            IconNavUsb.Source = EmptyStateCard.GetIcon("fm-usb.png");
+            IconNavPackages.Source = EmptyStateCard.GetIcon("fm-package.png");
+            IconNavStartup.Source = EmptyStateCard.GetIcon("fm-rocket.png");
+            IconNavEnvironment.Source = EmptyStateCard.GetIcon("fm-env.png");
+            IconNavUser.Source = EmptyStateCard.GetIcon("fm-users.png");
+            IconNavProcesses.Source = EmptyStateCard.GetIcon("fm-process.png");
+            IconNavLogs.Source = EmptyStateCard.GetIcon("fm-logs.png");
+            IconNavConfig.Source = EmptyStateCard.GetIcon("fm-props.png");
+            IconWslTerm.Source = EmptyStateCard.GetIcon("fm-terminal.png");
+            IconWslRoot.Source = EmptyStateCard.GetIcon("fm-sudo.png");
+            IconWslFiles.Source = EmptyStateCard.GetIcon("fm-folder.png");
+            IconWslExport.Source = EmptyStateCard.GetIcon("fm-export.png");
+            IconWslClone.Source = EmptyStateCard.GetIcon("fm-copy.png");
+            IconWslCompact.Source = EmptyStateCard.GetIcon("fm-storage-bar.png");
+            IconWslGit.Source = EmptyStateCard.GetIcon("fm-git.png");
+            IconWslUpdate.Source = EmptyStateCard.GetIcon("fm-sync.png");
+            IconWslClean.Source = EmptyStateCard.GetIcon("fm-broom.png");
+            IconWslMove.Source = EmptyStateCard.GetIcon("fm-move.png");
+            IconWslUnreg.Source = EmptyStateCard.GetIcon("fm-trash.png");
+            IconWslAddStartup.Source = EmptyStateCard.GetIcon("fm-plus.png");
+            IconWslSetUser.Source = EmptyStateCard.GetIcon("fm-users.png");
 
             foreach (var tb in new[] { TxtPkgName, TxtWslRam, TxtWslCpus, TxtStartupCmd, TxtEnvKey, TxtEnvVal, TxtDefaultUser, TxtWslLogs })
             {
@@ -108,12 +149,61 @@ namespace GrouvyaDesktop.Views
             }
         }
 
+        private void ApplyNavigationTheme(System.Windows.Media.Brush foreground)
+        {
+            var navButtons = new[]
+            {
+                NavDistributions, NavContainers, NavPorts, NavServices, NavUsb, NavPackages,
+                NavStartup, NavEnvironment, NavUser, NavProcesses, NavLogs, NavConfig
+            };
+            foreach (var nav in navButtons)
+            {
+                bool selected = ReferenceEquals(nav, _activeSectionButton);
+                nav.Background = selected ? ThemeEngine.SurfaceHoverBrush : System.Windows.Media.Brushes.Transparent;
+                nav.Foreground = selected ? ThemeEngine.AccentBrush : foreground;
+                nav.BorderBrush = selected ? ThemeEngine.BorderBrush : System.Windows.Media.Brushes.Transparent;
+                nav.BorderThickness = new Thickness(selected ? 1 : 0);
+            }
+        }
+
+        private void SectionNav_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is not Button button || button.Tag is not string targetName ||
+                FindName(targetName) is not FrameworkElement target)
+                return;
+
+            try
+            {
+                if (target.Parent is Panel container)
+                {
+                    foreach (UIElement child in container.Children)
+                        child.Visibility = ReferenceEquals(child, target) ? Visibility.Visible : Visibility.Collapsed;
+                }
+                SectionsScrollViewer.ScrollToTop();
+                _activeSectionButton = button;
+                ApplyNavigationTheme(ThemeEngine.TextBrush);
+            }
+            catch (Exception ex)
+            {
+                AppLog.Write($"WSL section navigation failed for {targetName}: {ex.Message}");
+            }
+        }
+
+        private static void SetNoDistroState(Panel panel, string title, string detail)
+        {
+            panel.Children.Clear();
+            panel.Children.Add(EmptyStateCard.Create(title, detail, "WSL"));
+        }
+
         private async Task RefreshAllAsync()
         {
             _loading = true;
             try
             {
-                var distros = await Task.Run(() => WslService.GetDistros(forceRefresh: true));
+                var (svcExists, svcRunning, _, svcStatus) = await Task.Run(() => WslService.GetServiceStatus());
+                var distros = svcExists && svcRunning
+                    ? await Task.Run(() => WslService.GetDistros(forceRefresh: true))
+                    : new List<WslDistroInfo>();
                 var filtered = distros.Where(d => !d.Name.StartsWith("docker-desktop", StringComparison.OrdinalIgnoreCase)).ToList();
 
                 string? current = CmbDistro.SelectedItem as string;
@@ -126,6 +216,49 @@ namespace GrouvyaDesktop.Views
                 }
 
                 DistrosPanel.Children.Clear();
+                if (!svcExists || !svcRunning)
+                {
+                    var svcCard = new StackPanel();
+                    svcCard.Children.Add(EmptyStateCard.Create(
+                        !svcExists ? "WSL service unavailable" : "WSL service is stopped",
+                        !svcExists ? "Windows WSLService was not detected on this system." : $"WSLService status is {svcStatus}. Start the service to load distributions.",
+                        "WSL",
+                        accentBrushKey: "ThemeWarningBrush",
+                        tintBrushKey: "ThemeInfoTintBrush"));
+                    if (svcExists && !svcRunning)
+                    {
+                        var startBtn = new Button
+                        {
+                            Content = "Start service",
+                            Padding = new Thickness(14, 7, 14, 7),
+                            Margin = new Thickness(0, 4, 0, 8),
+                            HorizontalAlignment = HorizontalAlignment.Left,
+                            Background = ThemeEngine.AccentBrush,
+                            Foreground = ThemeEngine.ContrastOnAccentBrush,
+                            BorderThickness = new Thickness(0),
+                            Cursor = System.Windows.Input.Cursors.Hand
+                        };
+                        startBtn.Click += async (_, _) =>
+                        {
+                            startBtn.IsEnabled = false;
+                            startBtn.Content = "Starting…";
+                            await Task.Run(() => WslService.EnsureServiceRunning());
+                            await RefreshAllAsync();
+                        };
+                        svcCard.Children.Add(startBtn);
+                    }
+                    DistrosPanel.Children.Add(svcCard);
+                    return;
+                }
+                if (filtered.Count == 0)
+                {
+                    DistrosPanel.Children.Add(EmptyStateCard.Create(
+                        "No WSL distributions installed",
+                        "Choose a Linux distribution below to install it and begin using WSL.",
+                        "WSL",
+                        accentBrushKey: "ThemeInfoBrush",
+                        tintBrushKey: "ThemeInfoTintBrush"));
+                }
                 foreach (var d in filtered)
                 {
                     var row = new Border
@@ -150,8 +283,12 @@ namespace GrouvyaDesktop.Views
                     string dName = d.Name;
                     btnStop.Click += async (_, _) =>
                     {
-                        await Task.Run(() => WslService.TerminateDistro(dName));
-                        await RefreshAllAsync();
+                        try
+                        {
+                            await Task.Run(() => WslService.TerminateDistro(dName));
+                            await RefreshAllAsync();
+                        }
+                        catch (Exception ex) { NotificationService.AddToast("WSL Control", "Stop Distro Failed", ex.Message); }
                     };
                     DockPanel.SetDock(btnStop, Dock.Right);
                     dock.Children.Add(btnStop);
@@ -176,13 +313,28 @@ namespace GrouvyaDesktop.Views
 
         private async Task RefreshDistroDetailsAsync()
         {
+            int gen = System.Threading.Interlocked.Increment(ref _detailsGeneration);
             string? distro = CmbDistro.SelectedItem as string;
-            if (string.IsNullOrWhiteSpace(distro)) return;
+            if (string.IsNullOrWhiteSpace(distro))
+            {
+                TxtDiag.Text = "No WSL distributions installed.";
+                TxtWslLogs.Text = "";
+                ChkDistroSystemd.IsChecked = false;
+                SetNoDistroState(CronPanel, "Select a distribution", "Install or select a WSL distribution to inspect its crontab.");
+                SetNoDistroState(ProcessesPanel, "Select a distribution", "Linux processes appear here after you select a running distribution.");
+                SetNoDistroState(ContainersPanel, "Select a distribution", "Docker and Podman containers are listed per distribution.");
+                SetNoDistroState(PortsPanel, "Select a distribution", "Listening Linux TCP ports appear here when a distribution is selected.");
+                SetNoDistroState(ServicesPanel, "Select a distribution", "Systemd services are listed after you select a distribution.");
+                SetNoDistroState(UsbPanel, "Select a distribution", "USB devices shared through usbipd appear here for the selected distribution.");
+                return;
+            }
 
             var diagTask = Task.Run(() => WslService.GetWslDiagnostics(distro));
             var resTask = Task.Run(() => WslService.GetWslResourceUsage(distro));
             var ipTask = Task.Run(() => WslService.GetWslIpAddress(distro));
             var vhdxTask = Task.Run(() => WslService.GetDistroVhdxInfo(distro));
+            var systemdTask = Task.Run(() => WslService.IsDistroSystemdEnabled(distro));
+            var userTask = Task.Run(() => WslService.GetWslDefaultUser(distro));
             var cronTask = Task.Run(() => WslService.GetWslCronJobs(distro));
             var procsTask = Task.Run(() => WslService.GetWslProcesses(distro));
             var logsTask = Task.Run(() => WslService.GetWslSystemLogs(distro));
@@ -196,13 +348,23 @@ namespace GrouvyaDesktop.Views
             var (usedGb, totalGb, load) = await resTask;
             string ip = await ipTask;
             var (_, sizeGb) = await vhdxTask;
+            bool systemdEnabled = await systemdTask;
+            if (gen != System.Threading.Volatile.Read(ref _detailsGeneration)) return;
+            ChkDistroSystemd.IsChecked = systemdEnabled;
             TxtDiag.Text = $"{diag}  |  IP: {(string.IsNullOrEmpty(ip) ? "N/A" : ip)}  |  RAM: {usedGb:F2}/{totalGb:F2} GB  |  Load: {load}  |  Disk: {sizeGb:F2} GB";
 
+            string defaultUser = await userTask;
+            if (gen != System.Threading.Volatile.Read(ref _detailsGeneration)) return;
+            TxtCurrentDistroUser.Text = string.IsNullOrWhiteSpace(defaultUser)
+                ? "Current default user: unavailable"
+                : $"Current default user: {defaultUser}";
+
             var cronJobs = await cronTask;
+            if (gen != System.Threading.Volatile.Read(ref _detailsGeneration)) return;
             CronPanel.Children.Clear();
             if (cronJobs.Count == 0)
             {
-                CronPanel.Children.Add(new TextBlock { Text = "No user crontab entries.", Foreground = ThemeEngine.TextSecondaryBrush, FontSize = 11.5 });
+                CronPanel.Children.Add(EmptyStateCard.Create("No user crontab entries", "Cron entries are read-only here. Add or edit them inside the Linux distribution.", "◷"));
             }
             else
             {
@@ -211,10 +373,11 @@ namespace GrouvyaDesktop.Views
             }
 
             var procs = await procsTask;
+            if (gen != System.Threading.Volatile.Read(ref _detailsGeneration)) return;
             ProcessesPanel.Children.Clear();
             if (procs.Count == 0)
             {
-                ProcessesPanel.Children.Add(new TextBlock { Text = "No active Linux processes.", Foreground = ThemeEngine.TextSecondaryBrush, FontSize = 11.5 });
+                ProcessesPanel.Children.Add(EmptyStateCard.Create("No active Linux processes", "Start a Linux command or service to see it listed here.", "▤"));
             }
             else
             {
@@ -232,8 +395,12 @@ namespace GrouvyaDesktop.Views
                     int pId = pid;
                     btnKill.Click += async (_, _) =>
                     {
-                        await Task.Run(() => WslService.KillWslProcess(distro, pId));
-                        await RefreshDistroDetailsAsync();
+                        try
+                        {
+                            await Task.Run(() => WslService.KillWslProcess(distro, pId));
+                            await RefreshDistroDetailsAsync();
+                        }
+                        catch (Exception ex) { NotificationService.AddToast("WSL Control", "Kill Process Failed", ex.Message); }
                     };
                     DockPanel.SetDock(btnKill, Dock.Right);
                     row.Children.Add(btnKill);
@@ -248,9 +415,12 @@ namespace GrouvyaDesktop.Views
                 }
             }
 
-            TxtWslLogs.Text = await logsTask;
+            string sysLogs = await logsTask;
+            if (gen != System.Threading.Volatile.Read(ref _detailsGeneration)) return;
+            TxtWslLogs.Text = sysLogs;
 
             var online = await onlineTask;
+            if (gen != System.Threading.Volatile.Read(ref _detailsGeneration)) return;
             if (online.Count > 0 && CmbOnlineDistro.Items.Count == 0)
             {
                 foreach (var od in online) CmbOnlineDistro.Items.Add(od);
@@ -259,50 +429,96 @@ namespace GrouvyaDesktop.Views
             RenderStartupAndEnvPanels();
 
             var containers = await contTask;
+            if (gen != System.Threading.Volatile.Read(ref _detailsGeneration)) return;
             ContainersPanel.Children.Clear();
             if (containers.Count == 0)
             {
-                ContainersPanel.Children.Add(new TextBlock { Text = "No Docker/Podman containers detected.", Foreground = ThemeEngine.TextSecondaryBrush, FontSize = 11.5 });
+                ContainersPanel.Children.Add(EmptyStateCard.Create("No Docker or Podman containers", "Start a container engine and create a container to see it here.", "□"));
             }
             else
             {
+                int runningCount = containers.Count(c => c.Status.StartsWith("Up", StringComparison.OrdinalIgnoreCase));
+                int stoppedCount = containers.Count - runningCount;
+                ContainersPanel.Children.Add(new TextBlock
+                {
+                    Text = $"{runningCount} running   ·   {stoppedCount} stopped",
+                    FontSize = 11.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = ThemeEngine.SuccessBrush,
+                    Margin = new Thickness(0, 0, 0, 8)
+                });
+                var colHdr = new Grid { Margin = new Thickness(8, 0, 8, 4) };
+                colHdr.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.4, GridUnitType.Star) });
+                colHdr.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.9, GridUnitType.Star) });
+                colHdr.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.2, GridUnitType.Star) });
+                colHdr.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(86) });
+                string[] hdrs = { "Container", "Engine", "State", "Action" };
+                for (int hi = 0; hi < hdrs.Length; hi++)
+                {
+                    var h = new TextBlock { Text = hdrs[hi], FontSize = 11, Foreground = ThemeEngine.TextSecondaryBrush, FontWeight = FontWeights.SemiBold };
+                    Grid.SetColumn(h, hi);
+                    colHdr.Children.Add(h);
+                }
+                ContainersPanel.Children.Add(colHdr);
+
                 foreach (var (eng, id, name, status) in containers)
                 {
-                    var row = new DockPanel { Margin = new Thickness(0, 0, 0, 3) };
                     bool running = status.StartsWith("Up", StringComparison.OrdinalIgnoreCase);
+                    var row = new Grid { Margin = new Thickness(0, 0, 0, 6) };
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.4, GridUnitType.Star) });
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.9, GridUnitType.Star) });
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.2, GridUnitType.Star) });
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(86) });
+
+                    var nmTb = new TextBlock { Text = name, Foreground = ThemeEngine.TextBrush, FontSize = 12.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+                    var engTb = new TextBlock { Text = eng, Foreground = ThemeEngine.TextSecondaryBrush, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center };
+                    var stTb = new TextBlock { Text = running ? $"●  {status}" : status, Foreground = running ? ThemeEngine.SuccessBrush : ThemeEngine.TextSecondaryBrush, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
                     var btnAct = new Button
                     {
                         Content = running ? "Stop" : "Start",
-                        Padding = new Thickness(7, 2, 7, 2),
-                        Background = ThemeEngine.SurfaceBrush,
-                        Foreground = ThemeEngine.TextBrush,
-                        BorderBrush = ThemeEngine.BorderBrush,
-                        Margin = new Thickness(4, 0, 0, 0)
+                        Padding = new Thickness(10, 4, 10, 4),
+                        Background = running ? ThemeEngine.SurfaceBrush : ThemeEngine.AccentBrush,
+                        Foreground = running ? ThemeEngine.TextBrush : ThemeEngine.ContrastOnAccentBrush,
+                        BorderBrush = running ? ThemeEngine.BorderBrush : ThemeEngine.AccentBrush,
+                        Cursor = System.Windows.Input.Cursors.Hand
                     };
                     string cEng = eng, cId = id;
                     btnAct.Click += async (_, _) =>
                     {
-                        await Task.Run(() => WslService.ControlWslContainer(distro, cEng, cId, running ? "stop" : "start"));
-                        await RefreshDistroDetailsAsync();
+                        try
+                        {
+                            await Task.Run(() => WslService.ControlWslContainer(distro, cEng, cId, running ? "stop" : "start"));
+                            await RefreshDistroDetailsAsync();
+                        }
+                        catch (Exception ex) { NotificationService.AddToast("WSL Containers", "Action Failed", ex.Message); }
                     };
-                    DockPanel.SetDock(btnAct, Dock.Right);
+                    Grid.SetColumn(nmTb, 0);
+                    Grid.SetColumn(engTb, 1);
+                    Grid.SetColumn(stTb, 2);
+                    Grid.SetColumn(btnAct, 3);
+                    row.Children.Add(nmTb);
+                    row.Children.Add(engTb);
+                    row.Children.Add(stTb);
                     row.Children.Add(btnAct);
-                    row.Children.Add(new TextBlock
+                    ContainersPanel.Children.Add(new Border
                     {
-                        Text = $"[{eng}] {name} — {status}",
-                        Foreground = ThemeEngine.TextBrush,
-                        FontSize = 11.5,
-                        VerticalAlignment = VerticalAlignment.Center
+                        Background = ThemeEngine.SurfaceBrush,
+                        BorderBrush = ThemeEngine.BorderBrush,
+                        BorderThickness = new Thickness(1),
+                        CornerRadius = new CornerRadius(8),
+                        Padding = new Thickness(10, 6, 10, 6),
+                        Margin = new Thickness(0, 0, 0, 4),
+                        Child = row
                     });
-                    ContainersPanel.Children.Add(row);
                 }
             }
 
             var ports = await portsTask;
+            if (gen != System.Threading.Volatile.Read(ref _detailsGeneration)) return;
             PortsPanel.Children.Clear();
             if (ports.Count == 0)
             {
-                PortsPanel.Children.Add(new TextBlock { Text = "No listening TCP ports.", Foreground = ThemeEngine.TextSecondaryBrush, FontSize = 11.5 });
+                PortsPanel.Children.Add(EmptyStateCard.Create("No listening TCP ports", "Services listening inside this distribution will appear here.", "↔"));
             }
             else
             {
@@ -325,10 +541,11 @@ namespace GrouvyaDesktop.Views
             }
 
             var units = await unitsTask;
+            if (gen != System.Threading.Volatile.Read(ref _detailsGeneration)) return;
             ServicesPanel.Children.Clear();
             if (units.Count == 0)
             {
-                ServicesPanel.Children.Add(new TextBlock { Text = "Systemd not active or no running services.", Foreground = ThemeEngine.TextSecondaryBrush, FontSize = 11.5 });
+                ServicesPanel.Children.Add(EmptyStateCard.Create("No active systemd services", "Systemd is inactive or no services are currently running.", "≡"));
             }
             else
             {
@@ -347,8 +564,12 @@ namespace GrouvyaDesktop.Views
                     bool shouldStart = state != "running";
                     btnToggle.Click += async (_, _) =>
                     {
-                        await Task.Run(() => WslService.SetWslSystemdUnitState(distro, uName, shouldStart));
-                        await RefreshDistroDetailsAsync();
+                        try
+                        {
+                            await Task.Run(() => WslService.SetWslSystemdUnitState(distro, uName, shouldStart));
+                            await RefreshDistroDetailsAsync();
+                        }
+                        catch (Exception ex) { NotificationService.AddToast("WSL Services", "Service Toggle Failed", ex.Message); }
                     };
                     DockPanel.SetDock(btnToggle, Dock.Right);
                     row.Children.Add(btnToggle);
@@ -364,10 +585,11 @@ namespace GrouvyaDesktop.Views
             }
 
             var usbs = await usbTask;
+            if (gen != System.Threading.Volatile.Read(ref _detailsGeneration)) return;
             UsbPanel.Children.Clear();
             if (usbs.Count == 0)
             {
-                UsbPanel.Children.Add(new TextBlock { Text = "No usbipd USB devices found.", Foreground = ThemeEngine.TextSecondaryBrush, FontSize = 11.5 });
+                UsbPanel.Children.Add(EmptyStateCard.Create("No usbipd devices found", "Connect a USB device and share it with this distribution using usbipd.", "⌁"));
             }
             else
             {
@@ -386,9 +608,13 @@ namespace GrouvyaDesktop.Views
                     string bid = busId;
                     btn.Click += async (_, _) =>
                     {
-                        var (ok, msg) = await Task.Run(() => WslService.SetUsbWslAttached(bid, !attached));
-                        if (!ok) NotificationService.AddToast("WSL USB", "usbipd Error", msg);
-                        await RefreshDistroDetailsAsync();
+                        try
+                        {
+                            var (ok, msg) = await Task.Run(() => WslService.SetUsbWslAttached(bid, !attached));
+                            if (!ok) NotificationService.AddToast("WSL USB", "usbipd Error", msg);
+                            await RefreshDistroDetailsAsync();
+                        }
+                        catch (Exception ex) { NotificationService.AddToast("WSL USB", "usbipd Error", ex.Message); }
                     };
                     DockPanel.SetDock(btn, Dock.Right);
                     row.Children.Add(btn);
@@ -518,8 +744,11 @@ namespace GrouvyaDesktop.Views
                 bool mirrored = ChkMirroredNet.IsChecked == true;
                 bool systemd = ChkDistroSystemd.IsChecked == true;
                 string? distro = CmbDistro.SelectedItem as string;
-                await Task.Run(() => WslService.SaveGlobalWslConfig(mem, cpus, mirrored, distro, systemd));
-                NotificationService.AddToast("WSL Config", "Saved .wslconfig", "Saved global .wslconfig and /etc/wsl.conf (restart WSL to apply).");
+                var result = await Task.Run(() => WslService.SaveGlobalWslConfig(mem, cpus, mirrored, distro, systemd));
+                NotificationService.AddToast(
+                    "WSL Config",
+                    result.Success ? "Saved .wslconfig" : "Save Incomplete",
+                    result.Message + " Restart WSL to apply changes.");
             }
             catch (Exception ex)
             {
@@ -597,10 +826,17 @@ namespace GrouvyaDesktop.Views
                 string k = kv.Key;
                 btnDel.Click += async (_, _) =>
                 {
-                    ConfigService.Current.WslSharedEnvVars.Remove(k);
-                    ConfigService.Save();
-                    RenderStartupAndEnvPanels();
-                    await Task.Run(() => WslService.SyncSharedEnvToWsl());
+                    try
+                    {
+                        ConfigService.Current.WslSharedEnvVars.Remove(k);
+                        ConfigService.Save();
+                        RenderStartupAndEnvPanels();
+                        await Task.Run(() => WslService.SyncSharedEnvToWsl());
+                    }
+                    catch (Exception ex)
+                    {
+                        NotificationService.AddToast("WSL Env Sync", "Sync Failed", ex.Message);
+                    }
                 };
                 DockPanel.SetDock(btnDel, Dock.Right);
                 row.Children.Add(btnDel);
@@ -613,13 +849,42 @@ namespace GrouvyaDesktop.Views
         {
             if (CmbOnlineDistro.SelectedItem is not string d) return;
             BtnInstallDistro.IsEnabled = false;
+            BtnInstallDistro.Content = $"Installing {d}…";
+            DistrosPanel.Children.Insert(0, new Border
+            {
+                Background = ThemeEngine.SurfaceBrush,
+                BorderBrush = ThemeEngine.AccentBrush,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(ThemeEngine.IsClassicRetroMode ? 0 : 10),
+                Padding = new Thickness(14, 10, 14, 10),
+                Margin = new Thickness(0, 0, 0, 8),
+                Child = new StackPanel
+                {
+                    Children =
+                    {
+                        new TextBlock { Text = $"Installing {d}…", FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextBrush },
+                        new ProgressBar { Height = 5, IsIndeterminate = true, Margin = new Thickness(0, 8, 0, 0), Background = ThemeEngine.BorderBrush, Foreground = ThemeEngine.AccentBrush }
+                    }
+                }
+            });
             try
             {
                 var (ok, msg) = await System.Threading.Tasks.Task.Run(() => WslService.InstallOnlineDistro(d));
-                NotificationService.AddToast("WSL Installer", ok ? "Installing Distro" : "Install Failed", msg);
+                NotificationService.AddToast("WSL Installer", ok ? $"{d} installed" : "Installation failed", ok ? $"{d} is ready." : msg);
+                if (ok) await RefreshAllAsync();
+                else
+                {
+                    DistrosPanel.Children.Insert(0, EmptyStateCard.Create("Installation failed", $"{d} could not be installed. Check your connection and refresh.", "WSL", accentBrushKey: "ThemeDangerBrush", tintBrushKey: "ThemeDangerTintBrush"));
+                }
+            }
+            catch (Exception ex)
+            {
+                NotificationService.AddToast("WSL Installer", "Installation failed", ex.Message);
+                DistrosPanel.Children.Insert(0, EmptyStateCard.Create("Installation failed", ex.Message, "WSL", accentBrushKey: "ThemeDangerBrush", tintBrushKey: "ThemeDangerTintBrush"));
             }
             finally
             {
+                BtnInstallDistro.Content = "Install";
                 BtnInstallDistro.IsEnabled = true;
             }
         }
@@ -640,13 +905,20 @@ namespace GrouvyaDesktop.Views
             string k = TxtEnvKey.Text.Trim();
             string v = TxtEnvVal.Text.Trim();
             if (string.IsNullOrWhiteSpace(k)) return;
-            ConfigService.Current.WslSharedEnvVars[k] = v;
-            ConfigService.Save();
-            TxtEnvKey.Text = "";
-            TxtEnvVal.Text = "";
-            RenderStartupAndEnvPanels();
-            await Task.Run(() => WslService.SyncSharedEnvToWsl());
-            NotificationService.AddToast("WSL Env Sync", "Synced Env Vars", $"Synced {k} across WSL distros.");
+            try
+            {
+                ConfigService.Current.WslSharedEnvVars[k] = v;
+                ConfigService.Save();
+                TxtEnvKey.Text = "";
+                TxtEnvVal.Text = "";
+                RenderStartupAndEnvPanels();
+                await Task.Run(() => WslService.SyncSharedEnvToWsl());
+                NotificationService.AddToast("WSL Env Sync", "Synced Env Vars", $"Synced {k} across WSL distros.");
+            }
+            catch (Exception ex)
+            {
+                NotificationService.AddToast("WSL Env Sync", "Sync Failed", ex.Message);
+            }
         }
 
         private void BtnRootTerm_Click(object sender, RoutedEventArgs e)
@@ -703,6 +975,7 @@ namespace GrouvyaDesktop.Views
             {
                 var (ok, msg) = await Task.Run(() => WslService.SetDefaultDistroUser(d, user));
                 NotificationService.AddToast("WSL User", ok ? "Default User Updated" : "Update Failed", msg);
+                if (ok) await RefreshDistroDetailsAsync();
             }
             catch (Exception ex)
             {
@@ -741,8 +1014,8 @@ namespace GrouvyaDesktop.Views
                 _suppressDeactivateHide = true;
                 try
                 {
-                    confirm = MessageBox.Show(this, $"Permanently unregister and delete '{d}'?", "Confirm Unregister WSL Distro",
-                        MessageBoxButton.YesNo, MessageBoxImage.Warning);
+                    confirm = EmberMessageDialog.Show(this, $"Permanently unregister and delete '{d}'?", "Confirm Unregister WSL Distro",
+                        MessageBoxButton.YesNo, MessageBoxImage.Warning, origin: "WSL Control", isDanger: true);
                 }
                 finally { _suppressDeactivateHide = false; }
                 if (confirm != MessageBoxResult.Yes) return;

@@ -13,7 +13,8 @@ namespace GrouvyaDesktop.Services
     /// Windows' own client-area animation setting) and uses the one shared
     /// duration/easing set below (mirrored as MotionFast/MotionStandard/
     /// MotionSlow in Themes/Tokens.xaml). Animations touch only
-    /// transform/opacity (GPU-cheap, no layout passes), every storyboard
+        /// translate transforms only (no layered-window opacity or scale
+        /// changes), every storyboard
     /// start is wrapped so an animation failure can never crash or wedge a
     /// window, and nothing here ever delays input: windows are interactive
     /// from the first frame, the animation is pure decoration on top.
@@ -30,43 +31,23 @@ namespace GrouvyaDesktop.Services
         public static EasingFunctionBase SharedEase { get; } = new CubicEase { EasingMode = EasingMode.EaseOut };
 
         /// <summary>
-        /// The standard window/flyout entrance (19.9.0): fade in + gentle
-        /// scale 0.98 → 1 over ~180 ms with the shared easing. Used by the
+        /// The standard window/flyout entrance: a short translate-only motion
+        /// with shared easing. Avoiding opacity and scale changes prevents
+        /// flicker in transparent and backdrop-enabled windows. Used by the
         /// Start menu, QuickFlyout panels (quick settings, WiFi/Bluetooth,
         /// capsules), the Flipper panel and every AnimateFadeIn caller, so
         /// all panels move the same way. Hide stays instant on purpose:
         /// flyouts close on deactivation, and animating the close would
         /// leave them visible-but-unfocused for a beat.
         /// </summary>
-        private static readonly DependencyProperty GpuCacheGenProperty =
-            DependencyProperty.RegisterAttached("GpuCacheGen", typeof(int), typeof(UiAnimationHelper), new PropertyMetadata(0));
+        private static readonly DependencyProperty AnimationGenerationProperty =
+            DependencyProperty.RegisterAttached("AnimationGeneration", typeof(int), typeof(UiAnimationHelper), new PropertyMetadata(0));
 
         private static DoubleAnimation CreateAnim(double from, double to, TimeSpan dur, IEasingFunction? ease)
         {
             var anim = new DoubleAnimation(from, to, dur) { EasingFunction = ease };
             Timeline.SetDesiredFrameRate(anim, GpuAccelerationService.TargetFrameRate);
             return anim;
-        }
-
-        private static int BeginTransientGpuCache(FrameworkElement fe)
-        {
-            int gen = (int)fe.GetValue(GpuCacheGenProperty) + 1;
-            fe.SetValue(GpuCacheGenProperty, gen);
-            if (GpuAccelerationService.UseGpuSurfaceCaching)
-            {
-                fe.CacheMode = GpuAccelerationService.CreateDpiBitmapCache(fe);
-            }
-            return gen;
-        }
-
-        private static void EndTransientGpuCache(FrameworkElement fe, int gen)
-        {
-            try
-            {
-                if ((int)fe.GetValue(GpuCacheGenProperty) == gen)
-                    fe.CacheMode = null;
-            }
-            catch { }
         }
 
         private static void ResetContent(Window window)
@@ -81,128 +62,23 @@ namespace GrouvyaDesktop.Services
             }
         }
 
-        public static void AnimateFlyoutIn(Window window, double durationMs = StandardMs)
+        private static void AnimateEntrance(Window window, double durationMs, double slideY, IEasingFunction? translateEase = null)
         {
-            try
-            {
-                if (!MotionSettings.AnimationsEnabled)
-                {
-                    ResetContent(window);
-                    return;
-                }
-
-                window.Opacity = 1;
-                if (window.Content is FrameworkElement fe)
-                {
-                    fe.BeginAnimation(UIElement.OpacityProperty, null);
-                    fe.Opacity = 0;
-                    var scale = new ScaleTransform(0.97, 0.97);
-                    fe.RenderTransform = scale;
-                    fe.RenderTransformOrigin = new Point(0.5, 0.5);
-                    int cacheGen = BeginTransientGpuCache(fe);
-
-                    window.Dispatcher.BeginInvoke(DispatcherPriority.Render, () =>
-                    {
-                        try
-                        {
-                            var ease = SharedEase;
-                            var dur = TimeSpan.FromMilliseconds(durationMs);
-                            var opAnim = CreateAnim(0, 1, dur, ease);
-                            opAnim.Completed += (_, _) => EndTransientGpuCache(fe, cacheGen);
-                            fe.BeginAnimation(UIElement.OpacityProperty, opAnim);
-                            scale.BeginAnimation(ScaleTransform.ScaleXProperty, CreateAnim(0.97, 1.0, dur, ease));
-                            scale.BeginAnimation(ScaleTransform.ScaleYProperty, CreateAnim(0.97, 1.0, dur, ease));
-                        }
-                        catch { ResetContent(window); }
-                    });
-                }
-            }
-            catch { ResetContent(window); }
+            // Window entrances are owned by GlobalWindowMotionService so
+            // callers cannot stack separate animations on the same window.
         }
+
+        public static void AnimateFlyoutIn(Window window, double durationMs = StandardMs)
+            => AnimateEntrance(window, durationMs, slideY: 5);
 
         public static void AnimateFadeIn(Window window, double durationMs = StandardMs)
             => AnimateFlyoutIn(window, durationMs);
 
-        public static void AnimatePopIn(Window window, double durationMs = 125, double slideY = 10, double startScale = 0.96)
-        {
-            try
-            {
-                if (!MotionSettings.AnimationsEnabled)
-                {
-                    ResetContent(window);
-                    return;
-                }
-
-                window.Opacity = 1;
-                if (window.Content is FrameworkElement fe)
-                {
-                    fe.BeginAnimation(UIElement.OpacityProperty, null);
-                    fe.Opacity = 0;
-                    var scale = new ScaleTransform(startScale, startScale);
-                    var trans = new TranslateTransform(0, slideY);
-                    var tg = new TransformGroup();
-                    tg.Children.Add(scale);
-                    tg.Children.Add(trans);
-                    fe.RenderTransformOrigin = new Point(0.5, 0.5);
-                    fe.RenderTransform = tg;
-                    int cacheGen = BeginTransientGpuCache(fe);
-
-                    window.Dispatcher.BeginInvoke(DispatcherPriority.Render, () =>
-                    {
-                        try
-                        {
-                            var ease = SharedEase;
-                            var dur = TimeSpan.FromMilliseconds(durationMs);
-                            var opAnim = CreateAnim(0, 1, dur, ease);
-                            opAnim.Completed += (_, _) => EndTransientGpuCache(fe, cacheGen);
-                            fe.BeginAnimation(UIElement.OpacityProperty, opAnim);
-                            scale.BeginAnimation(ScaleTransform.ScaleXProperty, CreateAnim(startScale, 1.0, dur, ease));
-                            scale.BeginAnimation(ScaleTransform.ScaleYProperty, CreateAnim(startScale, 1.0, dur, ease));
-                            trans.BeginAnimation(TranslateTransform.YProperty, CreateAnim(slideY, 0, dur, ease));
-                        }
-                        catch { ResetContent(window); }
-                    });
-                }
-            }
-            catch { ResetContent(window); }
-        }
+        public static void AnimatePopIn(Window window, double durationMs = 125, double slideY = 10)
+            => AnimateEntrance(window, durationMs, slideY);
 
         public static void AnimateSlideDown(Window window, double durationMs = StandardMs, double fromY = -24)
-        {
-            try
-            {
-                if (!MotionSettings.AnimationsEnabled)
-                {
-                    ResetContent(window);
-                    return;
-                }
-
-                window.Opacity = 1;
-                if (window.Content is FrameworkElement fe)
-                {
-                    fe.BeginAnimation(UIElement.OpacityProperty, null);
-                    fe.Opacity = 0;
-                    var trans = new TranslateTransform(0, fromY);
-                    fe.RenderTransform = trans;
-                    int cacheGen = BeginTransientGpuCache(fe);
-
-                    window.Dispatcher.BeginInvoke(DispatcherPriority.Render, () =>
-                    {
-                        try
-                        {
-                            var ease = SharedEase;
-                            var dur = TimeSpan.FromMilliseconds(durationMs);
-                            var opAnim = CreateAnim(0, 1, dur, ease);
-                            opAnim.Completed += (_, _) => EndTransientGpuCache(fe, cacheGen);
-                            fe.BeginAnimation(UIElement.OpacityProperty, opAnim);
-                            trans.BeginAnimation(TranslateTransform.YProperty, CreateAnim(fromY, 0, dur, ease));
-                        }
-                        catch { ResetContent(window); }
-                    });
-                }
-            }
-            catch { ResetContent(window); }
-        }
+            => AnimateEntrance(window, durationMs, fromY);
 
         /// <summary>
         /// Spring-eased slide-down for the dropdown terminal (19.9.0): a
@@ -210,41 +86,8 @@ namespace GrouvyaDesktop.Services
         /// plain ease-out. Hide stays instant (the caller just calls Hide()).
         /// </summary>
         public static void AnimateSlideDownSpring(Window window, double durationMs = SlowMs, double fromY = -28)
-        {
-            try
-            {
-                if (!MotionSettings.AnimationsEnabled)
-                {
-                    ResetContent(window);
-                    return;
-                }
-
-                window.Opacity = 1;
-                if (window.Content is FrameworkElement fe)
-                {
-                    fe.BeginAnimation(UIElement.OpacityProperty, null);
-                    fe.Opacity = 0;
-                    var trans = new TranslateTransform(0, fromY);
-                    fe.RenderTransform = trans;
-                    int cacheGen = BeginTransientGpuCache(fe);
-
-                    window.Dispatcher.BeginInvoke(DispatcherPriority.Render, () =>
-                    {
-                        try
-                        {
-                            var dur = TimeSpan.FromMilliseconds(durationMs);
-                            var opAnim = CreateAnim(0, 1, dur, SharedEase);
-                            opAnim.Completed += (_, _) => EndTransientGpuCache(fe, cacheGen);
-                            fe.BeginAnimation(UIElement.OpacityProperty, opAnim);
-                            var spring = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.25 };
-                            trans.BeginAnimation(TranslateTransform.YProperty, CreateAnim(fromY, 0, dur, spring));
-                        }
-                        catch { ResetContent(window); }
-                    });
-                }
-            }
-            catch { ResetContent(window); }
-        }
+            => AnimateEntrance(window, durationMs, fromY,
+                translateEase: new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.25 });
 
         public static void AnimateWorkspaceSwitch(FrameworkElement target, int direction, double durationMs = 120)
         {
@@ -256,11 +99,16 @@ namespace GrouvyaDesktop.Services
                 var dur = TimeSpan.FromMilliseconds(durationMs);
                 var trans = new TranslateTransform(fromX, 0);
                 target.RenderTransform = trans;
-                int cacheGen = BeginTransientGpuCache(target);
-                var opAnim = CreateAnim(0.65, 1.0, dur, ease);
-                opAnim.Completed += (_, _) => EndTransientGpuCache(target, cacheGen);
-                trans.BeginAnimation(TranslateTransform.XProperty, CreateAnim(fromX, 0, dur, ease));
-                target.BeginAnimation(UIElement.OpacityProperty, opAnim);
+                int generation = (int)target.GetValue(AnimationGenerationProperty) + 1;
+                target.SetValue(AnimationGenerationProperty, generation);
+                var slide = CreateAnim(fromX, 0, dur, ease);
+                slide.Completed += (_, _) =>
+                {
+                    if ((int)target.GetValue(AnimationGenerationProperty) != generation) return;
+                    trans.BeginAnimation(TranslateTransform.XProperty, null);
+                    target.RenderTransform = Transform.Identity;
+                };
+                trans.BeginAnimation(TranslateTransform.XProperty, slide, HandoffBehavior.SnapshotAndReplace);
             }
             catch { }
         }

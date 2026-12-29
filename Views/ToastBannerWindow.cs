@@ -29,94 +29,183 @@ namespace GrouvyaDesktop.Views
             ShowInTaskbar = false;
             ShowActivated = false;
             ResizeMode = ResizeMode.NoResize;
-            Width = 340;
+            Width = 449;
             SizeToContent = SizeToContent.Height;
 
             bool classic = ThemeEngine.IsClassicRetroMode;
+            string combined = $"{item.AppName} {item.Title} {item.Body}";
+            bool isErr = combined.Contains("error", StringComparison.OrdinalIgnoreCase)
+                      || combined.Contains("fail", StringComparison.OrdinalIgnoreCase)
+                      || combined.Contains("mismatch", StringComparison.OrdinalIgnoreCase)
+                      || combined.Contains("not found", StringComparison.OrdinalIgnoreCase)
+                      || combined.Contains("timeout", StringComparison.OrdinalIgnoreCase)
+                      || combined.Contains("couldn't", StringComparison.OrdinalIgnoreCase)
+                      || combined.Contains("could not", StringComparison.OrdinalIgnoreCase)
+                      || combined.Contains("denied", StringComparison.OrdinalIgnoreCase)
+                      || combined.Contains("unavailable", StringComparison.OrdinalIgnoreCase);
+            bool isWarn = !isErr && (combined.Contains("connecting", StringComparison.OrdinalIgnoreCase)
+                      || combined.Contains("checking", StringComparison.OrdinalIgnoreCase)
+                      || combined.Contains("waiting", StringComparison.OrdinalIgnoreCase)
+                      || combined.Contains("cannot remove", StringComparison.OrdinalIgnoreCase)
+                      || combined.Contains("in use", StringComparison.OrdinalIgnoreCase)
+                      || combined.Contains("no text", StringComparison.OrdinalIgnoreCase)
+                      || combined.Contains("delayed", StringComparison.OrdinalIgnoreCase)
+                      || combined.Contains("paused", StringComparison.OrdinalIgnoreCase)
+                      || combined.Contains("password needed", StringComparison.OrdinalIgnoreCase)
+                      || combined.Contains("limit reached", StringComparison.OrdinalIgnoreCase)
+                      || combined.Contains("unplugged", StringComparison.OrdinalIgnoreCase));
+            bool isNeutral = !isErr && !isWarn && (combined.Contains("disconnected", StringComparison.OrdinalIgnoreCase)
+                      || combined.Contains("unpaired", StringComparison.OrdinalIgnoreCase)
+                      || combined.Contains("stopped", StringComparison.OrdinalIgnoreCase)
+                      || combined.Contains("cancelled", StringComparison.OrdinalIgnoreCase)
+                      || combined.Contains("canceled", StringComparison.OrdinalIgnoreCase)
+                      || combined.Contains("disabled", StringComparison.OrdinalIgnoreCase)
+                      || combined.Contains("forgotten", StringComparison.OrdinalIgnoreCase)
+                      || combined.Contains("unpinned", StringComparison.OrdinalIgnoreCase));
+            bool isOk = !isErr && !isWarn && !isNeutral && (combined.Contains("saved", StringComparison.OrdinalIgnoreCase)
+                      || combined.Contains("copied", StringComparison.OrdinalIgnoreCase)
+                      || combined.Contains("extracted", StringComparison.OrdinalIgnoreCase)
+                      || combined.Contains("exported", StringComparison.OrdinalIgnoreCase)
+                      || combined.Contains("verified", StringComparison.OrdinalIgnoreCase)
+                      || combined.Contains("match", StringComparison.OrdinalIgnoreCase)
+                      || combined.Contains("connected", StringComparison.OrdinalIgnoreCase)
+                      || combined.Contains("paired", StringComparison.OrdinalIgnoreCase)
+                      || combined.Contains("removed", StringComparison.OrdinalIgnoreCase)
+                      || combined.Contains("renamed", StringComparison.OrdinalIgnoreCase)
+                      || combined.Contains("undid", StringComparison.OrdinalIgnoreCase)
+                      || combined.Contains("complete", StringComparison.OrdinalIgnoreCase)
+                      || combined.Contains("enabled", StringComparison.OrdinalIgnoreCase)
+                      || combined.Contains("installed", StringComparison.OrdinalIgnoreCase)
+                      || combined.Contains("updated", StringComparison.OrdinalIgnoreCase)
+                      || combined.Contains("synced", StringComparison.OrdinalIgnoreCase)
+                      || combined.Contains("cleaned", StringComparison.OrdinalIgnoreCase)
+                      || combined.Contains("mounted", StringComparison.OrdinalIgnoreCase)
+                      || combined.Contains("encrypted", StringComparison.OrdinalIgnoreCase)
+                      || combined.Contains("decrypted", StringComparison.OrdinalIgnoreCase)
+                      || combined.Contains("restored", StringComparison.OrdinalIgnoreCase)
+                      || combined.Contains("created", StringComparison.OrdinalIgnoreCase)
+                      || combined.Contains("linked", StringComparison.OrdinalIgnoreCase)
+                      || combined.Contains("pinned", StringComparison.OrdinalIgnoreCase)
+                      || combined.Contains("done", StringComparison.OrdinalIgnoreCase));
+
+            Brush statusBrush = isErr
+                ? ThemeEngine.DangerBrush
+                : isWarn
+                    ? ThemeEngine.WarningBrush
+                    : isOk
+                        ? ThemeEngine.SuccessBrush
+                        : isNeutral
+                            ? ThemeEngine.TextSecondaryBrush
+                            : ThemeEngine.InfoBrush;
+
+            Brush statusTintBrush = isErr
+                ? ThemeEngine.DangerTintBrush
+                : isOk
+                    ? ThemeEngine.SuccessTintBrush
+                    : isNeutral
+                        ? ThemeEngine.SurfaceBrush
+                        : ThemeEngine.InfoTintBrush;
+
+            var subtleBorder = classic
+                ? ThemeEngine.BorderBrush
+                : new SolidColorBrush(Color.FromArgb(82, ThemeEngine.TextSecondaryBrush.Color.R, ThemeEngine.TextSecondaryBrush.Color.G, ThemeEngine.TextSecondaryBrush.Color.B));
+
             var root = new Border
             {
-                CornerRadius = new CornerRadius(classic ? 10 : 14),
+                CornerRadius = new CornerRadius(classic ? 0 : 13),
                 Background = ThemeEngine.PanelBgBrush,
-                BorderBrush = classic ? ThemeEngine.BorderBrush : ThemeEngine.AccentBrush,
-                BorderThickness = new Thickness(classic ? 2 : 1.2),
-                Padding = new Thickness(14, 10, 14, 10),
+                BorderBrush = subtleBorder,
+                BorderThickness = new Thickness(classic ? 2 : 1),
                 Margin = new Thickness(8),
                 Cursor = Cursors.Hand,
+                ClipToBounds = true,
                 Effect = classic
                     ? ThemeEngine.CreateClassicShadowEffect()
                     : new System.Windows.Media.Effects.DropShadowEffect
                     {
                         Color = Colors.Black,
-                        BlurRadius = 18,
-                        ShadowDepth = 4,
-                        Opacity = 0.45
+                        BlurRadius = 22,
+                        ShadowDepth = 6,
+                        Opacity = 0.38
                     }
             };
 
-            var outerGrid = new Grid();
-            outerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            outerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var rootStack = new StackPanel();
+            var contentGrid = new StackPanel { Margin = new Thickness(16, 12, 16, 12) };
 
-            bool isErr = (item.Title + " " + item.Body).Contains("error", StringComparison.OrdinalIgnoreCase)
-                      || (item.Title + " " + item.Body).Contains("fail", StringComparison.OrdinalIgnoreCase)
-                      || (item.Title + " " + item.Body).Contains("cannot", StringComparison.OrdinalIgnoreCase);
-            var accentStrip = new Border
-            {
-                Width = 3,
-                CornerRadius = new CornerRadius(2),
-                Margin = new Thickness(0, 2, 10, 2),
-                Background = isErr ? ThemeEngine.DangerBrush : ThemeEngine.AccentBrush
-            };
-            outerGrid.Children.Add(accentStrip);
+            var header = new Grid { Margin = new Thickness(0, 0, 0, 6) };
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            var stack = new StackPanel();
-            Grid.SetColumn(stack, 1);
-            outerGrid.Children.Add(stack);
-            var header = new Grid { Margin = new Thickness(0, 0, 0, 4) };
-            var appPill = new Border
+            var appLabel = new TextBlock
             {
-                Background = ThemeEngine.SurfaceBrush,
-                CornerRadius = new CornerRadius(6),
-                Padding = new Thickness(7, 2, 7, 2),
-                HorizontalAlignment = HorizontalAlignment.Left,
-                Child = new TextBlock
-                {
-                    Text = item.AppName,
-                    FontSize = 10,
-                    FontWeight = FontWeights.SemiBold,
-                    Foreground = ThemeEngine.AccentBrush
-                }
-            };
-            header.Children.Add(appPill);
-            header.Children.Add(new TextBlock
-            {
-                Text = "✕",
-                FontSize = 10,
+                Text = item.AppName,
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
                 Foreground = ThemeEngine.TextSecondaryBrush,
-                HorizontalAlignment = HorizontalAlignment.Right
-            });
-            stack.Children.Add(header);
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            header.Children.Add(appLabel);
 
-            stack.Children.Add(new TextBlock
+            var timeLabel = new TextBlock
+            {
+                Text = item.Timestamp.ToString("HH:mm"),
+                FontSize = 11,
+                Foreground = ThemeEngine.TextSecondaryBrush,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 10, 0)
+            };
+            Grid.SetColumn(timeLabel, 1);
+            header.Children.Add(timeLabel);
+
+            var closeGlyph = EmptyStateCard.MakeIcon("fm-close.png", 11);
+            closeGlyph.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(closeGlyph, 2);
+            header.Children.Add(closeGlyph);
+            contentGrid.Children.Add(header);
+
+            string toastIconFile = isErr || isWarn ? "fm-warning.png"
+                : isOk ? "fm-check.png"
+                : "fm-props.png";
+            var titleRow = new StackPanel { Orientation = Orientation.Horizontal };
+            var iconBadge = new Border
+            {
+                Width = 26,
+                Height = 26,
+                CornerRadius = new CornerRadius(classic ? 0 : 7),
+                Background = statusTintBrush,
+                Margin = new Thickness(0, 0, 9, 0),
+                VerticalAlignment = VerticalAlignment.Top
+            };
+            var statusImg = EmptyStateCard.MakeIcon(toastIconFile, 14);
+            statusImg.HorizontalAlignment = HorizontalAlignment.Center;
+            statusImg.VerticalAlignment = VerticalAlignment.Center;
+            iconBadge.Child = statusImg;
+            titleRow.Children.Add(iconBadge);
+            titleRow.Children.Add(new TextBlock
             {
                 Text = item.Title,
-                FontSize = 13,
-                FontWeight = FontWeights.Bold,
-                Foreground = ThemeEngine.TextBrush,
-                TextWrapping = TextWrapping.Wrap
+                FontSize = 14.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = statusBrush,
+                TextWrapping = TextWrapping.Wrap,
+                VerticalAlignment = VerticalAlignment.Center,
+                MaxWidth = 362
             });
+            contentGrid.Children.Add(titleRow);
 
             if (!string.IsNullOrWhiteSpace(item.Body))
             {
-                stack.Children.Add(new TextBlock
+                contentGrid.Children.Add(new TextBlock
                 {
                     Text = item.Body,
-                    FontSize = 11.5,
-                    Foreground = ThemeEngine.TextSecondaryBrush,
+                    FontSize = 12.5,
+                    Foreground = ThemeEngine.TextBrush,
                     TextWrapping = TextWrapping.Wrap,
-                    MaxHeight = 52,
+                    MaxHeight = 56,
                     TextTrimming = TextTrimming.CharacterEllipsis,
-                    Margin = new Thickness(0, 2, 0, 0)
+                    Margin = new Thickness(0, 4, 0, 0)
                 });
             }
 
@@ -128,7 +217,7 @@ namespace GrouvyaDesktop.Views
                     FontSize = 11,
                     FontWeight = FontWeights.SemiBold,
                     Padding = new Thickness(10, 4, 10, 4),
-                    Margin = new Thickness(0, 6, 0, 0),
+                    Margin = new Thickness(0, 8, 0, 0),
                     HorizontalAlignment = HorizontalAlignment.Right,
                     Background = ThemeEngine.AccentBrush,
                     Foreground = ThemeEngine.ContrastOnAccentBrush,
@@ -141,14 +230,31 @@ namespace GrouvyaDesktop.Views
                     try { item.ActionCallback(); } catch { }
                     Dismiss();
                 };
-                stack.Children.Add(actionBtn);
+                contentGrid.Children.Add(actionBtn);
             }
 
-            root.Child = outerGrid;
+            rootStack.Children.Add(contentGrid);
+
+            var timeoutBar = new Border
+            {
+                Height = 4,
+                Background = statusBrush,
+                CornerRadius = new CornerRadius(0, 2, 2, 0),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Width = 433
+            };
+            rootStack.Children.Add(timeoutBar);
+
+            root.Child = rootStack;
             Content = root;
 
             _closeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3.5) };
             _closeTimer.Tick += (_, _) => Dismiss();
+            Loaded += (_, _) =>
+            {
+                var shrink = new System.Windows.Media.Animation.DoubleAnimation(433, 0, TimeSpan.FromSeconds(3.5));
+                timeoutBar.BeginAnimation(WidthProperty, shrink);
+            };
 
             MouseLeftButtonUp += (_, _) => Dismiss();
             MouseRightButtonUp += (_, _) => DismissAll();
@@ -193,7 +299,7 @@ namespace GrouvyaDesktop.Views
                 double sx = src?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
                 double sy = src?.CompositionTarget?.TransformToDevice.M22 ?? 1.0;
 
-                double topY = Math.Max((wa.Top / sy) + 6, 86);
+                double topY = Math.Max((wa.Top / sy) + 6, Win32ShellService.EffectiveTopBarHeightDip + 8);
                 foreach (var b in _activeBanners)
                 {
                     b.Left = (wa.Right / sx) - b.Width - 10;
@@ -216,7 +322,7 @@ namespace GrouvyaDesktop.Views
                 _activeBanners.Add(banner);
                 ReflowAll();
 
-                UiAnimationHelper.AnimatePopIn(banner, 125, slideY: -8, startScale: 0.96);
+                UiAnimationHelper.AnimatePopIn(banner, 125, slideY: -8);
                 banner.Show();
                 ReflowAll();
                 banner._closeTimer.Start();

@@ -24,9 +24,14 @@ namespace GrouvyaDesktop.Services
             try
             {
                 using var key = Registry.CurrentUser.OpenSubKey(NightLightKey);
-                if (key?.GetValue("Data") is byte[] data && data.Length > 18)
+                if (key?.GetValue("Data") is byte[] data && data.Length >= 25)
                 {
-                    return data[18] == 0x15;
+                    // Standard CloudStore Night Light ON state has marker 0x15 at [18] and 0x10 0x00 at [23..24].
+                    if (data[18] == 0x15 && data[23] == 0x10 && data[24] == 0x00) return true;
+                    if (data[18] == 0x13) return false;
+                    // Scheduled CloudStore blobs can place the 0x10 0x00 marker later in the payload.
+                    for (int i = 20; i < data.Length - 2; i++)
+                        if (data[i] == 0xCF && data[i + 1] == 0x28 && data[i + 2] == 0x01) return true;
                 }
             }
             catch { }
@@ -38,38 +43,45 @@ namespace GrouvyaDesktop.Services
             try
             {
                 using var key = Registry.CurrentUser.OpenSubKey(NightLightKey, writable: true);
-                if (key?.GetValue("Data") is byte[] data && data.Length > 24)
+                if (key?.GetValue("Data") is byte[] data && data.Length >= 25)
                 {
-                    bool currentlyOn = data[18] == 0x15;
-                    byte[] next = new byte[currentlyOn ? data.Length - 2 : data.Length + 2];
-                    if (currentlyOn)
+                    // Only mutate known, unscheduled CloudStore blob layouts; when Night Light
+                    // scheduling is enabled, header offsets shift and blind byte-splicing corrupts it.
+                    bool isKnownOn = data[18] == 0x15 && data[23] == 0x10 && data[24] == 0x00;
+                    bool isKnownOff = data[18] == 0x13 && !(data[23] == 0x10 && data[24] == 0x00);
+                    if (isKnownOn || isKnownOff)
                     {
-                        // Turn OFF: byte[18] = 0x13, remove bytes 23..24 (0x10, 0x00)
-                        Array.Copy(data, 0, next, 0, 23);
-                        Array.Copy(data, 25, next, 23, data.Length - 25);
-                        next[18] = 0x13;
+                        bool currentlyOn = isKnownOn;
+                        byte[] next = new byte[currentlyOn ? data.Length - 2 : data.Length + 2];
+                        if (currentlyOn)
+                        {
+                            // Turn OFF: byte[18] = 0x13, remove bytes 23..24 (0x10, 0x00)
+                            Array.Copy(data, 0, next, 0, 23);
+                            Array.Copy(data, 25, next, 23, data.Length - 25);
+                            next[18] = 0x13;
+                        }
+                        else
+                        {
+                            // Turn ON: byte[18] = 0x15, insert (0x10, 0x00) at 23
+                            Array.Copy(data, 0, next, 0, 23);
+                            next[18] = 0x15;
+                            next[23] = 0x10;
+                            next[24] = 0x00;
+                            Array.Copy(data, 23, next, 25, data.Length - 23);
+                        }
+                        for (int i = 10; i < 15; i++)
+                        {
+                            if (next[i] != 0xFF) { next[i]++; break; }
+                        }
+                        key.SetValue("Data", next, RegistryValueKind.Binary);
+                        return !currentlyOn;
                     }
-                    else
-                    {
-                        // Turn ON: byte[18] = 0x15, insert (0x10, 0x00) at 23
-                        Array.Copy(data, 0, next, 0, 23);
-                        next[18] = 0x15;
-                        next[23] = 0x10;
-                        next[24] = 0x00;
-                        Array.Copy(data, 23, next, 25, data.Length - 23);
-                    }
-                    for (int i = 10; i < 15; i++)
-                    {
-                        if (next[i] != 0xFF) { next[i]++; break; }
-                    }
-                    key.SetValue("Data", next, RegistryValueKind.Binary);
-                    return !currentlyOn;
                 }
             }
             catch { }
 
             Win32ShellService.OpenWindowsSettings("ms-settings:nightlight");
-            return false;
+            return IsNightLightEnabled();
         }
 
         public static bool IsNearbySharingEnabled()

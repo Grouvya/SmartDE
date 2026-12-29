@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Smart DE Files"
         Width="1220" Height="740"
-        MinWidth="760" MinHeight="480"
+        MinWidth="640" MinHeight="320"
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"
@@ -131,7 +131,7 @@
                         <Border Background="{TemplateBinding Background}"
                                 BorderBrush="{TemplateBinding BorderBrush}"
                                 BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="10"
+                                CornerRadius="{DynamicResource PillCornerRadius}"
                                 Padding="{TemplateBinding Padding}">
                             <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Cycle"/>
                         </Border>
@@ -166,7 +166,7 @@
                                    Focusable="False" PopupAnimation="Fade">
                                 <Border Background="{DynamicResource SurfaceBrush}"
                                         BorderBrush="{DynamicResource BorderBrush}"
-                                        BorderThickness="1" CornerRadius="10" Padding="4">
+                                        BorderThickness="1" CornerRadius="{DynamicResource PillCornerRadius}" Padding="4">
                                     <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Cycle"/>
                                 </Border>
                             </Popup>
@@ -200,7 +200,7 @@
             </Setter>
         </Style>
 
-        <!-- Minimal Themed ScrollBar -->
+        <!-- Minimal Ember Themed ScrollBar with Hover state -->
         <Style TargetType="ScrollBar">
             <Setter Property="Width" Value="8"/>
             <Setter Property="MinWidth" Value="8"/>
@@ -214,7 +214,15 @@
                                     <Thumb>
                                         <Thumb.Template>
                                             <ControlTemplate TargetType="Thumb">
-                                                <Border Background="{DynamicResource BorderBrush}" CornerRadius="4" Margin="1"/>
+                                                <Border x:Name="ThumbBd" Background="{DynamicResource ThemeScrollThumbBrush}" CornerRadius="4" Margin="1"/>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="ThumbBd" Property="Background" Value="{DynamicResource ThemeScrollThumbHoverBrush}"/>
+                                                    </Trigger>
+                                                    <Trigger Property="IsDragging" Value="True">
+                                                        <Setter TargetName="ThumbBd" Property="Background" Value="{DynamicResource ThemeAccentBrush}"/>
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
                                             </ControlTemplate>
                                         </Thumb.Template>
                                     </Thumb>
@@ -236,24 +244,23 @@
 
     <Border x:Name="OuterShell"
             Margin="4"
-            CornerRadius="14"
+            CornerRadius="{DynamicResource CardCornerRadius}"
             Background="{DynamicResource BlendedBgBrush}"
             BorderBrush="{DynamicResource BorderBrush}"
             BorderThickness="1.2">
         <Grid>
             <Grid.RowDefinitions>
-                <RowDefinition Height="Auto"/> <!-- Title Bar -->
-                <RowDefinition Height="Auto"/> <!-- Tab Strip -->
+                <RowDefinition Height="Auto"/> <!-- Title Bar + Merged Tabs (#4) -->
                 <RowDefinition Height="Auto"/> <!-- Navigation + Address + Search -->
                 <RowDefinition Height="Auto"/> <!-- Action Toolbar (wraps cleanly, no hidden buttons) -->
                 <RowDefinition Height="*"/>    <!-- Main Split: Sidebar | Files | Secondary | Preview -->
-                <RowDefinition Height="Auto"/> <!-- Status Bar -->
+                <RowDefinition Height="Auto"/> <!-- Status Bar + Inline Actions (#4) -->
             </Grid.RowDefinitions>
 
-            <!-- 1. Title Bar -->
+            <!-- 1. Title Bar with Merged Tabs (#4) -->
             <Border x:Name="TitleBar"
                     Grid.Row="0"
-                    MinHeight="42"
+                    MinHeight="44"
                     Padding="0,5"
                     Background="{DynamicResource SurfaceBrush}"
                     BorderBrush="{DynamicResource BorderBrush}"
@@ -267,7 +274,7 @@
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
 
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0">
                         <Image Source="pack://application:,,,/Assets/FileManager/fm-app.png"
                                Width="20" Height="20" VerticalAlignment="Center" Margin="0,0,8,0"
                                RenderOptions.BitmapScalingMode="HighQuality" IsHitTestVisible="False"/>
@@ -278,67 +285,81 @@
                                    IsHitTestVisible="False"/>
                         <Border x:Name="ExplorerBadge"
                                 WindowChrome.IsHitTestVisibleInChrome="True"
-                                Margin="10,0,0,0" Padding="8,2" CornerRadius="10"
+                                Margin="10,0,0,0" Padding="8,2" CornerRadius="{DynamicResource PillCornerRadius}"
                                 BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
                                 Background="{DynamicResource BlendedBgBrush}"
                                 VerticalAlignment="Center" Cursor="Hand"
                                 MouseLeftButtonUp="BtnReplaceExplorer_Click"
                                 ToolTip="Click to toggle replacing Windows Explorer with Smart DE Files">
-                            <TextBlock x:Name="TxtExplorerBadge"
-                                       Text="Default Explorer: Off"
-                                       FontSize="11" FontWeight="SemiBold"
-                                       Foreground="{DynamicResource TextSecondaryBrush}"/>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Image Source="pack://application:,,,/Assets/FileManager/fm-folder.png" Width="12" Height="12" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                <TextBlock x:Name="TxtExplorerBadge"
+                                           Text="Default Explorer: Off"
+                                           FontSize="11" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextSecondaryBrush}"/>
+                            </StackPanel>
                         </Border>
                         <Border x:Name="GitBranchBadge"
                                 Visibility="Collapsed"
-                                Margin="8,0,0,0" Padding="8,2" CornerRadius="10"
+                                Margin="8,0,0,0" Padding="8,2" CornerRadius="{DynamicResource PillCornerRadius}"
                                 BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1"
                                 Background="{DynamicResource BlendedBgBrush}"
                                 VerticalAlignment="Center">
-                            <TextBlock x:Name="TxtGitBranch"
-                                       Text="🌿 main"
-                                       FontSize="11" FontWeight="SemiBold"
-                                       Foreground="{DynamicResource TextBrush}"/>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Image Source="pack://application:,,,/Assets/FileManager/fm-git.png" Width="12" Height="12" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                <TextBlock x:Name="TxtGitBranch"
+                                           Text="main"
+                                           FontSize="11" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextBrush}"
+                                           VerticalAlignment="Center"/>
+                            </StackPanel>
                         </Border>
                     </StackPanel>
 
+                    <DockPanel Grid.Column="1" VerticalAlignment="Center" Margin="4,0,10,0"
+                               WindowChrome.IsHitTestVisibleInChrome="True">
+                        <Button DockPanel.Dock="Right"
+                                Style="{StaticResource FmBtn}"
+                                Padding="8,4"
+                                Click="BtnNewTab_Click"
+                                ToolTip="New Tab (Ctrl+T)">
+                            <Image Source="pack://application:,,,/Assets/FileManager/fm-plus.png" Width="12" Height="12" RenderOptions.BitmapScalingMode="HighQuality"/>
+                        </Button>
+                        <Button x:Name="BtnTabPresets" DockPanel.Dock="Right"
+                                Style="{StaticResource FmBtn}"
+                                Padding="8,3" FontSize="11" Margin="4,0,4,0"
+                                Click="BtnTabPresets_Click"
+                                ToolTip="Save or load Tab Workspace presets">
+                            <StackPanel Orientation="Horizontal">
+                                <Image Source="pack://application:,,,/Assets/FileManager/fm-star.png" Width="12" Height="12" Margin="0,0,4,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                <TextBlock Text="Presets" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                        <ScrollViewer x:Name="TabStripScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                            <StackPanel x:Name="TabStripPanel" Orientation="Horizontal"/>
+                        </ScrollViewer>
+                    </DockPanel>
+
                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center"
                                 WindowChrome.IsHitTestVisibleInChrome="True">
-                        <Button x:Name="BtnMin" Content="─" Width="30" Height="28" Margin="2,0"
-                                Style="{StaticResource FmBtn}" Padding="0" Click="BtnMin_Click" ToolTip="Minimize"/>
-                        <Button x:Name="BtnMax" Content="□" Width="30" Height="28" Margin="2,0"
-                                Style="{StaticResource FmBtn}" Padding="0" Click="BtnMax_Click" ToolTip="Maximize / Restore"/>
-                        <Button x:Name="BtnClose" Content="✕" Width="30" Height="28" Margin="2,0,0,0"
-                                Style="{StaticResource FmBtn}" Padding="0" Click="BtnClose_Click" ToolTip="Close"/>
+                        <Button x:Name="BtnMin" Width="30" Height="28" Margin="2,0"
+                                Style="{StaticResource FmBtn}" Padding="0" Click="BtnMin_Click" ToolTip="Minimize">
+                            <Image Source="pack://application:,,,/Assets/FileManager/fm-minimize.png" Width="12" Height="12" RenderOptions.BitmapScalingMode="HighQuality"/>
+                        </Button>
+                        <Button x:Name="BtnMax" Width="30" Height="28" Margin="2,0"
+                                Style="{StaticResource FmBtn}" Padding="0" Click="BtnMax_Click" ToolTip="Maximize / Restore">
+                            <Image x:Name="IconMax" Source="pack://application:,,,/Assets/FileManager/fm-maximize.png" Width="12" Height="12" RenderOptions.BitmapScalingMode="HighQuality"/>
+                        </Button>
+                        <Button x:Name="BtnClose" Width="30" Height="28" Margin="2,0,0,0"
+                                Style="{StaticResource FmBtn}" Padding="0" Click="BtnClose_Click" ToolTip="Close">
+                            <Image Source="pack://application:,,,/Assets/FileManager/fm-close.png" Width="12" Height="12" RenderOptions.BitmapScalingMode="HighQuality"/>
+                        </Button>
                     </StackPanel>
                 </Grid>
             </Border>
 
-            <!-- 2. Tab Strip -->
+            <!-- 2. Navigation + Breadcrumb/Address + Search -->
             <Border Grid.Row="1"
-                    Background="{DynamicResource BlendedBgBrush}"
-                    BorderBrush="{DynamicResource BorderBrush}"
-                    BorderThickness="0,0,0,1"
-                    Padding="10,4">
-                <DockPanel>
-                    <Button DockPanel.Dock="Right" Content="+ Tab"
-                            Style="{StaticResource FmBtn}"
-                            Padding="10,3" FontSize="11.5"
-                            Click="BtnNewTab_Click"
-                            ToolTip="New Tab (Ctrl+T)"/>
-                    <Button x:Name="BtnTabPresets" DockPanel.Dock="Right" Content="Presets"
-                            Style="{StaticResource FmBtn}"
-                            Padding="9,3" FontSize="11.5" Margin="0,0,6,0"
-                            Click="BtnTabPresets_Click"
-                            ToolTip="Save or load Tab Workspace presets"/>
-                    <ScrollViewer x:Name="TabStripScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
-                        <StackPanel x:Name="TabStripPanel" Orientation="Horizontal"/>
-                    </ScrollViewer>
-                </DockPanel>
-            </Border>
-
-            <!-- 3. Navigation + Breadcrumb/Address + Search -->
-            <Border Grid.Row="2"
                     Background="{DynamicResource SurfaceBrush}"
                     BorderBrush="{DynamicResource BorderBrush}"
                     BorderThickness="0,0,0,1"
@@ -347,19 +368,27 @@
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="270"/>
+                        <ColumnDefinition Width="300"/>
                     </Grid.ColumnDefinitions>
 
                     <!-- Nav buttons (right-click Back/Forward for History) -->
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0">
-                        <Button x:Name="BtnBack" Content="←" Style="{StaticResource FmNavBtn}" Margin="0,0,4,0"
-                                Click="BtnBack_Click" MouseRightButtonUp="BtnBack_RightClick" ToolTip="Back (Alt+Left) • Right-click for history"/>
-                        <Button x:Name="BtnForward" Content="→" Style="{StaticResource FmNavBtn}" Margin="0,0,4,0"
-                                Click="BtnForward_Click" MouseRightButtonUp="BtnForward_RightClick" ToolTip="Forward (Alt+Right) • Right-click for history"/>
-                        <Button x:Name="BtnUp" Content="↑" Style="{StaticResource FmNavBtn}" Margin="0,0,4,0"
-                                Click="BtnUp_Click" ToolTip="Up one folder (Alt+Up)"/>
-                        <Button x:Name="BtnRefresh" Content="↻" Style="{StaticResource FmNavBtn}"
-                                Click="BtnRefresh_Click" ToolTip="Refresh (F5)"/>
+                        <Button x:Name="BtnBack" Style="{StaticResource FmNavBtn}" Margin="0,0,4,0"
+                                Click="BtnBack_Click" MouseRightButtonUp="BtnBack_RightClick" ToolTip="Back (Alt+Left) • Right-click for history">
+                            <Image Source="pack://application:,,,/Assets/FileManager/fm-arrow-left.png" Width="13" Height="13" RenderOptions.BitmapScalingMode="HighQuality"/>
+                        </Button>
+                        <Button x:Name="BtnForward" Style="{StaticResource FmNavBtn}" Margin="0,0,4,0"
+                                Click="BtnForward_Click" MouseRightButtonUp="BtnForward_RightClick" ToolTip="Forward (Alt+Right) • Right-click for history">
+                            <Image Source="pack://application:,,,/Assets/FileManager/fm-arrow-right.png" Width="13" Height="13" RenderOptions.BitmapScalingMode="HighQuality"/>
+                        </Button>
+                        <Button x:Name="BtnUp" Style="{StaticResource FmNavBtn}" Margin="0,0,4,0"
+                                Click="BtnUp_Click" ToolTip="Up one folder (Alt+Up)">
+                            <Image Source="pack://application:,,,/Assets/FileManager/fm-arrow-up.png" Width="13" Height="13" RenderOptions.BitmapScalingMode="HighQuality"/>
+                        </Button>
+                        <Button x:Name="BtnRefresh" Style="{StaticResource FmNavBtn}"
+                                Click="BtnRefresh_Click" ToolTip="Refresh (F5)">
+                            <Image Source="pack://application:,,,/Assets/FileManager/fm-sync.png" Width="13" Height="13" RenderOptions.BitmapScalingMode="HighQuality"/>
+                        </Button>
                     </StackPanel>
 
                     <!-- Address / Breadcrumb Bar -->
@@ -397,18 +426,24 @@
                                      LostFocus="TxtAddress_LostFocus"/>
 
                             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                <Button x:Name="BtnCopyPath" Content="📋"
+                                <Button x:Name="BtnCopyPath"
                                         Style="{StaticResource FmBtn}" BorderThickness="0"
-                                        Padding="6,2" FontSize="11.5"
-                                        Click="BtnCopyPath_Click" ToolTip="Copy current folder path (Ctrl+Shift+C)"/>
-                                <Button x:Name="BtnEditPath" Content="✎"
+                                        Padding="6,3"
+                                        Click="BtnCopyPath_Click" ToolTip="Copy current folder path (Ctrl+Shift+C)">
+                                    <Image Source="pack://application:,,,/Assets/FileManager/fm-copy.png" Width="13" Height="13" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                </Button>
+                                <Button x:Name="BtnEditPath"
                                         Style="{StaticResource FmBtn}" BorderThickness="0"
-                                        Padding="6,2" FontSize="12"
-                                        Click="BtnEditPath_Click" ToolTip="Edit path (Ctrl+L)"/>
-                                <Button x:Name="BtnBookmark" Content="☆"
+                                        Padding="6,3"
+                                        Click="BtnEditPath_Click" ToolTip="Edit path (Ctrl+L)">
+                                    <Image Source="pack://application:,,,/Assets/FileManager/fm-rename.png" Width="13" Height="13" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                </Button>
+                                <Button x:Name="BtnBookmark"
                                         Style="{StaticResource FmBtn}" BorderThickness="0"
-                                        Padding="6,2" FontSize="13"
-                                        Click="BtnBookmark_Click" ToolTip="Pin/Unpin folder to Quick Access"/>
+                                        Padding="6,2"
+                                        Click="BtnBookmark_Click" ToolTip="Pin/Unpin folder to Quick Access">
+                                    <Image x:Name="IconBookmark" Source="pack://application:,,,/Assets/FileManager/fm-star-outline.png" Width="13" Height="13" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                </Button>
                             </StackPanel>
                         </Grid>
                     </Border>
@@ -446,27 +481,39 @@
                                        Foreground="{DynamicResource TextSecondaryBrush}"
                                        VerticalAlignment="Center"
                                        IsHitTestVisible="False"/>
-                            <Button x:Name="BtnClearSearch" Grid.Column="2" Content="✕"
+                            <Button x:Name="BtnClearSearch" Grid.Column="2"
                                     Style="{StaticResource FmBtn}" BorderThickness="0"
-                                    Padding="4,1" FontSize="10" Visibility="Collapsed"
-                                    Click="BtnClearSearch_Click"/>
-                            <Button x:Name="BtnDeepSearch" Grid.Column="3" Content="Sub"
+                                    Padding="4,2" Visibility="Collapsed"
+                                    Click="BtnClearSearch_Click" ToolTip="Clear search">
+                                <Image Source="pack://application:,,,/Assets/FileManager/fm-close.png" Width="10" Height="10" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            </Button>
+                            <Button x:Name="BtnDeepSearch" Grid.Column="3"
                                     Style="{StaticResource FmBtn}" BorderThickness="1"
                                     Padding="6,2" FontSize="10.5" Margin="4,0,0,0"
                                     Click="BtnDeepSearch_Click"
-                                    ToolTip="Toggle recursive subfolder filename search"/>
-                            <Button x:Name="BtnContentSearch" Grid.Column="4" Content="In"
+                                    ToolTip="Toggle recursive subfolder filename search">
+                                <StackPanel Orientation="Horizontal">
+                                    <Image Source="pack://application:,,,/Assets/FileManager/fm-subfolder.png" Width="12" Height="12" Margin="0,0,3,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                    <TextBlock Text="Sub" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="BtnContentSearch" Grid.Column="4"
                                     Style="{StaticResource FmBtn}" BorderThickness="1"
                                     Padding="6,2" FontSize="10.5" Margin="4,0,0,0"
                                     Click="BtnContentSearch_Click"
-                                    ToolTip="Search inside text &amp; code files (Grep)"/>
+                                    ToolTip="Search inside text &amp; code files (Grep)">
+                                <StackPanel Orientation="Horizontal">
+                                    <Image Source="pack://application:,,,/Assets/FileManager/fm-grep.png" Width="12" Height="12" Margin="0,0,3,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                    <TextBlock Text="In" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
                         </Grid>
                     </Border>
                 </Grid>
             </Border>
 
             <!-- 4. Action Toolbar (Content-Aware WrapPanel so all buttons stay visible without hiding) -->
-            <Border Grid.Row="3"
+            <Border Grid.Row="2"
                     Background="{DynamicResource BlendedBgBrush}"
                     BorderBrush="{DynamicResource BorderBrush}"
                     BorderThickness="0,0,0,1"
@@ -477,8 +524,30 @@
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
 
+                    <!-- Dedicated Recycle Bin Toolbar (#269) -->
+                    <WrapPanel x:Name="RecycleOpsPanel" Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0" Visibility="Collapsed">
+                        <Button Style="{StaticResource FmAccentBtn}" Margin="0,2,6,2" Padding="12,5" Click="BtnRecycleRestore_Click" ToolTip="Restore selected items from Recycle Bin">
+                            <StackPanel Orientation="Horizontal">
+                                <Image Source="pack://application:,,,/Assets/FileManager/fm-restore.png" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                <TextBlock Text="Restore" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource FmBtn}" Margin="0,2,6,2" Padding="12,5" Foreground="{DynamicResource ThemeDangerBrush}" Click="BtnDelete_Click" ToolTip="Permanently delete selected items">
+                            <StackPanel Orientation="Horizontal">
+                                <Image Source="pack://application:,,,/Assets/FileManager/fm-delete-perm.png" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                <TextBlock Text="Delete permanently" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource FmBtn}" Margin="0,2,6,2" Padding="12,5" Foreground="{DynamicResource ThemeDangerBrush}" Click="BtnRecycleEmpty_Click" ToolTip="Empty Recycle Bin">
+                            <StackPanel Orientation="Horizontal">
+                                <Image Source="pack://application:,,,/Assets/FileManager/fm-trash.png" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                <TextBlock Text="Empty Recycle Bin" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                    </WrapPanel>
+
                     <!-- Left side file operations -->
-                    <WrapPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0">
+                    <WrapPanel x:Name="StandardOpsPanel" Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0">
                         <Button x:Name="BtnNewFolder" Style="{StaticResource FmAccentBtn}" Margin="0,2,5,2"
                                 Click="BtnNewFolder_Click" ToolTip="New Folder (Ctrl+Shift+N)">
                             <StackPanel Orientation="Horizontal">
@@ -572,10 +641,20 @@
                                 <TextBlock Text="Props" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Button>
-                        <Button x:Name="BtnStorageMap" Content="📊 Storage" Style="{StaticResource FmBtn}" Margin="0,2,4,2"
-                                Click="BtnStorageMap_Click" ToolTip="Disk Space Analyzer for current folder"/>
-                        <Button x:Name="BtnFindDupes" Content="⧉ Dupes" Style="{StaticResource FmBtn}" Margin="0,2,0,2"
-                                Click="BtnFindDupes_Click" ToolTip="Find Duplicate Files by SHA-256 hash"/>
+                        <Button x:Name="BtnStorageMap" Style="{StaticResource FmBtn}" Margin="0,2,4,2"
+                                Click="BtnStorageMap_Click" ToolTip="Disk Space Analyzer for current folder">
+                            <StackPanel Orientation="Horizontal">
+                                <Image Source="pack://application:,,,/Assets/FileManager/fm-chart.png" Width="14" Height="14" Margin="0,0,4,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                <TextBlock Text="Storage" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="BtnFindDupes" Style="{StaticResource FmBtn}" Margin="0,2,0,2"
+                                Click="BtnFindDupes_Click" ToolTip="Find Duplicate Files by SHA-256 hash">
+                            <StackPanel Orientation="Horizontal">
+                                <Image Source="pack://application:,,,/Assets/FileManager/fm-dupes.png" Width="14" Height="14" Margin="0,0,4,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                <TextBlock Text="Dupes" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
                     </WrapPanel>
 
                     <!-- Right side view/sort/options -->
@@ -583,12 +662,27 @@
                         <Slider x:Name="SliderIconSize" Width="64" Minimum="32" Maximum="96" Value="48"
                                 VerticalAlignment="Center" Margin="0,2,6,2" Visibility="Collapsed"
                                 ValueChanged="SliderIconSize_ValueChanged" ToolTip="Grid icon / thumbnail size"/>
-                        <Button x:Name="BtnSort" Content="⇅ Sort: Name ↑" Style="{StaticResource FmBtn}"
-                                Margin="0,2,4,2" Click="BtnSort_Click" ToolTip="Sort items"/>
-                        <Button x:Name="BtnViewMode" Content="☰ Details" Style="{StaticResource FmBtn}"
-                                Margin="0,2,4,2" Click="BtnViewMode_Click" ToolTip="Switch Details / Grid Icons view"/>
-                        <Button x:Name="BtnHidden" Content="👁 Hidden" Style="{StaticResource FmBtn}"
-                                Margin="0,2,4,2" Click="BtnHidden_Click" ToolTip="Toggle Hidden &amp; System Files"/>
+                        <Button x:Name="BtnSort" Style="{StaticResource FmBtn}"
+                                Margin="0,2,4,2" Click="BtnSort_Click" ToolTip="Sort items">
+                            <StackPanel Orientation="Horizontal">
+                                <Image Source="pack://application:,,,/Assets/FileManager/fm-sort.png" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                <TextBlock x:Name="TxtSortBtn" Text="Sort: Name ↑" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="BtnViewMode" Style="{StaticResource FmBtn}"
+                                Margin="0,2,4,2" Click="BtnViewMode_Click" ToolTip="Switch Details / Grid Icons view">
+                            <StackPanel Orientation="Horizontal">
+                                <Image x:Name="IconViewMode" Source="pack://application:,,,/Assets/FileManager/fm-list.png" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                <TextBlock x:Name="TxtViewModeBtn" Text="Details" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="BtnHidden" Style="{StaticResource FmBtn}"
+                                Margin="0,2,4,2" Click="BtnHidden_Click" ToolTip="Toggle Hidden &amp; System Files">
+                            <StackPanel Orientation="Horizontal">
+                                <Image Source="pack://application:,,,/Assets/FileManager/fm-eye-off.png" Width="14" Height="14" Margin="0,0,4,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                <TextBlock Text="Hidden" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
                         <Button x:Name="BtnSplitPane" Style="{StaticResource FmBtn}"
                                 Margin="0,2,4,2" Click="BtnSplitPane_Click" ToolTip="Toggle Dual-Pane Split View (F3)">
                             <StackPanel Orientation="Horizontal">
@@ -596,16 +690,21 @@
                                 <TextBlock Text="Split" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Button>
-                        <Button x:Name="BtnPreviewToggle" Content="◧ Preview" Style="{StaticResource FmBtn}" Margin="0,2,0,2"
-                                Click="BtnPreviewToggle_Click" ToolTip="Toggle Preview Pane"/>
+                        <Button x:Name="BtnPreviewToggle" Style="{StaticResource FmBtn}" Margin="0,2,0,2"
+                                Click="BtnPreviewToggle_Click" ToolTip="Toggle Preview Pane">
+                            <StackPanel Orientation="Horizontal">
+                                <Image Source="pack://application:,,,/Assets/FileManager/fm-preview.png" Width="14" Height="14" Margin="0,0,4,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                <TextBlock Text="Preview" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
                     </WrapPanel>
                 </Grid>
             </Border>
 
             <!-- 5. Main Split Area -->
-            <Grid Grid.Row="4">
+            <Grid Grid.Row="3">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="225" MinWidth="165" MaxWidth="340"/>
+                    <ColumnDefinition x:Name="SidebarCol" Width="225" MinWidth="64" MaxWidth="340"/>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition x:Name="SecondaryCol" Width="0"/>
@@ -620,41 +719,71 @@
                         Padding="8,10">
                     <ScrollViewer VerticalScrollBarVisibility="Auto">
                         <StackPanel x:Name="SidebarPanel">
-                            <TextBlock Text="QUICK ACCESS" FontSize="10.5" FontWeight="Bold"
-                                       Foreground="{DynamicResource TextSecondaryBrush}" Margin="8,0,0,6"/>
+                            <StackPanel Orientation="Horizontal" Margin="8,0,0,6">
+                                <Image Source="pack://application:,,,/Assets/FileManager/fm-home.png" Width="12" Height="12" Margin="0,0,5,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                <TextBlock Text="QUICK ACCESS" FontSize="10.5" FontWeight="Bold" VerticalAlignment="Center"
+                                           Foreground="{DynamicResource TextSecondaryBrush}"/>
+                            </StackPanel>
                             <StackPanel x:Name="QuickAccessPanel"/>
 
-                            <TextBlock x:Name="BookmarksHeader" Text="PINNED QUICK ACCESS" FontSize="10.5" FontWeight="Bold"
-                                       Foreground="{DynamicResource TextSecondaryBrush}" Margin="8,12,0,6"
-                                       Visibility="Collapsed"/>
+                            <StackPanel x:Name="BookmarksHeader" Orientation="Horizontal" Margin="8,12,0,6" Visibility="Collapsed">
+                                <Image Source="pack://application:,,,/Assets/FileManager/fm-star.png" Width="12" Height="12" Margin="0,0,5,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                <TextBlock Text="PINNED QUICK ACCESS" FontSize="10.5" FontWeight="Bold" VerticalAlignment="Center"
+                                           Foreground="{DynamicResource TextSecondaryBrush}"/>
+                            </StackPanel>
                             <StackPanel x:Name="BookmarksPanel"/>
 
-                            <TextBlock Text="THIS PC &amp; DRIVES" FontSize="10.5" FontWeight="Bold"
-                                       Foreground="{DynamicResource TextSecondaryBrush}" Margin="8,12,0,6"/>
+                            <StackPanel Orientation="Horizontal" Margin="8,12,0,6">
+                                <Image Source="pack://application:,,,/Assets/FileManager/fm-pc.png" Width="12" Height="12" Margin="0,0,5,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                <TextBlock Text="THIS PC &amp; DRIVES" FontSize="10.5" FontWeight="Bold" VerticalAlignment="Center"
+                                           Foreground="{DynamicResource TextSecondaryBrush}"/>
+                            </StackPanel>
                             <StackPanel x:Name="DrivesPanel"/>
 
-                            <TextBlock Text="TAGS" FontSize="10.5" FontWeight="Bold"
-                                       Foreground="{DynamicResource TextSecondaryBrush}" Margin="8,12,0,6"/>
+                            <StackPanel Orientation="Horizontal" Margin="8,12,0,6">
+                                <Image Source="pack://application:,,,/Assets/FileManager/fm-tag.png" Width="12" Height="12" Margin="0,0,5,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                <TextBlock Text="TAGS" FontSize="10.5" FontWeight="Bold" VerticalAlignment="Center"
+                                           Foreground="{DynamicResource TextSecondaryBrush}"/>
+                            </StackPanel>
                             <StackPanel x:Name="TagsPanel"/>
 
                             <DockPanel Margin="8,12,4,6">
-                                <Button DockPanel.Dock="Right" Content="+ Filter" Style="{StaticResource FmBtn}"
-                                        Padding="6,1" FontSize="10" Click="BtnAddSmartFilter_Click" ToolTip="Create a Saved Smart Search Filter"/>
-                                <TextBlock Text="SMART FILTERS" FontSize="10.5" FontWeight="Bold" VerticalAlignment="Center"
-                                           Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                <Button DockPanel.Dock="Right" Style="{StaticResource FmBtn}"
+                                        Padding="6,2" FontSize="10" Click="BtnAddSmartFilter_Click" ToolTip="Create a Saved Smart Search Filter">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Image Source="pack://application:,,,/Assets/FileManager/fm-filter.png" Width="11" Height="11" Margin="0,0,4,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                        <TextBlock Text="Filter" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Button>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Image Source="pack://application:,,,/Assets/FileManager/fm-filter.png" Width="12" Height="12" Margin="0,0,5,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                    <TextBlock Text="SMART FILTERS" FontSize="10.5" FontWeight="Bold" VerticalAlignment="Center"
+                                               Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                </StackPanel>
                             </DockPanel>
                             <StackPanel x:Name="SmartFiltersPanel"/>
 
                             <DockPanel Margin="8,12,4,6">
-                                <Button DockPanel.Dock="Right" Content="+ UNC" Style="{StaticResource FmBtn}"
-                                        Padding="6,1" FontSize="10" Click="BtnConnectNetwork_Click" ToolTip="Connect to UNC Network Share (\\server\share)"/>
-                                <TextBlock Text="NETWORK" FontSize="10.5" FontWeight="Bold" VerticalAlignment="Center"
-                                           Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                <Button DockPanel.Dock="Right" Style="{StaticResource FmBtn}"
+                                        Padding="6,2" FontSize="10" Click="BtnConnectNetwork_Click" ToolTip="Connect to UNC Network Share (\\server\share)">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Image Source="pack://application:,,,/Assets/FileManager/fm-network.png" Width="11" Height="11" Margin="0,0,4,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                        <TextBlock Text="UNC" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Button>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Image Source="pack://application:,,,/Assets/FileManager/fm-network.png" Width="12" Height="12" Margin="0,0,5,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                    <TextBlock Text="NETWORK" FontSize="10.5" FontWeight="Bold" VerticalAlignment="Center"
+                                               Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                </StackPanel>
                             </DockPanel>
                             <StackPanel x:Name="NetworkPanel"/>
 
-                            <TextBlock Text="FOLDER TREE" FontSize="10.5" FontWeight="Bold"
-                                       Foreground="{DynamicResource TextSecondaryBrush}" Margin="8,12,0,6"/>
+                            <StackPanel Orientation="Horizontal" Margin="8,12,0,6">
+                                <Image Source="pack://application:,,,/Assets/FileManager/fm-folder.png" Width="12" Height="12" Margin="0,0,5,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                <TextBlock Text="FOLDER TREE" FontSize="10.5" FontWeight="Bold" VerticalAlignment="Center"
+                                           Foreground="{DynamicResource TextSecondaryBrush}"/>
+                            </StackPanel>
                             <TreeView x:Name="FolderTree"
                                       Background="Transparent"
                                       BorderThickness="0"
@@ -759,7 +888,7 @@
                                                          Background="{DynamicResource BlendedBgBrush}"
                                                          Foreground="{DynamicResource TextBrush}"
                                                          CaretBrush="{DynamicResource TextBrush}"
-                                                         BorderBrush="{DynamicResource AccentBrush}"
+                                                         BorderBrush="{DynamicResource ThemeFocusBrush}"
                                                          Loaded="InlineRenameBox_Loaded"
                                                          KeyDown="InlineRenameBox_KeyDown"
                                                          LostFocus="InlineRenameBox_LostFocus"/>
@@ -822,7 +951,7 @@
                                 <Setter Property="Template">
                                     <Setter.Value>
                                         <ControlTemplate TargetType="ListBoxItem">
-                                            <Border x:Name="TileBd" MinWidth="96" CornerRadius="10"
+                                            <Border x:Name="TileBd" MinWidth="96" CornerRadius="{DynamicResource PillCornerRadius}"
                                                     Padding="8" Background="Transparent"
                                                     BorderBrush="Transparent" BorderThickness="1">
                                                 <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
@@ -866,7 +995,7 @@
                                              Background="{DynamicResource BlendedBgBrush}"
                                              Foreground="{DynamicResource TextBrush}"
                                              CaretBrush="{DynamicResource TextBrush}"
-                                             BorderBrush="{DynamicResource AccentBrush}"
+                                             BorderBrush="{DynamicResource ThemeFocusBrush}"
                                              Loaded="InlineRenameBox_Loaded"
                                              KeyDown="InlineRenameBox_KeyDown"
                                              LostFocus="InlineRenameBox_LostFocus"/>
@@ -878,16 +1007,28 @@
                         </ListBox.ItemTemplate>
                     </ListBox>
 
-                    <!-- Empty Folder Placeholder -->
+                    <!-- Empty Folder Placeholder (#374) -->
                     <StackPanel x:Name="EmptyStatePanel" Visibility="Collapsed"
-                                HorizontalAlignment="Center" VerticalAlignment="Center"
-                                IsHitTestVisible="False">
+                                HorizontalAlignment="Center" VerticalAlignment="Center">
                         <Image Source="pack://application:,,,/Assets/FileManager/fm-folder.png"
                                Width="56" Height="56" HorizontalAlignment="Center" Margin="0,0,0,8"
                                RenderOptions.BitmapScalingMode="HighQuality" Opacity="0.85"/>
                         <TextBlock x:Name="TxtEmptyState" Text="This folder is empty"
-                                   FontSize="13.5" FontWeight="Medium"
+                                   FontSize="15" FontWeight="SemiBold"
+                                   HorizontalAlignment="Center"
+                                   Foreground="{DynamicResource ThemeTextBrush}"/>
+                        <TextBlock Text="Create a folder or paste files here."
+                                   FontSize="12" Margin="0,4,0,12"
+                                   HorizontalAlignment="Center"
                                    Foreground="{DynamicResource TextSecondaryBrush}"/>
+                        <Button Style="{StaticResource FmAccentBtn}"
+                                Padding="14,6" HorizontalAlignment="Center"
+                                Click="BtnNewFolder_Click">
+                            <StackPanel Orientation="Horizontal">
+                                <Image Source="pack://application:,,,/Assets/FileManager/fm-folder.png" Width="14" Height="14" Margin="0,0,6,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                <TextBlock Text="New folder" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
                     </StackPanel>
 
                     <!-- Contextual Selection Bar (appears when 1+ files/folders are selected) -->
@@ -897,7 +1038,7 @@
                             HorizontalAlignment="Center"
                             Margin="14,0,14,12"
                             Padding="10,6"
-                            CornerRadius="12"
+                            CornerRadius="{DynamicResource SectionCardCornerRadius}"
                             Background="{DynamicResource SurfaceBrush}"
                             BorderBrush="{DynamicResource AccentBrush}"
                             BorderThickness="1.3">
@@ -907,15 +1048,30 @@
                                            FontSize="11.5" FontWeight="SemiBold"
                                            Foreground="{DynamicResource ContrastOnAccentBrush}"/>
                             </Border>
-                            <Button x:Name="BtnSelOpen" Content="Open" Style="{StaticResource FmBtn}" Padding="8,4" Margin="0,0,4,0" Click="BtnSelOpen_Click"/>
+                            <Button x:Name="BtnSelOpen" Style="{StaticResource FmBtn}" Padding="8,4" Margin="0,0,4,0" Click="BtnSelOpen_Click">
+                                <StackPanel Orientation="Horizontal">
+                                    <Image x:Name="IconSelOpen" Source="pack://application:,,,/Assets/FileManager/fm-folder.png" Width="13" Height="13" Margin="0,0,4,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                    <TextBlock x:Name="TxtSelOpen" Text="Open" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
                             <Button x:Name="BtnSelCut" Style="{StaticResource FmBtn}" Padding="7,4" Margin="0,0,4,0" Click="BtnCut_Click" ToolTip="Cut (Ctrl+X)">
                                 <Image Source="pack://application:,,,/Assets/FileManager/fm-cut.png" Width="14" Height="14" RenderOptions.BitmapScalingMode="HighQuality"/>
                             </Button>
                             <Button x:Name="BtnSelCopy" Style="{StaticResource FmBtn}" Padding="7,4" Margin="0,0,4,0" Click="BtnCopy_Click" ToolTip="Copy (Ctrl+C)">
                                 <Image Source="pack://application:,,,/Assets/FileManager/fm-copy.png" Width="14" Height="14" RenderOptions.BitmapScalingMode="HighQuality"/>
                             </Button>
-                            <Button x:Name="BtnSelCopyPath" Content="Copy Path" Style="{StaticResource FmBtn}" Padding="8,4" Margin="0,0,4,0" Click="BtnSelCopyPath_Click" ToolTip="Copy as Path (Ctrl+Shift+C)"/>
-                            <Button x:Name="BtnSelDup" Content="Duplicate" Style="{StaticResource FmBtn}" Padding="8,4" Margin="0,0,4,0" Click="BtnSelDup_Click" ToolTip="Duplicate (Ctrl+D)"/>
+                            <Button x:Name="BtnSelCopyPath" Style="{StaticResource FmBtn}" Padding="8,4" Margin="0,0,4,0" Click="BtnSelCopyPath_Click" ToolTip="Copy as Path (Ctrl+Shift+C)">
+                                <StackPanel Orientation="Horizontal">
+                                    <Image Source="pack://application:,,,/Assets/FileManager/fm-copy.png" Width="13" Height="13" Margin="0,0,4,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                    <TextBlock Text="Copy Path" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="BtnSelDup" Style="{StaticResource FmBtn}" Padding="8,4" Margin="0,0,4,0" Click="BtnSelDup_Click" ToolTip="Duplicate (Ctrl+D)">
+                                <StackPanel Orientation="Horizontal">
+                                    <Image Source="pack://application:,,,/Assets/FileManager/fm-dupes.png" Width="13" Height="13" Margin="0,0,4,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                    <TextBlock Text="Duplicate" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
                             <Button x:Name="BtnSelRename" Style="{StaticResource FmBtn}" Padding="7,4" Margin="0,0,4,0" Click="BtnRename_Click" ToolTip="Rename (F2)">
                                 <Image Source="pack://application:,,,/Assets/FileManager/fm-rename.png" Width="14" Height="14" RenderOptions.BitmapScalingMode="HighQuality"/>
                             </Button>
@@ -931,7 +1087,9 @@
                             <Button x:Name="BtnSelProps" Style="{StaticResource FmBtn}" Padding="7,4" Margin="0,0,6,0" Click="BtnProps_Click" ToolTip="Properties (Alt+Enter)">
                                 <Image Source="pack://application:,,,/Assets/FileManager/fm-props.png" Width="14" Height="14" RenderOptions.BitmapScalingMode="HighQuality"/>
                             </Button>
-                            <Button Content="✕" Style="{StaticResource FmBtn}" Padding="7,3" FontSize="11" Click="BtnClearSelection_Click" ToolTip="Clear Selection"/>
+                            <Button Style="{StaticResource FmBtn}" Padding="7,4" Click="BtnClearSelection_Click" ToolTip="Clear Selection">
+                                <Image Source="pack://application:,,,/Assets/FileManager/fm-close.png" Width="10" Height="10" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            </Button>
                         </StackPanel>
                     </Border>
                 </Grid>
@@ -951,15 +1109,32 @@
                                 BorderThickness="0,0,0,1" Padding="8,4">
                             <DockPanel>
                                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                                    <Button Content="⇄ Compare" Style="{StaticResource FmBtn}" Padding="7,2" FontSize="11"
-                                            Margin="4,0,0,0" Click="BtnCompareSplit_Click" ToolTip="Compare &amp; Sync Left vs Right folders"/>
-                                    <Button Content="→ Copy" Style="{StaticResource FmBtn}" Padding="7,2" FontSize="11"
-                                            Margin="4,0,0,0" Click="BtnCopyToSecondary_Click" ToolTip="Copy selected items from left pane here"/>
-                                    <Button Content="→ Move" Style="{StaticResource FmBtn}" Padding="7,2" FontSize="11"
-                                            Margin="4,0,0,0" Click="BtnMoveToSecondary_Click" ToolTip="Move selected items from left pane here"/>
+                                    <Button Style="{StaticResource FmBtn}" Padding="7,2" FontSize="11"
+                                            Margin="4,0,0,0" Click="BtnCompareSplit_Click" ToolTip="Compare &amp; Sync Left vs Right folders">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Image Source="pack://application:,,,/Assets/FileManager/fm-sync.png" Width="12" Height="12" Margin="0,0,4,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                            <TextBlock Text="Compare" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </Button>
+                                    <Button Style="{StaticResource FmBtn}" Padding="7,2" FontSize="11"
+                                            Margin="4,0,0,0" Click="BtnCopyToSecondary_Click" ToolTip="Copy selected items from left pane here">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Image Source="pack://application:,,,/Assets/FileManager/fm-copy.png" Width="12" Height="12" Margin="0,0,4,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                            <TextBlock Text="Copy" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </Button>
+                                    <Button Style="{StaticResource FmBtn}" Padding="7,2" FontSize="11"
+                                            Margin="4,0,0,0" Click="BtnMoveToSecondary_Click" ToolTip="Move selected items from left pane here">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Image Source="pack://application:,,,/Assets/FileManager/fm-move.png" Width="12" Height="12" Margin="0,0,4,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                            <TextBlock Text="Move" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </Button>
                                 </StackPanel>
-                                <Button DockPanel.Dock="Left" Content="↑" Style="{StaticResource FmNavBtn}" Width="26" Height="26"
-                                        Margin="0,0,6,0" Click="BtnSecUp_Click" ToolTip="Up in right pane"/>
+                                <Button DockPanel.Dock="Left" Style="{StaticResource FmNavBtn}" Width="26" Height="26"
+                                        Margin="0,0,6,0" Click="BtnSecUp_Click" ToolTip="Up in right pane">
+                                    <Image Source="pack://application:,,,/Assets/FileManager/fm-arrow-up.png" Width="12" Height="12" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                </Button>
                                 <TextBox x:Name="TxtSecondaryPath"
                                          Background="{DynamicResource BlendedBgBrush}"
                                          Foreground="{DynamicResource TextBrush}"
@@ -1024,18 +1199,31 @@
                         Padding="12">
                     <ScrollViewer VerticalScrollBarVisibility="Auto">
                         <StackPanel>
-                            <TextBlock Text="PREVIEW" FontSize="10.5" FontWeight="Bold"
-                                       Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,10"/>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                <Image Source="pack://application:,,,/Assets/FileManager/fm-preview.png" Width="12" Height="12" Margin="0,0,5,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                <TextBlock Text="PREVIEW" FontSize="10.5" FontWeight="Bold" VerticalAlignment="Center"
+                                           Foreground="{DynamicResource TextSecondaryBrush}"/>
+                            </StackPanel>
                             <Image x:Name="PreviewImage" MaxHeight="180" Stretch="Uniform"
                                    Margin="0,0,0,10" Visibility="Collapsed"/>
                             <StackPanel x:Name="PreviewMediaPanel" Visibility="Collapsed" Margin="0,0,0,10">
                                 <MediaElement x:Name="PreviewMedia" LoadedBehavior="Manual" UnloadedBehavior="Stop"
                                               MaxHeight="150" Stretch="Uniform" Margin="0,0,0,6"/>
                                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-                                    <Button x:Name="BtnPreviewPlay" Content="▶ Play" Style="{StaticResource FmBtn}"
-                                            Padding="10,3" FontSize="11.5" Margin="0,0,6,0" Click="BtnPreviewPlay_Click"/>
-                                    <Button Content="■ Stop" Style="{StaticResource FmBtn}"
-                                            Padding="10,3" FontSize="11.5" Click="BtnPreviewStop_Click"/>
+                                    <Button x:Name="BtnPreviewPlay" Style="{StaticResource FmBtn}"
+                                            Padding="10,3" FontSize="11.5" Margin="0,0,6,0" Click="BtnPreviewPlay_Click">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Image x:Name="IconPreviewPlay" Source="pack://application:,,,/Assets/FileManager/fm-play.png" Width="11" Height="11" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                            <TextBlock x:Name="TxtPreviewPlay" Text="Play" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </Button>
+                                    <Button Style="{StaticResource FmBtn}"
+                                            Padding="10,3" FontSize="11.5" Click="BtnPreviewStop_Click">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Image Source="pack://application:,,,/Assets/FileManager/fm-stop.png" Width="10" Height="10" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                            <TextBlock Text="Stop" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </Button>
                                 </StackPanel>
                             </StackPanel>
                             <Image x:Name="PreviewIconImg" Source="pack://application:,,,/Assets/FileManager/fm-file.png"
@@ -1061,28 +1249,127 @@
                 </Border>
             </Grid>
 
-            <!-- 6. Status Bar -->
-            <Border Grid.Row="5"
+            <!-- Non-blocking Ember Transfer Drawer (#321-#324) -->
+            <Border x:Name="TransferDrawer" Grid.Row="3"
+                    HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                    Width="416" Margin="0,0,16,14" Padding="16"
+                    CornerRadius="{DynamicResource SectionCardCornerRadius}" BorderThickness="1"
+                    Background="{DynamicResource BlendedBgBrush}"
+                    BorderBrush="{DynamicResource BorderBrush}"
+                    Visibility="Collapsed" Panel.ZIndex="40">
+                <Border.Effect>
+                    <DropShadowEffect Color="Black" BlurRadius="22" ShadowDepth="6" Opacity="0.45"/>
+                </Border.Effect>
+                <StackPanel>
+                    <Grid Margin="0,0,0,6">
+                        <TextBlock x:Name="TxtTransferTitle" Text="Copying files" FontSize="15" FontWeight="Bold"
+                                   Foreground="{DynamicResource ThemeAccentBrush}" VerticalAlignment="Center"/>
+                        <Button x:Name="BtnTransferCloseX" HorizontalAlignment="Right"
+                                Background="Transparent" BorderThickness="0"
+                                Cursor="Hand" Padding="4,2" Click="BtnTransferClose_Click" ToolTip="Close">
+                            <Image Source="pack://application:,,,/Assets/FileManager/fm-close.png" Width="12" Height="12" RenderOptions.BitmapScalingMode="HighQuality"/>
+                        </Button>
+                    </Grid>
+                    <TextBlock x:Name="TxtTransferSub" Text="" FontSize="12.5" TextWrapping="Wrap"
+                               Foreground="{DynamicResource TextBrush}" Margin="0,0,0,10"/>
+                    <TextBlock x:Name="TxtTransferPct" Text="0%" FontSize="24" FontWeight="Bold"
+                               Foreground="{DynamicResource ThemeAccentBrush}" Margin="0,0,0,6"/>
+                    <ProgressBar x:Name="TransferProgressBar" Height="6" Minimum="0" Maximum="100"
+                                 Foreground="{DynamicResource ThemeAccentBrush}"
+                                 Background="{DynamicResource ThemeBorderBrush}"
+                                 BorderThickness="0" Margin="0,0,0,8"/>
+                    <TextBlock x:Name="TxtTransferMeta" Text="" FontSize="11.5"
+                               Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,12"/>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                        <Button x:Name="BtnTransferCancel" Style="{StaticResource FmBtn}"
+                                Padding="12,5" Margin="0,0,8,0" Click="BtnCancelOp_Click">
+                            <StackPanel Orientation="Horizontal">
+                                <Image Source="pack://application:,,,/Assets/FileManager/fm-stop.png" Width="11" Height="11" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                <TextBlock Text="Cancel" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="BtnTransferPause" Style="{StaticResource FmAccentBtn}"
+                                Padding="14,5" Margin="0,0,8,0" Click="BtnPauseOp_Click">
+                            <StackPanel Orientation="Horizontal">
+                                <Image x:Name="IconTransferPause" Source="pack://application:,,,/Assets/FileManager/fm-pause.png" Width="11" Height="11" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                <TextBlock x:Name="TxtTransferPause" Text="Pause" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="BtnTransferClose" Style="{StaticResource FmAccentBtn}"
+                                Padding="16,5" Visibility="Collapsed" Click="BtnTransferClose_Click">
+                            <StackPanel Orientation="Horizontal">
+                                <Image Source="pack://application:,,,/Assets/FileManager/fm-exit.png" Width="12" Height="12" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                <TextBlock Text="Close" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- 6. Status Bar + Inline Ember Bottom Actions (#4) -->
+            <Border Grid.Row="4"
                     Background="{DynamicResource SurfaceBrush}"
                     BorderBrush="{DynamicResource BorderBrush}"
                     BorderThickness="0,1,0,0"
                     CornerRadius="0,0,14,14"
-                    Padding="12,0">
+                    Padding="12,6">
                 <DockPanel>
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
+                        <Button Style="{StaticResource FmBtn}" Padding="9,3" FontSize="11.5"
+                                Margin="0,0,6,0" Click="BtnCompareSplit_Click" ToolTip="Compare &amp; sync left and right folders">
+                            <StackPanel Orientation="Horizontal">
+                                <Image Source="pack://application:,,,/Assets/FileManager/fm-sync.png" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                <TextBlock Text="Compare &amp; sync" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource FmBtn}" Padding="9,3" FontSize="11.5"
+                                Margin="0,0,6,0" Click="BtnInlineCopyTo_Click" ToolTip="Copy selected items to the other pane or a chosen folder">
+                            <StackPanel Orientation="Horizontal">
+                                <Image Source="pack://application:,,,/Assets/FileManager/fm-copy.png" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                <TextBlock Text="Copy" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource FmBtn}" Padding="9,3" FontSize="11.5"
+                                Margin="0,0,6,0" Click="BtnInlineMoveTo_Click" ToolTip="Move selected items to the other pane or a chosen folder">
+                            <StackPanel Orientation="Horizontal">
+                                <Image Source="pack://application:,,,/Assets/FileManager/fm-move.png" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                <TextBlock Text="Move" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource FmBtn}" Padding="9,3" FontSize="11.5"
+                                Click="BtnProps_Click" ToolTip="Properties (Alt+Enter)">
+                            <StackPanel Orientation="Horizontal">
+                                <Image Source="pack://application:,,,/Assets/FileManager/fm-props.png" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                <TextBlock Text="Properties" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
                     <StackPanel x:Name="ProgressPanel" DockPanel.Dock="Right" Orientation="Horizontal"
                                 VerticalAlignment="Center" Margin="10,0,0,0" Visibility="Collapsed">
                         <TextBlock x:Name="TxtProgress" Text="Working..." FontSize="11"
                                    Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                        <ProgressBar x:Name="OpProgressBar" Width="110" Height="7" Minimum="0" Maximum="100"
+                        <ProgressBar x:Name="OpProgressBar" Width="90" Height="6" Minimum="0" Maximum="100"
                                      Foreground="{DynamicResource AccentBrush}" Background="{DynamicResource BlendedBgBrush}"
                                      BorderThickness="0" Margin="0,0,6,0"/>
-                        <Button Content="Cancel" Style="{StaticResource FmBtn}" Padding="6,1" FontSize="10.5"
-                                Click="BtnCancelOp_Click"/>
+                        <Button x:Name="BtnPauseOp" Style="{StaticResource FmBtn}" Padding="6,1" FontSize="10.5"
+                                Margin="0,0,4,0" Click="BtnPauseOp_Click">
+                            <StackPanel Orientation="Horizontal">
+                                <Image x:Name="IconPauseOp" Source="pack://application:,,,/Assets/FileManager/fm-pause.png" Width="10" Height="10" Margin="0,0,4,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                <TextBlock x:Name="TxtPauseOp" Text="Pause" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource FmBtn}" Padding="6,1" FontSize="10.5"
+                                Click="BtnCancelOp_Click">
+                            <StackPanel Orientation="Horizontal">
+                                <Image Source="pack://application:,,,/Assets/FileManager/fm-stop.png" Width="10" Height="10" Margin="0,0,4,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                <TextBlock Text="Cancel" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
                     </StackPanel>
                     <TextBlock x:Name="TxtStatusRight" DockPanel.Dock="Right"
                                Text="" FontSize="11.5"
                                Foreground="{DynamicResource TextSecondaryBrush}"
-                               VerticalAlignment="Center"/>
+                               VerticalAlignment="Center" Margin="8,0,0,0"/>
                     <TextBlock x:Name="TxtStatusLeft"
                                Text="Ready" FontSize="11.5"
                                Foreground="{DynamicResource TextSecondaryBrush}"

@@ -12,15 +12,11 @@ namespace GrouvyaDesktop.Services
     public static class WslAppHostService
     {
         private static readonly Dictionary<IntPtr, WslAppHostWindow> _hosts = new();
-        private static readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(900) };
-        private static bool _started;
 
         public static void Start()
         {
-            if (_started) return;
-            _started = true;
-            _timer.Tick += (_, _) => ScanAndAttach();
-            _timer.Start();
+            // WSLg RAIL_WINDOWs are styled directly via WindowStylingService and
+            // WslgResizeAssistService; avoid running an idle UI timer for a no-op scan.
         }
 
         public static bool IsHosted(IntPtr hwnd) => _hosts.ContainsKey(hwnd);

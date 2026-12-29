@@ -69,7 +69,34 @@ namespace GrouvyaDesktop.Services
 
         public static void Close(IntPtr handle)
         {
-            if (handle != IntPtr.Zero) WlanCloseHandle(handle, IntPtr.Zero);
+            if (handle == IntPtr.Zero) return;
+            lock (_notifLock) { _notificationHandles.Remove(handle); }
+            try { WlanCloseHandle(handle, IntPtr.Zero); } catch { }
+        }
+
+        public static bool ForgetOnAnyInterface(string ssid, Guid? preferredIface = null)
+        {
+            if (string.IsNullOrWhiteSpace(ssid)) return false;
+            if (WlanOpenHandle(2, IntPtr.Zero, out _, out IntPtr handle) != 0 || handle == IntPtr.Zero)
+                return false;
+            try
+            {
+                var ifaces = GetInterfaceList(handle);
+                if (preferredIface.HasValue && preferredIface.Value != Guid.Empty && ifaces.Contains(preferredIface.Value))
+                {
+                    ifaces.Remove(preferredIface.Value);
+                    ifaces.Insert(0, preferredIface.Value);
+                }
+                foreach (var iface in ifaces)
+                {
+                    var guid = iface;
+                    if (WlanDeleteProfile(handle, ref guid, ssid, IntPtr.Zero) == 0)
+                        return true;
+                }
+                return false;
+            }
+            catch { return false; }
+            finally { Close(handle); }
         }
 
         public static WifiConnectionInfo? GetCurrentConnection(IntPtr handle, Guid iface)
@@ -199,20 +226,6 @@ namespace GrouvyaDesktop.Services
         /// Settings page as the fallback instead of failing silently.</summary>
         public static (bool Ok, uint Error) SetRadio(IntPtr handle, Guid iface, bool on)
         {
-            // 19.8.4: the 19.8.3 query-first buffer build was verified
-            // correct (count + per-PHY index/software/hardware copied from
-            // the adapter's own query — no fabricated struct anywhere),
-            // yet her machine still returned ERROR_INVALID_PARAMETER (87)
-            // on the SET. Remaining suspects, in order, all now handled
-            // with a logged retry ladder:
-            //   1. Some drivers/WlanSvc builds reject a MULTI-PHY set
-            //      buffer even when its contents mirror the query exactly.
-            //   2. Some drivers reject the SET when the (documented as
-            //      ignored-on-set) hardware-state field carries the read
-            //      value instead of "unknown" (0).
-            // Every attempt logs the full outgoing parameters (PHY count,
-            // indexes, requested states) and the returned code, so a
-            // further failure is diagnosable from app.log alone.
             var states = ReadRadioStates(handle, iface, out uint readError);
             if (states == null || states.Count == 0)
             {
@@ -224,55 +237,42 @@ namespace GrouvyaDesktop.Services
                 string desc = string.Join(", ", states.ConvertAll(s => $"phy {s.PhyIndex} (sw={s.Software}, hw={s.Hardware})"));
                 LogWifi($"SetRadio(on={on}): adapter reports {states.Count} PHY(s): {desc}.");
 
-                // Attempt 1: all PHYs in one buffer, hardware as read.
-                uint rc = SetRadioBuffer(handle, iface, states, on, hardwareAsRead: true, label: "all-PHYs");
-                if (rc == 0) return (true, 0);
-                if (rc != 87) return (false, rc); // not a parameter problem — don't retry blindly
-
-                // Attempt 2 (87 only): one PHY at a time with its real index.
+                // Per Win32 WlanSetInterface(wlan_intf_opcode_radio_state), SET takes a single
+                // 12-byte WLAN_PHY_RADIO_STATE struct per call (dwPhyIndex, software, hardware)
+                // with NO leading count DWORD.
                 bool anyFailed = false;
-                uint lastError = rc;
+                uint lastError = 0;
                 foreach (var phy in states)
                 {
-                    var single = new List<(uint PhyIndex, int Software, int Hardware)> { phy };
-                    uint rc2 = SetRadioBuffer(handle, iface, single, on, hardwareAsRead: true, label: $"single phy {phy.PhyIndex}");
-                    if (rc2 == 87)
+                    uint rc = SetSinglePhyRadio(handle, iface, phy.PhyIndex, on, hardwareState: 0, label: $"phy {phy.PhyIndex} (hw=unknown)");
+                    if (rc == 87)
                     {
-                        // Attempt 3: same single PHY, hardware field = unknown (0).
-                        rc2 = SetRadioBuffer(handle, iface, single, on, hardwareAsRead: false, label: $"single phy {phy.PhyIndex} (hw=unknown)");
+                        rc = SetSinglePhyRadio(handle, iface, phy.PhyIndex, on, hardwareState: phy.Hardware, label: $"phy {phy.PhyIndex} (hw=as-read)");
                     }
-                    if (rc2 != 0) { anyFailed = true; lastError = rc2; }
+                    if (rc != 0)
+                    {
+                        anyFailed = true;
+                        lastError = rc;
+                        if (rc != 87) break;
+                    }
                 }
-                if (!anyFailed) LogWifi($"SetRadio(on={on}): succeeded via the per-PHY retry.");
                 return (!anyFailed, anyFailed ? lastError : 0);
             }
             catch (Exception ex) { LogWifi($"SetRadio exception: {ex.Message}"); return (false, (uint)ex.HResult); }
         }
 
-        /// <summary>One WlanSetInterface(radio_state) call with an exact
-        /// buffer built from <paramref name="phys"/>: DWORD count followed
-        /// by that many 12-byte entries (real PHY index, requested software
-        /// state, hardware state as read or 0=unknown). Logs parameters +
-        /// result; returns the Win32 error code (0 = success).</summary>
-        private static uint SetRadioBuffer(IntPtr handle, Guid iface,
-            List<(uint PhyIndex, int Software, int Hardware)> phys, bool on, bool hardwareAsRead, string label)
+        private static uint SetSinglePhyRadio(IntPtr handle, Guid iface, uint phyIndex, bool on, int hardwareState, string label)
         {
-            int size = 4 + phys.Count * RadioStateEntrySize;
+            const int size = RadioStateEntrySize; // 12 bytes: WLAN_PHY_RADIO_STATE
             IntPtr setPtr = Marshal.AllocHGlobal(size);
             try
             {
-                Marshal.WriteInt32(setPtr, 0, phys.Count);
-                for (int i = 0; i < phys.Count; i++)
-                {
-                    int off = 4 + i * RadioStateEntrySize;
-                    Marshal.WriteInt32(setPtr, off, (int)phys[i].PhyIndex);
-                    Marshal.WriteInt32(setPtr, off + 4, on ? DOT11_RADIO_STATE_ON : DOT11_RADIO_STATE_OFF);
-                    Marshal.WriteInt32(setPtr, off + 8, hardwareAsRead ? phys[i].Hardware : 0);
-                }
+                int swState = on ? DOT11_RADIO_STATE_ON : DOT11_RADIO_STATE_OFF;
+                Marshal.WriteInt32(setPtr, 0, (int)phyIndex);
+                Marshal.WriteInt32(setPtr, 4, swState);
+                Marshal.WriteInt32(setPtr, 8, hardwareState);
                 uint rc = WlanSetInterface(handle, ref iface, WLAN_INTF_OPCODE_RADIO_STATE, (uint)size, setPtr, IntPtr.Zero);
-                string entries = string.Join(", ", phys.ConvertAll(p =>
-                    $"phy {p.PhyIndex} -> sw {(on ? DOT11_RADIO_STATE_ON : DOT11_RADIO_STATE_OFF)}, hw {(hardwareAsRead ? p.Hardware : 0)}"));
-                LogWifi($"SetRadio [{label}]: count={phys.Count}, size={size} bytes, entries: {entries} -> result {rc}.");
+                LogWifi($"SetRadio [{label}]: phy={phyIndex}, sw={swState}, hw={hardwareState}, size={size} -> result {rc}.");
                 return rc;
             }
             finally { Marshal.FreeHGlobal(setPtr); }
@@ -294,7 +294,8 @@ namespace GrouvyaDesktop.Services
         /// <summary>DOT11_AUTH_ALGO values that need 802.1X credentials —
         /// a password box can never satisfy them.</summary>
         private static bool IsEnterpriseAuth(int auth) =>
-            auth == DOT11_AUTH_ALGO_WPA || auth == DOT11_AUTH_ALGO_RSNA || auth == DOT11_AUTH_ALGO_WPA3_ENT;
+            auth == DOT11_AUTH_ALGO_WPA || auth == DOT11_AUTH_ALGO_RSNA ||
+            auth == DOT11_AUTH_ALGO_WPA3 || auth == DOT11_AUTH_ALGO_WPA3_ENT;
 
         /// <summary>
         /// Connects to a network. For a secured network without a saved profile,
@@ -383,18 +384,23 @@ namespace GrouvyaDesktop.Services
         public static event Action<string, bool, uint, string>? ConnectionCompleted;
 
         private static WLAN_NOTIFICATION_CALLBACK? _notificationCallback; // keep the delegate alive
+        private static readonly object _notifLock = new();
         private static readonly HashSet<IntPtr> _notificationHandles = new();
 
         public static void RegisterNotifications(IntPtr handle)
         {
             try
             {
-                if (handle == IntPtr.Zero || _notificationHandles.Contains(handle)) return;
-                _notificationCallback ??= OnWlanNotification;
-                uint rc = WlanRegisterNotification(handle, WLAN_NOTIFICATION_SOURCE_ACM, false,
-                    _notificationCallback, IntPtr.Zero, IntPtr.Zero, out _);
-                if (rc == 0) _notificationHandles.Add(handle);
-                else LogWifi($"WlanRegisterNotification failed: error {rc}.");
+                if (handle == IntPtr.Zero) return;
+                lock (_notifLock)
+                {
+                    if (_notificationHandles.Contains(handle)) return;
+                    _notificationCallback ??= OnWlanNotification;
+                    uint rc = WlanRegisterNotification(handle, WLAN_NOTIFICATION_SOURCE_ACM, false,
+                        _notificationCallback, IntPtr.Zero, IntPtr.Zero, out _);
+                    if (rc == 0) _notificationHandles.Add(handle);
+                    else LogWifi($"WlanRegisterNotification failed: error {rc}.");
+                }
             }
             catch (Exception ex) { LogWifi($"RegisterNotifications exception: {ex.Message}"); }
         }
@@ -473,8 +479,11 @@ namespace GrouvyaDesktop.Services
                 DOT11_AUTH_ALGO_WPA_PSK => "WPA-Personal",
                 DOT11_AUTH_ALGO_RSNA_PSK => "WPA2-Personal",
                 DOT11_AUTH_ALGO_WPA3_SAE => "WPA3-Personal",
+                DOT11_AUTH_ALGO_OWE => "Open (OWE)",
                 DOT11_AUTH_ALGO_WPA => "WPA-Enterprise",
                 DOT11_AUTH_ALGO_RSNA => "WPA2-Enterprise",
+                DOT11_AUTH_ALGO_WPA3 => "WPA3-Enterprise (192-bit)",
+                DOT11_AUTH_ALGO_WPA3_ENT => "WPA3-Enterprise",
                 DOT11_AUTH_ALGO_80211_SHARED_KEY => "WEP",
                 DOT11_AUTH_ALGO_80211_OPEN => "Open",
                 _ => "Secured"
@@ -507,8 +516,11 @@ namespace GrouvyaDesktop.Services
             string name = XmlEscape(network.Ssid);
             string hex = Convert.ToHexString(Encoding.UTF8.GetBytes(network.Ssid));
             string ssidConfig = $"<SSIDConfig><SSID><hex>{hex}</hex><name>{name}</name></SSID></SSIDConfig>";
-            if (!network.SecurityEnabled || network.AuthAlgorithm == DOT11_AUTH_ALGO_80211_OPEN)
+            if (!network.SecurityEnabled || network.AuthAlgorithm == DOT11_AUTH_ALGO_80211_OPEN ||
+                network.AuthAlgorithm == DOT11_AUTH_ALGO_OWE)
             {
+                string authXml = network.AuthAlgorithm == DOT11_AUTH_ALGO_OWE ? "OWE" : "open";
+                string encXml = network.AuthAlgorithm == DOT11_AUTH_ALGO_OWE ? "AES" : "none";
                 return $@"<?xml version=""1.0""?>
 <WLANProfile xmlns=""http://www.microsoft.com/networking/WLAN/profile/v1"">
   <name>{name}</name>
@@ -516,7 +528,7 @@ namespace GrouvyaDesktop.Services
   <connectionType>ESS</connectionType>
   <connectionMode>auto</connectionMode>
   <MSM><security>
-    <authEncryption><authentication>open</authentication><encryption>none</encryption><useOneX>false</useOneX></authEncryption>
+    <authEncryption><authentication>{authXml}</authentication><encryption>{encXml}</encryption><useOneX>false</useOneX></authEncryption>
   </security></MSM>
 </WLANProfile>";
             }
@@ -563,11 +575,9 @@ namespace GrouvyaDesktop.Services
         // wlanapi types & P/Invoke
         // ---------------------------------------------------------------
 
-        // WLAN_INTF_OPCODE values (wlanapi.h): the 19.8.2 code used 4 and
-        // 6, which are NOT valid opcodes — every radio/connection query
-        // failed with ERROR_INVALID_PARAMETER. The real values are:
-        private const int WLAN_INTF_OPCODE_RADIO_STATE = 0x10000004;        // wlan_intf_opcode_radio_state
-        private const int WLAN_INTF_OPCODE_CURRENT_CONNECTION = 0x10000007; // wlan_intf_opcode_current_connection
+        // WLAN_INTF_OPCODE values from Windows SDK um\wlanapi.h (wlan_intf_opcode_autoconf_start = 0)
+        private const int WLAN_INTF_OPCODE_RADIO_STATE = 4;        // wlan_intf_opcode_radio_state
+        private const int WLAN_INTF_OPCODE_CURRENT_CONNECTION = 7; // wlan_intf_opcode_current_connection
         private const int WLAN_AVAILABLE_NETWORK_CONNECTED = 0x00000001;
         private const int WLAN_CONNECTION_MODE_PROFILE = 0;
         private const int DOT11_BSS_TYPE_INFRASTRUCTURE = 1;
@@ -576,14 +586,17 @@ namespace GrouvyaDesktop.Services
         private const int DOT11_RADIO_STATE_ON = 1;
         private const int DOT11_RADIO_STATE_OFF = 2;
 
+        // DOT11_AUTH_ALGORITHM values from Windows SDK shared\wlantypes.h
         private const int DOT11_AUTH_ALGO_80211_OPEN = 1;
         private const int DOT11_AUTH_ALGO_80211_SHARED_KEY = 2;
         private const int DOT11_AUTH_ALGO_WPA = 3;
         private const int DOT11_AUTH_ALGO_WPA_PSK = 4;
         private const int DOT11_AUTH_ALGO_RSNA = 6;
         private const int DOT11_AUTH_ALGO_RSNA_PSK = 7;
-        private const int DOT11_AUTH_ALGO_WPA3_SAE = 8;
-        private const int DOT11_AUTH_ALGO_WPA3_ENT = 10;
+        private const int DOT11_AUTH_ALGO_WPA3 = 8;      // WPA3-Enterprise 192-bit
+        private const int DOT11_AUTH_ALGO_WPA3_SAE = 9;  // WPA3-Personal
+        private const int DOT11_AUTH_ALGO_OWE = 10;      // Opportunistic Wireless Encryption (Enhanced Open)
+        private const int DOT11_AUTH_ALGO_WPA3_ENT = 11; // WPA3-Enterprise
 
         private const int DOT11_CIPHER_ALGO_NONE = 0;
         private const int DOT11_CIPHER_ALGO_WEP40 = 1;
@@ -593,9 +606,10 @@ namespace GrouvyaDesktop.Services
         private const int DOT11_CIPHER_ALGO_GCMP = 6;
         private const int DOT11_CIPHER_ALGO_WEP = 0x101;
 
+        // WLAN_NOTIFICATION_ACM values from Windows SDK um\wlanapi.h (L2_NOTIFICATION_CODE_PUBLIC_BEGIN = 0)
         private const uint WLAN_NOTIFICATION_SOURCE_ACM = 0x00000008;
-        private const uint WLAN_NOTIFICATION_ACM_CONNECTION_COMPLETE = 15;
-        private const uint WLAN_NOTIFICATION_ACM_CONNECTION_ATTEMPT_FAIL = 16;
+        private const uint WLAN_NOTIFICATION_ACM_CONNECTION_COMPLETE = 10;
+        private const uint WLAN_NOTIFICATION_ACM_CONNECTION_ATTEMPT_FAIL = 11;
         private const uint WLAN_REASON_CODE_SUCCESS = 0;
 
         [StructLayout(LayoutKind.Sequential)]

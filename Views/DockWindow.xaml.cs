@@ -9,6 +9,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Shapes;
 using System.Windows.Threading;
+using System.Text.RegularExpressions;
 using GrouvyaDesktop.Models;
 using GrouvyaDesktop.Services;
 using Path = System.IO.Path;
@@ -38,6 +39,9 @@ namespace GrouvyaDesktop.Views
         private HashSet<IntPtr> _knownHwnds = new();
         private bool _firstWindowScan = true;
         private int _dockTickCount = 0;
+        private bool _windowScanInFlight;
+        private bool _forceWindowScanQueued;
+        private readonly HashSet<string> _dockActivationsInFlight = new(StringComparer.OrdinalIgnoreCase);
 
         public DockWindow()
         {
@@ -60,13 +64,15 @@ namespace GrouvyaDesktop.Views
             AppIconsPanel.MouseLeave += (_, _) => ResetDockMagnification();
 
             ApplyTheme();
-            ThemeEngine.ThemeChanged += () => Dispatcher.BeginInvoke(() =>
+            Action themeHandler = () => Dispatcher.BeginInvoke(() =>
             {
                 ApplyTheme();
                 RefreshDock(force: true);
             });
+            ThemeEngine.ThemeChanged += themeHandler;
+            Closed += (_, _) => ThemeEngine.ThemeChanged -= themeHandler;
 
-            _refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(550) };
+            _refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) };
             _refreshTimer.Tick += (_, _) => RefreshDock(force: false);
             _refreshTimer.Start();
             RefreshDock(force: true);
@@ -75,14 +81,38 @@ namespace GrouvyaDesktop.Views
             {
                 e.Handled = true;
                 var m = new ContextMenu();
-                var miOpen = new MenuItem { Header = "Open Recycle Bin" };
+                var miOpen = new MenuItem { Header = "Open Recycle Bin", Icon = EmptyStateCard.MakeIcon("fm-trash.png") };
                 miOpen.Click += (_, _) => Win32ShellService.Launch("explorer.exe", "shell:RecycleBinFolder");
-                var miEmpty = new MenuItem { Header = "Empty Recycle Bin" };
-                miEmpty.Click += (_, _) =>
+                var miEmpty = new MenuItem { Header = "Empty Recycle Bin", Icon = EmptyStateCard.MakeIcon("fm-delete-perm.png") };
+                miEmpty.Click += async (_, _) =>
                 {
-                    StorageCleanupService.EmptyRecycleBin();
-                    BtnTrash.ToolTip = "Recycle Bin (Empty)";
-                    NotificationService.AddToast("Recycle Bin", "Emptied", "All items removed.");
+                    var answer = EmberMessageDialog.Show(
+                        this,
+                        "Permanently remove every item in the Windows Recycle Bin? This cannot be undone.",
+                        "Empty Recycle Bin",
+                        MessageBoxButton.YesNo,
+                        MessageBoxImage.Warning,
+                        origin: "Dock",
+                        isDanger: true);
+                    if (answer != MessageBoxResult.Yes) return;
+
+                    try
+                    {
+                        bool emptied = await System.Threading.Tasks.Task.Run(() => StorageCleanupService.EmptyRecycleBin());
+                        if (emptied)
+                        {
+                            BtnTrash.ToolTip = "Recycle Bin (Empty)";
+                            NotificationService.AddToast("Recycle Bin", "Emptied", "All items were removed.");
+                        }
+                        else
+                        {
+                            NotificationService.AddToast("Recycle Bin", "Could Not Empty", "Windows did not empty the Recycle Bin. It may already be empty or access may have been denied.");
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        NotificationService.AddToast("Recycle Bin", "Error", ex.Message);
+                    }
                 };
                 m.Items.Add(miOpen);
                 m.Items.Add(miEmpty);
@@ -249,8 +279,6 @@ namespace GrouvyaDesktop.Views
             }
         }
 
-        private int _dockSlideGen = 0;
-
         private void SlideDock(bool show)
         {
             _isDockShown = show;
@@ -261,23 +289,13 @@ namespace GrouvyaDesktop.Views
             {
                 DockSlideTransform.BeginAnimation(TranslateTransform.YProperty, null);
                 DockSlideTransform.Y = targetY;
-                DockPill.CacheMode = null;
                 return;
             }
-            int gen = ++_dockSlideGen;
-            if (GpuAccelerationService.UseGpuSurfaceCaching)
-                DockPill.CacheMode = GpuAccelerationService.CreateDpiBitmapCache(DockPill);
-
             var anim = new DoubleAnimation(targetY, TimeSpan.FromMilliseconds(show ? 140 : 150))
             {
                 EasingFunction = new CubicEase { EasingMode = show ? EasingMode.EaseOut : EasingMode.EaseIn }
             };
             Timeline.SetDesiredFrameRate(anim, GpuAccelerationService.TargetFrameRate);
-            anim.Completed += (_, _) =>
-            {
-                if (_dockSlideGen == gen)
-                    DockPill.CacheMode = null;
-            };
             DockSlideTransform.BeginAnimation(TranslateTransform.YProperty, anim);
         }
 
@@ -311,6 +329,8 @@ namespace GrouvyaDesktop.Views
             BtnShowDesktop.BorderBrush = ThemeEngine.BorderBrush;
         }
 
+        public static event Action? PinnedAppsChanged;
+
         public void PinApp(string name, string exePath, string arguments = "")
         {
             if (string.IsNullOrWhiteSpace(exePath)) return;
@@ -326,6 +346,7 @@ namespace GrouvyaDesktop.Views
                 });
                 ConfigService.Save();
                 RefreshDock(force: true);
+                PinnedAppsChanged?.Invoke();
             }
         }
 
@@ -335,7 +356,10 @@ namespace GrouvyaDesktop.Views
                 p.ExecutablePath.Equals(exePath, StringComparison.OrdinalIgnoreCase));
             ConfigService.Save();
             RefreshDock(force: true);
+            PinnedAppsChanged?.Invoke();
         }
+
+        private bool? _lastTrashHasItems;
 
         public void RefreshDock(bool force)
         {
@@ -345,10 +369,19 @@ namespace GrouvyaDesktop.Views
                 _ = System.Threading.Tasks.Task.Run(() =>
                 {
                     var (items, bytes) = StorageCleanupService.GetRecycleBinInfo();
-                    string tip = items > 0
+                    bool hasItems = items > 0;
+                    string tip = hasItems
                         ? $"Recycle Bin ({items} item{(items == 1 ? "" : "s")} • {StorageCleanupService.FormatBytes(bytes)})"
                         : "Recycle Bin (Empty)";
-                    _ = Dispatcher.BeginInvoke(() => BtnTrash.ToolTip = tip);
+                    _ = Dispatcher.BeginInvoke(() =>
+                    {
+                        BtnTrash.ToolTip = tip;
+                        if (_lastTrashHasItems != hasItems)
+                        {
+                            _lastTrashHasItems = hasItems;
+                            ImgTrash.Source = EmptyStateCard.GetIcon(hasItems ? "fm-trash-full.png" : "fm-trash.png");
+                        }
+                    });
                 });
             }
             if (force || _dockTickCount % 3 == 0)
@@ -363,10 +396,51 @@ namespace GrouvyaDesktop.Views
                 });
             }
 
-            var openWindows = Win32ShellService.GetOpenWindows();
+            if (_windowScanInFlight)
+            {
+                _forceWindowScanQueued |= force;
+                return;
+            }
+            _windowScanInFlight = true;
+            _ = ScanDockWindowsAsync(force);
+        }
+
+        private async Task ScanDockWindowsAsync(bool force)
+        {
+            var scanTimer = System.Diagnostics.Stopwatch.StartNew();
+            try
+            {
+                var openWindows = await Task.Run(() => Win32ShellService.GetOpenWindows());
+                UiPerformanceMonitor.Record("Dock window enumeration", scanTimer, 250);
+                if (!Dispatcher.HasShutdownStarted && !Dispatcher.HasShutdownFinished)
+                    ApplyDockWindowSnapshot(openWindows, force);
+            }
+            catch (Exception ex)
+            {
+                scanTimer.Stop();
+                AppLog.Write($"Dock window scan failed: {ex}");
+            }
+            finally
+            {
+                _windowScanInFlight = false;
+                bool runAgain = _forceWindowScanQueued;
+                _forceWindowScanQueued = false;
+                if (runAgain && !Dispatcher.HasShutdownStarted && !Dispatcher.HasShutdownFinished)
+                    _ = Dispatcher.BeginInvoke(() => RefreshDock(force: true), DispatcherPriority.Background);
+            }
+        }
+
+        private void ApplyDockWindowSnapshot(List<RunningWindowInfo> openWindows, bool force)
+        {
             ApplyAppSnapRulesForNewWindows(openWindows);
-            var sig = string.Join("|", openWindows.Select(w => $"{w.Hwnd}:{w.IsActive}:{w.IsMinimized}:{_audioPids.Contains(w.ProcessId)}"))
-                      + "#" + string.Join(",", ConfigService.Current.PinnedApps.Select(p => p.ExecutablePath));
+            var pinned = ConfigService.Current.PinnedApps
+                .Where(p => p != null)
+                .Select(p => (App: p, Icon: TryGetPinnedIcon(p)))
+                .ToList();
+            var sig = string.Join("|", openWindows.Select(w =>
+                          $"{w.Hwnd}:{w.ProcessId}:{w.ExecutablePath}:{w.IsActive}:{w.IsMinimized}:{_audioPids.Contains(w.ProcessId)}:{w.Icon != null}"))
+                      + "#" + string.Join(",", pinned.Select(p =>
+                          $"{p.App.ExecutablePath}:{p.App.Name}:{p.App.IconPath}:{p.App.Arguments}:{p.Icon != null}"));
 
             if (!force && sig == _lastSignature) return;
             _lastSignature = sig;
@@ -375,12 +449,10 @@ namespace GrouvyaDesktop.Views
             var matchedWindows = new HashSet<IntPtr>();
 
             // 1. Pinned apps
-            foreach (var pin in ConfigService.Current.PinnedApps)
+            foreach (var pinEntry in pinned)
             {
-                string pinFile = Path.GetFileNameWithoutExtension(pin.ExecutablePath);
-                var wins = openWindows.Where(w =>
-                    (!string.IsNullOrEmpty(w.ExecutablePath) && w.ExecutablePath.Equals(pin.ExecutablePath, StringComparison.OrdinalIgnoreCase)) ||
-                    (!string.IsNullOrEmpty(pinFile) && w.ProcessName.Equals(pinFile, StringComparison.OrdinalIgnoreCase)))
+                var pin = pinEntry.App;
+                var wins = openWindows.Where(w => PinnedAppMatchesWindow(pin, w))
                     .ToList();
 
                 foreach (var w in wins) matchedWindows.Add(w.Hwnd);
@@ -393,7 +465,9 @@ namespace GrouvyaDesktop.Views
                     Arguments = pin.Arguments,
                     IsPinned = true,
                     IsActive = wins.Any(w => w.IsActive),
-                    Icon = wins.FirstOrDefault()?.Icon ?? IconHelper.GetIconForPath(pin.ExecutablePath),
+                    Icon = wins.Select(w => w.Icon).FirstOrDefault(icon => icon != null)
+                           ?? pinEntry.Icon
+                           ?? ColorfulIconHelper.GetAppLogo(),
                     Windows = wins
                 });
             }
@@ -405,21 +479,79 @@ namespace GrouvyaDesktop.Views
 
             foreach (var grp in unpinnedGroups)
             {
-                var first = grp.First();
+                var windows = grp.ToList();
+                var first = windows[0];
                 dockItems.Add(new DockItemViewModel
                 {
                     Id = grp.Key,
                     Name = string.IsNullOrWhiteSpace(first.ProcessName) ? first.Title : first.ProcessName,
                     ExecutablePath = string.IsNullOrWhiteSpace(first.ExecutablePath) ? first.ProcessName : first.ExecutablePath,
                     IsPinned = false,
-                    IsActive = grp.Any(w => w.IsActive),
-                    Icon = first.Icon,
-                    Windows = grp.ToList()
+                    IsActive = windows.Any(w => w.IsActive),
+                    Icon = windows.Select(w => w.Icon).FirstOrDefault(icon => icon != null)
+                           ?? ColorfulIconHelper.GetAppLogo(),
+                    Windows = windows
                 });
             }
 
             _items = dockItems;
             RenderIcons();
+        }
+
+        private static ImageSource? TryGetPinnedIcon(PinnedApp pin)
+        {
+            if (!string.IsNullOrWhiteSpace(pin.IconPath))
+            {
+                var custom = IconHelper.GetIconForPath(pin.IconPath);
+                if (custom != null) return custom;
+            }
+            return IconHelper.GetIconForPath(pin.ExecutablePath);
+        }
+
+        private static HashSet<string> GetPinnedProcessAliases(PinnedApp pin)
+        {
+            var aliases = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            static string BaseName(string? value)
+            {
+                if (string.IsNullOrWhiteSpace(value)) return "";
+                string clean = value.Trim().Trim('"', '\'');
+                return Path.GetFileNameWithoutExtension(clean);
+            }
+
+            void Add(string? value)
+            {
+                string alias = BaseName(value);
+                if (!string.IsNullOrWhiteSpace(alias)) aliases.Add(alias);
+            }
+
+            Add(pin.ExecutablePath);
+            Add(pin.Name);
+
+            // Squirrel/Update.exe shortcuts launch a different process from the
+            // executable pinned in the dock (for example Update.exe --processStart
+            // Discord.exe). Include that actual app process so an open instance is
+            // grouped and restored instead of being treated as a launch-only pin.
+            foreach (Match match in Regex.Matches(pin.Arguments ?? "",
+                         """(?i)(?:^|\s)--process[-]?start(?:=|\s+)(?:"(?<quoted>[^"]+)"|(?<bare>[^\s]+))"""))
+            {
+                Add(match.Groups["quoted"].Success ? match.Groups["quoted"].Value : match.Groups["bare"].Value);
+            }
+
+            if (pin.ExecutablePath.StartsWith("shell:AppsFolder\\", StringComparison.OrdinalIgnoreCase))
+            {
+                string appId = pin.ExecutablePath.Substring("shell:AppsFolder\\".Length);
+                int separator = appId.LastIndexOf('!');
+                if (separator >= 0 && separator + 1 < appId.Length) Add(appId[(separator + 1)..]);
+            }
+            return aliases;
+        }
+
+        private static bool PinnedAppMatchesWindow(PinnedApp pin, RunningWindowInfo window)
+        {
+            if (!string.IsNullOrWhiteSpace(pin.ExecutablePath) &&
+                pin.ExecutablePath.Equals(window.ExecutablePath, StringComparison.OrdinalIgnoreCase))
+                return true;
+            return GetPinnedProcessAliases(pin).Contains(window.ProcessName);
         }
 
         private void ApplyAppSnapRulesForNewWindows(List<RunningWindowInfo> openWindows)
@@ -518,7 +650,7 @@ namespace GrouvyaDesktop.Views
                     Width = 196,
                     Margin = new Thickness(4),
                     Padding = new Thickness(7),
-                    CornerRadius = new CornerRadius(10),
+                    CornerRadius = new CornerRadius(ThemeEngine.IsClassicRetroMode ? 0 : 10),
                     Background = ThemeEngine.SurfaceBrush,
                     BorderBrush = ThemeEngine.BorderBrush,
                     BorderThickness = new Thickness(1),
@@ -530,29 +662,32 @@ namespace GrouvyaDesktop.Views
                 header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-                string ramHint = "";
-                try
-                {
-                    using var pr = System.Diagnostics.Process.GetProcessById((int)w.ProcessId);
-                    ramHint = $" • {pr.WorkingSet64 / (1024 * 1024)} MB";
-                }
-                catch { }
-
+                string baseTitle = string.IsNullOrWhiteSpace(w.Title) ? item.Name : w.Title;
                 var titleTb = new TextBlock
                 {
-                    Text = (string.IsNullOrWhiteSpace(w.Title) ? item.Name : w.Title) + ramHint,
+                    Text = baseTitle,
                     FontSize = 11,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = ThemeEngine.TextBrush,
                     TextTrimming = TextTrimming.CharacterEllipsis,
                     VerticalAlignment = VerticalAlignment.Center
                 };
+                uint capturedPid = w.ProcessId;
+                _ = System.Threading.Tasks.Task.Run(() =>
+                {
+                    try
+                    {
+                        using var pr = System.Diagnostics.Process.GetProcessById((int)capturedPid);
+                        long mb = pr.WorkingSet64 / (1024 * 1024);
+                        Dispatcher.BeginInvoke(() => titleTb.Text = $"{baseTitle} • {mb} MB");
+                    }
+                    catch { }
+                });
                 Grid.SetColumn(titleTb, 0);
 
                 var closeBtn = new Button
                 {
-                    Content = "✕",
-                    FontSize = 10,
+                    Content = EmptyStateCard.MakeIcon("fm-close.png", 10),
                     Width = 18,
                     Height = 18,
                     Padding = new Thickness(0),
@@ -582,7 +717,7 @@ namespace GrouvyaDesktop.Views
                     Width = 180,
                     Height = 104,
                     CornerRadius = new CornerRadius(6),
-                    Background = Brushes.Black,
+                    Background = ThemeEngine.InputBrush,
                     Margin = new Thickness(0, 6, 0, 0)
                 };
                 v.Children.Add(slot);
@@ -601,7 +736,7 @@ namespace GrouvyaDesktop.Views
 
             var root = new Border
             {
-                CornerRadius = new CornerRadius(14),
+                CornerRadius = new CornerRadius(ThemeEngine.IsClassicRetroMode ? 0 : 14),
                 Background = ThemeEngine.BgBrush,
                 BorderBrush = ThemeEngine.BorderBrush,
                 BorderThickness = new Thickness(1),
@@ -638,10 +773,11 @@ namespace GrouvyaDesktop.Views
                     var wa = System.Windows.Forms.Screen.PrimaryScreen?.WorkingArea
                         ?? new System.Drawing.Rectangle(0, 0, 1920, 1040);
                     double left = Math.Clamp(cx - win.ActualWidth / 2.0, wa.Left / sx + 8, (wa.Right / sx) - win.ActualWidth - 8);
-                    double top = Math.Max(46, topY - win.ActualHeight - 10);
+                    double minTop = Math.Max(46, Win32ShellService.EffectiveTopBarHeightDip + 4);
+                    double top = Math.Max(minTop, topY - win.ActualHeight - 10);
                     win.Left = left;
                     win.Top = top;
-                    UiAnimationHelper.AnimatePopIn(win, 140, slideY: 8, startScale: 0.94);
+                    UiAnimationHelper.AnimatePopIn(win, 140, slideY: 8);
 
                     foreach (var (hwnd, slot) in pendingThumbs)
                     {
@@ -712,7 +848,7 @@ namespace GrouvyaDesktop.Views
                 Width = sz,
                 Height = sz + 2,
                 Margin = new Thickness(3, 0, 3, 0),
-                CornerRadius = new CornerRadius(12),
+                CornerRadius = new CornerRadius(ThemeEngine.IsClassicRetroMode ? 0 : 12),
                 Background = item.IsActive ? ThemeEngine.SurfaceHoverBrush : Brushes.Transparent,
                 BorderBrush = item.IsActive ? ThemeEngine.AccentBrush : Brushes.Transparent,
                 BorderThickness = new Thickness(item.IsActive ? 1 : 0),
@@ -825,15 +961,7 @@ namespace GrouvyaDesktop.Views
                     HorizontalAlignment = HorizontalAlignment.Right,
                     VerticalAlignment = VerticalAlignment.Bottom,
                     Margin = new Thickness(0, 0, 1, 2),
-                    Child = new TextBlock
-                    {
-                        Text = "\uE767",
-                        FontFamily = (FontFamily)Application.Current.Resources["IconFont"],
-                        FontSize = 8.5,
-                        Foreground = ThemeEngine.AccentBrush,
-                        HorizontalAlignment = HorizontalAlignment.Center,
-                        VerticalAlignment = VerticalAlignment.Center
-                    }
+                    Child = EmptyStateCard.MakeIcon("fm-volume.png", 9)
                 };
                 Grid.SetRow(audioBadge, 0);
                 stack.Children.Add(audioBadge);
@@ -899,21 +1027,36 @@ namespace GrouvyaDesktop.Views
             };
 
             // Click & Drag
-            container.MouseLeftButtonDown += (_, e) => _dragStart = e.GetPosition(this);
+            bool didDrag = false;
+            container.MouseLeftButtonDown += (_, e) =>
+            {
+                _dragStart = e.GetPosition(this);
+                didDrag = false;
+            };
             container.MouseMove += (_, e) =>
             {
-                if (e.LeftButton == MouseButtonState.Pressed)
+                if (e.LeftButton == MouseButtonState.Pressed && !didDrag)
                 {
                     var pos = e.GetPosition(this);
                     if (Math.Abs(pos.X - _dragStart.X) > 8 || Math.Abs(pos.Y - _dragStart.Y) > 8)
                     {
+                        didDrag = true;
                         var data = new DataObject();
                         data.SetData("GrouvyaDockItem", item);
                         DragDrop.DoDragDrop(container, data, DragDropEffects.Copy | DragDropEffects.Move);
                     }
                 }
             };
-            container.MouseLeftButtonUp += (_, _) => HandleDockItemClick(item, container);
+            container.MouseLeftButtonUp += (_, e) =>
+            {
+                if (didDrag)
+                {
+                    didDrag = false;
+                    e.Handled = true;
+                    return;
+                }
+                _ = HandleDockItemClickAsync(item, container);
+            };
             container.MouseRightButtonUp += (_, _) => ShowDockContextMenu(item, container);
 
             // Drop files onto Dock app icon OR reorder pinned Dock icons
@@ -1102,63 +1245,105 @@ namespace GrouvyaDesktop.Views
             return (icon, reflection);
         }
 
-        private void HandleDockItemClick(DockItemViewModel item, FrameworkElement anchor)
+        private async Task HandleDockItemClickAsync(DockItemViewModel item, FrameworkElement anchor)
         {
-            if (Directory.Exists(item.ExecutablePath))
+            if (!_dockActivationsInFlight.Add(item.Id)) return;
+            try
             {
-                OpenFolderStackPopup(item.Name, item.ExecutablePath, anchor);
-                return;
-            }
-
-            if (!item.IsRunning)
-            {
-                if (anchor is Border b && b.Child is Grid g && g.Children.Count > 0 && g.Children[0] is Image img)
-                    UiAnimationHelper.AnimateDockBounce(img);
-                Win32ShellService.Launch(item.ExecutablePath, item.Arguments, displayName: item.Name);
-                return;
-            }
-
-            if (item.Windows.Count == 1)
-            {
-                Win32ShellService.FocusOrToggleWindow(item.Windows[0].Hwnd);
-                return;
-            }
-
-            // Multiple stackable windows -> show live DWM thumbnail stack popup above dock!
-            _stackFlyout?.CloseSafe();
-            var thumbIds = new List<IntPtr>();
-            var panel = new StackPanel();
-            panel.Children.Add(new TextBlock
-            {
-                Text = $"{item.Name} ({item.Windows.Count} windows)",
-                FontSize = 13,
-                FontWeight = FontWeights.Bold,
-                Foreground = ThemeEngine.TextBrush,
-                Margin = new Thickness(0, 0, 0, 8)
-            });
-
-            var scroll = new ScrollViewer { MaxHeight = 360, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-            var winStack = new StackPanel();
-            var slots = new List<(Border Slot, IntPtr Hwnd)>();
-
-            foreach (var win in item.Windows)
-            {
-                var card = new Border
+                if (Directory.Exists(item.ExecutablePath))
                 {
-                    Background = ThemeEngine.SurfaceBrush,
-                    BorderBrush = ThemeEngine.BorderBrush,
-                    BorderThickness = new Thickness(1),
-                    CornerRadius = new CornerRadius(10),
-                    Padding = new Thickness(8),
-                    Margin = new Thickness(0, 0, 0, 6)
-                };
-                var sp = new StackPanel();
+                    OpenFolderStackPopup(item.Name, item.ExecutablePath, anchor);
+                    return;
+                }
 
-                var titleRow = new Grid { Margin = new Thickness(0, 0, 0, 6) };
-                titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                // Dock snapshots are refreshed asynchronously, so an app can close or restart
+                // between the last scan and a click. Rebind stale HWNDs using a lightweight
+                // background scan: icon extraction can be slow for hung apps and must never
+                // block dock clicks on the UI thread.
+                var liveWindows = item.Windows
+                    .Where(w => Win32ShellService.IsUserFacingWindow(w.Hwnd, w.ProcessId))
+                    .ToList();
+                // Empty pinned entries can also be stale: apps may have opened
+                // after the last dock snapshot, or Windows may have exposed a
+                // different process/window handle for an existing instance.
+                // Recheck these before launching so one click restores the app
+                // instead of creating another copy.
+                if (liveWindows.Count != item.Windows.Count || (item.IsPinned && liveWindows.Count == 0))
+                {
+                    var scanned = await Task.Run(() => Win32ShellService.GetOpenWindows(forceRefresh: true, includeIcons: false));
+                    var pin = ConfigService.Current.PinnedApps.FirstOrDefault(p =>
+                        p.ExecutablePath.Equals(item.ExecutablePath, StringComparison.OrdinalIgnoreCase));
+                    var processNames = pin != null
+                        ? GetPinnedProcessAliases(pin)
+                        : item.Windows.Select(w => w.ProcessName)
+                            .Where(n => !string.IsNullOrWhiteSpace(n))
+                            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    string targetProcess = Path.GetFileNameWithoutExtension(item.ExecutablePath);
+                    if (!string.IsNullOrWhiteSpace(targetProcess)) processNames.Add(targetProcess);
 
-                var titleTxt = new TextBlock
+                    liveWindows = scanned.Where(w =>
+                        (!string.IsNullOrWhiteSpace(item.ExecutablePath) &&
+                         !item.ExecutablePath.StartsWith("shell:", StringComparison.OrdinalIgnoreCase) &&
+                         w.ExecutablePath.Equals(item.ExecutablePath, StringComparison.OrdinalIgnoreCase)) ||
+                        (!string.IsNullOrWhiteSpace(w.ProcessName) && processNames.Contains(w.ProcessName)))
+                        .ToList();
+                }
+                item.Windows = liveWindows;
+                item.IsActive = liveWindows.Any(w => w.IsActive);
+
+                if (liveWindows.Count == 0)
+                {
+                    if (anchor is Border b && b.Child is Grid g && g.Children.Count > 0 && g.Children[0] is Image img)
+                        UiAnimationHelper.AnimateDockBounce(img);
+                    bool staleWindowWasSystemHost = item.ExecutablePath.Contains("ApplicationFrameHost", StringComparison.OrdinalIgnoreCase);
+                    if (item.IsPinned || (!staleWindowWasSystemHost && File.Exists(item.ExecutablePath)))
+                        Win32ShellService.Launch(item.ExecutablePath, item.Arguments, displayName: item.Name);
+                    else
+                        RefreshDock(force: true);
+                    return;
+                }
+
+                if (liveWindows.Count == 1)
+                {
+                    Win32ShellService.FocusOrToggleWindow(liveWindows[0].Hwnd);
+                    return;
+                }
+
+                // Multiple stackable windows -> show live DWM thumbnail stack popup above dock.
+                _stackFlyout?.CloseSafe();
+                var thumbIds = new List<IntPtr>();
+                var panel = new StackPanel();
+                panel.Children.Add(new TextBlock
+                {
+                    Text = $"{item.Name} ({item.Windows.Count} windows)",
+                    FontSize = 13,
+                    FontWeight = FontWeights.Bold,
+                    Foreground = ThemeEngine.TextBrush,
+                    Margin = new Thickness(0, 0, 0, 8)
+                });
+
+                var scroll = new ScrollViewer { MaxHeight = 360, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+                var winStack = new StackPanel();
+                var slots = new List<(Border Slot, IntPtr Hwnd)>();
+
+                foreach (var win in item.Windows)
+                {
+                    var card = new Border
+                    {
+                        Background = ThemeEngine.SurfaceBrush,
+                        BorderBrush = ThemeEngine.BorderBrush,
+                        BorderThickness = new Thickness(1),
+                        CornerRadius = new CornerRadius(ThemeEngine.IsClassicRetroMode ? 0 : 10),
+                        Padding = new Thickness(8),
+                        Margin = new Thickness(0, 0, 0, 6)
+                    };
+                    var sp = new StackPanel();
+
+                    var titleRow = new Grid { Margin = new Thickness(0, 0, 0, 6) };
+                    titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                    var titleTxt = new TextBlock
                 {
                     Text = win.Title,
                     Foreground = ThemeEngine.TextBrush,
@@ -1167,51 +1352,52 @@ namespace GrouvyaDesktop.Views
                     TextTrimming = TextTrimming.CharacterEllipsis,
                     VerticalAlignment = VerticalAlignment.Center
                 };
-                Grid.SetColumn(titleTxt, 0);
+                    Grid.SetColumn(titleTxt, 0);
 
-                var closeBtn = new Button
+                    var closeBtn = new Button
                 {
-                    Content = "✕",
-                    Padding = new Thickness(7, 2, 7, 2),
+                    Content = EmptyStateCard.MakeIcon("fm-close.png", 10),
+                    Padding = new Thickness(7, 4, 7, 4),
                     Margin = new Thickness(6, 0, 0, 0),
                     Background = ThemeEngine.BgBrush,
                     Foreground = ThemeEngine.DangerBrush,
                     BorderBrush = ThemeEngine.BorderBrush,
-                    Cursor = Cursors.Hand
+                    Cursor = Cursors.Hand,
+                    ToolTip = "Close Window"
                 };
-                closeBtn.Click += (_, e) =>
-                {
-                    e.Handled = true;
-                    Win32ShellService.CloseWindow(win.Hwnd);
-                    _stackFlyout?.CloseSafe();
-                };
-                Grid.SetColumn(closeBtn, 1);
-                titleRow.Children.Add(titleTxt);
-                titleRow.Children.Add(closeBtn);
-                sp.Children.Add(titleRow);
+                    closeBtn.Click += (_, e) =>
+                    {
+                        e.Handled = true;
+                        Win32ShellService.CloseWindow(win.Hwnd);
+                        _stackFlyout?.CloseSafe();
+                    };
+                    Grid.SetColumn(closeBtn, 1);
+                    titleRow.Children.Add(titleTxt);
+                    titleRow.Children.Add(closeBtn);
+                    sp.Children.Add(titleRow);
 
-                var previewSlot = new Border
+                    var previewSlot = new Border
                 {
                     Height = 115,
                     CornerRadius = new CornerRadius(8),
                     Background = ThemeEngine.BgBrush,
                     Cursor = Cursors.Hand
                 };
-                previewSlot.MouseLeftButtonUp += (_, _) =>
-                {
-                    Win32ShellService.FocusWindow(win.Hwnd);
-                    _stackFlyout?.CloseSafe();
-                };
-                slots.Add((previewSlot, win.Hwnd));
-                sp.Children.Add(previewSlot);
+                    previewSlot.MouseLeftButtonUp += (_, _) =>
+                    {
+                        Win32ShellService.FocusWindow(win.Hwnd);
+                        _stackFlyout?.CloseSafe();
+                    };
+                    slots.Add((previewSlot, win.Hwnd));
+                    sp.Children.Add(previewSlot);
 
-                card.Child = sp;
-                winStack.Children.Add(card);
-            }
-            scroll.Content = winStack;
-            panel.Children.Add(scroll);
+                    card.Child = sp;
+                    winStack.Children.Add(card);
+                }
+                scroll.Content = winStack;
+                panel.Children.Add(scroll);
 
-            var stackAllBtn = new Button
+                var stackAllBtn = new Button
             {
                 Content = "Cascade Stack These Windows",
                 Margin = new Thickness(0, 6, 0, 0),
@@ -1221,29 +1407,40 @@ namespace GrouvyaDesktop.Views
                 BorderThickness = new Thickness(0),
                 Cursor = Cursors.Hand
             };
-            stackAllBtn.Click += (_, _) =>
-            {
-                Win32ShellService.CascadeStackWindows(item.Windows);
-                _stackFlyout?.CloseSafe();
-            };
-            panel.Children.Add(stackAllBtn);
-
-            _stackFlyout = new QuickFlyoutWindow(panel, 310);
-            _stackFlyout.Loaded += (_, _) =>
-            {
-                foreach (var (slot, hwnd) in slots)
+                stackAllBtn.Click += (_, _) =>
                 {
-                    var tid = DwmThumbnailHelper.AttachThumbnail(_stackFlyout, hwnd, slot);
-                    if (tid != IntPtr.Zero) thumbIds.Add(tid);
-                }
-            };
-            _stackFlyout.Closed += (_, _) =>
-            {
-                foreach (var tid in thumbIds) DwmThumbnailHelper.DetachThumbnail(tid);
-            };
+                    Win32ShellService.CascadeStackWindows(item.Windows);
+                    _stackFlyout?.CloseSafe();
+                };
+                panel.Children.Add(stackAllBtn);
 
-            var pt = anchor.PointToScreen(new Point(0, 0));
-            _stackFlyout.ShowAt((pt.X / _scaleX) - 120, Math.Max(48, (pt.Y / _scaleY) - 360));
+                _stackFlyout = new QuickFlyoutWindow(panel, 310);
+                _stackFlyout.Loaded += (_, _) =>
+                {
+                    foreach (var (slot, hwnd) in slots)
+                    {
+                        var tid = DwmThumbnailHelper.AttachThumbnail(_stackFlyout, hwnd, slot);
+                        if (tid != IntPtr.Zero) thumbIds.Add(tid);
+                    }
+                };
+                _stackFlyout.Closed += (_, _) =>
+                {
+                    foreach (var tid in thumbIds) DwmThumbnailHelper.DetachThumbnail(tid);
+                };
+
+                var pt = anchor.PointToScreen(new Point(0, 0));
+                double minStackTop = Math.Max(48, Win32ShellService.EffectiveTopBarHeightDip + 4);
+                _stackFlyout.ShowAt((pt.X / _scaleX) - 120, Math.Max(minStackTop, (pt.Y / _scaleY) - 360));
+            }
+            catch (Exception ex)
+            {
+                AppLog.Write($"Dock activation failed for '{item.Name}' ({item.ExecutablePath}): {ex.GetType().Name}: {ex.Message}");
+                NotificationService.AddToast("Dock", $"Couldn't open {item.Name}", ex.Message);
+            }
+            finally
+            {
+                _dockActivationsInFlight.Remove(item.Id);
+            }
         }
 
         private void OpenFolderStackPopup(string folderName, string folderPath, FrameworkElement anchor)
@@ -1331,11 +1528,11 @@ namespace GrouvyaDesktop.Views
         private void ShowDockContextMenu(DockItemViewModel item, FrameworkElement anchor)
         {
             var menu = new ContextMenu();
-            var miLaunch = new MenuItem { Header = $"Open {item.Name}" };
+            var miLaunch = new MenuItem { Header = $"Open {item.Name}", Icon = EmptyStateCard.MakeIcon("fm-run.png") };
             miLaunch.Click += (_, _) => Win32ShellService.Launch(item.ExecutablePath, item.Arguments, displayName: item.Name);
             menu.Items.Add(miLaunch);
 
-            var miAdmin = new MenuItem { Header = "Run as Administrator" };
+            var miAdmin = new MenuItem { Header = "Run as Administrator", Icon = EmptyStateCard.MakeIcon("fm-sudo.png") };
             miAdmin.Click += (_, _) => Win32ShellService.Launch(item.ExecutablePath, item.Arguments, asAdmin: true, displayName: item.Name);
             menu.Items.Add(miAdmin);
 
@@ -1343,34 +1540,34 @@ namespace GrouvyaDesktop.Views
             string exeLow = Path.GetFileNameWithoutExtension(item.ExecutablePath).ToLowerInvariant();
             if (exeLow is "msedge" or "chrome" or "brave")
             {
-                var miPriv = new MenuItem { Header = exeLow == "msedge" ? "New InPrivate Window" : "New Incognito Window" };
+                var miPriv = new MenuItem { Header = exeLow == "msedge" ? "New InPrivate Window" : "New Incognito Window", Icon = EmptyStateCard.MakeIcon("fm-incognito.png") };
                 miPriv.Click += (_, _) => Win32ShellService.Launch(item.ExecutablePath, exeLow == "msedge" ? "--inprivate" : "--incognito");
                 menu.Items.Add(miPriv);
             }
             else if (exeLow == "firefox")
             {
-                var miPriv = new MenuItem { Header = "New Private Window" };
+                var miPriv = new MenuItem { Header = "New Private Window", Icon = EmptyStateCard.MakeIcon("fm-incognito.png") };
                 miPriv.Click += (_, _) => Win32ShellService.Launch(item.ExecutablePath, "-private-window");
                 menu.Items.Add(miPriv);
             }
             else if (exeLow == "explorer")
             {
-                var miDl = new MenuItem { Header = "Open Downloads" };
+                var miDl = new MenuItem { Header = "Open Downloads", Icon = EmptyStateCard.MakeIcon("fm-downloads.png") };
                 miDl.Click += (_, _) => Win32ShellService.OpenFolder(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads"));
                 menu.Items.Add(miDl);
-                var miDocs = new MenuItem { Header = "Open Documents" };
+                var miDocs = new MenuItem { Header = "Open Documents", Icon = EmptyStateCard.MakeIcon("fm-documents.png") };
                 miDocs.Click += (_, _) => Win32ShellService.OpenFolder(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments));
                 menu.Items.Add(miDocs);
             }
             else if (exeLow is "wt" or "windowsterminal" or "powershell" or "pwsh" or "cmd")
             {
-                var miPs = new MenuItem { Header = "New Admin PowerShell" };
+                var miPs = new MenuItem { Header = "New Admin PowerShell", Icon = EmptyStateCard.MakeIcon("fm-terminal.png") };
                 miPs.Click += (_, _) => Win32ShellService.Launch("powershell.exe", "", asAdmin: true);
                 menu.Items.Add(miPs);
             }
             else if (exeLow is "code" or "cursor")
             {
-                var miNew = new MenuItem { Header = "New Empty Window" };
+                var miNew = new MenuItem { Header = "New Empty Window", Icon = EmptyStateCard.MakeIcon("fm-windows.png") };
                 miNew.Click += (_, _) => Win32ShellService.Launch(item.ExecutablePath, "--new-window");
                 menu.Items.Add(miNew);
             }
@@ -1381,7 +1578,7 @@ namespace GrouvyaDesktop.Views
                 int pIdx = pinnedList.FindIndex(p => p.ExecutablePath.Equals(item.ExecutablePath, StringComparison.OrdinalIgnoreCase));
                 if (pIdx > 0)
                 {
-                    var miLeft = new MenuItem { Header = "← Move Left" };
+                    var miLeft = new MenuItem { Header = "Move Left", Icon = EmptyStateCard.MakeIcon("fm-arrow-left.png") };
                     miLeft.Click += (_, _) =>
                     {
                         (pinnedList[pIdx - 1], pinnedList[pIdx]) = (pinnedList[pIdx], pinnedList[pIdx - 1]);
@@ -1392,28 +1589,29 @@ namespace GrouvyaDesktop.Views
                 }
                 if (pIdx >= 0 && pIdx < pinnedList.Count - 1)
                 {
-                    var miRight = new MenuItem { Header = "→ Move Right" };
+                    var miRight = new MenuItem { Header = "Move Right", Icon = EmptyStateCard.MakeIcon("fm-arrow-right.png") };
                     miRight.Click += (_, _) =>
                     {
                         (pinnedList[pIdx], pinnedList[pIdx + 1]) = (pinnedList[pIdx + 1], pinnedList[pIdx]);
                         ConfigService.Save();
                         RefreshDock(true);
+                        PinnedAppsChanged?.Invoke();
                     };
                     menu.Items.Add(miRight);
                 }
 
-                var miUnpin = new MenuItem { Header = "Unpin from Dock" };
+                var miUnpin = new MenuItem { Header = "Unpin from Dock", Icon = EmptyStateCard.MakeIcon("fm-trash.png") };
                 miUnpin.Click += (_, _) => UnpinApp(item.ExecutablePath);
                 menu.Items.Add(miUnpin);
             }
             else
             {
-                var miPin = new MenuItem { Header = "Pin to Dock" };
+                var miPin = new MenuItem { Header = "Pin to Dock", Icon = EmptyStateCard.MakeIcon("fm-pin.png") };
                 miPin.Click += (_, _) => PinApp(item.Name, item.ExecutablePath, item.Arguments);
                 menu.Items.Add(miPin);
             }
 
-            var miTopBar = new MenuItem { Header = "Pin to TopBar Quick-Launch" };
+            var miTopBar = new MenuItem { Header = "Pin to TopBar Quick-Launch", Icon = EmptyStateCard.MakeIcon("fm-pin.png") };
             miTopBar.Click += (_, _) =>
             {
                 if (!ConfigService.Current.TopBarQuickApps.Any(a => a.ExecutablePath.Equals(item.ExecutablePath, StringComparison.OrdinalIgnoreCase)))
@@ -1428,40 +1626,38 @@ namespace GrouvyaDesktop.Views
 
             if (item.Windows.Count > 1)
             {
-                var miStack = new MenuItem { Header = "Cascade Stack Windows" };
+                var miStack = new MenuItem { Header = "Cascade Stack Windows", Icon = EmptyStateCard.MakeIcon("fm-tile.png") };
                 miStack.Click += (_, _) => Win32ShellService.CascadeStackWindows(item.Windows);
                 menu.Items.Add(miStack);
-
-                var miCloseAll = new MenuItem { Header = $"Close All ({item.Windows.Count}) Windows" };
-                miCloseAll.Click += (_, _) =>
-                {
-                    foreach (var w in item.Windows.ToList()) Win32ShellService.CloseWindow(w.Hwnd);
-                };
-                menu.Items.Add(miCloseAll);
             }
 
             if (item.IsRunning)
             {
                 menu.Items.Add(new Separator());
-                var targetHwnd = item.Windows.FirstOrDefault()?.Hwnd ?? IntPtr.Zero;
+                var targetWindow = item.Windows.FirstOrDefault(w => w.IsActive) ?? item.Windows.FirstOrDefault();
+                var targetHwnd = targetWindow?.Hwnd ?? IntPtr.Zero;
                 if (targetHwnd != IntPtr.Zero)
                 {
-                    var miPip = new MenuItem { Header = "Pin as Floating PiP" };
+                    var miMaximize = new MenuItem { Header = targetWindow?.IsMaximized == true ? "Restore Window" : "Maximize Window", Icon = EmptyStateCard.MakeIcon("fm-windows.png") };
+                    miMaximize.Click += (_, _) => Win32ShellService.MaximizeOrRestoreWindow(targetHwnd);
+                    menu.Items.Add(miMaximize);
+
+                    var miPip = new MenuItem { Header = "Pin as Floating PiP", Icon = EmptyStateCard.MakeIcon("fm-pip.png") };
                     miPip.Click += (_, _) => new PipWindow(targetHwnd, item.Name).Show();
                     menu.Items.Add(miPip);
 
-                    var miTop = new MenuItem { Header = "Toggle Always on Top" };
+                    var miTop = new MenuItem { Header = "Toggle Always on Top", Icon = EmptyStateCard.MakeIcon("fm-pin.png") };
                     miTop.Click += (_, _) => Win32ShellService.ToggleAlwaysOnTop(targetHwnd);
                     menu.Items.Add(miTop);
 
-                    var miGlass = new MenuItem { Header = "Translucent (85%)" };
+                    var miGlass = new MenuItem { Header = "Translucent (85%)", Icon = EmptyStateCard.MakeIcon("fm-ghost.png") };
                     miGlass.Click += (_, _) =>
                     {
                         foreach (var w in item.Windows) Win32ShellService.SetWindowOpacity(w.Hwnd, 85);
                     };
                     menu.Items.Add(miGlass);
 
-                    var miOpaque = new MenuItem { Header = "Opaque (100%)" };
+                    var miOpaque = new MenuItem { Header = "Opaque (100%)", Icon = EmptyStateCard.MakeIcon("fm-preview.png") };
                     miOpaque.Click += (_, _) =>
                     {
                         foreach (var w in item.Windows) Win32ShellService.SetWindowOpacity(w.Hwnd, 100);
@@ -1469,14 +1665,14 @@ namespace GrouvyaDesktop.Views
                     menu.Items.Add(miOpaque);
                 }
 
-                var miClose = new MenuItem { Header = "Close All Windows" };
+                var miClose = new MenuItem { Header = item.Windows.Count > 1 ? $"Close All ({item.Windows.Count}) Windows" : "Close Window", Icon = EmptyStateCard.MakeIcon("fm-exit.png") };
                 miClose.Click += (_, _) =>
                 {
-                    foreach (var w in item.Windows) Win32ShellService.CloseWindow(w.Hwnd);
+                    foreach (var w in item.Windows.ToList()) Win32ShellService.CloseWindow(w.Hwnd);
                 };
                 menu.Items.Add(miClose);
 
-                var miKill = new MenuItem { Header = "Force Kill Process" };
+                var miKill = new MenuItem { Header = "Force Kill Process", Icon = EmptyStateCard.MakeIcon("fm-kill.png"), Foreground = ThemeEngine.DangerBrush };
                 miKill.Click += (_, _) =>
                 {
                     foreach (var pid in item.Windows.Select(w => w.ProcessId).Distinct())
@@ -1501,6 +1697,8 @@ namespace GrouvyaDesktop.Views
                 e.Data.GetDataPresent("GrouvyaDockItem") ||
                 e.Data.GetDataPresent(DataFormats.FileDrop))
             {
+                DockPill.BorderBrush = ThemeEngine.SuccessBrush;
+                DockPill.BorderThickness = new Thickness(2);
                 e.Effects = DragDropEffects.Copy | DragDropEffects.Move;
                 e.Handled = true;
             }

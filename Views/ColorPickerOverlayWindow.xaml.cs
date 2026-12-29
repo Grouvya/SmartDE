@@ -17,6 +17,7 @@ namespace GrouvyaDesktop.Views
         private int _virtTop;
         private double _dpiX = 1.0;
         private double _dpiY = 1.0;
+        private readonly System.Collections.Generic.List<System.Windows.Shapes.Line> _rulerTicks = new();
         private bool _dragging = false;
         private System.Windows.Point _dragStart;
         private System.Drawing.Color _currentColor = System.Drawing.Color.White;
@@ -65,7 +66,8 @@ namespace GrouvyaDesktop.Views
 
                 ImgBackdrop.Source = BitmapToImageSource(_screenBmp);
 
-                var src = PresentationSource.FromVisual(this);
+                var src = PresentationSource.FromVisual(this)
+                    ?? (Application.Current?.MainWindow != null ? PresentationSource.FromVisual(Application.Current.MainWindow) : null);
                 _dpiX = src?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
                 _dpiY = src?.CompositionTarget?.TransformToDevice.M22 ?? 1.0;
 
@@ -78,6 +80,21 @@ namespace GrouvyaDesktop.Views
                 RulerBox.Visibility = Visibility.Collapsed;
                 RulerLine.Visibility = Visibility.Collapsed;
                 Show();
+                var liveSrc = PresentationSource.FromVisual(this);
+                if (liveSrc?.CompositionTarget != null)
+                {
+                    double lx = liveSrc.CompositionTarget.TransformToDevice.M11;
+                    double ly = liveSrc.CompositionTarget.TransformToDevice.M22;
+                    if (Math.Abs(lx - _dpiX) > 0.001 || Math.Abs(ly - _dpiY) > 0.001)
+                    {
+                        _dpiX = lx;
+                        _dpiY = ly;
+                        Left = vs.Left / _dpiX;
+                        Top = vs.Top / _dpiY;
+                        Width = vs.Width / _dpiX;
+                        Height = vs.Height / _dpiY;
+                    }
+                }
                 Activate();
                 Focus();
             }
@@ -90,6 +107,7 @@ namespace GrouvyaDesktop.Views
         private void HideOverlay()
         {
             _dragging = false;
+            if (IsMouseCaptured) ReleaseMouseCapture();
             Hide();
             _screenBmp?.Dispose();
             _screenBmp = null;
@@ -150,8 +168,18 @@ namespace GrouvyaDesktop.Views
         {
             if (_screenBmp == null) return;
             var pos = e.GetPosition(OverlayCanvas);
-            int px = Math.Clamp((int)Math.Round(pos.X * _dpiX), 0, _screenBmp.Width - 1);
-            int py = Math.Clamp((int)Math.Round(pos.Y * _dpiY), 0, _screenBmp.Height - 1);
+            int px, py;
+            try
+            {
+                var screenPt = OverlayCanvas.PointToScreen(pos);
+                px = Math.Clamp((int)Math.Round(screenPt.X - _virtLeft), 0, _screenBmp.Width - 1);
+                py = Math.Clamp((int)Math.Round(screenPt.Y - _virtTop), 0, _screenBmp.Height - 1);
+            }
+            catch
+            {
+                px = Math.Clamp((int)Math.Round(pos.X * _dpiX), 0, _screenBmp.Width - 1);
+                py = Math.Clamp((int)Math.Round(pos.Y * _dpiY), 0, _screenBmp.Height - 1);
+            }
 
             _currentColor = _screenBmp.GetPixel(px, py);
             string hex = $"#{_currentColor.R:X2}{_currentColor.G:X2}{_currentColor.B:X2}";
@@ -193,6 +221,32 @@ namespace GrouvyaDesktop.Views
                 RulerLine.Y2 = pos.Y;
                 RulerLine.Visibility = Visibility.Visible;
 
+                foreach (var tk in _rulerTicks) OverlayCanvas.Children.Remove(tk);
+                _rulerTicks.Clear();
+                double rLen = Math.Sqrt(Math.Pow(pos.X - _dragStart.X, 2) + Math.Pow(pos.Y - _dragStart.Y, 2));
+                if (rLen > 20)
+                {
+                    double ux = (pos.X - _dragStart.X) / rLen;
+                    double uy = (pos.Y - _dragStart.Y) / rLen;
+                    double nx = -uy * 8;
+                    double ny = ux * 8;
+                    for (double t = 0; t <= rLen; t += 36)
+                    {
+                        double cx = _dragStart.X + ux * t;
+                        double cy = _dragStart.Y + uy * t;
+                        var tick = new System.Windows.Shapes.Line
+                        {
+                            X1 = cx - nx, Y1 = cy - ny,
+                            X2 = cx + nx, Y2 = cy + ny,
+                            Stroke = ThemeEngine.TextBrush,
+                            StrokeThickness = 1,
+                            IsHitTestVisible = false
+                        };
+                        _rulerTicks.Add(tick);
+                        OverlayCanvas.Children.Add(tick);
+                    }
+                }
+
                 double dxPx = w * _dpiX;
                 double dyPx = h * _dpiY;
                 double distPx = Math.Sqrt(dxPx * dxPx + dyPx * dyPx);
@@ -201,14 +255,18 @@ namespace GrouvyaDesktop.Views
             else
             {
                 TxtRulerInfo.Text = "Click: Copy HEX  •  Right-Click: RGB\nDrag: Measure Pixels  •  Esc: Cancel";
+                foreach (var tk in _rulerTicks) OverlayCanvas.Children.Remove(tk);
+                _rulerTicks.Clear();
             }
 
+            double cardW = LoupeCard.ActualWidth > 10 ? LoupeCard.ActualWidth : 230;
+            double cardH = LoupeCard.ActualHeight > 10 ? LoupeCard.ActualHeight : 230;
             double cardLeft = pos.X + 20;
             double cardTop = pos.Y + 20;
-            if (cardLeft + 170 > ActualWidth) cardLeft = pos.X - 180;
-            if (cardTop + 210 > ActualHeight) cardTop = pos.Y - 220;
-            Canvas.SetLeft(LoupeCard, Math.Max(4, cardLeft));
-            Canvas.SetTop(LoupeCard, Math.Max(4, cardTop));
+            if (cardLeft + cardW + 8 > ActualWidth) cardLeft = pos.X - cardW - 14;
+            if (cardTop + cardH + 8 > ActualHeight) cardTop = pos.Y - cardH - 14;
+            Canvas.SetLeft(LoupeCard, Math.Clamp(cardLeft, 4, Math.Max(4, ActualWidth - cardW - 4)));
+            Canvas.SetTop(LoupeCard, Math.Clamp(cardTop, 4, Math.Max(4, ActualHeight - cardH - 4)));
         }
 
         private static double RelativeLuminance(System.Drawing.Color c)
@@ -240,18 +298,23 @@ namespace GrouvyaDesktop.Views
             return $"hsl({h:F0}, {s * 100:F0}%, {l * 100:F0}%)";
         }
 
-        private static BitmapImage BitmapToImageSource(Bitmap bmp)
+        private static BitmapSource BitmapToImageSource(Bitmap bmp)
         {
-            using var ms = new MemoryStream();
-            bmp.Save(ms, ImageFormat.Png);
-            ms.Position = 0;
-            var bi = new BitmapImage();
-            bi.BeginInit();
-            bi.CacheOption = BitmapCacheOption.OnLoad;
-            bi.StreamSource = ms;
-            bi.EndInit();
-            bi.Freeze();
-            return bi;
+            IntPtr hBmp = bmp.GetHbitmap();
+            try
+            {
+                var src = System.Windows.Interop.Imaging.CreateBitmapSourceFromHBitmap(
+                    hBmp, IntPtr.Zero, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+                src.Freeze();
+                return src;
+            }
+            finally
+            {
+                DeleteObject(hBmp);
+            }
         }
+
+        [System.Runtime.InteropServices.DllImport("gdi32.dll")]
+        private static extern bool DeleteObject(IntPtr hObject);
     }
 }

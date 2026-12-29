@@ -23,10 +23,29 @@ namespace GrouvyaDesktop.Services
         private static extern bool GetCursorPos(out POINT lpPoint);
 
         [DllImport("user32.dll")]
+        private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+        [DllImport("user32.dll")]
         private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern short GetAsyncKeyState(int vKey);
+
+        private const int VK_LBUTTON = 0x01;
 
         [StructLayout(LayoutKind.Sequential)]
         private struct POINT { public int X, Y; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct RECT
+        {
+            public int Left, Top, Right, Bottom;
+            public int Width => Right - Left;
+            public int Height => Bottom - Top;
+        }
 
         private const uint EVENT_SYSTEM_MOVESIZESTART = 0x000A;
         private const uint EVENT_SYSTEM_MOVESIZEEND = 0x000B;
@@ -35,9 +54,15 @@ namespace GrouvyaDesktop.Services
         private static WinEventDelegate? _hookDelegate;
         private static IntPtr _hookHandle;
         private static DispatcherTimer? _pollTimer;
+        private static EventHandler? _pollTickHandler;
         private static IntPtr _draggingHwnd;
+        private static int _startWidth;
+        private static int _startHeight;
+        private static bool _isResizeSession;
+        private static int _buttonUpTicks;
         private static SnapOverlayWindow? _overlay;
         private static (double X, double Y, double W, double H)? _pendingZone;
+        private static System.Drawing.Rectangle? _pendingWorkArea;
         private static bool _pendingMaximize;
 
         public static void Start()
@@ -50,18 +75,42 @@ namespace GrouvyaDesktop.Services
                 IntPtr.Zero, _hookDelegate, 0, 0, WINEVENT_OUTOFCONTEXT);
 
             _pollTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(55) };
-            _pollTimer.Tick += (_, _) => UpdateSnapPreview();
+            _pollTickHandler = (_, _) => UpdateSnapPreview();
+            _pollTimer.Tick += _pollTickHandler;
         }
 
         public static void Stop()
         {
-            _pollTimer?.Stop();
+            if (_pollTimer != null)
+            {
+                try { _pollTimer.Stop(); } catch { }
+                if (_pollTickHandler != null) _pollTimer.Tick -= _pollTickHandler;
+                _pollTimer = null;
+                _pollTickHandler = null;
+            }
             if (_hookHandle != IntPtr.Zero)
             {
                 try { UnhookWinEvent(_hookHandle); } catch { }
                 _hookHandle = IntPtr.Zero;
             }
-            _overlay?.HideZone();
+            if (_overlay != null)
+            {
+                try { _overlay.HideZone(); _overlay.Close(); } catch { }
+                _overlay = null;
+            }
+            ResetDragState();
+        }
+
+        private static void ResetDragState()
+        {
+            _draggingHwnd = IntPtr.Zero;
+            _startWidth = 0;
+            _startHeight = 0;
+            _isResizeSession = false;
+            _buttonUpTicks = 0;
+            _pendingZone = null;
+            _pendingWorkArea = null;
+            _pendingMaximize = false;
         }
 
         private static void WinEventCallback(
@@ -75,9 +124,13 @@ namespace GrouvyaDesktop.Services
 
             if (eventType == EVENT_SYSTEM_MOVESIZESTART)
             {
+                ResetDragState();
                 _draggingHwnd = hwnd;
-                _pendingZone = null;
-                _pendingMaximize = false;
+                if (GetWindowRect(hwnd, out var r))
+                {
+                    _startWidth = r.Width;
+                    _startHeight = r.Height;
+                }
                 _pollTimer?.Start();
             }
             else if (eventType == EVENT_SYSTEM_MOVESIZEEND && hwnd == _draggingHwnd)
@@ -85,22 +138,63 @@ namespace GrouvyaDesktop.Services
                 _pollTimer?.Stop();
                 _overlay?.HideZone();
 
-                if (_pendingMaximize)
-                    Win32ShellService.MaximizeOrRestoreWindow(_draggingHwnd);
-                else if (_pendingZone is { } z)
-                    Win32ShellService.SnapWindowZone(_draggingHwnd, z.X, z.Y, z.W, z.H);
+                if (!_isResizeSession)
+                {
+                    if (_pendingMaximize)
+                        Win32ShellService.MaximizeOrRestoreWindow(_draggingHwnd);
+                    else if (_pendingZone is { } z)
+                        Win32ShellService.SnapWindowZone(_draggingHwnd, z.X, z.Y, z.W, z.H, _pendingWorkArea);
+                }
 
-                _draggingHwnd = IntPtr.Zero;
-                _pendingZone = null;
-                _pendingMaximize = false;
+                ResetDragState();
             }
         }
 
         private static void UpdateSnapPreview()
         {
-            if (_draggingHwnd == IntPtr.Zero || !GetCursorPos(out var pt)) return;
-            var bounds = System.Windows.Forms.Screen.PrimaryScreen?.Bounds
-                ?? new System.Drawing.Rectangle(0, 0, 1920, 1080);
+            if (_draggingHwnd == IntPtr.Zero) return;
+
+            if (!IsWindow(_draggingHwnd))
+            {
+                _pollTimer?.Stop();
+                _overlay?.HideZone();
+                ResetDragState();
+                return;
+            }
+
+            // Wait 3 consecutive button-up ticks (~165ms) before auto-cancelling so async
+            // EVENT_SYSTEM_MOVESIZEEND delivery never races and drops a valid snap on release.
+            if ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) == 0)
+            {
+                if (++_buttonUpTicks >= 3)
+                {
+                    _pollTimer?.Stop();
+                    _overlay?.HideZone();
+                    ResetDragState();
+                }
+                return;
+            }
+            _buttonUpTicks = 0;
+
+            // Detect window border resize (dimensions changed) and suppress snap overlay
+            if (!_isResizeSession && _startWidth > 0 && GetWindowRect(_draggingHwnd, out var curRect))
+            {
+                if (Math.Abs(curRect.Width - _startWidth) > 2 || Math.Abs(curRect.Height - _startHeight) > 2)
+                {
+                    _isResizeSession = true;
+                    _pendingZone = null;
+                    _pendingWorkArea = null;
+                    _pendingMaximize = false;
+                    _overlay?.HideZone();
+                    return;
+                }
+            }
+            if (_isResizeSession) return;
+
+            if (!GetCursorPos(out var pt)) return;
+            var screen = System.Windows.Forms.Screen.FromPoint(new System.Drawing.Point(pt.X, pt.Y));
+            var bounds = screen.Bounds;
+            var workArea = screen.WorkingArea;
 
             int edge = 18;
             int corner = 90;
@@ -125,9 +219,15 @@ namespace GrouvyaDesktop.Services
             else _pendingZone = null;
 
             if (_pendingZone is { } z)
-                _overlay?.ShowZone(z.X, z.Y, z.W, z.H);
+            {
+                _pendingWorkArea = workArea;
+                _overlay?.ShowZone(z.X, z.Y, z.W, z.H, workArea);
+            }
             else
+            {
+                _pendingWorkArea = null;
                 _overlay?.HideZone();
+            }
         }
     }
 }

@@ -6,6 +6,7 @@ using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using Microsoft.Win32;
 using Color = System.Windows.Media.Color;
 using Brush = System.Windows.Media.Brush;
 using Brushes = System.Windows.Media.Brushes;
@@ -15,14 +16,15 @@ namespace GrouvyaDesktop.Services
     public class ThemePalette
     {
         public string Name { get; set; } = "Dark";
-        public string Bg { get; set; } = "#1e1e2d";
-        public string Surface { get; set; } = "#2d2d3d";
-        public string Text { get; set; } = "#ffffff";
-        public string TextSecondary { get; set; } = "#b0b0b0";
-        public string Border { get; set; } = "#3d3d3d";
-        public string Success { get; set; } = "#00c853";
-        public string Danger { get; set; } = "#e63946";
-        public string Warning { get; set; } = "#ffaa00";
+        public string Bg { get; set; } = "#191B1E";
+        public string Surface { get; set; } = "#25282B";
+        public string? Input { get; set; } = "#101214";
+        public string Text { get; set; } = "#FAF7EF";
+        public string TextSecondary { get; set; } = "#B6B8B8";
+        public string Border { get; set; } = "#373B3F";
+        public string Success { get; set; } = "#88DDC1";
+        public string Danger { get; set; } = "#FF938F";
+        public string Warning { get; set; } = "#FFAD75";
         public bool IsSpecialGradient { get; set; }
 
         // 19.9.0 design pass — optional per-theme glass character:
@@ -45,8 +47,47 @@ namespace GrouvyaDesktop.Services
     {
         public static event Action? ThemeChanged;
 
-        public static string CurrentTheme { get; private set; } = "Dark";
-        public static string AccentHex { get; private set; } = "#6200ea";
+        static ThemeEngine()
+        {
+            try
+            {
+                SystemEvents.UserPreferenceChanged += (_, e) =>
+                {
+                    if (e.Category != UserPreferenceCategory.Accessibility && e.Category != UserPreferenceCategory.General) return;
+                    try
+                    {
+                        var dispatcher = Application.Current?.Dispatcher;
+                        if (dispatcher == null || dispatcher.CheckAccess())
+                        {
+                            UpdateAppResources();
+                            ThemeChanged?.Invoke();
+                        }
+                        else dispatcher.BeginInvoke(() =>
+                        {
+                            UpdateAppResources();
+                            ThemeChanged?.Invoke();
+                        });
+                    }
+                    catch { }
+                };
+            }
+            catch { }
+        }
+
+        public static bool IsSystemHighContrast
+        {
+            get { try { return SystemParameters.HighContrast; } catch { return false; } }
+        }
+
+        private static SolidColorBrush SystemBrush(Color color)
+        {
+            var brush = new SolidColorBrush(color);
+            brush.Freeze();
+            return brush;
+        }
+
+        public static string CurrentTheme { get; private set; } = "Ember";
+        public static string AccentHex { get; private set; } = "#FFAD75";
         public static int TransparencyPercent { get; private set; } = 15; // 15% transparent = 85% opaque
         public static bool UseCustomColors { get; private set; } = false;
         public static ThemePalette CustomPalette { get; } = new();
@@ -74,75 +115,75 @@ namespace GrouvyaDesktop.Services
             ["Dark"] = new ThemePalette
             {
                 Name = "Dark",
-                Bg = "#1e1e2d",
-                Surface = "#2d2d3d",
-                Text = "#ffffff",
-                TextSecondary = "#b0b0b0",
-                Border = "#3d3d3d",
-                Success = "#00c853",
-                Danger = "#e63946",
-                Warning = "#ffaa00"
+                Bg = "#1A1A26",
+                Surface = "#2A2A3B",
+                Text = "#FFFFFF",
+                TextSecondary = "#C2C2D0",
+                Border = "#4C4C63",
+                Success = "#34D399",
+                Danger = "#FF6B78",
+                Warning = "#FFC043"
             },
             ["Light"] = new ThemePalette
             {
                 Name = "Light",
-                Bg = "#f5f6fa",
-                Surface = "#ffffff",
-                Text = "#000000",
-                TextSecondary = "#5f6368",
-                Border = "#e0e0e0",
-                Success = "#2e7d32",
-                Danger = "#d32f2f",
-                Warning = "#f57c00"
+                Bg = "#E9ECF2",
+                Surface = "#FFFFFF",
+                Text = "#0F1216",
+                TextSecondary = "#4E5560",
+                Border = "#C5CCD6",
+                Success = "#1B7A3E",
+                Danger = "#C62828",
+                Warning = "#B45309"
             },
             ["Neon Night"] = new ThemePalette
             {
                 Name = "Neon Night",
-                Bg = "#0f0c29",
-                Surface = "#1a1a2e",
-                Text = "#e0e0e0",
-                TextSecondary = "#9a9ae0",
-                Border = "#302b63",
-                Success = "#00ffcc",
-                Danger = "#ff007f",
-                Warning = "#ffea00"
+                Bg = "#0C0922",
+                Surface = "#1C1A36",
+                Text = "#F0F0F8",
+                TextSecondary = "#B2B2EB",
+                Border = "#453F82",
+                Success = "#00F5C4",
+                Danger = "#FF4F93",
+                Warning = "#FFE64D"
             },
             ["Nordic Forest"] = new ThemePalette
             {
                 Name = "Nordic Forest",
-                Bg = "#2e3440",
-                Surface = "#3b4252",
-                Text = "#eceff4",
-                TextSecondary = "#d8dee9",
-                Border = "#4c566a",
-                Success = "#a3be8c",
-                Danger = "#bf616a",
-                Warning = "#ebcb8b"
+                Bg = "#272D38",
+                Surface = "#38404F",
+                Text = "#F0F3F8",
+                TextSecondary = "#CBD3E0",
+                Border = "#566176",
+                Success = "#A3D18E",
+                Danger = "#F28B93",
+                Warning = "#F0D088"
             },
             ["Pride"] = new ThemePalette
             {
                 Name = "Pride",
-                Bg = "#121212",
-                Surface = "#1e1e1e",
-                Text = "#ffffff",
-                TextSecondary = "#A0A0A0",
-                Border = "#732982",
-                Success = "#008026",
-                Danger = "#E40303",
-                Warning = "#FFED00",
+                Bg = "#101012",
+                Surface = "#222228",
+                Text = "#FFFFFF",
+                TextSecondary = "#BEBECA",
+                Border = "#8E44AD",
+                Success = "#2ECC71",
+                Danger = "#FF5C5C",
+                Warning = "#FFED4A",
                 IsSpecialGradient = true
             },
             ["Trans Pride"] = new ThemePalette
             {
                 Name = "Trans Pride",
-                Bg = "#1a1a2e",
-                Surface = "#16213e",
-                Text = "#ffffff",
-                TextSecondary = "#5BCEFA",
+                Bg = "#151629",
+                Surface = "#232B47",
+                Text = "#FFFFFF",
+                TextSecondary = "#8EDBFF",
                 Border = "#F5A9B8",
                 Success = "#5BCEFA",
                 Danger = "#F5A9B8",
-                Warning = "#fdfdfd",
+                Warning = "#FDFDFD",
                 IsSpecialGradient = true
             },
             ["Shattered Glass"] = new ThemePalette
@@ -160,14 +201,14 @@ namespace GrouvyaDesktop.Services
             ["Pastel Dream"] = new ThemePalette
             {
                 Name = "Pastel Dream",
-                Bg = "#ffb3ba",
-                Surface = "#ffdfba",
-                Text = "#2d2d2d",
-                TextSecondary = "#555555",
-                Border = "#ffffba",
-                Success = "#baffc9",
-                Danger = "#ffb3ba",
-                Warning = "#ffffba"
+                Bg = "#F5CFD4",
+                Surface = "#FFF2E2",
+                Text = "#221E20",
+                TextSecondary = "#4E4549",
+                Border = "#C9A3AB",
+                Success = "#1B7A4B",
+                Danger = "#B3263E",
+                Warning = "#9A5B00"
             },
             // 19.9.0 design pass — four new presets. Each drives the same
             // token brushes as every other palette (bg/surface/text tiers/
@@ -192,12 +233,12 @@ namespace GrouvyaDesktop.Services
             {
                 Name = "Midnight",
                 Bg = "#000000",
-                Surface = "#0B0B0E",
-                Text = "#F5F5F7",
-                TextSecondary = "#9CA3AF",
-                Border = "#26262B",
+                Surface = "#16161C",
+                Text = "#F7F7FA",
+                TextSecondary = "#AEB4C0",
+                Border = "#34343F",
                 Success = "#00E676",
-                Danger = "#FF2D55",
+                Danger = "#FF5370",
                 Warning = "#FFD60A",
                 WallpaperScrimPercent = 42,
                 SuggestedAccentHex = "#00E5FF"
@@ -205,16 +246,16 @@ namespace GrouvyaDesktop.Services
             ["Blush"] = new ThemePalette
             {
                 Name = "Blush",
-                Bg = "#F7E8E4",
-                Surface = "#FFF6F1",
-                Text = "#3D2C29",
-                TextSecondary = "#8A6D64",
-                Border = "#E8C4B8",
-                Success = "#2E7D32",
-                Danger = "#C2432B",
-                Warning = "#B26A00",
-                GlassGradientFrom = "#F9DED2",
-                GlassGradientTo = "#F3C9CE",
+                Bg = "#F0DAD4",
+                Surface = "#FFF8F4",
+                Text = "#352522",
+                TextSecondary = "#634A42",
+                Border = "#C9A194",
+                Success = "#236E2C",
+                Danger = "#B83622",
+                Warning = "#9A5A00",
+                GlassGradientFrom = "#F5D7CB",
+                GlassGradientTo = "#EFC2C8",
                 WallpaperScrimPercent = 14
             },
             ["Sage"] = new ThemePalette
@@ -235,18 +276,135 @@ namespace GrouvyaDesktop.Services
             ["Slate Bento"] = new ThemePalette
             {
                 Name = "Slate Bento",
-                Bg = "#1D1E26",
-                Surface = "#252632",
-                Text = "#F3F4F8",
-                TextSecondary = "#9CA3B8",
-                Border = "#323444",
+                Bg = "#181922",
+                Surface = "#262836",
+                Text = "#F5F6FA",
+                TextSecondary = "#B2B8CC",
+                Border = "#444860",
                 Success = "#2DD4BF",
-                Danger = "#F87171",
-                Warning = "#F59E0B",
-                GlassGradientFrom = "#20212B",
-                GlassGradientTo = "#191A22",
+                Danger = "#FF7B7B",
+                Warning = "#F7A823",
+                GlassGradientFrom = "#1D1F2A",
+                GlassGradientTo = "#15161F",
                 WallpaperScrimPercent = 35,
                 SuggestedAccentHex = "#7B74D4"
+            },
+            ["Ember"] = new ThemePalette
+            {
+                Name = "Ember",
+                Bg = "#191B1E",
+                Surface = "#25282B",
+                Input = "#101214",
+                Text = "#FAF7EF",
+                TextSecondary = "#B6B8B8",
+                Border = "#373B3F",
+                Success = "#88DDC1",
+                Danger = "#FF938F",
+                Warning = "#FFAD75",
+                WallpaperScrimPercent = 22,
+                SuggestedAccentHex = "#FFAD75"
+            },
+            ["Ember Light"] = new ThemePalette
+            {
+                Name = "Ember Light",
+                Bg = "#ECEAE4",
+                Surface = "#FFFFFF",
+                Input = "#F7F6F3",
+                Text = "#182024",
+                TextSecondary = "#49545B",
+                Border = "#C2C8CC",
+                Success = "#086550",
+                Danger = "#AB2329",
+                Warning = "#8F390B",
+                GlassGradientFrom = "#F2F0EB",
+                GlassGradientTo = "#E8E6DF",
+                WallpaperScrimPercent = 12,
+                SuggestedAccentHex = "#8F390B"
+            },
+            ["Ember Hearth"] = new ThemePalette
+            {
+                Name = "Ember Hearth",
+                Bg = "#181312",
+                Surface = "#2C2320",
+                Input = "#100C0B",
+                Text = "#FAF4EC",
+                TextSecondary = "#CCBDB6",
+                Border = "#4C3C37",
+                Success = "#88DDC1",
+                Danger = "#FF8A80",
+                Warning = "#FFB878",
+                GlassGradientFrom = "#241A17",
+                GlassGradientTo = "#15100F",
+                WallpaperScrimPercent = 26,
+                SuggestedAccentHex = "#FF9F68"
+            },
+            ["Ember Mint"] = new ThemePalette
+            {
+                Name = "Ember Mint",
+                Bg = "#151C1B",
+                Surface = "#202B29",
+                Input = "#0E1312",
+                Text = "#F3FAF7",
+                TextSecondary = "#A6BDB7",
+                Border = "#31423F",
+                Success = "#88DDC1",
+                Danger = "#FF938F",
+                Warning = "#E3C980",
+                GlassGradientFrom = "#1A2724",
+                GlassGradientTo = "#111817",
+                WallpaperScrimPercent = 26,
+                SuggestedAccentHex = "#88DDC1"
+            },
+            ["Ember Dusk"] = new ThemePalette
+            {
+                Name = "Ember Dusk",
+                Bg = "#181520",
+                Surface = "#2A2538",
+                Input = "#110E17",
+                Text = "#F6F3FA",
+                TextSecondary = "#C4BCD4",
+                Border = "#483F5D",
+                Success = "#88DDC1",
+                Danger = "#FF93A6",
+                Warning = "#FFAD75",
+                GlassGradientFrom = "#221D30",
+                GlassGradientTo = "#14111B",
+                WallpaperScrimPercent = 28,
+                SuggestedAccentHex = "#CAB7F4"
+            },
+            ["Ember Frost"] = new ThemePalette
+            {
+                Name = "Ember Frost",
+                Bg = "#151B21",
+                Surface = "#202933",
+                Input = "#0E1318",
+                Text = "#F2F7FB",
+                TextSecondary = "#A8BAC9",
+                Border = "#31404F",
+                Success = "#88DDC1",
+                Danger = "#FF938F",
+                Warning = "#E3C980",
+                GlassGradientFrom = "#1A2632",
+                GlassGradientTo = "#11171D",
+                WallpaperScrimPercent = 26,
+                SuggestedAccentHex = "#9EC8E1"
+            },
+            ["Ember Obsidian"] = new ThemePalette
+            {
+                Name = "Ember Obsidian",
+                Bg = "#060708",
+                Surface = "#1A1C21",
+                Input = "#030405",
+                Text = "#FAF7EF",
+                TextSecondary = "#AEB3B8",
+                Border = "#353A42",
+                Success = "#88DDC1",
+                Danger = "#FF938F",
+                Warning = "#E3C980",
+                GlassGradientFrom = "#121417",
+                GlassGradientTo = "#060708",
+                WallpaperScrimPercent = 36,
+                SuggestedAccentHex = "#E3C980"
             }
         };
 
@@ -297,7 +455,10 @@ namespace GrouvyaDesktop.Services
                 var res = Application.Current?.Resources;
                 if (res == null) return;
                 res["ThemeAccentBrush"] = AccentBrush;
-                res["ThemeBgBrush"] = BrushFromHex(GetPalette().Bg, 0.96);
+                res["ThemeBgBrush"] = IsSystemHighContrast ? SystemBrush(SystemColors.WindowColor) : BrushFromHex(GetPalette().Bg, 0.96);
+                res["ThemeInputBrush"] = InputBrush;
+                res["ThemeBlendedBgBrush"] = BlendedBgBrush;
+                res["ThemePanelBgBrush"] = PanelBgBrush;
                 res["ThemeSurfaceBrush"] = SurfaceBrush;
                 res["ThemeBorderBrush"] = BorderBrush;
                 res["ThemeTextBrush"] = TextBrush;
@@ -305,8 +466,408 @@ namespace GrouvyaDesktop.Services
                 res["ThemeContrastOnAccentBrush"] = ContrastOnAccentBrush;
                 res["HoverChipBrush"] = HoverChipBrush;
                 res["ChipBrush"] = ChipBrush;
+                res["ThemeSuccessBrush"] = SuccessBrush;
+                res["ThemeDangerBrush"] = DangerBrush;
+                res["ThemeWarningBrush"] = WarningBrush;
+                res["ThemeInfoBrush"] = InfoBrush;
+                res["ThemeInfoTintBrush"] = InfoTintBrush;
+                res["ThemeSuccessTintBrush"] = SuccessTintBrush;
+                res["ThemeDangerTintBrush"] = DangerTintBrush;
+                res["ThemeSkyBrush"] = SkyBrush;
+                res["ThemePurpleBrush"] = PurpleBrush;
+                res["ThemeSelectionBrush"] = SelectionBrush;
+                res["ThemeFocusBrush"] = FocusBrush;
+                res["ThemePressedOverlayBrush"] = IsSystemHighContrast
+                    ? SystemBrush(SystemColors.HighlightColor)
+                    : SystemBrush(IsLightTheme ? Color.FromArgb(0x42, 0x1D, 0x24, 0x28) : Color.FromArgb(0x52, 0xFA, 0xF7, 0xEF));
+                var sec = TextSecondaryBrush.Color;
+                res["ThemeScrollThumbBrush"] = IsSystemHighContrast
+                    ? SystemBrush(SystemColors.ControlDarkColor)
+                    : SystemBrush(Color.FromArgb(0x8A, sec.R, sec.G, sec.B));
+                res["ThemeScrollThumbHoverBrush"] = IsSystemHighContrast
+                    ? SystemBrush(SystemColors.HighlightColor)
+                    : SystemBrush(Color.FromArgb(0xF2, sec.R, sec.G, sec.B));
+                res["ControlCornerRadius"] = new CornerRadius(IsClassicRetroMode ? 0 : 7);
+                res["ChipCornerRadius"] = new CornerRadius(IsClassicRetroMode ? 0 : 7);
+                res["PillCornerRadius"] = new CornerRadius(IsClassicRetroMode ? 0 : 10);
+                res["SectionCardCornerRadius"] = new CornerRadius(IsClassicRetroMode ? 0 : 12);
+                res["CardCornerRadius"] = new CornerRadius(IsClassicRetroMode ? 0 : 14);
             }
             catch { }
+        }
+
+        public static SolidColorBrush SelectionBrush
+        {
+            get
+            {
+                if (IsSystemHighContrast) return SystemBrush(SystemColors.HighlightColor);
+                var acc = AccentBrush.Color;
+                return SystemBrush(Color.FromArgb(IsLightTheme ? (byte)0x3E : (byte)0x58, acc.R, acc.G, acc.B));
+            }
+        }
+
+        public static SolidColorBrush FocusBrush
+        {
+            get
+            {
+                if (IsSystemHighContrast) return SystemBrush(SystemColors.HighlightColor);
+                return SystemBrush(IsLightTheme ? Color.FromRgb(0x14, 0x68, 0x59) : Color.FromRgb(0x88, 0xDD, 0xC1));
+            }
+        }
+
+        // Ember 730 semantic & accent tint brushes (dark/light/high-contrast aware)
+        public static SolidColorBrush InfoBrush
+        {
+            get
+            {
+                if (IsSystemHighContrast) return SystemBrush(SystemColors.HighlightColor);
+                return SystemBrush(IsLightTheme ? Color.FromRgb(0x29, 0x5B, 0x99) : Color.FromRgb(0x89, 0xBB, 0xFC));
+            }
+        }
+
+        public static SolidColorBrush InfoTintBrush
+        {
+            get
+            {
+                if (IsSystemHighContrast) return SystemBrush(SystemColors.ControlColor);
+                return SystemBrush(IsLightTheme ? Color.FromRgb(0xCB, 0xE2, 0xF8) : Color.FromRgb(0x1E, 0x3A, 0x52));
+            }
+        }
+
+        public static SolidColorBrush SuccessTintBrush
+        {
+            get
+            {
+                if (IsSystemHighContrast) return SystemBrush(SystemColors.ControlColor);
+                return SystemBrush(IsLightTheme ? Color.FromRgb(0xC9, 0xEC, 0xDC) : Color.FromRgb(0x1B, 0x3F, 0x32));
+            }
+        }
+
+        public static SolidColorBrush DangerTintBrush
+        {
+            get
+            {
+                if (IsSystemHighContrast) return SystemBrush(SystemColors.ControlColor);
+                return SystemBrush(IsLightTheme ? Color.FromRgb(0xF9, 0xD8, 0xD8) : Color.FromRgb(0x4A, 0x20, 0x24));
+            }
+        }
+
+        public static SolidColorBrush SkyBrush
+        {
+            get
+            {
+                if (IsSystemHighContrast) return SystemBrush(SystemColors.HighlightColor);
+                return SystemBrush(IsLightTheme ? Color.FromRgb(0x31, 0x58, 0x8B) : Color.FromRgb(0x92, 0xC7, 0xE8));
+            }
+        }
+
+        public static SolidColorBrush PurpleBrush
+        {
+            get
+            {
+                if (IsSystemHighContrast) return SystemBrush(SystemColors.HighlightColor);
+                return SystemBrush(IsLightTheme ? Color.FromRgb(0x64, 0x48, 0x96) : Color.FromRgb(0xC3, 0xAF, 0xF6));
+            }
+        }
+
+        /// <summary>
+        /// Builds a live theme snapshot for the embedded EmojiFolderIcon module so its main window
+        /// and every child dialog mirror Smart DE's active theme, gradients, picture blend, AI background,
+        /// Classic Retro borders, and accent color.
+        /// </summary>
+        public static global::EmojiFolderIcon.UI.HostThemeSnapshot CreateEmojiHostThemeSnapshot(Action<Window>? attachHostWindow = null)
+        {
+            var pal = GetPalette();
+            string activeName = IsSystemHighContrast ? "Windows High Contrast" : IsClassicRetroMode
+                ? (IsClassicRetroDark ? "Classic Retro Dark" : "Classic Retro")
+                : (UseCustomColors ? "Custom Colors" : CurrentTheme);
+
+            var names = new List<string>(Palettes.Keys);
+            if (!names.Contains(activeName, StringComparer.OrdinalIgnoreCase))
+                names.Insert(0, activeName);
+
+            var bgCol = IsSystemHighContrast ? SystemColors.WindowColor : ParseColor(pal.Bg);
+            var textCol = TextBrush.Color;
+            var borderCol = BorderBrush.Color;
+            var accentCol = AccentBrush.Color;
+
+            // Input & subtle well background: contrasts slightly against SurfaceBrush while staying readable
+            var inputCol = IsClassicRetroMode
+                ? (IsClassicRetroDark ? Color.FromRgb(0x16, 0x17, 0x20) : Color.FromRgb(0xF5, 0xF6, 0xFA))
+                : !string.IsNullOrWhiteSpace(pal.Input)
+                    ? ParseColor(pal.Input!)
+                    : Color.FromArgb(
+                    (byte)Math.Clamp((int)(255 * Math.Max(OpacityFactor * 0.88, 0.55)), 110, 245),
+                    bgCol.R, bgCol.G, bgCol.B);
+            var inputBrush = new SolidColorBrush(inputCol);
+            inputBrush.Freeze();
+
+            return new global::EmojiFolderIcon.UI.HostThemeSnapshot
+            {
+                ThemeName = activeName,
+                AvailableThemeNames = names,
+                WindowBackground = BlendedBgBrush,
+                PanelBackground = PanelBgBrush,
+                SurfaceBrush = SurfaceBrush,
+                SurfaceHoverBrush = SurfaceHoverBrush,
+                InputBackgroundBrush = inputBrush,
+                TextBrush = TextBrush,
+                SecondaryTextBrush = TextSecondaryBrush,
+                OutlineBrush = BorderBrush,
+                AccentBrush = AccentBrush,
+                AccentGradientBrush = AccentOrThemeGradientBrush,
+                AccentTextBrush = ContrastOnAccentBrush,
+                SolidBgColor = bgCol,
+                SolidTextColor = textCol,
+                SolidBorderColor = borderCol,
+                SolidAccentColor = accentCol,
+                IsLightTheme = IsLightTheme,
+                IsClassicRetroMode = IsClassicRetroMode,
+                IsClassicRetroDark = IsClassicRetroDark,
+                AttachHostWindow = attachHostWindow
+            };
+        }
+
+        /// <summary>
+        /// Builds a live theme snapshot for the embedded FlipperLogin module so its main window
+        /// and every child dialog mirror Smart DE's active theme, window background, accent,
+        /// Classic Retro chrome, and semantic status colors.
+        /// </summary>
+        public static global::FlipperLogin.App.FlipperHostThemeSnapshot CreateFlipperHostThemeSnapshot(Action<Window>? attachHostWindow = null)
+        {
+            var pal = GetPalette();
+            string activeName = IsSystemHighContrast ? "Windows High Contrast" : IsClassicRetroMode
+                ? (IsClassicRetroDark ? "Classic Retro Dark" : "Classic Retro")
+                : (UseCustomColors ? "Custom Colors" : CurrentTheme);
+
+            var names = new List<string>(Palettes.Keys);
+            if (!names.Contains(activeName, StringComparer.OrdinalIgnoreCase))
+                names.Insert(0, activeName);
+
+            var bgCol = IsSystemHighContrast ? SystemColors.WindowColor : ParseColor(pal.Bg);
+            var accCol = AccentBrush.Color;
+            var sucCol = SuccessBrush.Color;
+            var dngCol = DangerBrush.Color;
+            var wrnCol = WarningBrush.Color;
+
+            static SolidColorBrush MakeFrozen(Color c)
+            {
+                var b = new SolidColorBrush(c);
+                b.Freeze();
+                return b;
+            }
+
+            static Color Shift(Color c, int delta) => Color.FromRgb(
+                (byte)Math.Clamp(c.R + delta, 0, 255),
+                (byte)Math.Clamp(c.G + delta, 0, 255),
+                (byte)Math.Clamp(c.B + delta, 0, 255));
+
+            var inputCol = IsClassicRetroMode
+                ? (IsClassicRetroDark ? Color.FromRgb(0x16, 0x17, 0x20) : Color.FromRgb(0xF5, 0xF6, 0xFA))
+                : !string.IsNullOrWhiteSpace(pal.Input)
+                    ? ParseColor(pal.Input!)
+                    : Color.FromArgb(
+                    (byte)Math.Clamp((int)(255 * Math.Max(OpacityFactor * 0.88, 0.58)), 120, 245),
+                    bgCol.R, bgCol.G, bgCol.B);
+
+            return new global::FlipperLogin.App.FlipperHostThemeSnapshot
+            {
+                ThemeName = activeName,
+                AvailableThemeNames = names,
+                WindowBackground = BlendedBgBrush,
+                PanelBackground = PanelBgBrush,
+                SurfaceBrush = SurfaceBrush,
+                SurfaceHoverBrush = SurfaceHoverBrush,
+                InputBackgroundBrush = MakeFrozen(inputCol),
+                TextBrush = TextBrush,
+                SecondaryTextBrush = TextSecondaryBrush,
+                OutlineBrush = BorderBrush,
+                AccentBrush = AccentBrush,
+                AccentHoverBrush = MakeFrozen(Shift(accCol, IsLightTheme ? -18 : 20)),
+                AccentSoftBrush = MakeFrozen(Color.FromArgb(46, accCol.R, accCol.G, accCol.B)),
+                AccentBorderBrush = MakeFrozen(Color.FromArgb(165, accCol.R, accCol.G, accCol.B)),
+                AccentTextBrush = ContrastOnAccentBrush,
+                SuccessBrush = SuccessBrush,
+                SuccessSoftBrush = MakeFrozen(Color.FromArgb(42, sucCol.R, sucCol.G, sucCol.B)),
+                SuccessBorderBrush = MakeFrozen(Color.FromArgb(145, sucCol.R, sucCol.G, sucCol.B)),
+                DangerBrush = DangerBrush,
+                DangerSoftBrush = MakeFrozen(Color.FromArgb(42, dngCol.R, dngCol.G, dngCol.B)),
+                WarningBrush = WarningBrush,
+                WarningSoftBrush = MakeFrozen(Color.FromArgb(44, wrnCol.R, wrnCol.G, wrnCol.B)),
+                IsLightTheme = IsLightTheme,
+                IsClassicRetroMode = IsClassicRetroMode,
+                IsClassicRetroDark = IsClassicRetroDark,
+                AttachHostWindow = attachHostWindow
+            };
+        }
+
+        /// <summary>
+        /// Builds a live theme snapshot for the embedded AniviaKM180Light module so its
+        /// window, background, cards, controls, and dialogs mirror Smart DE's active theme live.
+        /// </summary>
+        public static global::AniviaKM180Light.AniviaHostThemeSnapshot CreateAniviaHostThemeSnapshot(Action<Window>? attachHostWindow = null)
+        {
+            var pal = GetPalette();
+            string activeName = IsSystemHighContrast ? "Windows High Contrast" : IsClassicRetroMode
+                ? (IsClassicRetroDark ? "Classic Retro Dark" : "Classic Retro")
+                : (UseCustomColors ? "Custom Colors" : CurrentTheme);
+
+            var names = new List<string>(Palettes.Keys);
+            if (!names.Contains(activeName, StringComparer.OrdinalIgnoreCase))
+                names.Insert(0, activeName);
+
+            var bgCol = IsSystemHighContrast ? SystemColors.WindowColor : ParseColor(pal.Bg);
+            var accCol = AccentBrush.Color;
+            var sucCol = SuccessBrush.Color;
+
+            static SolidColorBrush MakeFrozen(Color c)
+            {
+                var b = new SolidColorBrush(c);
+                b.Freeze();
+                return b;
+            }
+
+            static Color Shift(Color c, int delta) => Color.FromRgb(
+                (byte)Math.Clamp(c.R + delta, 0, 255),
+                (byte)Math.Clamp(c.G + delta, 0, 255),
+                (byte)Math.Clamp(c.B + delta, 0, 255));
+
+            var mutedCol = IsClassicRetroMode
+                ? (IsClassicRetroDark ? Color.FromRgb(0x28, 0x2A, 0x38) : Color.FromRgb(0xE2, 0xE6, 0xF0))
+                : !string.IsNullOrWhiteSpace(pal.Input)
+                    ? ParseColor(pal.Input!)
+                    : Color.FromArgb(
+                        (byte)Math.Clamp((int)(255 * Math.Max(OpacityFactor * 0.86, 0.55)), 110, 240),
+                        (byte)Math.Clamp(bgCol.R + (IsLightTheme ? -14 : 22), 0, 255),
+                        (byte)Math.Clamp(bgCol.G + (IsLightTheme ? -14 : 22), 0, 255),
+                        (byte)Math.Clamp(bgCol.B + (IsLightTheme ? -14 : 22), 0, 255));
+
+            var toastBgCol = IsSystemHighContrast
+                ? SystemColors.WindowColor
+                : IsLightTheme
+                ? Color.FromArgb(240, 0x1F, 0x24, 0x33)
+                : Color.FromArgb(240,
+                    (byte)Math.Clamp(bgCol.R + 28, 0, 255),
+                    (byte)Math.Clamp(bgCol.G + 28, 0, 255),
+                    (byte)Math.Clamp(bgCol.B + 28, 0, 255));
+
+            return new global::AniviaKM180Light.AniviaHostThemeSnapshot
+            {
+                ThemeName = activeName,
+                AvailableThemeNames = names,
+                WindowBackground = BlendedBgBrush,
+                PanelBackground = PanelBgBrush,
+                SurfaceBrush = SurfaceBrush,
+                SurfaceHoverBrush = SurfaceHoverBrush,
+                MutedSurfaceBrush = MakeFrozen(mutedCol),
+                TextBrush = TextBrush,
+                SecondaryTextBrush = TextSecondaryBrush,
+                OutlineBrush = BorderBrush,
+                AccentBrush = AccentBrush,
+                AccentHoverBrush = MakeFrozen(Shift(accCol, IsLightTheme ? -18 : 20)),
+                AccentTextBrush = ContrastOnAccentBrush,
+                AccentColor = accCol,
+                SuccessBrush = SuccessBrush,
+                SuccessSoftBrush = MakeFrozen(Color.FromArgb(46, sucCol.R, sucCol.G, sucCol.B)),
+                ToastBackgroundBrush = MakeFrozen(toastBgCol),
+                ToastTextBrush = IsSystemHighContrast ? SystemBrush(SystemColors.WindowTextColor) : Brushes.White,
+                IsLightTheme = IsLightTheme,
+                IsClassicRetroMode = IsClassicRetroMode,
+                IsClassicRetroDark = IsClassicRetroDark,
+                AttachHostWindow = attachHostWindow
+            };
+        }
+
+        /// <summary>
+        /// Builds a live theme snapshot for the embedded HardwareInfo module so both its
+        /// main window and floating Mini HUD mirror Smart DE's active theme and window background live.
+        /// </summary>
+        public static global::HardwareInfoApp.HardwareHostThemeSnapshot CreateHardwareHostThemeSnapshot(Action<Window>? attachHostWindow = null)
+        {
+            var pal = GetPalette();
+            string activeName = IsSystemHighContrast ? "Windows High Contrast" : IsClassicRetroMode
+                ? (IsClassicRetroDark ? "Classic Retro Dark" : "Classic Retro")
+                : (UseCustomColors ? "Custom Colors" : CurrentTheme);
+
+            var names = new List<string>(Palettes.Keys);
+            if (!names.Contains(activeName, StringComparer.OrdinalIgnoreCase))
+                names.Insert(0, activeName);
+
+            var bgCol = IsSystemHighContrast ? SystemColors.WindowColor : ParseColor(pal.Bg);
+            var accCol = AccentBrush.Color;
+            bool isLight = IsLightTheme;
+
+            static SolidColorBrush MakeFrozen(Color c)
+            {
+                var b = new SolidColorBrush(c);
+                b.Freeze();
+                return b;
+            }
+
+            static SolidColorBrush AdaptSemantic(string hex, bool lightBg)
+            {
+                var c = ParseColor(hex);
+                if (lightBg)
+                {
+                    c = Color.FromRgb(
+                        (byte)(c.R * 0.68),
+                        (byte)(c.G * 0.68),
+                        (byte)(c.B * 0.68));
+                }
+                return MakeFrozen(c);
+            }
+
+            var mutedCol = IsClassicRetroMode
+                ? (IsClassicRetroDark ? Color.FromRgb(0x28, 0x2A, 0x38) : Color.FromRgb(0xE8, 0xEC, 0xF4))
+                : Color.FromArgb(
+                    (byte)Math.Clamp((int)(255 * Math.Max(OpacityFactor * 0.86, 0.52)), 110, 240),
+                    (byte)Math.Clamp(bgCol.R + (isLight ? -16 : 20), 0, 255),
+                    (byte)Math.Clamp(bgCol.G + (isLight ? -16 : 20), 0, 255),
+                    (byte)Math.Clamp(bgCol.B + (isLight ? -16 : 20), 0, 255));
+
+            var mutedTextCol = isLight
+                ? Color.FromRgb(0x47, 0x55, 0x69)
+                : Color.FromRgb(0x94, 0xA3, 0xB8);
+
+            var dividerCol = isLight
+                ? Color.FromArgb(46, 15, 23, 42)
+                : Color.FromArgb(44, 255, 255, 255);
+
+            var barTrackCol = isLight
+                ? Color.FromArgb(56, 15, 23, 42)
+                : Color.FromArgb(140, 30, 41, 59);
+
+            return new global::HardwareInfoApp.HardwareHostThemeSnapshot
+            {
+                ThemeName = activeName,
+                AvailableThemeNames = names,
+                WindowBackground = BlendedBgBrush,
+                PanelBackground = PanelBgBrush,
+                SurfaceBrush = SurfaceBrush,
+                SurfaceHoverBrush = SurfaceHoverBrush,
+                MutedSurfaceBrush = MakeFrozen(mutedCol),
+                TextBrush = TextBrush,
+                SecondaryTextBrush = TextSecondaryBrush,
+                MutedTextBrush = MakeFrozen(mutedTextCol),
+                OutlineBrush = BorderBrush,
+                DividerBrush = MakeFrozen(dividerCol),
+                BarTrackBrush = MakeFrozen(barTrackCol),
+                AccentBrush = AccentBrush,
+                AccentHeaderBrush = AccentOrThemeGradientBrush,
+                AccentTextBrush = ContrastOnAccentBrush,
+                AccentColor = accCol,
+                SuccessBrush = AdaptSemantic(pal.Success, isLight),
+                WarningBrush = AdaptSemantic(pal.Warning, isLight),
+                DangerBrush = AdaptSemantic(pal.Danger, isLight),
+                InfoBrush = AdaptSemantic("#22D3EE", isLight),
+                PurpleBrush = AdaptSemantic("#A78BFA", isLight),
+                IndigoBrush = AdaptSemantic("#818CF8", isLight),
+                IsLightTheme = isLight,
+                IsClassicRetroMode = IsClassicRetroMode,
+                IsClassicRetroDark = IsClassicRetroDark,
+                EffectiveTopBarHeightDip = Win32ShellService.EffectiveTopBarHeightDip,
+                AttachHostWindow = attachHostWindow
+            };
         }
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -477,7 +1038,7 @@ namespace GrouvyaDesktop.Services
             return Palettes.TryGetValue(CurrentTheme, out var p) ? p : Palettes["Dark"];
         }
 
-        public static double OpacityFactor => IsClassicRetroMode ? 1.0 : (100.0 - TransparencyPercent) / 100.0;
+        public static double OpacityFactor => IsSystemHighContrast || IsClassicRetroMode ? 1.0 : (100.0 - TransparencyPercent) / 100.0;
 
         public static Color ParseColor(string hex, byte? overrideAlpha = null)
         {
@@ -510,7 +1071,20 @@ namespace GrouvyaDesktop.Services
             return b;
         }
 
-        public static SolidColorBrush BgBrush => BrushFromHex(GetPalette().Bg, OpacityFactor);
+        public static SolidColorBrush InputBrush
+        {
+            get
+            {
+                if (IsSystemHighContrast) return SystemBrush(SystemColors.WindowColor);
+                if (IsClassicRetroMode) return IsClassicRetroDark ? BrushFromHex("#121318") : Brushes.White;
+                var palette = GetPalette();
+                return BrushFromHex(string.IsNullOrWhiteSpace(palette.Input) ? palette.Bg : palette.Input!, Math.Max(OpacityFactor, 0.94));
+            }
+        }
+
+        // Kept as the existing public name for controls that already use it
+        // as an inset or editable surface.
+        public static SolidColorBrush BgBrush => InputBrush;
 
         /// <summary>
         /// The base layer for panel/glass backgrounds (19.9.0): when the
@@ -522,6 +1096,7 @@ namespace GrouvyaDesktop.Services
         {
             get
             {
+                if (IsSystemHighContrast) return SystemColors.WindowBrush;
                 var p = GetPalette();
                 if (!UseCustomColors &&
                     !string.IsNullOrWhiteSpace(p.GlassGradientFrom) &&
@@ -548,6 +1123,7 @@ namespace GrouvyaDesktop.Services
         {
             get
             {
+                if (IsSystemHighContrast) return SystemColors.WindowBrush;
                 if (IsClassicRetroMode) return IsClassicRetroDark ? BrushFromHex("#121318") : Brushes.White;
                 Brush baseBrush;
                 if (ConfigService.Current.EnableAiAbstractBg)
@@ -598,11 +1174,12 @@ namespace GrouvyaDesktop.Services
                 return db;
             }
         }
-        public static SolidColorBrush SurfaceBrush => IsClassicRetroMode ? (IsClassicRetroDark ? BrushFromHex("#1C1D26") : Brushes.White) : BrushFromHex(GetPalette().Surface, Math.Clamp(OpacityFactor * 0.92, 0.15, 0.96));
+        public static SolidColorBrush SurfaceBrush => IsSystemHighContrast ? SystemBrush(SystemColors.ControlColor) : IsClassicRetroMode ? (IsClassicRetroDark ? BrushFromHex("#1C1D26") : Brushes.White) : BrushFromHex(GetPalette().Surface, Math.Clamp(OpacityFactor * 0.92, 0.15, 0.96));
         public static SolidColorBrush SurfaceHoverBrush
         {
             get
             {
+                if (IsSystemHighContrast) return SystemBrush(SystemColors.HighlightColor);
                 var p = GetPalette();
                 var c = ParseColor(p.Surface);
                 bool isLight = (0.2126 * c.R + 0.7152 * c.G + 0.0722 * c.B) > 128;
@@ -622,6 +1199,7 @@ namespace GrouvyaDesktop.Services
         {
             get
             {
+                if (IsSystemHighContrast) return SystemBrush(SystemColors.WindowTextColor);
                 if (IsClassicRetroMode) return IsClassicRetroDark ? Brushes.White : Brushes.Black;
                 var bg = GetEffectiveBackgroundColor();
                 var pref = ParseColor(GetPalette().Text);
@@ -636,6 +1214,7 @@ namespace GrouvyaDesktop.Services
         {
             get
             {
+                if (IsSystemHighContrast) return SystemBrush(SystemColors.WindowTextColor);
                 var bg = GetEffectiveBackgroundColor();
                 var pref = ParseColor(GetPalette().TextSecondary);
                 var c = EnsureContrastColor(bg, pref, isSecondary: true);
@@ -703,13 +1282,13 @@ namespace GrouvyaDesktop.Services
 
             return bgIsLight ? Color.FromRgb(39, 39, 42) : Color.FromRgb(176, 182, 200);
         }
-        public static SolidColorBrush BorderBrush => IsClassicRetroMode ? (IsClassicRetroDark ? BrushFromHex("#E4E4E7") : Brushes.Black) : BrushFromHex(GetPalette().Border, 0.75);
-        public static SolidColorBrush AccentBrush => IsClassicRetroMode ? BrushFromHex("#74B9DA") : BrushFromHex(AccentHex);
+        public static SolidColorBrush BorderBrush => IsSystemHighContrast ? SystemBrush(SystemColors.WindowTextColor) : IsClassicRetroMode ? (IsClassicRetroDark ? BrushFromHex("#E4E4E7") : Brushes.Black) : BrushFromHex(GetPalette().Border, 0.75);
+        public static SolidColorBrush AccentBrush => IsSystemHighContrast ? SystemBrush(SystemColors.HighlightColor) : IsClassicRetroMode ? BrushFromHex("#74B9DA") : BrushFromHex(AccentHex);
 
         /// <summary>The theme accent at 55% alpha — the "resting" state of
         /// accent indicators (e.g. Dock running dots for inactive apps,
         /// 19.9.0) next to the full-strength active accent.</summary>
-        public static SolidColorBrush AccentDimBrush => BrushFromHex(AccentHex, 0.55);
+        public static SolidColorBrush AccentDimBrush => IsSystemHighContrast ? SystemBrush(SystemColors.HighlightColor) : BrushFromHex(AccentHex, 0.55);
 
         #region UI polish tokens (v19.8.0)
 
@@ -718,15 +1297,17 @@ namespace GrouvyaDesktop.Services
         {
             get
             {
+                if (IsSystemHighContrast)
+                    return (0.2126 * SystemColors.WindowColor.R + 0.7152 * SystemColors.WindowColor.G + 0.0722 * SystemColors.WindowColor.B) > 128;
                 var c = ParseColor(GetPalette().Bg);
                 return (0.2126 * c.R + 0.7152 * c.G + 0.0722 * c.B) > 128;
             }
         }
 
-        private static readonly SolidColorBrush _hoverChipLight = CreateFrozenBrush(Color.FromArgb(26, 15, 23, 42));
-        private static readonly SolidColorBrush _hoverChipDark = CreateFrozenBrush(Color.FromArgb(36, 255, 255, 255));
-        private static readonly SolidColorBrush _chipLight = CreateFrozenBrush(Color.FromArgb(16, 15, 23, 42));
-        private static readonly SolidColorBrush _chipDark = CreateFrozenBrush(Color.FromArgb(20, 255, 255, 255));
+        private static readonly SolidColorBrush _hoverChipLight = CreateFrozenBrush(Color.FromArgb(38, 15, 23, 42));
+        private static readonly SolidColorBrush _hoverChipDark = CreateFrozenBrush(Color.FromArgb(52, 255, 255, 255));
+        private static readonly SolidColorBrush _chipLight = CreateFrozenBrush(Color.FromArgb(14, 15, 23, 42));
+        private static readonly SolidColorBrush _chipDark = CreateFrozenBrush(Color.FromArgb(18, 255, 255, 255));
 
         private static SolidColorBrush CreateFrozenBrush(Color c)
         {
@@ -737,11 +1318,11 @@ namespace GrouvyaDesktop.Services
 
         /// <summary>The one shared hover highlight ("chip") for bar/dock items.
         /// White-alpha on dark themes, black-alpha on light themes.</summary>
-        public static SolidColorBrush HoverChipBrush => IsLightTheme ? _hoverChipLight : _hoverChipDark;
+        public static SolidColorBrush HoverChipBrush => IsSystemHighContrast ? SystemBrush(SystemColors.HighlightColor) : IsLightTheme ? _hoverChipLight : _hoverChipDark;
 
         /// <summary>Subtle always-on chip background that groups small icons
         /// (e.g. tray tiles) into one visual family.</summary>
-        public static SolidColorBrush ChipBrush => IsLightTheme ? _chipLight : _chipDark;
+        public static SolidColorBrush ChipBrush => IsSystemHighContrast ? SystemBrush(SystemColors.ControlColor) : IsLightTheme ? _chipLight : _chipDark;
 
         /// <summary>Dark scrim used behind desktop icon labels/tiles. It sits on
         /// the wallpaper (not on a themed surface), so it stays dark in both
@@ -750,6 +1331,7 @@ namespace GrouvyaDesktop.Services
         {
             get
             {
+                if (IsSystemHighContrast) return SystemBrush(SystemColors.WindowColor);
                 var b = new SolidColorBrush(Color.FromArgb(166, 15, 23, 42));
                 b.Freeze();
                 return b;
@@ -763,6 +1345,7 @@ namespace GrouvyaDesktop.Services
         {
             get
             {
+                if (IsSystemHighContrast) return SystemColors.ControlBrush;
                 var group = new DrawingGroup();
                 var rect = new System.Windows.Rect(0, 0, 100, 100);
                 group.Children.Add(new GeometryDrawing(ScrimBrush, null, new RectangleGeometry(rect)));
@@ -780,10 +1363,15 @@ namespace GrouvyaDesktop.Services
         {
             get
             {
+                if (IsSystemHighContrast) return SystemColors.WindowBrush;
+                if (IsClassicRetroMode)
+                    return IsClassicRetroDark ? BrushFromHex("#121318") : Brushes.White;
                 if (_cachedBgImage != null && BackgroundImageBlendPercent > 0)
                     return BlendedBgBrush;
                 if (ConfigService.Current.EnableAiAbstractBg)
                     return BlendedBgBrush;
+                if (!UseCustomColors && CurrentTheme.Equals("Pastel Dream", StringComparison.OrdinalIgnoreCase))
+                    return AiBackgroundGeneratorService.GetPastelStripesBrush(Math.Max(OpacityFactor, 0.94));
                 var p = GetPalette();
                 if (!UseCustomColors &&
                     !string.IsNullOrWhiteSpace(p.GlassGradientFrom) &&
@@ -809,14 +1397,15 @@ namespace GrouvyaDesktop.Services
         }
 
         #endregion
-        public static SolidColorBrush SuccessBrush => BrushFromHex(GetPalette().Success);
-        public static SolidColorBrush DangerBrush => BrushFromHex(GetPalette().Danger);
-        public static SolidColorBrush WarningBrush => BrushFromHex(GetPalette().Warning);
+        public static SolidColorBrush SuccessBrush => IsSystemHighContrast ? SystemBrush(SystemColors.WindowTextColor) : BrushFromHex(GetPalette().Success);
+        public static SolidColorBrush DangerBrush => IsSystemHighContrast ? SystemBrush(SystemColors.WindowTextColor) : BrushFromHex(GetPalette().Danger);
+        public static SolidColorBrush WarningBrush => IsSystemHighContrast ? SystemBrush(SystemColors.WindowTextColor) : BrushFromHex(GetPalette().Warning);
 
         public static Brush AccentOrThemeGradientBrush
         {
             get
             {
+                if (IsSystemHighContrast) return SystemBrush(SystemColors.HighlightColor);
                 if (CurrentTheme == "Pride")
                 {
                     var lg = new LinearGradientBrush
@@ -856,9 +1445,11 @@ namespace GrouvyaDesktop.Services
         {
             get
             {
+                if (IsSystemHighContrast) return SystemBrush(SystemColors.HighlightTextColor);
                 if (IsClassicRetroMode) return IsClassicRetroDark ? Brushes.White : Brushes.Black;
                 var c = ParseColor(AccentHex);
-                return RelativeLuminance(c) > 0.35
+                // Exact WCAG crossover where black and white yield equal contrast is L ≈ 0.179.
+                return RelativeLuminance(c) > 0.179
                     ? Brushes.Black
                     : Brushes.White;
             }
@@ -880,7 +1471,7 @@ namespace GrouvyaDesktop.Services
         {
             public int Attribute;
             public IntPtr Data;
-            public int SizeOfData;
+            public UIntPtr SizeOfData;
         }
 
         [DllImport("dwmapi.dll", PreserveSig = true)]
@@ -896,6 +1487,13 @@ namespace GrouvyaDesktop.Services
                 GpuAccelerationService.AttachWindow(window);
                 IntPtr hwnd = new WindowInteropHelper(window).Handle;
                 if (hwnd == IntPtr.Zero) return;
+
+                if (IsSystemHighContrast)
+                {
+                    int systemDark = (0.2126 * SystemColors.WindowColor.R + 0.7152 * SystemColors.WindowColor.G + 0.0722 * SystemColors.WindowColor.B) <= 128 ? 1 : 0;
+                    DwmSetWindowAttribute(hwnd, 20, ref systemDark, sizeof(int));
+                    return;
+                }
 
                 var p = GetPalette();
                 var bgCol = ParseColor(p.Bg);
@@ -915,7 +1513,7 @@ namespace GrouvyaDesktop.Services
                 try
                 {
                     Marshal.StructureToPtr(accent, ptr, false);
-                    var data = new WINCOMPATTRDATA { Attribute = 19, Data = ptr, SizeOfData = size };
+                    var data = new WINCOMPATTRDATA { Attribute = 19, Data = ptr, SizeOfData = (UIntPtr)size };
                     SetWindowCompositionAttribute(hwnd, ref data);
                 }
                 finally
@@ -929,3 +1527,4 @@ namespace GrouvyaDesktop.Services
         #endregion
     }
 }
+

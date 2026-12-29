@@ -20,9 +20,10 @@
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <Product>Smart DE</Product>
     <Title>Smart DE</Title>
-    <Version>19.9.99</Version>
-    <AssemblyVersion>19.9.99.0</AssemblyVersion>
-    <FileVersion>19.9.99.0</FileVersion>
+    <Version>19.9.187</Version>
+    <AssemblyVersion>19.9.187.0</AssemblyVersion>
+    <FileVersion>19.9.187.0</FileVersion>
+    <DefaultItemExcludes>$(DefaultItemExcludes);Modules\**</DefaultItemExcludes>
     <!-- Required for WPF single-file publish so mixed-mode C++/CLI DirectWriteForwarder.dll extracts cleanly -->
     <IncludeAllContentForSelfExtract>true</IncludeAllContentForSelfExtract>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
@@ -34,9 +35,29 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="Modules\EmojiFolderIcon\Core\EmojiFolderIcon.Core.csproj" />
+    <ProjectReference Include="Modules\EmojiFolderIcon\UI\EmojiFolderIcon.UI.csproj" />
+    <ProjectReference Include="Modules\FlipperLogin\Core\FlipperLogin.Core.csproj" />
+    <ProjectReference Include="Modules\FlipperLogin\UI\FlipperLogin.UI.csproj" />
+    <ProjectReference Include="Modules\AniviaKM180Light\AniviaKM180Light.csproj" />
+    <ProjectReference Include="Modules\HardwareInfo\HardwareInfo.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
     <EmbeddedResource Include="Assets\app.png" />
     <EmbeddedResource Include="Assets\settings.png" />
+    <EmbeddedResource Include="Assets\emoji-folder-icon.png" />
+    <EmbeddedResource Include="Assets\flipper-login.png" />
+    <EmbeddedResource Include="Assets\anivia-km180.png" />
+    <EmbeddedResource Include="Assets\hardware-info.png" />
     <Content Include="Assets\WslConnector\*">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="Assets\Wallpapers\SmartDE-Concept-Default.png">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+    <Content Include="Assets\FlipperLogin\*">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
     <EmbeddedResource Include="Assets\about-author.png" />

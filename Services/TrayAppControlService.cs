@@ -32,6 +32,9 @@ namespace GrouvyaDesktop.Services
         [DllImport("user32.dll", SetLastError = true)]
         private static extern bool PostMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
 
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+
         private static readonly HashSet<string> ProtectedProcessNames = new(StringComparer.OrdinalIgnoreCase)
         {
             "System", "Registry", "Idle", "Memory Compression",
@@ -66,6 +69,7 @@ namespace GrouvyaDesktop.Services
             {
                 using var p = Process.GetProcessById(item.ProcessId);
                 if (p.HasExited) return true;
+                if (!MatchesItemIdentity(p, item)) return true;
                 return p.MainWindowHandle == IntPtr.Zero || p.Responding;
             }
             catch { return true; }
@@ -89,9 +93,9 @@ namespace GrouvyaDesktop.Services
             try
             {
                 proc = Process.GetProcessById(item.ProcessId);
-                if (proc.HasExited)
+                if (proc.HasExited || !MatchesItemIdentity(proc, item))
                 {
-                    Log(item, "graceful quit: process already gone");
+                    Log(item, "graceful quit refused: the process is gone or no longer matches the tray item identity");
                     return QuitOutcome.NotRunning;
                 }
 
@@ -103,7 +107,7 @@ namespace GrouvyaDesktop.Services
                 }
                 catch { }
 
-                if (!closeSent && item.Hwnd != IntPtr.Zero)
+                if (!closeSent && IsWindowOwnedByProcess(item.Hwnd, proc.Id))
                 {
                     try { closeSent = PostMessage(item.Hwnd, WM_CLOSE, IntPtr.Zero, IntPtr.Zero); }
                     catch { }
@@ -158,6 +162,11 @@ namespace GrouvyaDesktop.Services
                     Log(item, "force kill: process already gone");
                     return true;
                 }
+                if (!MatchesItemIdentity(proc, item))
+                {
+                    Log(item, "force kill REFUSED (PID now belongs to a different process)");
+                    return false;
+                }
                 proc.Kill();
                 bool exited = false;
                 try { exited = proc.WaitForExit(2000); } catch { }
@@ -169,6 +178,43 @@ namespace GrouvyaDesktop.Services
                 Log(item, $"force kill FAILED: {ex.Message}");
                 return false;
             }
+        }
+
+        private static bool MatchesItemIdentity(Process process, TrayAppItem item)
+        {
+            if (item.ProcessStartTimeUtcTicks <= 0 || string.IsNullOrWhiteSpace(item.ExecutablePath)) return false;
+            try
+            {
+                if (!process.ProcessName.Equals(item.ProcessName, StringComparison.OrdinalIgnoreCase)) return false;
+                if (process.StartTime.ToUniversalTime().Ticks != item.ProcessStartTimeUtcTicks) return false;
+                string? executable = process.MainModule?.FileName;
+                return !string.IsNullOrWhiteSpace(executable) &&
+                       Path.GetFullPath(executable).Equals(Path.GetFullPath(item.ExecutablePath), StringComparison.OrdinalIgnoreCase);
+            }
+            catch { return false; }
+        }
+
+        /// <summary>Checks that a cached tray item still refers to the same
+        /// process instance, not a new process that reused its PID.</summary>
+        public static bool IsItemIdentityCurrent(TrayAppItem item)
+        {
+            try
+            {
+                using var process = Process.GetProcessById(item.ProcessId);
+                return !process.HasExited && MatchesItemIdentity(process, item);
+            }
+            catch { return false; }
+        }
+
+        private static bool IsWindowOwnedByProcess(IntPtr hWnd, int processId)
+        {
+            try
+            {
+                return hWnd != IntPtr.Zero &&
+                       GetWindowThreadProcessId(hWnd, out uint ownerPid) != 0 &&
+                       ownerPid == (uint)processId;
+            }
+            catch { return false; }
         }
 
         private static void Log(TrayAppItem item, string message)

@@ -19,10 +19,11 @@ namespace GrouvyaDesktop.Views
         private readonly Border _root;
         private readonly WrapPanel _thumbsPanel;
         private readonly StackPanel _wsBar;
-        private readonly List<(IntPtr Thumb, IntPtr Hwnd)> _dwmThumbs = new();
+        private readonly List<(IntPtr Thumb, IntPtr Hwnd, Border Slot)> _dwmThumbs = new();
         private bool _closed;
 
         public event Action<int>? WorkspaceSelected;
+        public event Action<IntPtr, int>? WindowWorkspaceDropped;
 
         public WorkspaceOverviewWindow(int currentWorkspace)
         {
@@ -32,14 +33,15 @@ namespace GrouvyaDesktop.Views
             Topmost = true;
             ShowInTaskbar = false;
             ResizeMode = ResizeMode.NoResize;
-            Width = 860;
-            Height = 520;
+            Width = 1216;
+            Height = 668;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            FontFamily = new FontFamily("Inter, Segoe UI Variable Text, Segoe UI");
 
             _root = new Border
             {
-                CornerRadius = new CornerRadius(18),
-                Background = ThemeEngine.PanelBgBrush,
+                CornerRadius = new CornerRadius(ThemeEngine.IsClassicRetroMode ? 0 : 18),
+                Background = ThemeEngine.BlendedBgBrush,
                 BorderBrush = ThemeEngine.BorderBrush,
                 BorderThickness = new Thickness(1),
                 Padding = new Thickness(18),
@@ -54,13 +56,24 @@ namespace GrouvyaDesktop.Views
             };
 
             var grid = new Grid();
-            grid.Children.Add(new Border { Height = 1, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(14, -17, 14, 0), Background = new SolidColorBrush(Color.FromArgb(34, 255, 255, 255)), IsHitTestVisible = false });
+            grid.Children.Add(new Border { Height = 1, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(14, -17, 14, 0), Background = ThemeEngine.BorderBrush, Opacity = 0.4, IsHitTestVisible = false });
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
             var header = new Grid { Margin = new Thickness(0, 0, 0, 12) };
-            header.Children.Add(new TextBlock
+            var titleRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var wsIcon = new Image
+            {
+                Source = new System.Windows.Media.Imaging.BitmapImage(new Uri("pack://application:,,,/Assets/FileManager/fm-windows.png")),
+                Width = 22,
+                Height = 22,
+                Margin = new Thickness(0, 0, 9, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            RenderOptions.SetBitmapScalingMode(wsIcon, BitmapScalingMode.HighQuality);
+            titleRow.Children.Add(wsIcon);
+            titleRow.Children.Add(new TextBlock
             {
                 Text = "Workspace Overview",
                 FontSize = 16,
@@ -68,11 +81,13 @@ namespace GrouvyaDesktop.Views
                 Foreground = ThemeEngine.TextBrush,
                 VerticalAlignment = VerticalAlignment.Center
             });
+            header.Children.Add(titleRow);
             var closeBtn = new Button
             {
-                Content = "✕",
-                Padding = new Thickness(8, 4, 8, 4),
+                Content = EmptyStateCard.MakeIcon("fm-close.png", 12),
+                Padding = new Thickness(8, 5, 8, 5),
                 HorizontalAlignment = HorizontalAlignment.Right,
+                ToolTip = "Close",
                 Background = ThemeEngine.SurfaceBrush,
                 Foreground = ThemeEngine.TextBrush,
                 BorderBrush = ThemeEngine.BorderBrush,
@@ -80,48 +95,112 @@ namespace GrouvyaDesktop.Views
                 Cursor = Cursors.Hand
             };
             closeBtn.Click += (_, _) => CloseSafe();
+            var newWsBtn = new Button
+            {
+                Content = EmptyStateCard.MakeIconText("New workspace", "fm-plus.png", 12, 5),
+                Padding = new Thickness(12, 5, 12, 5),
+                Margin = new Thickness(0, 0, 44, 0),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                Background = ThemeEngine.AccentBrush,
+                Foreground = ThemeEngine.ContrastOnAccentBrush,
+                BorderBrush = ThemeEngine.AccentBrush,
+                BorderThickness = new Thickness(1),
+                FontWeight = FontWeights.SemiBold,
+                Cursor = Cursors.Hand
+            };
+            newWsBtn.Click += (_, _) =>
+            {
+                int nextWs = Math.Max(3, ConfigService.Current.WorkspaceNames.Keys.DefaultIfEmpty(3).Max()) + 1;
+                ConfigService.Current.WorkspaceNames[nextWs] = $"Workspace {nextWs}";
+                ConfigService.Save();
+                WorkspaceSelected?.Invoke(nextWs);
+                CloseSafe();
+            };
+            header.Children.Add(newWsBtn);
             header.Children.Add(closeBtn);
             grid.Children.Add(header);
 
-            _wsBar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 12) };
-            int maxWs = Math.Max(3, ConfigService.Current.WorkspaceNames.Keys.DefaultIfEmpty(3).Max());
+            var wsGrid = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2, Margin = new Thickness(-6, 0, -6, 14) };
+            int maxWs = Math.Max(4, ConfigService.Current.WorkspaceNames.Keys.DefaultIfEmpty(4).Max());
             for (int i = 1; i <= maxWs; i++)
             {
                 int wsNum = i;
                 bool active = wsNum == currentWorkspace;
-                string lbl = ConfigService.Current.WorkspaceNames.TryGetValue(wsNum, out var n) && !string.IsNullOrWhiteSpace(n) ? n : $"WS {wsNum}";
-                var b = new Button
+                string lbl = ConfigService.Current.WorkspaceNames.TryGetValue(wsNum, out var n) && !string.IsNullOrWhiteSpace(n) ? n : $"Workspace {wsNum}";
+
+                var previewCard = new Border
                 {
-                    Content = lbl,
-                    Padding = new Thickness(12, 6, 12, 6),
-                    Margin = new Thickness(0, 0, 6, 0),
-                    Background = active ? ThemeEngine.AccentBrush : ThemeEngine.SurfaceBrush,
-                    Foreground = active ? ThemeEngine.ContrastOnAccentBrush : ThemeEngine.TextBrush,
+                    Height = 196,
+                    Margin = new Thickness(6),
+                    CornerRadius = new CornerRadius(ThemeEngine.IsClassicRetroMode ? 0 : 12),
+                    Background = ThemeEngine.BlendedBgBrush,
                     BorderBrush = active ? ThemeEngine.AccentBrush : ThemeEngine.BorderBrush,
-                    BorderThickness = new Thickness(1),
-                    FontWeight = active ? FontWeights.Bold : FontWeights.SemiBold,
+                    BorderThickness = new Thickness(active ? 2 : 1),
+                    Padding = new Thickness(16),
                     Cursor = Cursors.Hand,
-                    AllowDrop = true
+                    AllowDrop = true,
+                    Child = new Grid
+                    {
+                        Children =
+                        {
+                            new TextBlock
+                            {
+                                Text = active ? $"{lbl}  /  Active" : lbl,
+                                FontSize = 15,
+                                FontWeight = FontWeights.SemiBold,
+                                Foreground = active ? ThemeEngine.AccentBrush : ThemeEngine.TextBrush,
+                                VerticalAlignment = VerticalAlignment.Bottom
+                            },
+                            new TextBlock
+                            {
+                                Text = wsNum.ToString(),
+                                FontSize = 44,
+                                FontWeight = FontWeights.Bold,
+                                Foreground = active ? ThemeEngine.AccentBrush : ThemeEngine.TextSecondaryBrush,
+                                Opacity = active ? 0.35 : 0.18,
+                                HorizontalAlignment = HorizontalAlignment.Right,
+                                VerticalAlignment = VerticalAlignment.Top
+                            }
+                        }
+                    }
                 };
-                b.DragOver += (_, de) =>
-                {
-                    if (de.Data.GetDataPresent("GrouvyaOverviewHwnd")) { de.Effects = DragDropEffects.Move; de.Handled = true; }
-                };
-                b.Drop += (_, de) =>
+                previewCard.DragOver += (_, de) =>
                 {
                     if (de.Data.GetDataPresent("GrouvyaOverviewHwnd"))
                     {
+                        previewCard.BorderBrush = ThemeEngine.SuccessBrush;
+                        de.Effects = DragDropEffects.Move;
+                        de.Handled = true;
+                    }
+                };
+                previewCard.DragLeave += (_, _) =>
+                {
+                    previewCard.BorderBrush = active ? ThemeEngine.AccentBrush : ThemeEngine.BorderBrush;
+                };
+                previewCard.Drop += (_, de) =>
+                {
+                    previewCard.BorderBrush = active ? ThemeEngine.AccentBrush : ThemeEngine.BorderBrush;
+                    if (de.Data.GetDataPresent("GrouvyaOverviewHwnd"))
+                    {
+                        IntPtr dragged = de.Data.GetData("GrouvyaOverviewHwnd") is IntPtr h ? h : IntPtr.Zero;
                         WorkspaceSelected?.Invoke(wsNum);
+                        if (dragged != IntPtr.Zero)
+                        {
+                            WindowWorkspaceDropped?.Invoke(dragged, wsNum);
+                            Win32ShellService.FocusWindow(dragged);
+                        }
                         CloseSafe();
                     }
                 };
-                b.Click += (_, _) =>
+                previewCard.MouseLeftButtonUp += (_, _) =>
                 {
                     WorkspaceSelected?.Invoke(wsNum);
                     CloseSafe();
                 };
-                _wsBar.Children.Add(b);
+                wsGrid.Children.Add(previewCard);
             }
+            _wsBar = new StackPanel();
+            _wsBar.Children.Add(wsGrid);
             Grid.SetRow(_wsBar, 1);
             grid.Children.Add(_wsBar);
 
@@ -133,12 +212,22 @@ namespace GrouvyaDesktop.Views
             _root.Child = grid;
             Content = _root;
 
+            Action themeHandler = () => Dispatcher.BeginInvoke(() =>
+            {
+                _root.Background = ThemeEngine.BlendedBgBrush;
+                _root.BorderBrush = ThemeEngine.BorderBrush;
+                _root.CornerRadius = new CornerRadius(ThemeEngine.IsClassicRetroMode ? 0 : 14);
+                PopulateWindows();
+            });
+            ThemeEngine.ThemeChanged += themeHandler;
+            Closed += (_, _) => ThemeEngine.ThemeChanged -= themeHandler;
+
             KeyDown += (_, e) => { if (e.Key == Key.Escape) CloseSafe(); };
             Deactivated += (_, _) => CloseSafe();
             SourceInitialized += (_, _) =>
             {
                 Win32ShellService.PinToAllWorkspaces(this);
-                ThemeEngine.ApplyGlassBackdrop(this, rounded: true);
+                ThemeEngine.ApplyGlassBackdrop(this, rounded: !ThemeEngine.IsClassicRetroMode);
                 PopulateWindows();
             };
         }
@@ -153,13 +242,11 @@ namespace GrouvyaDesktop.Views
 
             if (wins.Count == 0)
             {
-                _thumbsPanel.Children.Add(new TextBlock
-                {
-                    Text = "No open windows on this workspace.",
-                    Foreground = ThemeEngine.TextSecondaryBrush,
-                    FontSize = 13,
-                    Margin = new Thickness(8)
-                });
+                _thumbsPanel.Children.Add(EmptyStateCard.Create(
+                    "No open windows",
+                    "Open an app to see and move it across workspaces.",
+                    "🪟",
+                    new Thickness(8)));
                 return;
             }
 
@@ -171,7 +258,7 @@ namespace GrouvyaDesktop.Views
                     Width = 250,
                     Height = 168,
                     Margin = new Thickness(6),
-                    CornerRadius = new CornerRadius(14),
+                    CornerRadius = new CornerRadius(ThemeEngine.IsClassicRetroMode ? 0 : 14),
                     Background = ThemeEngine.SurfaceBrush,
                     BorderBrush = captured.IsActive ? ThemeEngine.AccentBrush : ThemeEngine.BorderBrush,
                     BorderThickness = new Thickness(captured.IsActive ? 1.5 : 1),
@@ -202,9 +289,8 @@ namespace GrouvyaDesktop.Views
                 Grid.SetColumn(cardBtns, 2);
                 var minWinBtn = new Button
                 {
-                    Content = "—",
-                    FontSize = 10,
-                    Padding = new Thickness(5, 1, 5, 1),
+                    Content = EmptyStateCard.MakeIcon("fm-minimize.png", 10),
+                    Padding = new Thickness(5, 2, 5, 2),
                     Background = Brushes.Transparent,
                     Foreground = ThemeEngine.TextSecondaryBrush,
                     BorderThickness = new Thickness(0),
@@ -219,9 +305,8 @@ namespace GrouvyaDesktop.Views
                 };
                 var closeWinBtn = new Button
                 {
-                    Content = "✕",
-                    FontSize = 10,
-                    Padding = new Thickness(5, 1, 5, 1),
+                    Content = EmptyStateCard.MakeIcon("fm-close.png", 10),
+                    Padding = new Thickness(5, 2, 5, 2),
                     Background = Brushes.Transparent,
                     Foreground = ThemeEngine.DangerBrush,
                     BorderThickness = new Thickness(0),
@@ -232,7 +317,20 @@ namespace GrouvyaDesktop.Views
                 {
                     ev.Handled = true;
                     Win32ShellService.CloseWindow(captured.Hwnd);
+                    for (int i = _dwmThumbs.Count - 1; i >= 0; i--)
+                    {
+                        if (_dwmThumbs[i].Hwnd == captured.Hwnd)
+                        {
+                            try { DwmThumbnailHelper.DetachThumbnail(_dwmThumbs[i].Thumb); } catch { }
+                            _dwmThumbs.RemoveAt(i);
+                        }
+                    }
                     _thumbsPanel.Children.Remove(card);
+                    Dispatcher.BeginInvoke(() =>
+                    {
+                        foreach (var (t, _, s) in _dwmThumbs)
+                            DwmThumbnailHelper.UpdateThumbnailBounds(this, t, s);
+                    }, System.Windows.Threading.DispatcherPriority.Loaded);
                 };
                 cardBtns.Children.Add(minWinBtn);
                 cardBtns.Children.Add(closeWinBtn);
@@ -292,7 +390,7 @@ namespace GrouvyaDesktop.Views
                             if (hThumb != IntPtr.Zero)
                             {
                                 thumbSlot.Child = null;
-                                _dwmThumbs.Add((hThumb, captured.Hwnd));
+                                _dwmThumbs.Add((hThumb, captured.Hwnd, thumbSlot));
                             }
                         }
                         catch { }
@@ -305,7 +403,7 @@ namespace GrouvyaDesktop.Views
         {
             if (_closed) return;
             _closed = true;
-            foreach (var (t, _) in _dwmThumbs)
+            foreach (var (t, _, _) in _dwmThumbs)
             {
                 try { DwmThumbnailHelper.DetachThumbnail(t); } catch { }
             }

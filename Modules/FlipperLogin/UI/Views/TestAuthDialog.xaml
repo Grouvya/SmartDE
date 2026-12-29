@@ -1,0 +1,102 @@
+<Window x:Class="FlipperLogin.App.Views.TestAuthDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Live Cryptographic U2F Test"
+        Icon="pack://application:,,,/FlipperLogin.UI;component/Assets/flipper-login.ico"
+        Width="460" MinWidth="360" SizeToContent="Height"
+        WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+        WindowStartupLocation="CenterOwner"
+        ResizeMode="CanResizeWithGrip"
+        Foreground="{DynamicResource TextPrimaryBrush}"
+        FontFamily="Segoe UI Variable Text, Segoe UI"
+        UseLayoutRounding="True" SnapsToDevicePixels="True">
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="42" ResizeBorderThickness="8" GlassFrameThickness="0" UseAeroCaptionButtons="False"/>
+    </WindowChrome.WindowChrome>
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="pack://application:,,,/FlipperLogin.UI;component/Themes/DarkTheme.xaml"/>
+                <ResourceDictionary Source="pack://application:,,,/FlipperLogin.UI;component/Controls/SharedStyles.xaml"/>
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </Window.Resources>
+
+    <Border x:Name="RootBorder" Background="{DynamicResource WindowBgBrush}" BorderBrush="{DynamicResource CardBorderBrush}"
+            BorderThickness="1" CornerRadius="14" Margin="8" ClipToBounds="True">
+        <Border.Effect>
+            <DropShadowEffect Color="Black" BlurRadius="22" ShadowDepth="5" Opacity="0.45"/>
+        </Border.Effect>
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+            <Border x:Name="HeaderStrip" Grid.Row="0" Background="{DynamicResource HeaderBgBrush}"
+                    BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1" Padding="14,8"
+                    MouseLeftButtonDown="HeaderStrip_MouseLeftButtonDown">
+                <Grid>
+                    <TextBlock x:Name="HeaderTitleText" Text="Live Cryptographic U2F Test" FontSize="14" FontWeight="SemiBold"
+                               Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,36,0"/>
+                    <Button HorizontalAlignment="Right"
+                            Style="{DynamicResource FlipperChromeButton}" Click="CloseBtn_Click" ToolTip="Close">
+                        <Viewbox Width="11" Height="11">
+                            <Canvas Width="24" Height="24">
+                                <Path Data="M5,5 L19,19" Stroke="#FF938F" StrokeThickness="2.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                <Path Data="M19,5 L5,19" Stroke="#FFAD75" StrokeThickness="2.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                            </Canvas>
+                        </Viewbox>
+                    </Button>
+                </Grid>
+            </Border>
+            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Margin="20">
+                    <TextBlock Text="Live Cryptographic Login Test" FontSize="17" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap" Margin="0,0,0,6"/>
+                    <TextBlock Text="Sends a fresh 32-byte challenge to your Flipper Zero and verifies the ECDSA P-256 signature against your stored public key."
+                               TextWrapping="Wrap" FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,14"/>
+
+                    <Border x:Name="ResultCard"
+                            CornerRadius="10" Padding="14,12"
+                            Background="{DynamicResource CardBgBrush}"
+                            BorderBrush="{DynamicResource CardBorderBrush}"
+                            BorderThickness="1"
+                            Margin="0,0,0,14">
+                        <StackPanel>
+                            <TextBlock x:Name="ResultTitle" Text="Waiting for Flipper Zero..." FontWeight="Bold" FontSize="14" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+                            <TextBlock x:Name="ResultDetail"
+                                       Text="Press OK on your Flipper Zero when prompted..."
+                                       TextWrapping="Wrap" FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,6,0,0"/>
+                            <ProgressBar x:Name="WaitProgress" Height="4" IsIndeterminate="True" Margin="0,12,0,0"
+                                         Background="{DynamicResource DividerBrush}" Foreground="{DynamicResource FlipperOrangeBrush}"
+                                         BorderThickness="0"/>
+                        </StackPanel>
+                    </Border>
+
+                    <WrapPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                        <Button x:Name="RetryBtn" Style="{DynamicResource SecondaryButton}" Margin="0,2,10,2" Click="RetryBtn_Click" Visibility="Collapsed">
+                            <StackPanel Orientation="Horizontal">
+                                <Viewbox Width="12" Height="12" Margin="0,0,6,0" VerticalAlignment="Center">
+                                    <Canvas Width="24" Height="24">
+                                        <Path Data="M20,12 A8,8 0 1,1 17.6,6.3" Stroke="#88DDC1" StrokeThickness="2.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Fill="Transparent"/>
+                                        <Path Data="M17.5,2.5 L18,6.8 L13.7,6.5" Stroke="#FFAD75" StrokeThickness="2.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Fill="Transparent"/>
+                                    </Canvas>
+                                </Viewbox>
+                                <TextBlock Text="Test Again" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="CloseBtn" Style="{DynamicResource FlipperAccentButton}" Margin="0,2,0,2" Click="CloseBtn_Click">
+                            <StackPanel Orientation="Horizontal">
+                                <Viewbox Width="11" Height="11" Margin="0,0,6,0" VerticalAlignment="Center">
+                                    <Canvas Width="24" Height="24">
+                                        <Path Data="M5,5 L19,19 M19,5 L5,19" Stroke="#FAF7EF" StrokeThickness="2.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                    </Canvas>
+                                </Viewbox>
+                                <TextBlock Text="Close" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                    </WrapPanel>
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
+    </Border>
+</Window>

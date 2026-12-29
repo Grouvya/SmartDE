@@ -18,6 +18,8 @@ namespace GrouvyaDesktop.Views
         private const int WS_EX_TOOLWINDOW = 0x00000080;
         private const int WS_EX_NOACTIVATE = 0x08000000;
 
+        private EventHandler? _displayChangedHandler;
+
         public NightLightOverlayWindow()
         {
             WindowStyle = WindowStyle.None;
@@ -29,11 +31,7 @@ namespace GrouvyaDesktop.Views
             IsHitTestVisible = false;
             ResizeMode = ResizeMode.NoResize;
 
-            var bounds = System.Windows.Forms.SystemInformation.VirtualScreen;
-            Left = bounds.Left;
-            Top = bounds.Top;
-            Width = bounds.Width;
-            Height = bounds.Height;
+            UpdateBounds();
 
             SourceInitialized += (_, _) =>
             {
@@ -44,7 +42,31 @@ namespace GrouvyaDesktop.Views
                     int style = GetWindowLong(hwnd, GWL_EXSTYLE);
                     SetWindowLong(hwnd, GWL_EXSTYLE, style | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE);
                 }
+                UpdateBounds();
             };
+            _displayChangedHandler = (_, _) => Dispatcher.BeginInvoke(UpdateBounds);
+            Microsoft.Win32.SystemEvents.DisplaySettingsChanged += _displayChangedHandler;
+            Closed += (_, _) =>
+            {
+                if (_displayChangedHandler != null)
+                {
+                    Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= _displayChangedHandler;
+                    _displayChangedHandler = null;
+                }
+            };
+        }
+
+        private void UpdateBounds()
+        {
+            var bounds = System.Windows.Forms.SystemInformation.VirtualScreen;
+            var src = PresentationSource.FromVisual(this)
+                ?? (Application.Current?.MainWindow != null ? PresentationSource.FromVisual(Application.Current.MainWindow) : null);
+            double sx = src?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
+            double sy = src?.CompositionTarget?.TransformToDevice.M22 ?? 1.0;
+            Left = bounds.Left / sx;
+            Top = bounds.Top / sy;
+            Width = Math.Max(1, bounds.Width / sx);
+            Height = Math.Max(1, bounds.Height / sy);
         }
 
         public void SetLevel(int percent)

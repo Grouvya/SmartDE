@@ -28,11 +28,12 @@
     <!-- Horizontal padding for the top-bar capsule groups -->
     <Thickness x:Key="CapsulePad">6,2</Thickness>
 
-    <!-- Corner radii -->
-    <CornerRadius x:Key="CardCornerRadius">16</CornerRadius>
+    <!-- Corner radii (Classic Retro overrides these to 0 in ThemeEngine.UpdateAppResources) -->
+    <CornerRadius x:Key="CardCornerRadius">14</CornerRadius>
     <CornerRadius x:Key="SectionCardCornerRadius">12</CornerRadius>
     <CornerRadius x:Key="PillCornerRadius">10</CornerRadius>
     <CornerRadius x:Key="ChipCornerRadius">7</CornerRadius>
+    <CornerRadius x:Key="ControlCornerRadius">7</CornerRadius>
 
     <!-- Text sizes: caption / body / title -->
     <sys:Double x:Key="FontSizeCaption">11</sys:Double>
@@ -46,11 +47,25 @@
     <Duration x:Key="MotionStandard">0:0:0.135</Duration>
     <Duration x:Key="MotionSlow">0:0:0.20</Duration>
 
-    <!-- Theme-dependent brush seeds (dark theme; ThemeEngine refreshes them) -->
-    <SolidColorBrush x:Key="HoverChipBrush" Color="#24FFFFFF"/>
-    <SolidColorBrush x:Key="ChipBrush" Color="#14FFFFFF"/>
-    <SolidColorBrush x:Key="ScrimBrush" Color="#A60F172A"/>
-    <SolidColorBrush x:Key="ThemeTextSecondaryBrush" Color="#B0B0B0"/>
-    <SolidColorBrush x:Key="ThemeContrastOnAccentBrush" Color="#FFFFFF"/>
+    <!-- Theme-dependent brush seeds (Ember dark defaults; ThemeEngine refreshes them) -->
+    <SolidColorBrush x:Key="HoverChipBrush" Color="#34FAF7EF"/>
+    <SolidColorBrush x:Key="ChipBrush" Color="#12FAF7EF"/>
+    <SolidColorBrush x:Key="ScrimBrush" Color="#A60D0F11"/>
+    <SolidColorBrush x:Key="ThemeTextSecondaryBrush" Color="#B6B8B8"/>
+    <SolidColorBrush x:Key="ThemeContrastOnAccentBrush" Color="#101214"/>
+    <SolidColorBrush x:Key="ThemeSuccessBrush" Color="#88DDC1"/>
+    <SolidColorBrush x:Key="ThemeDangerBrush" Color="#FF938F"/>
+    <SolidColorBrush x:Key="ThemeWarningBrush" Color="#FFAD75"/>
+    <SolidColorBrush x:Key="ThemeInfoBrush" Color="#89BBFC"/>
+    <SolidColorBrush x:Key="ThemeInfoTintBrush" Color="#1E3A52"/>
+    <SolidColorBrush x:Key="ThemeSuccessTintBrush" Color="#1B3F32"/>
+    <SolidColorBrush x:Key="ThemeDangerTintBrush" Color="#4A2024"/>
+    <SolidColorBrush x:Key="ThemeSkyBrush" Color="#92C7E8"/>
+    <SolidColorBrush x:Key="ThemePurpleBrush" Color="#C3AFF6"/>
+    <SolidColorBrush x:Key="ThemeSelectionBrush" Color="#58FFAD75"/>
+    <SolidColorBrush x:Key="ThemeFocusBrush" Color="#88DDC1"/>
+    <SolidColorBrush x:Key="ThemePressedOverlayBrush" Color="#52FAF7EF"/>
+    <SolidColorBrush x:Key="ThemeScrollThumbBrush" Color="#8AB6B8B8"/>
+    <SolidColorBrush x:Key="ThemeScrollThumbHoverBrush" Color="#F2B6B8B8"/>
 
 </ResourceDictionary>

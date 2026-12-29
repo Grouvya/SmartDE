@@ -15,6 +15,7 @@ namespace GrouvyaDesktop.Views
         private bool _showPassword;
         private bool _syncingPassword;
         private bool _verifying;
+        private bool _cancelled;
 
         public WslSudoPromptWindow(string distro, string execCommand, bool isTerminal = false, string? displayName = null)
         {
@@ -29,11 +30,22 @@ namespace GrouvyaDesktop.Views
             TxtCommand.Text = $"sudo {innerCmd}";
 
             ApplyTheme();
+            Action themeHandler = () => Dispatcher.BeginInvoke(ApplyTheme);
+            ThemeEngine.ThemeChanged += themeHandler;
+            Closed += (_, _) =>
+            {
+                _cancelled = true;
+                ThemeEngine.ThemeChanged -= themeHandler;
+                _syncingPassword = true;
+                PwdBox.Password = "";
+                TxtVisiblePwd.Text = "";
+                _syncingPassword = false;
+            };
 
             SourceInitialized += (_, _) =>
             {
                 Win32ShellService.PinToAllWorkspaces(this);
-                ThemeEngine.ApplyGlassBackdrop(this, rounded: true);
+                ThemeEngine.ApplyGlassBackdrop(this, rounded: !ThemeEngine.IsClassicRetroMode);
             };
             Loaded += (_, _) =>
             {
@@ -60,8 +72,7 @@ namespace GrouvyaDesktop.Views
         {
             RootBorder.Background = ThemeEngine.PanelBgBrush;
             RootBorder.BorderBrush = ThemeEngine.BorderBrush;
-            IconBadge.Background = ThemeEngine.AccentBrush;
-            TxtLockGlyph.Foreground = ThemeEngine.ContrastOnAccentBrush;
+            IconBadge.Background = Brushes.Transparent;
 
             DistroBadge.Background = ThemeEngine.SurfaceBrush;
             DistroBadge.BorderBrush = ThemeEngine.AccentBrush;
@@ -113,9 +124,7 @@ namespace GrouvyaDesktop.Views
         private void PwdBox_PasswordChanged(object sender, RoutedEventArgs e)
         {
             if (_syncingPassword) return;
-            _syncingPassword = true;
-            TxtVisiblePwd.Text = PwdBox.Password;
-            _syncingPassword = false;
+            // Do not mirror plaintext password into TxtVisiblePwd while hidden.
             UpdatePlaceholder();
         }
 
@@ -131,21 +140,31 @@ namespace GrouvyaDesktop.Views
         private void BtnToggleShow_Click(object sender, RoutedEventArgs e)
         {
             _showPassword = !_showPassword;
-            BtnToggleShow.Content = _showPassword ? "Hide" : "Show";
-            if (_showPassword)
+            IconToggleShow.Source = new System.Windows.Media.Imaging.BitmapImage(new System.Uri($"pack://application:,,,/Assets/FileManager/{(_showPassword ? "fm-eye-off.png" : "fm-preview.png")}"));
+            TxtToggleShow.Text = _showPassword ? "Hide" : "Show";
+            _syncingPassword = true;
+            try
             {
-                TxtVisiblePwd.Text = PwdBox.Password;
-                PwdBox.Visibility = Visibility.Collapsed;
-                TxtVisiblePwd.Visibility = Visibility.Visible;
-                TxtVisiblePwd.Focus();
-                TxtVisiblePwd.CaretIndex = TxtVisiblePwd.Text.Length;
+                if (_showPassword)
+                {
+                    TxtVisiblePwd.Text = PwdBox.Password;
+                    PwdBox.Visibility = Visibility.Collapsed;
+                    TxtVisiblePwd.Visibility = Visibility.Visible;
+                    TxtVisiblePwd.Focus();
+                    TxtVisiblePwd.CaretIndex = TxtVisiblePwd.Text.Length;
+                }
+                else
+                {
+                    PwdBox.Password = TxtVisiblePwd.Text;
+                    TxtVisiblePwd.Text = "";
+                    TxtVisiblePwd.Visibility = Visibility.Collapsed;
+                    PwdBox.Visibility = Visibility.Visible;
+                    PwdBox.Focus();
+                }
             }
-            else
+            finally
             {
-                PwdBox.Password = TxtVisiblePwd.Text;
-                TxtVisiblePwd.Visibility = Visibility.Collapsed;
-                PwdBox.Visibility = Visibility.Visible;
-                PwdBox.Focus();
+                _syncingPassword = false;
             }
         }
 
@@ -178,7 +197,7 @@ namespace GrouvyaDesktop.Views
             string pwd = GetCurrentPassword();
 
             BtnAuth.IsEnabled = false;
-            BtnAuth.Content = "Authenticating...";
+            TxtBtnAuthLabel.Text = "Authenticating...";
             PwdBox.IsEnabled = false;
             TxtVisiblePwd.IsEnabled = false;
             TxtError.Visibility = Visibility.Collapsed;
@@ -186,6 +205,7 @@ namespace GrouvyaDesktop.Views
             try
             {
                 var (ok, errMsg) = await Task.Run(() => WslService.VerifySudoPassword(_distro, pwd));
+                if (_cancelled || !IsLoaded) return;
                 if (!ok)
                 {
                     TxtError.Text = string.IsNullOrWhiteSpace(errMsg)
@@ -204,7 +224,7 @@ namespace GrouvyaDesktop.Views
 
                 // Authenticated — launch the WSL app with sudo
                 await Task.Run(() => WslService.LaunchWslAppWithSudo(_distro, _execCommand, pwd, _isTerminal));
-                Close();
+                if (!_cancelled && IsLoaded) Close();
             }
             catch (Exception ex)
             {
@@ -216,7 +236,7 @@ namespace GrouvyaDesktop.Views
             {
                 _verifying = false;
                 BtnAuth.IsEnabled = true;
-                BtnAuth.Content = "Authenticate & Launch";
+                TxtBtnAuthLabel.Text = "Authenticate & Launch";
                 PwdBox.IsEnabled = true;
                 TxtVisiblePwd.IsEnabled = true;
                 if (IsVisible)

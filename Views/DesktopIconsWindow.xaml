@@ -11,19 +11,29 @@
         Drop="DesktopCanvas_Drop">
     <Grid>
         <Image x:Name="WallpaperImage" Stretch="UniformToFill" Visibility="Collapsed" IsHitTestVisible="False"/>
+        <Rectangle x:Name="WallpaperThemeTint" Fill="Transparent" Visibility="Collapsed" IsHitTestVisible="False"/>
         <MediaElement x:Name="WallpaperVideo" LoadedBehavior="Manual" UnloadedBehavior="Stop"
                       Stretch="UniformToFill" IsMuted="True" Visibility="Collapsed" IsHitTestVisible="False"
                       MediaEnded="WallpaperVideo_MediaEnded" MediaFailed="WallpaperVideo_MediaFailed"/>
         <Canvas x:Name="DesktopCanvas" Background="#01000000" MouseRightButtonUp="DesktopCanvas_MouseRightButtonUp"/>
+        <Border x:Name="DefaultWallpaperWatermark" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                Margin="0,0,36,28" Padding="14,8" CornerRadius="{DynamicResource PillCornerRadius}" BorderThickness="1"
+                Background="{DynamicResource ThemePanelBgBrush}" Opacity="0.72" BorderBrush="{DynamicResource ThemeBorderBrush}" Visibility="Collapsed" IsHitTestVisible="False">
+            <TextBlock FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="14" FontWeight="SemiBold" Foreground="White">
+                <Run Text="Made with "/><Run Text="❤️" FontFamily="Segoe UI Emoji" Foreground="#FFFF5B77"/><Run Text=" by Grouvya!"/>
+            </TextBlock>
+        </Border>
         <Border x:Name="DesktopSearchBar" VerticalAlignment="Top" HorizontalAlignment="Center" Margin="0,18,0,0"
-                CornerRadius="12" BorderThickness="1" Padding="10,6" Visibility="Collapsed">
+                CornerRadius="{DynamicResource SectionCardCornerRadius}" BorderThickness="1" Padding="10,6" Visibility="Collapsed">
             <StackPanel Orientation="Horizontal">
-                <TextBlock Text="🔍" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                <Image Source="pack://application:,,,/Assets/FileManager/fm-search.png" Width="14" Height="14" VerticalAlignment="Center" Margin="0,0,7,0" RenderOptions.BitmapScalingMode="HighQuality"/>
                 <TextBox x:Name="TxtDesktopSearch" Width="220" BorderThickness="0" Background="Transparent"
                          FontSize="12.5" TextChanged="TxtDesktopSearch_TextChanged" KeyDown="TxtDesktopSearch_KeyDown"
                          ToolTip="Filter desktop icons (Esc to close)"/>
-                <Button x:Name="BtnCloseDesktopSearch" Click="BtnCloseDesktopSearch_Click" Content="✕" Padding="6,2" Margin="6,0,0,0"
-                        BorderThickness="0" Background="Transparent" Cursor="Hand"/>
+                <Button x:Name="BtnCloseDesktopSearch" Click="BtnCloseDesktopSearch_Click" Padding="6,2" Margin="6,0,0,0"
+                        BorderThickness="0" Background="Transparent" Cursor="Hand" ToolTip="Close search">
+                    <Image Source="pack://application:,,,/Assets/FileManager/fm-close.png" Width="10" Height="10" RenderOptions.BitmapScalingMode="HighQuality"/>
+                </Button>
             </StackPanel>
         </Border>
     </Grid>

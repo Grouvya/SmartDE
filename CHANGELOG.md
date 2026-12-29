@@ -1,4 +1,229 @@
+## What's new in 19.9.187
+- Added a themed new terminal tab picker for PowerShell, Command Prompt, and installed WSL distributions while keeping the existing one-click current-shell action.
+
 # Smart DE — Changelog
+
+## What's new in 19.9.186
+- Re-enabled input on virtualized Start Menu rows so grouped app tiles and their icons can receive clicks and launch.
+
+## What's new in 19.9.185
+- Folder icon lookup now decodes UTF-8, UTF-16 with or without a BOM, and the current Windows ANSI code page; oversized desktop.ini files are skipped safely.
+
+## What's new in 19.9.184
+- Duplicate Finder now caps file enumeration and hashing work, and clearly reports partial results instead of risking excessive memory, I/O, or a misleading clean scan.
+
+## What's new in 19.9.183
+- Start Menu helper shells and elevated WSL maintenance tools now use absolute Windows system paths, preventing executable lookup from falling through to the working directory or PATH.
+
+## What's new in 19.9.182
+- Folder Compare now catches folder access, enumeration, and UI errors and reports them in the app instead of letting the handler throw.
+
+## What's new in 19.9.181
+- Made Start Menu app tile activation handle icon clicks before the virtualized list can consume the pointer event.
+- Added clearer, theme-aware empty and unavailable states for WSL, File Manager search, and other Ember surfaces.
+- Added the current WSL default user to the user and cron section.
+
+## What's new in 19.9.180
+- Extended the Ember visual system through Smart DE tools and built-in modules: warm neutral typography, charcoal surfaces, inset input wells, adaptive theme colors, and the Figma-sized windows for Terminal, Settings, WSL, Hardware Info, QuickLook, and system monitoring.
+- Redesigned Batch Rename into a rules-and-preview workspace, added WSL section navigation, and aligned the Resources dashboard to four live cards with real per-drive capacity data.
+- Fixed watchdog installation rejecting the standard read-and-execute ACL on Program Files. The LocalSystem image-path check now tests only primitive write rights, preserving its protected-install-path requirement without treating read-only access as writable.
+
+## What's new in 19.9.179
+- Applied the Ember mockup proportions and labels to the Start menu and desktop widgets panel. The widget panel now opens on weather, focus, tasks, and notes, with a warm note card and theme-aware text contrast.
+- Updated only the untouched factory widget layout during config migration; custom ordering and visibility remain in place.
+
+## What's new in 19.9.178
+- Added the Ember palette from the Figma concept, with ember, mint, charcoal, and warm neutral tokens. New profiles use Ember; the untouched prior default migrates to Ember while other saved themes remain.
+- Shared UI fonts now prefer Inter and IBM Plex Mono when installed, with Windows font fallbacks.
+
+## What's new in 19.9.177
+- Settings and backup files are now limited to 16 MiB during startup recovery; oversized files are preserved without being copied or fully loaded.
+
+## What's new in 19.9.176
+- AI terminal response limits now compile with the required `System.IO` import; v19.9.175 was not buildable.
+
+## What's new in 19.9.175
+- AI terminal command generation now caps Ollama success and error responses at 1 MiB before JSON parsing or display.
+
+## What's new in 19.9.174
+- File Manager startup and This PC no longer query readiness or disk space on mapped network drives. Network shares stay listed in the Network section, avoiding stalls from disconnected shares.
+
+## What's new in 19.9.173
+- Smart DE updater now caps release metadata at 2 MiB and checksum files at 1 MiB, and validates the release page URL before Settings opens it.
+
+## What's new in 19.9.172
+- App catalog refreshes no longer hold the shared cache lock while scanning Start Menu, Store, and WSL apps, so Start can read the previous catalog snapshot without waiting for a slow refresh.
+
+## What's new in 19.9.171
+- Flipper Login caps GitHub release metadata at 2 MiB and validates the release page URL before opening it.
+
+## What's new in 19.9.170
+- Flipper Login updater now streams installers with a 512 MiB cap, bounds checksum downloads, verifies the Windows executable header, and uses a unique create-new temporary path before SHA-256 verification.
+
+## What's new in 19.9.169
+- Watchdog logs now live in a protected SYSTEM/Administrators directory. Logging rejects reparse points, non-admin-owned files, and multi-link files before the LocalSystem service appends to them.
+
+## What's new in 19.9.168
+- Profile import now reads at most 8 MiB before JSON deserialization. Oversized profiles are rejected before allocation and UI parsing work can grow without bound.
+
+## What's new in 19.9.167
+- Flipper Login now validates ownership and reparse points for its machine-wide config, registered-key, and DPAPI vault paths. Admin operations secure their ACLs and refuse to trust machine data pre-created by a standard user.
+
+## What's new in 19.9.166
+- Online icon metadata, SVG, and image responses are streamed with a 16 MiB maximum, limiting memory and cache growth if a remote icon source returns an unexpectedly large payload.
+
+## What's new in 19.9.165
+- Elevated launches of built-in Windows commands now resolve through explicit System32 paths, preventing ShellExecute from selecting a same-named executable in the current directory.
+
+## What's new in 19.9.164
+- Flipper Login now checks credential-provider DLL ownership, ACLs, and reparse points before copying a bundled DLL into System32 and registering it for Windows logon.
+
+## What's new in 19.9.163
+- The updater now rejects the installer if Authenticode verification throws or cannot complete. Signature-check exceptions no longer count as a valid result.
+
+## What's new in 19.9.162
+- Battery Health Report now uses a unique output file and checks `powercfg` timeout, exit code, and file creation before opening it. Failures now show a toast instead of opening a stale report silently.
+
+## What's new in 19.9.161
+- ISO mount and unmount now wait for the helper to finish, report its actual error, enforce a timeout, and verify the requested attached state before showing success.
+
+## What's new in 19.9.160
+- File Manager shortcut creation now checks helper startup, timeout, exit code, and the resulting `.lnk` file before reporting success.
+
+## What's new in 19.9.159
+- Watchdog now checks `CreateEnvironmentBlock` before launching the signed-in user's Smart DE process. On failure it logs the Windows error and skips launch instead of starting with the service's LocalSystem environment.
+
+## What's new in 19.9.158
+- File Manager junction creation no longer interpolates folder paths into `cmd.exe`; it passes them as process environment values to a fixed PowerShell command.
+
+## What's new in 19.9.157
+- Imported custom widget and scheduled-task commands are paused until reviewed and explicitly allowed. Existing commands from older settings files are paused once during schema migration, and the import screen reports how many commands need review.
+- Profile imports are limited to eight custom widgets and 32 scheduled commands, matching the supported UI limits and bounding automatic process creation.
+
+## What's new in 19.9.156
+- Watchdog service installation now refuses executable paths outside Program Files and checks the executable plus its parent directory ACLs for standard-user write access or reparse points before registering a LocalSystem service image.
+- Existing watchdog service image-path updates now fail when SCM cannot confirm the secure path update instead of reporting success.
+
+## What's new in 19.9.155
+- File Manager transfers now distinguish successful, skipped, failed, and cancelled work in their status instead of reporting caught copy errors as successful transfers. Starting a new transfer also prevents an older cancelled operation from hiding its progress UI.
+- Replacing a file or folder first sends the old destination to the Recycle Bin. File moves and their undo path use the shell file operation so moving between drives can work instead of failing on a cross-volume rename.
+- Git status checks now drain both process streams asynchronously and enforce a timeout, so a stalled Git process cannot leave detection waiting indefinitely.
+
+## What's new in 19.9.154
+- Watchdog stop now waits for the Windows service to reach `STOPPED`, and retries the stop request if SCM is still starting the service. Installer cleanup can no longer race a merely accepted stop request.
+- Watchdog start waits for `RUNNING` and reports timeout or early service exit instead of treating a queued start request as success.
+- Service uninstall now waits for the watchdog to stop before deleting its registration. Install, start, stop, and removal command modes return nonzero exit codes on failure, so callers can detect errors.
+
+## What's new in 19.9.153
+- Dock pins now recognize open windows launched through Squirrel `Update.exe --processStart` shortcuts and packaged app IDs, so clicking the pin focuses the existing app instead of starting duplicates.
+- Dock activation rebinds stale window handles, and checks empty pinned entries for an already-open app, with a background scan that skips expensive icon extraction; the window cache lock no longer covers slow enumeration or per-app icon requests.
+- Restoring a minimized maximized app from the dock preserves its maximized state. Dragging an icon no longer also activates the app, and the dock context menu exposes Maximize/Restore.
+- Setup adds an optional, unchecked clean-start task. It stops the Smart DE watchdog and removes the current user's Smart DE settings and customization profile before applying the fresh install.
+
+## What's new in 19.9.152
+- Reworked the widgets window into a configurable dashboard with reorderable and hideable cards, saved layouts, compact sizing, and focus, weather, hardware, storage, battery, workspace, task, note, media, and custom-command widgets.
+- Added left and right widget docking inside the Windows working area. Icon-phobic mode reserves desktop space for the panel and clamps desktop icons, fences, and dropped icons away from it.
+- Fixed tray activation on Windows 11 by opening the hidden tray overflow before matching app icons, then forwarding native left and right click gestures to the located icon.
+- Corrected Pomodoro transitions so long breaks follow every fourth completed focus session.
+
+## What's new in 19.9.151
+- Smart DE Files now asks the Windows shell for a folder's icon after parsing `desktop.ini` and before using its generic folder artwork, preserving icons the shell recognizes when direct extraction fails.
+
+## What's new in 19.9.150
+- Resource Monitor hardware polling now runs off the UI thread, skips overlapping samples, and logs sampling failures instead of freezing the window.
+- Desktop icon and drive discovery now runs in a coalesced background scan, so slow shell icon lookups and disconnected network paths do not block the desktop.
+- Packaged-app activation waits for WindowsApps-to-AUMID lookup in the background; Store app enumeration no longer blocks desktop or launch requests.
+- File Manager creates symbolic links and junctions in the background instead of waiting on `mklink` on the UI thread.
+- Power plan discovery now uses a one-minute cache and a timed background `powercfg` query, so opening the power flyout does not wait on the process.
+- Settings normalization drops malformed null entries and repairs missing fields before app timers and views consume them.
+
+## What's new in 19.9.149
+- Dock activation now validates window handles at click time, refreshes stale app entries, and reopens launchable pinned apps when their previous window has closed.
+- Dock refresh snapshots track icon availability and process identity; missing or transparent icons now use a visible fallback and update when a real icon arrives. Secondary docks honor custom pin icons and use the same fallback.
+- Smart DE Files now uses folder icons assigned through `desktop.ini` (`IconResource`, `IconFile`, and `IconIndex`) before its themed generic folder icon.
+- Windows 11 tray right-click now tries an actual right-button gesture on the matched native tray item, then uses the context-menu key only if no popup appeared. Diagnostics record unmatched UIA tray items and failed forwarding attempts.
+
+## What's new in 19.9.148
+- Dock icons now use another app window or the app's executable icon when one window handle returns no icon; a generic Smart DE icon keeps every item visible as a fallback.
+- Fully transparent window icons are rejected so the app icon fallback can be used instead of rendering a blank tile.
+- Dock snapshots include process identity and icon readiness, so an icon that becomes available after startup replaces its placeholder without requiring a window state change.
+- Pinned icon paths are included in refreshes and are now used when resolving Dock icons.
+
+## What's new in 19.9.147
+- Terminal Enter now submits commands through a handled-events preview hook; Shift+Enter explicitly inserts a multiline break.
+- Tray right-click now sends one native callback at a time, confirms a menu appeared before stopping, and falls back to the Windows 11 tray route when the classic callback does not open one.
+- Tray context menus opened through the classic callback are repositioned below the Smart DE Top Bar, and tray tiles refresh their captured process identity after an app restarts.
+- Config normalization now repairs null startup-critical strings and drops invalid tray shortcut and desktop-fence entries instead of discarding the whole loaded configuration.
+- Added a Settings action to restore the built-in Smart DE wallpaper after clearing or changing it.
+- Setup now reuses the existing install identity and directory for in-place reinstall; Windows Restart Manager force-closes Smart DE before replacing its executable and does not relaunch the old build.
+
+## What's new in 19.9.145
+- Added a 2560×1600 Smart DE concept wallpaper as the first-run desktop default, with a theme-aware color tint and a lower-right “Made with ❤️ by Grouvya!” watermark. Existing wallpaper choices are preserved, and clearing or replacing the wallpaper remains respected.
+
+## What's new in 19.9.144
+- Added two hidden terminal Easter eggs with a celebratory trans flag window and a playful anti-violence reply.
+
+## What's new in 19.9.143
+- Right-clicking a tray icon now opens only its native Windows app menu; Smart DE's tray controls remain on middle-click. If the native menu cannot be found, Smart DE logs the failure instead of substituting its own menu.
+- Enter now runs the selected terminal autocomplete completion or command-history result. Typed commands still run directly with Enter, and Start Menu / Settings Enter actions use the latest search query even if results were still debouncing.
+
+## What's new in 19.9.142
+- Tray activation verifies the cached process start time and executable path before sending callbacks or focusing a window, preventing stale PID reuse from targeting another app.
+- Keeps distinct registered tray icons from the same executable and refuses ambiguous native Windows tray matches. Classic tray matching uses the toolbar label when one process owns multiple icons.
+- Writes rate-limited tray discovery failures to `app.log`; hiding or restoring a tray icon now offers an Undo action.
+- After three consecutive fast startup crashes, the watchdog makes one safe recovery launch that restores the native Windows taskbar and disables desktop replacement. If that recovery launch also exits within five seconds, automatic launch pauses until the next sign-in or unlock.
+- Settings now keep the active page title visible, offer a saved compact-spacing option, and derive screen-reader names from control tooltips or visible text.
+
+## What's new in 19.9.141
+- Tray activation now sends the native tray icon's default action before considering process windows, so minimized-to-tray apps can restore through their own callback.
+- Filters hidden helper, tool, and tiny windows out of tray activation and minimizes; clicking an icon no longer surfaces a blank utility window.
+- Logs which tray fallback path was used when a native callback or real app window cannot be found.
+
+## What's new in 19.9.140
+- Replaced the Start Menu's eager tile tree with a recycling virtualized app list, retaining category headers, favorites, recents, keyboard launch, drag, and context actions.
+- Bounded icon caching with least-recently-used eviction and safe negative entries; large catalogs no longer flush the full cache or repeatedly retry missing icons.
+- Added versioned settings normalization and a last-known-good `config.json.bak`; a corrupt primary settings file now recovers from the backup before falling back to defaults.
+- Made the watchdog's shared config atomic, added increasing retry delays after crashes, and exposed recent restart history, process uptime, and settings health in Settings and diagnostics.
+- Rebuilds secondary bars and docks after monitor changes, and reasserts shell surfaces after resume from sleep.
+- Standardized the new health and recovery actions on shared Fluent button styles.
+- Kept Recent Apps in one Start Menu location and prevented a drag-and-drop gesture from also launching the app.
+
+## What's new in 19.9.139
+- Kept embedded module toast surfaces on Windows system colors in High Contrast mode.
+
+## What's new in 19.9.138
+- Removed the Start Menu's 160-app cap; all discovered apps now render in cancellable UI batches, with an explicit empty state.
+- Cached Settings search metadata and debounced queries instead of traversing the full visual tree for each keystroke.
+- Added a consent-based diagnostics ZIP with app/watchdog logs and basic system state, plus a bounded recent watchdog event in Settings.
+- Expanded first-run guidance to explain optional desktop integration recovery and local-only AI command drafting.
+- Recorded slow Dock scans, Start Menu batches, and Settings searches in the local app log.
+
+## What's new in 19.9.137
+- Rendered Start Menu tiles in small dispatcher batches so large app lists don’t block one long UI update; stale batches stop when a new search replaces them.
+
+## What's new in 19.9.136
+- Extended Windows high-contrast colors to embedded module theme snapshots and refreshed the active resource brushes when accessibility preferences change.
+- Made Start Menu app tiles reachable and launchable from the keyboard with screen-reader names.
+- Settings search now shows an explicit empty state when no controls match.
+
+## What's new in 19.9.135
+- Moved Dock window enumeration off the UI thread and prevented overlapping scans; scan failures are logged.
+- Settings search now shows ranked matching controls with their section, supports keyboard selection, and focuses the chosen setting.
+- Added Windows high-contrast system colors and removed glass/transparent surfaces while that mode is active.
+- Added a confirmed one-click Windows shell restore action and clear desktop/watchdog recovery status in Settings.
+
+## What's new in 19.9.134
+- Added visible keyboard focus indicators and tooltip-derived accessible names to shared controls.
+
+## What's new in 19.9.133
+- Made shell exit cleanup resilient to an individual service failure so remaining recovery and shutdown steps still run.
+- Added visible keyboard focus to shared buttons, toggles, text fields, and combo boxes.
+- Reduced redundant work while typing in Start and scanning windows for the dock.
+
+## What's new in 19.9.132
+- Added terminal AI command drafting through a local Ollama model. Users describe a task, review or edit the generated command, then choose whether to send it.
+- Improved Tab completion for full command lines from history and common subcommands/parameters; unrelated path matches no longer crowd those suggestions.
+- Terminal input supports reviewed multi-line command drafts with Shift+Enter for a line break.
 
 ## What's new in 19.9.131
 - Made Smart DE desktop integration a required installer task; setup cannot continue with it unchecked.
@@ -517,4 +742,3 @@ Windows shell it replaces:
 - Enterprise (802.1X) WiFi networks still connect through Windows Wi-Fi Settings.
 - Store apps pinned to the Dock launch fine, but their running windows are matched
   to the app window list, not to the pinned icon.
-

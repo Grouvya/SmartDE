@@ -27,8 +27,7 @@ namespace GrouvyaDesktop.Services
         public static BitmapSource? GenerateQr(string text, int pixelSize = 180)
         {
             if (string.IsNullOrEmpty(text)) return null;
-            byte[] utf8 = Encoding.UTF8.GetBytes(text);
-            if (utf8.Length > 106) utf8 = utf8[..106];
+            byte[] utf8 = TruncateUtf8Safely(text, 106);
 
             int specIdx = -1;
             for (int i = 0; i < 5; i++) // v1..v5 are all 1-block in EC-L
@@ -129,15 +128,27 @@ namespace GrouvyaDesktop.Services
             }
 
             // Format bits for EC Level L (01) + Mask 0 (000) -> 0b01000 -> BCH+mask = 0x77C4 (111011111000100)
+            // Per ISO/IEC 18004 Figure 25, bit 14 (MSB) sits at (row 8, col 0) and (row n-1, col 8),
+            // descending to bit 0 (LSB) at (row 0, col 8) and (row 8, col n-1).
             const int formatBits = 0x77C4;
-            for (int i = 0; i < 6; i++) { bool b = ((formatBits >> i) & 1) == 1; modules[8, i] = b; modules[n - 1 - i, 8] = b; }
-            modules[8, 7] = ((formatBits >> 6) & 1) == 1; modules[n - 7, 8] = modules[8, 7];
+            for (int i = 0; i < 6; i++)
+            {
+                bool b = ((formatBits >> (14 - i)) & 1) == 1;
+                modules[8, i] = b;
+                modules[n - 1 - i, 8] = b;
+            }
+            modules[8, 7] = ((formatBits >> 8) & 1) == 1; modules[n - 7, 8] = modules[8, 7];
             modules[8, 8] = ((formatBits >> 7) & 1) == 1; modules[8, n - 8] = modules[8, 8];
-            modules[7, 8] = ((formatBits >> 8) & 1) == 1; modules[8, n - 7] = modules[7, 8];
-            for (int i = 9; i < 15; i++) { bool b = ((formatBits >> i) & 1) == 1; modules[14 - i, 8] = b; modules[8, n - 15 + i] = b; }
+            modules[7, 8] = ((formatBits >> 6) & 1) == 1; modules[8, n - 7] = modules[7, 8];
+            for (int b = 0; b < 6; b++)
+            {
+                bool dark = ((formatBits >> b) & 1) == 1;
+                modules[b, 8] = dark;
+                modules[8, n - 1 - b] = dark;
+            }
 
-            // Render to crisp WriteableBitmap with quiet zone = 2
-            int qz = 2;
+            // Render to crisp WriteableBitmap with ISO standard quiet zone = 4
+            int qz = 4;
             int total = n + qz * 2;
             int scale = Math.Max(3, pixelSize / total);
             int imgSize = total * scale;
@@ -159,6 +170,16 @@ namespace GrouvyaDesktop.Services
             wb.WritePixels(new Int32Rect(0, 0, imgSize, imgSize), pixels, imgSize * 4, 0);
             wb.Freeze();
             return wb;
+        }
+
+        private static byte[] TruncateUtf8Safely(string text, int maxBytes)
+        {
+            byte[] utf8 = Encoding.UTF8.GetBytes(text);
+            if (utf8.Length <= maxBytes) return utf8;
+            int len = maxBytes;
+            // Walk back past UTF-8 continuation bytes (10xxxxxx) and any incomplete lead byte
+            while (len > 0 && (utf8[len] & 0xC0) == 0x80) len--;
+            return utf8[..len];
         }
 
         private static void AddBits(List<int> bits, int value, int count)

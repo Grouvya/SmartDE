@@ -167,7 +167,7 @@ namespace GrouvyaDesktop.Services
         //  • Windows currently inside a user move/size session
         //    (MOVESIZESTART seen, MOVESIZEEND not yet). Guarded by
         //    _moveSizeLock — WinEvent callbacks and the timers can race.
-        private static readonly HashSet<IntPtr> _moveSizeActive = new();
+        private static readonly Dictionary<IntPtr, DateTime> _moveSizeActive = new();
         private static readonly object _moveSizeLock = new();
         //  • Intrusions observed while the post-clamp cooldown is still
         //    running. After a successful clamp the window sits fully
@@ -264,7 +264,7 @@ namespace GrouvyaDesktop.Services
                 // rather than queued (MOVESIZEEND queues the final rect).
                 if (eventType == EVENT_SYSTEM_MOVESIZESTART)
                 {
-                    lock (_moveSizeLock) _moveSizeActive.Add(hwnd);
+                    lock (_moveSizeLock) _moveSizeActive[hwnd] = DateTime.UtcNow;
                     lock (_pendingLock) _pendingWindows.Remove(hwnd);
                     return;
                 }
@@ -277,34 +277,57 @@ namespace GrouvyaDesktop.Services
                 if (eventType == EVENT_OBJECT_LOCATIONCHANGE && IsInMoveSizeSession(hwnd))
                     return;
 
-                // 19.9.0: EVERY other trigger (LOCATIONCHANGE, SHOW,
-                // FOREGROUND) is deferred through the same 250 ms queue.
-                // The pre-19.9.0 code enforced LOCATIONCHANGE immediately,
-                // which meant acting on transient mid-animation rects —
-                // and on the LOCATIONCHANGE the guard's own SetWindowPos
-                // had just generated. Deferred, a burst collapses into a
-                // single check against the settled rect.
                 lock (_pendingLock) _pendingWindows.Add(hwnd);
             }
             catch { }
         }
 
-        private static bool IsInMoveSizeSession(IntPtr hwnd)
+        private static bool AnyMouseButtonDown() =>
+            (GetAsyncKeyState(0x01) & 0x8000) != 0   // VK_LBUTTON
+            || (GetAsyncKeyState(0x02) & 0x8000) != 0 // VK_RBUTTON
+            || (GetAsyncKeyState(0x04) & 0x8000) != 0; // VK_MBUTTON
+
+        private static void PruneStaleMoveSizeSessionsLocked()
         {
-            lock (_moveSizeLock) return _moveSizeActive.Contains(hwnd);
+            if (_moveSizeActive.Count == 0) return;
+            bool mouseDown = AnyMouseButtonDown();
+            DateTime now = DateTime.UtcNow;
+            List<IntPtr>? stale = null;
+            foreach (var kv in _moveSizeActive)
+            {
+                // Prune destroyed/hidden windows (e.g. Chrome/VS Code tab tear-off or crash mid-drag)
+                // or sessions with no mouse button held after 3s (or hard 30s timeout).
+                if (!IsWindow(kv.Key) || !IsWindowVisible(kv.Key) ||
+                    (!mouseDown && (now - kv.Value).TotalSeconds > 3.0) ||
+                    (now - kv.Value).TotalSeconds > 30.0)
+                {
+                    stale ??= new List<IntPtr>();
+                    stale.Add(kv.Key);
+                }
+            }
+            if (stale != null)
+            {
+                foreach (var h in stale) _moveSizeActive.Remove(h);
+            }
         }
 
-        /// <summary>True while the user is moving/resizing ANY window:
-        /// a tracked move/size session is open, or any mouse button is
-        /// down (drag via a path that produced no MOVESIZESTART — pen,
-        /// touch, keyboard move). Enforcement waits for the next drain /
-        /// sweep tick instead of fighting the user's hands.</summary>
+        private static bool IsInMoveSizeSession(IntPtr hwnd)
+        {
+            lock (_moveSizeLock)
+            {
+                PruneStaleMoveSizeSessionsLocked();
+                return _moveSizeActive.ContainsKey(hwnd);
+            }
+        }
+
         private static bool IsUserInteracting()
         {
-            lock (_moveSizeLock) if (_moveSizeActive.Count > 0) return true;
-            return (GetAsyncKeyState(0x01) & 0x8000) != 0   // VK_LBUTTON
-                || (GetAsyncKeyState(0x02) & 0x8000) != 0   // VK_RBUTTON
-                || (GetAsyncKeyState(0x04) & 0x8000) != 0;  // VK_MBUTTON
+            lock (_moveSizeLock)
+            {
+                PruneStaleMoveSizeSessionsLocked();
+                if (_moveSizeActive.Count > 0) return true;
+            }
+            return AnyMouseButtonDown();
         }
 
         private static void DrainPending()
@@ -329,10 +352,22 @@ namespace GrouvyaDesktop.Services
             catch { }
         }
 
+        private static void PruneDeadTrackedWindows()
+        {
+            _loggedMaximizedOverlap.RemoveWhere(h => !IsWindow(h));
+            _sessionBanned.RemoveWhere(h => !IsWindow(h));
+            _maximizedReassertBanned.RemoveWhere(h => !IsWindow(h));
+            foreach (var h in new List<IntPtr>(_clampTimes.Keys)) if (!IsWindow(h)) _clampTimes.Remove(h);
+            foreach (var h in new List<IntPtr>(_lastClampUtc.Keys)) if (!IsWindow(h)) _lastClampUtc.Remove(h);
+            foreach (var h in new List<IntPtr>(_cooldownIntrusions.Keys)) if (!IsWindow(h)) _cooldownIntrusions.Remove(h);
+            foreach (var h in new List<IntPtr>(_maximizedReassertTimes.Keys)) if (!IsWindow(h)) _maximizedReassertTimes.Remove(h);
+        }
+
         private static void SweepAllWindows()
         {
             try
             {
+                PruneDeadTrackedWindows();
                 if (IsUserInteracting()) return; // mid-drag/resize — next sweep retries
                 var windows = new List<IntPtr>();
                 EnumWindows((hwnd, _) => { windows.Add(hwnd); return true; }, IntPtr.Zero);
@@ -371,6 +406,17 @@ namespace GrouvyaDesktop.Services
                 if (!GetWindowRect(hwnd, out RECT r)) return;
                 if (r.Width <= 0 || r.Height <= 0) return;
 
+                // Use DWM extended frame bounds for visible-edge intrusion checks so Windows'
+                // ~7px invisible resize borders on snapped windows do not trigger false clamps.
+                RECT vis = r;
+                if (DwmGetWindowAttributeRect(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, out RECT extRect, Marshal.SizeOf<RECT>()) == 0 &&
+                    extRect.Width > 0 && extRect.Height > 0)
+                {
+                    vis = extRect;
+                }
+                int framePadTop = Math.Max(0, vis.Top - r.Top);
+                int framePadBottom = Math.Max(0, r.Bottom - vis.Bottom);
+
                 IntPtr monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
                 if (monitor == IntPtr.Zero) return;
                 var mi = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
@@ -378,41 +424,24 @@ namespace GrouvyaDesktop.Services
                 if (!mi.rcMonitor.Equals(PrimaryMonitorRect())) return; // primary monitor only
 
                 int topReserved = TopReservedPx(mi);
-                int bottomReserved = BottomReservedPx();
-                int usableLeft = mi.rcMonitor.Left;
-                int usableRight = mi.rcMonitor.Right;
+                int bottomReserved = BottomReservedPx(mi);
                 int usableTop = mi.rcMonitor.Top + topReserved;
                 int usableBottom = mi.rcMonitor.Bottom - bottomReserved;
-                int usableWidth = usableRight - usableLeft;
                 int usableHeight = usableBottom - usableTop;
-                if (usableWidth < 100 || usableHeight < 100) return;
+                if (usableHeight < 100) return;
 
-                bool coversMonitor = r.Left <= mi.rcMonitor.Left && r.Top <= mi.rcMonitor.Top &&
-                                     r.Right >= mi.rcMonitor.Right && r.Bottom >= mi.rcMonitor.Bottom;
+                bool coversMonitor = vis.Left <= mi.rcMonitor.Left && vis.Top <= mi.rcMonitor.Top &&
+                                     vis.Right >= mi.rcMonitor.Right && vis.Bottom >= mi.rcMonitor.Bottom;
                 bool borderless = !hasCaption;
 
-                // 19.9.0 DEAD ZONE: measure intrusion per edge and act
-                // only when an edge intrudes by MORE than DeadZonePx.
-                // At or under the tolerance the window is compliant and
-                // this method is a strict no-op for it — no SetWindowPos,
-                // no AppBar request, no bookkeeping churn (the periodic
-                // sweep included). This kills the micro-correction loop
-                // where a 1–2 px rounding difference (or the invisible
-                // resize border inside GetWindowRect) was "fixed" over
-                // and over.
-                int topIntrusion = usableTop - r.Top;
-                int bottomIntrusion = r.Bottom - usableBottom;
-                int leftIntrusion = usableLeft - r.Left;
-                int rightIntrusion = r.Right - usableRight;
-                bool beyondTop = topIntrusion > DeadZonePx && r.Bottom > mi.rcMonitor.Top;
-                bool beyondBottom = bottomIntrusion > DeadZonePx && r.Top < mi.rcMonitor.Bottom;
-                bool beyondLeft = leftIntrusion > DeadZonePx && r.Right > mi.rcMonitor.Left;
-                bool beyondRight = rightIntrusion > DeadZonePx && r.Left < mi.rcMonitor.Right;
-                if (!beyondTop && !beyondBottom && !beyondLeft && !beyondRight)
+                // Only guard the reserved Top Bar and Dock strips vertically; leave horizontal
+                // placement alone so snapped windows and windows straddling secondary monitors work freely.
+                int topIntrusion = usableTop - vis.Top;
+                int bottomIntrusion = vis.Bottom - usableBottom;
+                bool beyondTop = topReserved > 0 && topIntrusion > DeadZonePx && vis.Bottom > mi.rcMonitor.Top;
+                bool beyondBottom = bottomReserved > 0 && bottomIntrusion > DeadZonePx && vis.Top < mi.rcMonitor.Bottom;
+                if (!beyondTop && !beyondBottom)
                 {
-                    // Healthy (or within tolerance): forget the one-time
-                    // log and the anti-fight budgets so a FUTURE genuine
-                    // overlap of this window is handled fresh.
                     _loggedMaximizedOverlap.Remove(hwnd);
                     _maximizedReassertTimes.Remove(hwnd);
                     _maximizedReassertBanned.Remove(hwnd);
@@ -465,10 +494,13 @@ namespace GrouvyaDesktop.Services
                 // any trigger, measures zero intrusion and does nothing.
                 // (Pre-19.9.0 the window was placed exactly ON the
                 // boundary, one rounding step away from "intruding".)
-                int newW = Math.Min(r.Width, Math.Max(1, usableWidth - 2 * ClearancePx));
-                int newH = Math.Min(r.Height, Math.Max(1, usableHeight - 2 * ClearancePx));
-                int newX = Math.Clamp(r.Left, usableLeft + ClearancePx, usableRight - ClearancePx - newW);
-                int newY = Math.Clamp(r.Top, usableTop + ClearancePx, usableBottom - ClearancePx - newH);
+                int maxVisH = Math.Max(1, usableHeight - 2 * ClearancePx);
+                int targetVisH = Math.Min(vis.Height, maxVisH);
+                int targetVisY = Math.Clamp(vis.Top, usableTop + ClearancePx, usableBottom - ClearancePx - targetVisH);
+                int newX = r.Left;
+                int newW = r.Width;
+                int newY = targetVisY - framePadTop;
+                int newH = targetVisH + framePadTop + framePadBottom;
 
                 // Floating window overlapping a reserved strip: move (and
                 // shrink when taller than the free strip) it back inside —
@@ -613,12 +645,12 @@ namespace GrouvyaDesktop.Services
         /// <summary>Reserved strip at the bottom: the Dock (82 DIP) unless
         /// it is hidden or in auto-hide mode — an auto-hide Dock is
         /// supposed to slide over windows.</summary>
-        private static int BottomReservedPx()
+        private static int BottomReservedPx(MONITORINFO mi)
         {
             try
             {
                 if (ConfigService.Current.AutoHideDock) return 0;
-                double scale = GetPrimaryScale(null);
+                double scale = GetPrimaryScale(mi);
                 return (int)Math.Round(82 * scale);
             }
             catch { return 0; }
@@ -704,6 +736,7 @@ namespace GrouvyaDesktop.Services
         private const uint MONITOR_DEFAULTTONEAREST = 2;
         private const uint MONITOR_DEFAULTTOPRIMARY = 1;
         private const int MDT_EFFECTIVE_DPI = 0;
+        private const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
         private const int DWMWA_CLOAKED = 14;
         private const uint SWP_NOZORDER = 0x0004;
         private const uint SWP_NOACTIVATE = 0x0010;
@@ -794,6 +827,9 @@ namespace GrouvyaDesktop.Services
 
         [DllImport("dwmapi.dll")]
         private static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
+
+        [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")]
+        private static extern int DwmGetWindowAttributeRect(IntPtr hwnd, int dwAttribute, out RECT pvAttribute, int cbAttribute);
 
         [DllImport("shell32.dll")]
         private static extern int SHQueryUserNotificationState(out int pquns);

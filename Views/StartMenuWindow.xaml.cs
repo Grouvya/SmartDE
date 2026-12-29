@@ -1,7 +1,8 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -15,10 +16,12 @@ namespace GrouvyaDesktop.Views
     {
         public event Action<AppEntry>? PinToDockRequested;
         public event Action? DesktopRefreshRequested;
-        public event Action? ResourceMonitorRequested;
         public event Action? ThemesSettingsRequested;
         public event Action<string>? QuickLookRequested;
         public event Action? EmojiFolderIconRequested;
+        public event Action? FlipperLoginRequested;
+        public event Action? AniviaLightRequested;
+        public event Action? HardwareInfoRequested;
         public event Action? BatchRenameRequested;
         public event Action? CommandPaletteRequested;
         public event Action? RunDialogRequested;
@@ -31,6 +34,9 @@ namespace GrouvyaDesktop.Views
         private Point _dragStart;
         private DateTime _lastDeactivatedUtc = DateTime.MinValue;
         private readonly System.Windows.Threading.DispatcherTimer _searchDebounce;
+        private sealed record MenuSectionHeader(string Text);
+        private sealed record MenuNotice(string Text);
+        private List<AppEntry> _visibleAppRows = new();
 
         private void LoadFooterUser()
         {
@@ -59,8 +65,9 @@ namespace GrouvyaDesktop.Views
         public StartMenuWindow()
         {
             InitializeComponent();
-            ContentAwareWindowHelper.Attach(this, preferredWidth: 740, preferredHeight: 620);
-            _searchDebounce = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(30) };
+            AppsCategoriesPanel.RowFactory = CreateMenuRowControl;
+            ContentAwareWindowHelper.Attach(this, preferredWidth: 810, preferredHeight: 696);
+            _searchDebounce = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
             _searchDebounce.Tick += (_, _) =>
             {
                 _searchDebounce.Stop();
@@ -73,16 +80,23 @@ namespace GrouvyaDesktop.Views
             LoadFooterUser();
             BuildPlaces();
             ApplyTheme();
-            ThemeEngine.ThemeChanged += () => Dispatcher.BeginInvoke(() =>
+            Action themeHandler = () => Dispatcher.BeginInvoke(() =>
             {
                 ApplyTheme();
                 RenderApps();
             });
-            AppDiscoveryService.AppsUpdated += (allApps, _) => Dispatcher.BeginInvoke(() =>
+            ThemeEngine.ThemeChanged += themeHandler;
+            Action<List<AppEntry>, List<AppEntry>> appsHandler = (allApps, _) => Dispatcher.BeginInvoke(() =>
             {
                 _allApps = WithBuiltInSmartDeApps(allApps);
                 if (IsVisible) FilterApps(TxtSearch.Text);
             });
+            AppDiscoveryService.AppsUpdated += appsHandler;
+            Closed += (_, _) =>
+            {
+                ThemeEngine.ThemeChanged -= themeHandler;
+                AppDiscoveryService.AppsUpdated -= appsHandler;
+            };
         }
 
         private static List<AppEntry> WithBuiltInSmartDeApps(List<AppEntry> list)
@@ -95,7 +109,37 @@ namespace GrouvyaDesktop.Views
                     Name = "Emoji Folder Icon",
                     TargetPath = "smartde://emoji-folder-icon",
                     Category = "Utilities & Tools",
-                    Icon = ColorfulIconHelper.GetIcon("folder")
+                    Icon = ColorfulIconHelper.GetEmojiFolderLogo()
+                });
+            }
+            if (!copy.Any(a => a.TargetPath == "smartde://flipper-login"))
+            {
+                copy.Insert(1, new AppEntry
+                {
+                    Name = "Flipper Login",
+                    TargetPath = "smartde://flipper-login",
+                    Category = "Security & Tools",
+                    Icon = ColorfulIconHelper.GetFlipperLogo()
+                });
+            }
+            if (!copy.Any(a => a.TargetPath == "smartde://anivia-light"))
+            {
+                copy.Insert(2, new AppEntry
+                {
+                    Name = "Anivia KM180 Light",
+                    TargetPath = "smartde://anivia-light",
+                    Category = "Utilities & Tools",
+                    Icon = ColorfulIconHelper.GetAniviaLightLogo()
+                });
+            }
+            if (!copy.Any(a => a.TargetPath == "smartde://hardware-info"))
+            {
+                copy.Insert(3, new AppEntry
+                {
+                    Name = "Hardware Info",
+                    TargetPath = "smartde://hardware-info",
+                    Category = "System & Admin",
+                    Icon = ColorfulIconHelper.GetHardwareInfoLogo()
                 });
             }
             if (!copy.Any(a => a.TargetPath == "smartde://batch-rename"))
@@ -105,17 +149,7 @@ namespace GrouvyaDesktop.Views
                     Name = "Batch File Renamer",
                     TargetPath = "smartde://batch-rename",
                     Category = "Utilities & Tools",
-                    Icon = ColorfulIconHelper.GetIcon("clipboard")
-                });
-            }
-            if (!copy.Any(a => a.TargetPath == "smartde://command-palette"))
-            {
-                copy.Insert(0, new AppEntry
-                {
-                    Name = "Command Palette",
-                    TargetPath = "smartde://command-palette",
-                    Category = "Utilities & Tools",
-                    Icon = ColorfulIconHelper.GetIcon("search")
+                    Icon = EmptyStateCard.GetIcon("fm-batch.png")
                 });
             }
             if (!copy.Any(a => a.TargetPath == "smartde://run-dialog"))
@@ -125,7 +159,7 @@ namespace GrouvyaDesktop.Views
                     Name = "Run...",
                     TargetPath = "smartde://run-dialog",
                     Category = "System & Admin",
-                    Icon = ColorfulIconHelper.GetIcon("terminal")
+                    Icon = EmptyStateCard.GetIcon("fm-run.png")
                 });
             }
             return copy;
@@ -183,7 +217,7 @@ namespace GrouvyaDesktop.Views
             MenuRoot.Background = ThemeEngine.PanelBgBrush;
             MenuRoot.BorderBrush = ThemeEngine.BorderBrush;
             MenuRoot.BorderThickness = new Thickness(classic ? 2 : 1);
-            MenuRoot.CornerRadius = new CornerRadius(classic ? 10 : 16);
+            MenuRoot.CornerRadius = new CornerRadius(classic ? 0 : 16);
             MenuRoot.Effect = classic
                 ? ThemeEngine.CreateClassicShadowEffect()
                 : new System.Windows.Media.Effects.DropShadowEffect { Color = Colors.Black, BlurRadius = 22, ShadowDepth = 5, Opacity = 0.45 };
@@ -206,6 +240,7 @@ namespace GrouvyaDesktop.Views
             BtnClearSearch.Foreground = fgSec;
             LblQuickSystem.Foreground = fgSec;
             LblAppsHint.Foreground = fgSec;
+            LblCategories.Foreground = fgSec;
             PlacesPane.Background = surf;
             PlacesPane.BorderBrush = border;
             LblPlaces.Foreground = fgSec;
@@ -221,7 +256,8 @@ namespace GrouvyaDesktop.Views
             FooterAvatarBorder.Background = ThemeEngine.AccentBrush;
             FooterAvatarBorder.BorderBrush = border;
 
-            foreach (var b in new[] { BtnSysUser, BtnSysSettings, BtnSysControl, BtnSysAdminTools, BtnSysGodMode, BtnSysStats, BtnSysThemes,
+            foreach (var b in new[] { BtnSysUser, BtnSysSettings, BtnSysControl, BtnSysAdminTools, BtnSysThemes,
+                BtnSysCmdPalette,
                 BtnPowerLock, BtnPowerSleep, BtnPowerSignOut, BtnPowerRestart, BtnPowerShutdown })
             {
                 b.Background = surf;
@@ -231,14 +267,18 @@ namespace GrouvyaDesktop.Views
 
             // 19.9.0 (item D): the shared icon tint covers these glyph
             // icons too (they come through the same render path).
-            ImgMenuSearch.Source = IconTintHelper.Tint(ColorfulIconHelper.GetIcon("search"));
-            ImgSysUser.Source = IconTintHelper.Tint(ColorfulIconHelper.GetIcon("folder"));
-            ImgSysSettings.Source = IconTintHelper.Tint(ColorfulIconHelper.GetIcon("settings"));
-            ImgSysControl.Source = IconTintHelper.Tint(ColorfulIconHelper.GetIcon("controlpanel"));
-            ImgSysAdminTools.Source = IconTintHelper.Tint(ColorfulIconHelper.GetIcon("admintools"));
-            ImgSysGodMode.Source = IconTintHelper.Tint(ColorfulIconHelper.GetIcon("godmode"));
-            ImgSysStats.Source = IconTintHelper.Tint(ColorfulIconHelper.GetIcon("taskmgr"));
+            ImgMenuSearch.Source = IconTintHelper.Tint(EmptyStateCard.GetIcon("fm-search.png"));
+            ImgSysUser.Source = IconTintHelper.Tint(EmptyStateCard.GetIcon("fm-folder.png"));
+            ImgSysSettings.Source = IconTintHelper.Tint(EmptyStateCard.GetIcon("fm-sliders.png"));
+            ImgSysControl.Source = IconTintHelper.Tint(EmptyStateCard.GetIcon("fm-props.png"));
+            ImgSysAdminTools.Source = IconTintHelper.Tint(EmptyStateCard.GetIcon("fm-tools.png"));
             ImgSysThemes.Source = IconTintHelper.Tint(ColorfulIconHelper.GetSettingsLogo());
+            ImgSysCmdPalette.Source = IconTintHelper.Tint(EmptyStateCard.GetIcon("fm-run.png"));
+            ImgPowerLock.Source = IconTintHelper.Tint(EmptyStateCard.GetIcon("fm-lock.png"));
+            ImgPowerSleep.Source = IconTintHelper.Tint(EmptyStateCard.GetIcon("fm-sleep.png"));
+            ImgPowerSignOut.Source = IconTintHelper.Tint(EmptyStateCard.GetIcon("fm-logout.png"));
+            ImgPowerRestart.Source = IconTintHelper.Tint(EmptyStateCard.GetIcon("fm-sync.png"));
+            ImgPowerShutdown.Source = IconTintHelper.Tint(EmptyStateCard.GetIcon("fm-power.png"));
             BtnSpotlightAction.Background = ThemeEngine.AccentBrush;
             BtnSpotlightAction.Foreground = ThemeEngine.ContrastOnAccentBrush;
             BtnSpotlightAction.BorderBrush = ThemeEngine.AccentBrush;
@@ -268,25 +308,28 @@ namespace GrouvyaDesktop.Views
             // Idempotent: safe to re-run for live tint/theme refreshes.
             PlacesPanel.Children.Clear();
             _placeButtons.Clear();
-            void AddPlace(string label, string iconKey, Action open)
+            void AddPlace(string label, string iconFile, Action open)
             {
                 var btn = new Button
                 {
                     HorizontalContentAlignment = HorizontalAlignment.Left,
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
                     Padding = new Thickness(8, 5, 8, 5),
                     Margin = new Thickness(0, 0, 0, 2),
                     BorderThickness = new Thickness(1),
                     Cursor = Cursors.Hand
                 };
                 var sp = new StackPanel { Orientation = Orientation.Horizontal };
-                sp.Children.Add(new Image
+                var placeImg = new Image
                 {
-                    Source = IconTintHelper.Tint(ColorfulIconHelper.GetIcon(iconKey)),
+                    Source = IconTintHelper.Tint(EmptyStateCard.GetIcon(iconFile)),
                     Width = 17,
                     Height = 17,
                     Margin = new Thickness(0, 0, 8, 0),
                     VerticalAlignment = VerticalAlignment.Center
-                });
+                };
+                RenderOptions.SetBitmapScalingMode(placeImg, BitmapScalingMode.HighQuality);
+                sp.Children.Add(placeImg);
                 sp.Children.Add(new TextBlock { Text = label, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
                 btn.Content = sp;
                 btn.Click += (_, _) => { open(); Hide(); };
@@ -302,12 +345,12 @@ namespace GrouvyaDesktop.Views
             // action in one surface. The strip (top of the menu, one
             // click, no scrolling) is the survivor; Places is now
             // purely the folder places the strip doesn't have.
-            AddPlace("Desktop", "folder", () => Win32ShellService.OpenFolder(Folder(Environment.SpecialFolder.DesktopDirectory)));
-            AddPlace("Documents", "folder", () => Win32ShellService.OpenFolder(Folder(Environment.SpecialFolder.MyDocuments)));
-            AddPlace("Downloads", "folder", () => Win32ShellService.OpenFolder(System.IO.Path.Combine(Folder(Environment.SpecialFolder.UserProfile), "Downloads")));
-            AddPlace("Pictures", "folder", () => Win32ShellService.OpenFolder(Folder(Environment.SpecialFolder.MyPictures)));
-            AddPlace("Music", "folder", () => Win32ShellService.OpenFolder(Folder(Environment.SpecialFolder.MyMusic)));
-            AddPlace("This PC", "folder", () =>
+            AddPlace("Desktop", "fm-desktop.png", () => Win32ShellService.OpenFolder(Folder(Environment.SpecialFolder.DesktopDirectory)));
+            AddPlace("Documents", "fm-documents.png", () => Win32ShellService.OpenFolder(Folder(Environment.SpecialFolder.MyDocuments)));
+            AddPlace("Downloads", "fm-downloads.png", () => Win32ShellService.OpenFolder(System.IO.Path.Combine(Folder(Environment.SpecialFolder.UserProfile), "Downloads")));
+            AddPlace("Pictures", "fm-pictures.png", () => Win32ShellService.OpenFolder(Folder(Environment.SpecialFolder.MyPictures)));
+            AddPlace("Music", "fm-music.png", () => Win32ShellService.OpenFolder(Folder(Environment.SpecialFolder.MyMusic)));
+            AddPlace("This PC", "fm-pc.png", () =>
             {
                 if (ConfigService.Current.ReplaceWindowsExplorer)
                     (System.Windows.Application.Current as App)?.OpenFileManager(FileManagerWindow.ThisPcPath);
@@ -316,8 +359,7 @@ namespace GrouvyaDesktop.Views
             });
         }
 
-        /// <summary>Recent apps as compact rows in the right pane — the
-        /// same RecentApps data the main area already renders as tiles.</summary>
+        /// <summary>Recent apps have one home in the Places pane.</summary>
         private void RenderMenuRecent()
         {
             MenuRecentPanel.Children.Clear();
@@ -334,6 +376,7 @@ namespace GrouvyaDesktop.Views
                 var btn = new Button
                 {
                     HorizontalContentAlignment = HorizontalAlignment.Left,
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
                     Padding = new Thickness(8, 4, 8, 4),
                     Margin = new Thickness(0, 0, 0, 2),
                     BorderThickness = new Thickness(1),
@@ -354,12 +397,7 @@ namespace GrouvyaDesktop.Views
                     MaxWidth = 128
                 });
                 btn.Content = sp;
-                btn.Click += (_, _) =>
-                {
-                    RecordRecentApp(captured.TargetPath);
-                    Win32ShellService.Launch(captured.TargetPath, captured.Arguments, displayName: captured.Name);
-                    Hide();
-                };
+                btn.Click += (_, _) => LaunchBuiltInApp(captured);
                 MenuRecentPanel.Children.Add(btn);
             }
         }
@@ -424,7 +462,6 @@ namespace GrouvyaDesktop.Views
         }
 
         private int _selectedAppIndex = -1;
-        private readonly List<(Border Tile, Models.AppEntry App)> _renderedAppTiles = new();
 
         private void TxtSearch_TextChanged(object sender, TextChangedEventArgs e)
         {
@@ -432,6 +469,7 @@ namespace GrouvyaDesktop.Views
             TxtSearchPlaceholder.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
             BtnClearSearch.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
             _selectedAppIndex = -1;
+            AppsCategoriesPanel.SelectedIndex = -1;
             _searchDebounce.Stop();
             _searchDebounce.Start();
         }
@@ -442,84 +480,109 @@ namespace GrouvyaDesktop.Views
             TxtSearch.Focus();
         }
 
-        private void UpdateSelectedTileVisual()
+        private sealed class MenuAppRow
         {
-            for (int i = 0; i < _renderedAppTiles.Count; i++)
+            public List<AppEntry> Apps { get; } = new();
+        }
+
+        private void SelectAppAt(int index)
+        {
+            if (_visibleAppRows.Count == 0) return;
+            _selectedAppIndex = (index + _visibleAppRows.Count) % _visibleAppRows.Count;
+            AppEntry app = _visibleAppRows[_selectedAppIndex];
+            var hostRow = (AppsCategoriesPanel.ItemsSource as System.Collections.IEnumerable)?
+                .OfType<MenuAppRow>()
+                .FirstOrDefault(r => r.Apps.Contains(app));
+            if (hostRow == null) return;
+            AppsCategoriesPanel.SelectedItem = hostRow;
+            AppsCategoriesPanel.ScrollIntoView(hostRow);
+            Dispatcher.BeginInvoke(() =>
             {
-                bool sel = i == _selectedAppIndex;
-                _renderedAppTiles[i].Tile.BorderBrush = sel ? ThemeEngine.AccentBrush : Brushes.Transparent;
-                _renderedAppTiles[i].Tile.Background = sel ? ThemeEngine.SurfaceHoverBrush : Brushes.Transparent;
-            }
-            if (_selectedAppIndex >= 0 && _renderedAppTiles.Count > _selectedAppIndex)
-                _renderedAppTiles[_selectedAppIndex].Tile.BringIntoView();
+                if (AppsCategoriesPanel.ItemContainerGenerator.ContainerFromItem(hostRow) is ListBoxItem container &&
+                    container.Content is Grid rowGrid)
+                {
+                    int col = hostRow.Apps.IndexOf(app);
+                    if (col >= 0 && col < rowGrid.Children.Count && rowGrid.Children[col] is Border tile)
+                        tile.Focus();
+                }
+            }, System.Windows.Threading.DispatcherPriority.Loaded);
         }
 
         private void TxtSearch_KeyDown(object sender, KeyEventArgs e)
         {
-            if (e.Key == Key.Down && _renderedAppTiles.Count > 0)
+            if (e.Key == Key.Down && _visibleAppRows.Count > 0)
             {
-                _selectedAppIndex = (_selectedAppIndex + 1) % _renderedAppTiles.Count;
-                UpdateSelectedTileVisual();
+                SelectAppAt(_selectedAppIndex + 1);
                 e.Handled = true;
                 return;
             }
-            if (e.Key == Key.Up && _renderedAppTiles.Count > 0)
+            if (e.Key == Key.Up && _visibleAppRows.Count > 0)
             {
-                _selectedAppIndex = _selectedAppIndex <= 0 ? _renderedAppTiles.Count - 1 : _selectedAppIndex - 1;
-                UpdateSelectedTileVisual();
+                SelectAppAt(_selectedAppIndex < 0 ? _visibleAppRows.Count - 1 : _selectedAppIndex - 1);
                 e.Handled = true;
                 return;
             }
             if (e.Key == Key.Enter)
             {
+                // Enter should act on the query the user has on screen, even
+                // when the debounce timer has not refreshed the results yet.
+                if (_searchDebounce.IsEnabled)
+                {
+                    _searchDebounce.Stop();
+                    FilterApps(TxtSearch.Text);
+                }
                 if (_spotlightAction != null)
                 {
                     ExecuteSpotlightAction();
+                    e.Handled = true;
                     return;
                 }
-                var chosen = (_selectedAppIndex >= 0 && _selectedAppIndex < _renderedAppTiles.Count)
-                    ? _renderedAppTiles[_selectedAppIndex].App
-                    : (_filtered.Count > 0 ? _filtered[0] : null);
-                if (chosen != null)
-                {
-                    if (chosen.TargetPath == "smartde://emoji-folder-icon")
-                    {
-                        Hide();
-                        EmojiFolderIconRequested?.Invoke();
-                        return;
-                    }
-                    if (chosen.TargetPath == "smartde://batch-rename")
-                    {
-                        Hide();
-                        BatchRenameRequested?.Invoke();
-                        return;
-                    }
-                    if (chosen.TargetPath == "smartde://command-palette")
-                    {
-                        Hide();
-                        CommandPaletteRequested?.Invoke();
-                        return;
-                    }
-                    if (chosen.TargetPath == "smartde://run-dialog")
-                    {
-                        Hide();
-                        RunDialogRequested?.Invoke();
-                        return;
-                    }
-                    RecordRecentApp(chosen.TargetPath);
-                    Win32ShellService.Launch(chosen.TargetPath, chosen.Arguments, displayName: chosen.Name);
-                    Hide();
-                }
+                var chosen = (_selectedAppIndex >= 0 && _selectedAppIndex < _visibleAppRows.Count)
+                    ? _visibleAppRows[_selectedAppIndex]
+                    : (_visibleAppRows.Count > 0 ? _visibleAppRows[0] : null);
+                if (chosen != null) LaunchBuiltInApp(chosen);
+                e.Handled = true;
             }
-            else if ((e.Key == Key.F3 || (e.Key == Key.Space && Keyboard.Modifiers == ModifierKeys.Control)) && _filtered.Count > 0)
+            else if ((e.Key == Key.F3 || (e.Key == Key.Space && Keyboard.Modifiers == ModifierKeys.Control)) && (_visibleAppRows.Count > 0 || _filtered.Count > 0))
             {
-                QuickLookRequested?.Invoke(_filtered[0].TargetPath);
+                var target = (_selectedAppIndex >= 0 && _selectedAppIndex < _visibleAppRows.Count)
+                    ? _visibleAppRows[_selectedAppIndex]
+                    : (_visibleAppRows.Count > 0 ? _visibleAppRows[0] : _filtered[0]);
+                QuickLookRequested?.Invoke(target.TargetPath);
                 e.Handled = true;
             }
             else if (e.Key == Key.Escape)
             {
                 Hide();
             }
+        }
+
+        private void LaunchBuiltInApp(AppEntry app)
+        {
+            string target = app.TargetPath;
+            if (target.Equals("smartde://run-dialog", StringComparison.OrdinalIgnoreCase))
+            {
+                Hide();
+                RunDialogRequested?.Invoke();
+                return;
+            }
+
+            RecordRecentApp(target);
+            Hide();
+            if (target.Equals("smartde://emoji-folder-icon", StringComparison.OrdinalIgnoreCase))
+                EmojiFolderIconRequested?.Invoke();
+            else if (target.Equals("smartde://flipper-login", StringComparison.OrdinalIgnoreCase))
+                FlipperLoginRequested?.Invoke();
+            else if (target.Equals("smartde://anivia-light", StringComparison.OrdinalIgnoreCase))
+                AniviaLightRequested?.Invoke();
+            else if (target.Equals("smartde://hardware-info", StringComparison.OrdinalIgnoreCase))
+                HardwareInfoRequested?.Invoke();
+            else if (target.Equals("smartde://batch-rename", StringComparison.OrdinalIgnoreCase))
+                BatchRenameRequested?.Invoke();
+            else if (target.Equals("smartde://command-palette", StringComparison.OrdinalIgnoreCase))
+                CommandPaletteRequested?.Invoke();
+            else
+                Win32ShellService.Launch(target, app.Arguments, displayName: app.Name);
         }
 
         private void ExecuteSpotlightAction()
@@ -574,8 +637,11 @@ namespace GrouvyaDesktop.Views
 
         private void BtnSpotlightAction_Click(object sender, RoutedEventArgs e) => ExecuteSpotlightAction();
 
+        private int _fileSearchGeneration;
+
         private void FilterApps(string query)
         {
+            int gen = System.Threading.Interlocked.Increment(ref _fileSearchGeneration);
             _spotlightAction = SearchActionService.EvaluateQuickAction(query);
             if (_spotlightAction != null)
             {
@@ -591,30 +657,53 @@ namespace GrouvyaDesktop.Views
             if (string.IsNullOrWhiteSpace(query))
             {
                 _filtered = _allApps;
+                RenderApps();
+                return;
             }
-            else
+
+            string q = query.Trim();
+            var appMatches = _allApps
+                .Where(a => a.Name.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                            a.Category.Contains(q, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            _filtered = appMatches.ToList();
+            // 19.9.0 (item F): also search INSIDE the desktop groupings (Fences, Stacks, plain desktop items).
+            try
             {
-                string q = query.Trim();
-                var appMatches = _allApps
-                    .Where(a => a.Name.Contains(q, StringComparison.OrdinalIgnoreCase) ||
-                                a.Category.Contains(q, StringComparison.OrdinalIgnoreCase))
-                    .ToList();
-                var fileMatches = SearchActionService.SearchLocalFiles(q, 10);
-                _filtered = appMatches.Concat(fileMatches).ToList();
-                // 19.9.0 (item F): also search INSIDE the desktop
-                // groupings (Fences, Stacks, plain desktop items),
-                // deduped against everything already found by target path.
-                try
+                var knownPaths = new HashSet<string>(
+                    _filtered.Select(a => a.TargetPath), StringComparer.OrdinalIgnoreCase);
+                foreach (var de in SearchDesktopCategories(q))
+                    if (knownPaths.Add(de.TargetPath))
+                        _filtered.Add(de);
+            }
+            catch { }
+            RenderApps();
+
+            // Offload local filesystem search so typing never stalls the WPF UI thread.
+            _ = System.Threading.Tasks.Task.Run(() =>
+            {
+                List<AppEntry> fileMatches;
+                try { fileMatches = SearchActionService.SearchLocalFiles(q, 10); }
+                catch { return; }
+                if (fileMatches.Count == 0 || gen != System.Threading.Volatile.Read(ref _fileSearchGeneration)) return;
+
+                Dispatcher.BeginInvoke(() =>
                 {
+                    if (gen != System.Threading.Volatile.Read(ref _fileSearchGeneration) || !IsVisible) return;
                     var knownPaths = new HashSet<string>(
                         _filtered.Select(a => a.TargetPath), StringComparer.OrdinalIgnoreCase);
-                    foreach (var de in SearchDesktopCategories(q))
-                        if (knownPaths.Add(de.TargetPath))
-                            _filtered.Add(de);
-                }
-                catch { }
-            }
-            RenderApps();
+                    bool addedAny = false;
+                    foreach (var fm in fileMatches)
+                    {
+                        if (knownPaths.Add(fm.TargetPath))
+                        {
+                            _filtered.Add(fm);
+                            addedAny = true;
+                        }
+                    }
+                    if (addedAny) RenderApps();
+                });
+            });
         }
 
         /// <summary>19.9.0 (item F): search inside the desktop groupings —
@@ -676,7 +765,6 @@ namespace GrouvyaDesktop.Views
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .OrderBy(c => GetCategoryPriority(c))
                 .ThenBy(c => c, StringComparer.OrdinalIgnoreCase)
-                .Take(12)
                 .ToList();
             cats.Insert(0, "All");
 
@@ -688,8 +776,10 @@ namespace GrouvyaDesktop.Views
                     Content = cat,
                     FontSize = 11,
                     FontWeight = active ? FontWeights.Bold : FontWeights.SemiBold,
-                    Padding = new Thickness(9, 3, 9, 3),
-                    Margin = new Thickness(0, 0, 5, 4),
+                    Padding = new Thickness(9, 5, 9, 5),
+                    Margin = new Thickness(0, 0, 0, 3),
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    HorizontalContentAlignment = HorizontalAlignment.Left,
                     Background = active ? ThemeEngine.AccentBrush : ThemeEngine.SurfaceBrush,
                     Foreground = active ? ThemeEngine.ContrastOnAccentBrush : ThemeEngine.TextBrush,
                     BorderBrush = active ? ThemeEngine.AccentBrush : ThemeEngine.BorderBrush,
@@ -708,10 +798,25 @@ namespace GrouvyaDesktop.Views
 
         private void RenderApps()
         {
+            var renderTimer = System.Diagnostics.Stopwatch.StartNew();
             RenderCategoryChips();
-            AppsCategoriesPanel.Children.Clear();
-            _renderedAppTiles.Clear();
+            AppsCategoriesPanel.ItemsSource = null;
+            AppsCategoriesPanel.SelectedIndex = -1;
             _selectedAppIndex = -1;
+            var rows = new List<object>();
+            void AddChunkedApps(IEnumerable<AppEntry> apps)
+            {
+                MenuAppRow? current = null;
+                foreach (var app in apps)
+                {
+                    if (current == null || current.Apps.Count >= 3)
+                    {
+                        current = new MenuAppRow();
+                        rows.Add(current);
+                    }
+                    current.Apps.Add(app);
+                }
+            }
 
             if (_selectedCategory.Equals("All", StringComparison.OrdinalIgnoreCase) && string.IsNullOrWhiteSpace(TxtSearch.Text))
             {
@@ -723,39 +828,10 @@ namespace GrouvyaDesktop.Views
                     .ToList();
                 if (favs.Count > 0)
                 {
-                    AppsCategoriesPanel.Children.Add(new TextBlock
-                    {
-                        Text = "★ Favorites",
-                        FontSize = 12,
-                        FontWeight = FontWeights.Bold,
-                        Foreground = ThemeEngine.AccentBrush,
-                        Margin = new Thickness(4, 4, 4, 4)
-                    });
-                    var favWrap = new WrapPanel { Orientation = Orientation.Horizontal };
-                    foreach (var f in favs) favWrap.Children.Add(CreateAppTile(f));
-                    AppsCategoriesPanel.Children.Add(favWrap);
+                    rows.Add(new MenuSectionHeader("★ Favorites"));
+                    AddChunkedApps(favs.Select(CloneAppEntry));
                 }
 
-                var recents = ConfigService.Current.RecentApps
-                    .Select(p => _allApps.FirstOrDefault(a => a.TargetPath.Equals(p, StringComparison.OrdinalIgnoreCase)))
-                    .Where(a => a != null)
-                    .Cast<AppEntry>()
-                    .Take(6)
-                    .ToList();
-                if (recents.Count > 0)
-                {
-                    AppsCategoriesPanel.Children.Add(new TextBlock
-                    {
-                        Text = "Recent",
-                        FontSize = 12,
-                        FontWeight = FontWeights.Bold,
-                        Foreground = ThemeEngine.AccentBrush,
-                        Margin = new Thickness(4, 4, 4, 4)
-                    });
-                    var recentWrap = new WrapPanel { Orientation = Orientation.Horizontal };
-                    foreach (var r in recents) recentWrap.Children.Add(CreateAppTile(r));
-                    AppsCategoriesPanel.Children.Add(recentWrap);
-                }
             }
 
             var sourceList = _selectedCategory.Equals("All", StringComparison.OrdinalIgnoreCase)
@@ -764,34 +840,99 @@ namespace GrouvyaDesktop.Views
                     .Equals(_selectedCategory, StringComparison.OrdinalIgnoreCase)).ToList();
 
             var groups = sourceList
-                .Take(160)
                 .GroupBy(a => string.IsNullOrWhiteSpace(a.Category) ? "Applications" : a.Category)
                 .OrderBy(g => GetCategoryPriority(g.Key))
                 .ThenBy(g => g.Key, StringComparer.OrdinalIgnoreCase);
 
-            foreach (var grp in groups)
+            if (sourceList.Count == 0)
             {
-                var header = new TextBlock
-                {
-                    Text = $"{grp.Key} ({grp.Count()})",
-                    FontSize = 12,
-                    FontWeight = FontWeights.Bold,
-                    Foreground = ThemeEngine.AccentBrush,
-                    Margin = new Thickness(4, 10, 4, 4)
-                };
-                AppsCategoriesPanel.Children.Add(header);
-
-                var wrap = new WrapPanel { Orientation = Orientation.Horizontal };
-                foreach (var app in grp)
-                {
-                    wrap.Children.Add(CreateAppTile(app));
-                }
-                AppsCategoriesPanel.Children.Add(wrap);
+                rows.Add(new MenuNotice(string.IsNullOrWhiteSpace(TxtSearch.Text)
+                    ? "No apps are available yet."
+                    : "No matching apps."));
             }
 
+            foreach (var grp in groups)
+            {
+                rows.Add(new MenuSectionHeader($"{grp.Key} ({grp.Count()})"));
+                AddChunkedApps(grp);
+            }
+
+            _visibleAppRows = rows.OfType<MenuAppRow>().SelectMany(r => r.Apps).ToList();
+            AppsCategoriesPanel.ItemsSource = rows;
             RenderMenuRecent();
-            ApplyOpenStagger();
+            UiPerformanceMonitor.Record("Start Menu virtualized list refresh", renderTimer, 100);
         }
+
+        private FrameworkElement CreateMenuRowControl(object row)
+        {
+            if (row is MenuAppRow appRow)
+            {
+                var grid = new Grid { Margin = new Thickness(0, 2, 0, 2) };
+                for (int i = 0; i < 3; i++)
+                    grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                for (int i = 0; i < appRow.Apps.Count; i++)
+                {
+                    var tile = CreateAppTile(appRow.Apps[i]);
+                    Grid.SetColumn(tile, i);
+                    grid.Children.Add(tile);
+                }
+                return grid;
+            }
+            if (row is AppEntry app) return CreateAppTile(app);
+            string label = row switch
+            {
+                MenuSectionHeader header => header.Text,
+                MenuNotice notice => notice.Text,
+                _ => row.ToString() ?? ""
+            };
+            bool isNotice = row is MenuNotice;
+            if (isNotice && !string.IsNullOrWhiteSpace(TxtSearch.Text))
+            {
+                var emptyWrap = new StackPanel { Margin = new Thickness(6, 14, 6, 10) };
+                emptyWrap.Children.Add(EmptyStateCard.Create(
+                    "No matching apps",
+                    "Check the spelling or try a shorter name.",
+                    "⌕",
+                    new Thickness(0, 0, 0, 8)));
+                var clearBtn = new Button
+                {
+                    Content = "Clear search",
+                    Padding = new Thickness(12, 5, 12, 5),
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    Background = ThemeEngine.SurfaceBrush,
+                    Foreground = ThemeEngine.AccentBrush,
+                    BorderBrush = ThemeEngine.BorderBrush,
+                    BorderThickness = new Thickness(1),
+                    Cursor = Cursors.Hand
+                };
+                clearBtn.Click += (_, _) => { TxtSearch.Text = ""; TxtSearch.Focus(); };
+                emptyWrap.Children.Add(clearBtn);
+                return emptyWrap;
+            }
+            var text = new TextBlock
+            {
+                Text = label,
+                FontSize = isNotice ? 12 : 12,
+                FontWeight = isNotice ? FontWeights.Normal : FontWeights.Bold,
+                Foreground = isNotice ? ThemeEngine.TextSecondaryBrush : ThemeEngine.AccentBrush,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = isNotice ? new Thickness(8, 12, 8, 8) : new Thickness(4, 10, 4, 3)
+            };
+            AutomationProperties.SetName(text, label);
+            return text;
+        }
+
+        private static AppEntry CloneAppEntry(AppEntry app) => new()
+        {
+            Name = app.Name,
+            TargetPath = app.TargetPath,
+            Arguments = app.Arguments,
+            Category = app.Category,
+            MembershipLabel = app.MembershipLabel,
+            Icon = app.Icon,
+            IsSystemItem = app.IsSystemItem,
+            IsNew = app.IsNew
+        };
 
         private static int GetCategoryPriority(string category) => category switch
         {
@@ -810,26 +951,28 @@ namespace GrouvyaDesktop.Views
         {
             var card = new Border
             {
-                Width = 106,
-                MinHeight = 88,
-                Margin = new Thickness(4),
-                Padding = new Thickness(6),
-                CornerRadius = new CornerRadius(10),
-                Background = Brushes.Transparent,
-                BorderBrush = Brushes.Transparent,
+                Height = 96,
+                Margin = new Thickness(4, 3, 4, 3),
+                Padding = new Thickness(8, 10, 8, 8),
+                CornerRadius = new CornerRadius(ThemeEngine.IsClassicRetroMode ? 0 : 10),
+                Background = ThemeEngine.SurfaceBrush,
+                BorderBrush = ThemeEngine.BorderBrush,
                 BorderThickness = new Thickness(1),
                 Cursor = Cursors.Hand,
+                Focusable = true,
                 ToolTip = $"{app.Name}\nDrag to Desktop or Dock"
             };
+            AutomationProperties.SetName(card, app.Name);
+            AutomationProperties.SetHelpText(card, $"Launch {app.Name}");
 
-            var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            var tileStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
             var img = new Image
             {
-                // 19.9.0 (item D): shared icon tint — Start Menu tiles.
                 Source = IconTintHelper.Tint(app.Icon),
                 Width = 34,
                 Height = 34,
-                HorizontalAlignment = HorizontalAlignment.Center
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 0, 0, 8)
             };
             RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
 
@@ -837,65 +980,63 @@ namespace GrouvyaDesktop.Views
             {
                 Text = app.Name,
                 Foreground = ThemeEngine.TextBrush,
-                FontSize = 11,
+                FontSize = 12,
+                FontWeight = FontWeights.Medium,
                 TextAlignment = TextAlignment.Center,
-                TextWrapping = TextWrapping.Wrap,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxHeight = 34,
-                Margin = new Thickness(0, 6, 0, 0)
+                MaxWidth = 148,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                ToolTip = app.Name
             };
+            tileStack.Children.Add(img);
+            tileStack.Children.Add(txt);
 
-            stack.Children.Add(img);
-            stack.Children.Add(txt);
-            // 19.9.0 (item F): membership label for results that live
-            // inside a desktop grouping ("in Fence: Games" etc.).
-            if (!string.IsNullOrEmpty(app.MembershipLabel))
+            string badgeText = !string.IsNullOrWhiteSpace(app.MembershipLabel)
+                ? app.MembershipLabel
+                : app.IsNew ? "NEW" : "";
+            if (!string.IsNullOrEmpty(badgeText))
             {
-                stack.Children.Add(new TextBlock
+                var badge = new TextBlock
                 {
-                    Text = app.MembershipLabel,
+                    Text = badgeText,
                     Foreground = ThemeEngine.AccentBrush,
-                    FontSize = 9.5,
-                    TextAlignment = TextAlignment.Center,
                     TextTrimming = TextTrimming.CharacterEllipsis,
-                    MaxWidth = 92,
-                    Margin = new Thickness(0, 2, 0, 0)
-                });
-            }
-            else if (app.IsNew)
-            {
-                stack.Children.Add(new TextBlock
-                {
-                    Text = "NEW",
-                    Foreground = ThemeEngine.AccentBrush,
-                    FontSize = 8.5,
+                    FontSize = 9.5,
                     FontWeight = FontWeights.Bold,
-                    TextAlignment = TextAlignment.Center,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    MaxWidth = 148,
                     Margin = new Thickness(0, 2, 0, 0)
-                });
+                };
+                AutomationProperties.SetName(badge, badgeText);
+                tileStack.Children.Add(badge);
             }
-            card.Child = stack;
-            _renderedAppTiles.Add((card, app));
+            card.Child = tileStack;
 
             card.MouseEnter += (_, _) =>
+            {
+                card.Background = ThemeEngine.SurfaceHoverBrush;
+                card.BorderBrush = ThemeEngine.AccentBrush;
+            };
+            card.MouseLeave += (_, _) =>
             {
                 card.Background = ThemeEngine.SurfaceBrush;
                 card.BorderBrush = ThemeEngine.BorderBrush;
             };
-            card.MouseLeave += (_, _) =>
-            {
-                card.Background = Brushes.Transparent;
-                card.BorderBrush = Brushes.Transparent;
-            };
 
-            card.MouseLeftButtonDown += (_, e) => _dragStart = e.GetPosition(this);
+            bool dragStarted = false;
+            card.MouseLeftButtonDown += (_, e) =>
+            {
+                dragStarted = false;
+                _dragStart = e.GetPosition(this);
+            };
             card.MouseMove += (_, e) =>
             {
-                if (e.LeftButton == MouseButtonState.Pressed)
+                if (!dragStarted && e.LeftButton == MouseButtonState.Pressed)
                 {
                     var pos = e.GetPosition(this);
                     if (Math.Abs(pos.X - _dragStart.X) > 8 || Math.Abs(pos.Y - _dragStart.Y) > 8)
                     {
+                        dragStarted = true;
                         var data = new DataObject();
                         data.SetData("GrouvyaMenuApp", app);
                         DragDrop.DoDragDrop(card, data, DragDropEffects.Copy);
@@ -903,75 +1044,74 @@ namespace GrouvyaDesktop.Views
                 }
             };
 
-            card.MouseLeftButtonUp += (_, _) =>
+            card.PreviewMouseLeftButtonUp += (_, e) =>
             {
-                if (app.TargetPath == "smartde://emoji-folder-icon")
+                e.Handled = true;
+                if (dragStarted)
                 {
-                    Hide();
-                    EmojiFolderIconRequested?.Invoke();
+                    dragStarted = false;
                     return;
                 }
-                if (app.TargetPath == "smartde://batch-rename")
+                LaunchBuiltInApp(app);
+            };
+            card.GotKeyboardFocus += (_, _) =>
+            {
+                card.BorderBrush = ThemeEngine.AccentBrush;
+                card.Background = ThemeEngine.SurfaceHoverBrush;
+            };
+            card.LostKeyboardFocus += (_, _) =>
+            {
+                card.BorderBrush = ThemeEngine.BorderBrush;
+                card.Background = ThemeEngine.SurfaceBrush;
+            };
+            card.KeyDown += (_, e) =>
+            {
+                if (e.Key == Key.Right)
                 {
-                    Hide();
-                    BatchRenameRequested?.Invoke();
+                    e.Handled = true;
+                    SelectAppAt(_selectedAppIndex + 1);
                     return;
                 }
-                if (app.TargetPath == "smartde://command-palette")
+                if (e.Key == Key.Left)
                 {
-                    Hide();
-                    CommandPaletteRequested?.Invoke();
+                    e.Handled = true;
+                    SelectAppAt(_selectedAppIndex < 0 ? _visibleAppRows.Count - 1 : _selectedAppIndex - 1);
                     return;
                 }
-                if (app.TargetPath == "smartde://run-dialog")
+                if (e.Key == Key.Down)
                 {
-                    Hide();
-                    RunDialogRequested?.Invoke();
+                    e.Handled = true;
+                    SelectAppAt(_selectedAppIndex + 3);
                     return;
                 }
-                RecordRecentApp(app.TargetPath);
-                Win32ShellService.Launch(app.TargetPath, app.Arguments, displayName: app.Name);
-                Hide();
+                if (e.Key == Key.Up)
+                {
+                    e.Handled = true;
+                    SelectAppAt(_selectedAppIndex < 3 ? Math.Max(0, _visibleAppRows.Count - 1) : _selectedAppIndex - 3);
+                    return;
+                }
+                if (e.Key == Key.Escape)
+                {
+                    e.Handled = true;
+                    TxtSearch.Focus();
+                    return;
+                }
+                if (e.Key is Key.Enter or Key.Space)
+                {
+                    e.Handled = true;
+                    LaunchBuiltInApp(app);
+                }
             };
 
             card.MouseRightButtonUp += (_, _) =>
             {
                 var menu = new ContextMenu();
-                var miOpen = new MenuItem { Header = "Open" };
-                miOpen.Click += (_, _) =>
-                {
-                    if (app.TargetPath == "smartde://emoji-folder-icon")
-                    {
-                        Hide();
-                        EmojiFolderIconRequested?.Invoke();
-                        return;
-                    }
-                    if (app.TargetPath == "smartde://batch-rename")
-                    {
-                        Hide();
-                        BatchRenameRequested?.Invoke();
-                        return;
-                    }
-                    if (app.TargetPath == "smartde://command-palette")
-                    {
-                        Hide();
-                        CommandPaletteRequested?.Invoke();
-                        return;
-                    }
-                    if (app.TargetPath == "smartde://run-dialog")
-                    {
-                        Hide();
-                        RunDialogRequested?.Invoke();
-                        return;
-                    }
-                    RecordRecentApp(app.TargetPath);
-                    Win32ShellService.Launch(app.TargetPath, app.Arguments, displayName: app.Name);
-                    Hide();
-                };
+                var miOpen = new MenuItem { Header = "Open", Icon = EmptyStateCard.MakeIcon("fm-run.png") };
+                miOpen.Click += (_, _) => LaunchBuiltInApp(app);
                 menu.Items.Add(miOpen);
 
                 bool isFav = ConfigService.Current.FavoriteApps.Contains(app.TargetPath, StringComparer.OrdinalIgnoreCase);
-                var miFav = new MenuItem { Header = isFav ? "☆ Remove from Favorites" : "★ Pin to Favorites" };
+                var miFav = new MenuItem { Header = isFav ? "Remove from Favorites" : "Pin to Favorites", Icon = EmptyStateCard.MakeIcon(isFav ? "fm-star-outline.png" : "fm-star.png") };
                 miFav.Click += (_, _) =>
                 {
                     if (isFav) ConfigService.Current.FavoriteApps.RemoveAll(p => p.Equals(app.TargetPath, StringComparison.OrdinalIgnoreCase));
@@ -981,13 +1121,13 @@ namespace GrouvyaDesktop.Views
                 };
                 menu.Items.Add(miFav);
 
+                var miPin = new MenuItem { Header = "Pin to Dock", Icon = EmptyStateCard.MakeIcon("fm-pin.png") };
+                miPin.Click += (_, _) => PinToDockRequested?.Invoke(app);
+                menu.Items.Add(miPin);
+
                 if (!app.TargetPath.StartsWith("smartde://", StringComparison.OrdinalIgnoreCase))
                 {
-                    var miPin = new MenuItem { Header = "Pin to Dock" };
-                    miPin.Click += (_, _) => PinToDockRequested?.Invoke(app);
-                    menu.Items.Add(miPin);
-
-                    var miTopPin = new MenuItem { Header = "Pin to Top Bar Quick Apps" };
+                    var miTopPin = new MenuItem { Header = "Pin to Top Bar Quick Apps", Icon = EmptyStateCard.MakeIcon("fm-pin.png") };
                     miTopPin.Click += (_, _) =>
                     {
                         if (!ConfigService.Current.TopBarQuickApps.Any(a => a.ExecutablePath.Equals(app.TargetPath, StringComparison.OrdinalIgnoreCase)))
@@ -1001,18 +1141,18 @@ namespace GrouvyaDesktop.Views
 
                     if (System.IO.Directory.Exists(app.TargetPath))
                     {
-                        var miTerm = new MenuItem { Header = "Open in Terminal" };
+                        var miTerm = new MenuItem { Header = "Open in Terminal", Icon = EmptyStateCard.MakeIcon("fm-terminal.png") };
                         miTerm.Click += (_, _) => { Win32ShellService.Launch("wt.exe", $"-d \"{app.TargetPath}\""); Hide(); };
                         menu.Items.Add(miTerm);
                     }
                     if (System.IO.File.Exists(app.TargetPath))
                     {
-                        var miLoc = new MenuItem { Header = "Open File Location" };
+                        var miLoc = new MenuItem { Header = "Open File Location", Icon = EmptyStateCard.MakeIcon("fm-folder.png") };
                         miLoc.Click += (_, _) => Win32ShellService.Launch("explorer.exe", $"/select,\"{app.TargetPath}\"");
                         menu.Items.Add(miLoc);
                     }
 
-                    var miDesk = new MenuItem { Header = "Add Shortcut to Desktop" };
+                    var miDesk = new MenuItem { Header = "Add Shortcut to Desktop", Icon = EmptyStateCard.MakeIcon("fm-desktop.png") };
                     miDesk.Click += (_, _) =>
                     {
                         if (IconHelper.CreateDesktopShortcut(app.Name, app.TargetPath, app.Arguments))
@@ -1022,11 +1162,11 @@ namespace GrouvyaDesktop.Views
 
                     bool isWslApp = app.TargetPath.StartsWith("wsl-app://", StringComparison.OrdinalIgnoreCase) ||
                                     app.TargetPath.StartsWith("wsl-term://", StringComparison.OrdinalIgnoreCase);
-                    var miAdmin = new MenuItem { Header = isWslApp ? "Run with sudo (WSL Password)..." : "Run as Administrator" };
+                    var miAdmin = new MenuItem { Header = isWslApp ? "Run with sudo (WSL Password)..." : "Run as Administrator", Icon = EmptyStateCard.MakeIcon("fm-sudo.png") };
                     miAdmin.Click += (_, _) => { Win32ShellService.Launch(app.TargetPath, app.Arguments, true, app.Name); Hide(); };
                     menu.Items.Add(miAdmin);
 
-                    var miCopyPath = new MenuItem { Header = "Copy Path" };
+                    var miCopyPath = new MenuItem { Header = "Copy Path", Icon = EmptyStateCard.MakeIcon("fm-copy.png") };
                     miCopyPath.Click += (_, _) =>
                     {
                         ClipboardService.CopyToClipboard(app.TargetPath);
@@ -1059,30 +1199,30 @@ namespace GrouvyaDesktop.Views
         private void BtnSysAdminTools_RightClick(object sender, MouseButtonEventArgs e)
         {
             var menu = new ContextMenu();
-            void AddTool(string label, string exe, string args = "", bool admin = true)
+            void AddTool(string label, string exe, string iconFile, string args = "", bool admin = true)
             {
-                var mi = new MenuItem { Header = label };
+                var mi = new MenuItem { Header = label, Icon = EmptyStateCard.MakeIcon(iconFile) };
                 mi.Click += (_, _) => { Win32ShellService.Launch(exe, args, asAdmin: admin, displayName: label); Hide(); };
                 menu.Items.Add(mi);
             }
-            AddTool("Open Windows Tools (Control Panel)", "explorer.exe", "shell:::{D20EA4E1-3957-11d2-A40B-0C5020524153}", admin: false);
+            AddTool("Open Windows Tools (Control Panel)", "explorer.exe", "fm-tools.png", "shell:::{D20EA4E1-3957-11d2-A40B-0C5020524153}", admin: false);
             menu.Items.Add(new Separator());
-            AddTool("Computer Management", "compmgmt.msc");
-            AddTool("Device Manager", "devmgmt.msc");
-            AddTool("Disk Management", "diskmgmt.msc");
-            AddTool("Services", "services.msc");
-            AddTool("Event Viewer", "eventvwr.msc");
-            AddTool("Task Scheduler", "taskschd.msc");
-            AddTool("Registry Editor", "regedit.exe");
-            AddTool("Resource Monitor", "resmon.exe");
-            AddTool("System Information", "msinfo32.exe", admin: false);
+            AddTool("Computer Management", "compmgmt.msc", "fm-pc.png");
+            AddTool("Device Manager", "devmgmt.msc", "fm-cpu.png");
+            AddTool("Disk Management", "diskmgmt.msc", "fm-drive.png");
+            AddTool("Services", "services.msc", "fm-process.png");
+            AddTool("Event Viewer", "eventvwr.msc", "fm-event.png");
+            AddTool("Task Scheduler", "taskschd.msc", "fm-clock.png");
+            AddTool("Registry Editor", "regedit.exe", "fm-registry.png");
+            AddTool("Resource Monitor", "resmon.exe", "fm-chart.png");
+            AddTool("System Information", "msinfo32.exe", "fm-props.png", admin: false);
             BtnSysAdminTools.ContextMenu = menu;
             menu.IsOpen = true;
             e.Handled = true;
         }
-        private void BtnSysGodMode_Click(object sender, RoutedEventArgs e) { Win32ShellService.OpenGodMode(); Hide(); }
-        private void BtnSysStats_Click(object sender, RoutedEventArgs e) { Hide(); ResourceMonitorRequested?.Invoke(); }
+        // God Mode shortcut removed from 6-tile Quick Access (#3); still accessible via Command Palette / Run.
         private void BtnSysThemes_Click(object sender, RoutedEventArgs e) { Hide(); ThemesSettingsRequested?.Invoke(); }
+        private void BtnSysCmdPalette_Click(object sender, RoutedEventArgs e) { Hide(); CommandPaletteRequested?.Invoke(); }
         private void BtnPowerLock_Click(object sender, RoutedEventArgs e) { Hide(); Win32ShellService.LockScreen(); }
         private void BtnPowerSleep_Click(object sender, RoutedEventArgs e) { Hide(); Win32ShellService.Sleep(); }
         private void BtnPowerSignOut_Click(object sender, RoutedEventArgs e) { Hide(); Win32ShellService.SignOut(); }

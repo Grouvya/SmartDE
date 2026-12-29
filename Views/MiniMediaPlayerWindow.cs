@@ -19,8 +19,8 @@ namespace GrouvyaDesktop.Views
         public MiniMediaPlayerWindow()
         {
             Title = "Mini Media Player";
-            Width = 320;
-            Height = 90;
+            Width = 380;
+            Height = 112;
             WindowStyle = WindowStyle.None;
             AllowsTransparency = true;
             Background = Brushes.Transparent;
@@ -28,14 +28,13 @@ namespace GrouvyaDesktop.Views
             ShowInTaskbar = false;
             ResizeMode = ResizeMode.NoResize;
 
-            var wa = System.Windows.Forms.Screen.PrimaryScreen?.WorkingArea
-                ?? new System.Drawing.Rectangle(0, 42, 1920, 1000);
-            Left = Math.Max(20, wa.Right - Width - 20);
-            Top = 54;
+            var wa = ContentAwareWindowHelper.GetWorkAreaDip(this);
+            Left = Math.Max(wa.Left + 12, wa.Right - Width - 20);
+            Top = Math.Max(wa.Top + 6, Win32ShellService.EffectiveTopBarHeightDip + 8);
 
             _root = new Border
             {
-                CornerRadius = new CornerRadius(14),
+                CornerRadius = new CornerRadius(ThemeEngine.IsClassicRetroMode ? 0 : 14),
                 BorderThickness = new Thickness(1),
                 Padding = new Thickness(12, 8, 12, 8),
                 Margin = new Thickness(4),
@@ -71,22 +70,33 @@ namespace GrouvyaDesktop.Views
             _artist = new TextBlock { Text = "", FontSize = 10, TextTrimming = TextTrimming.CharacterEllipsis };
             textStack.Children.Add(_track);
             textStack.Children.Add(_artist);
-            var close = new Button { Content = "✕", FontSize = 10, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Background = Brushes.Transparent, BorderThickness = new Thickness(0), Cursor = Cursors.Hand };
+            var hdrBtns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top };
+            double[] opacities = { 1.0, 0.75, 0.55 };
+            int opIdx = 0;
+            var opBtn = new Button { Content = "100%", FontSize = 9.5, Padding = new Thickness(5, 1, 5, 1), Margin = new Thickness(0, 0, 4, 0), Background = Brushes.Transparent, BorderThickness = new Thickness(0), Cursor = Cursors.Hand, ToolTip = "Cycle player opacity" };
+            opBtn.Click += (_, _) => { opIdx = (opIdx + 1) % opacities.Length; Opacity = opacities[opIdx]; opBtn.Content = $"{(int)(opacities[opIdx] * 100)}%"; };
+            var minBtn = new Button { Content = EmptyStateCard.MakeIcon("fm-minimize.png", 10), Padding = new Thickness(4, 2, 4, 2), Margin = new Thickness(0, 0, 4, 0), Background = Brushes.Transparent, BorderThickness = new Thickness(0), Cursor = Cursors.Hand, ToolTip = "Minimize" };
+            minBtn.Click += (_, _) => WindowState = WindowState.Minimized;
+            var close = new Button { Content = EmptyStateCard.MakeIcon("fm-close.png", 10), Padding = new Thickness(2), Background = Brushes.Transparent, BorderThickness = new Thickness(0), Cursor = Cursors.Hand, ToolTip = "Close" };
             close.Click += (_, _) => Close();
+            hdrBtns.Children.Add(opBtn);
+            hdrBtns.Children.Add(minBtn);
+            hdrBtns.Children.Add(close);
             top.Children.Add(textStack);
-            top.Children.Add(close);
+            top.Children.Add(hdrBtns);
             stack.Children.Add(top);
 
             var controls = new System.Windows.Controls.Primitives.UniformGrid { Columns = 3 };
-            Button MakeCtrl(string txt, Action act)
+            (Button Btn, Image Img) MakeCtrl(string fmFile, string tip, Action act)
             {
-                var b = new Button { Content = txt, Padding = new Thickness(6, 3, 6, 3), Margin = new Thickness(2, 0, 2, 0), BorderThickness = new Thickness(1), Cursor = Cursors.Hand };
+                var img = EmptyStateCard.MakeIcon(fmFile, 14);
+                var b = new Button { Content = img, ToolTip = tip, Padding = new Thickness(6, 4, 6, 4), Margin = new Thickness(2, 0, 2, 0), BorderThickness = new Thickness(1), Cursor = Cursors.Hand };
                 b.Click += (_, _) => act();
-                return b;
+                return (b, img);
             }
-            var bPrev = MakeCtrl("⏮", MediaService.PrevTrack);
-            var bPlay = MakeCtrl("⏯", MediaService.PlayPause);
-            var bNext = MakeCtrl("⏭", MediaService.NextTrack);
+            var (bPrev, imgPrev) = MakeCtrl("fm-prev.png", "Previous track", MediaService.PrevTrack);
+            var (bPlay, imgPlay) = MakeCtrl("fm-play.png", "Play / Pause", MediaService.PlayPause);
+            var (bNext, imgNext) = MakeCtrl("fm-next.png", "Next track", MediaService.NextTrack);
             controls.Children.Add(bPrev);
             controls.Children.Add(bPlay);
             controls.Children.Add(bNext);
@@ -98,10 +108,15 @@ namespace GrouvyaDesktop.Views
             void ApplyTheme()
             {
                 _root.Background = ThemeEngine.BlendedBgBrush;
-                _root.BorderBrush = ThemeEngine.AccentBrush;
+                _root.BorderBrush = ThemeEngine.BorderBrush;
                 _track.Foreground = ThemeEngine.TextBrush;
                 _artist.Foreground = ThemeEngine.TextSecondaryBrush;
+                opBtn.Foreground = ThemeEngine.TextSecondaryBrush;
+                minBtn.Foreground = ThemeEngine.TextSecondaryBrush;
                 close.Foreground = ThemeEngine.TextSecondaryBrush;
+                imgPrev.Source = EmptyStateCard.GetIcon("fm-prev.png");
+                imgPlay.Source = EmptyStateCard.GetIcon("fm-play.png");
+                imgNext.Source = EmptyStateCard.GetIcon("fm-next.png");
                 foreach (var b in new[] { bPrev, bPlay, bNext })
                 {
                     b.Background = ThemeEngine.SurfaceBrush;
@@ -139,7 +154,13 @@ namespace GrouvyaDesktop.Views
             ApplyTheme();
             Action themeHandler = () => Dispatcher.BeginInvoke(ApplyTheme);
             ThemeEngine.ThemeChanged += themeHandler;
-            SourceInitialized += (_, _) => Win32ShellService.PinToAllWorkspaces(this);
+            SourceInitialized += (_, _) =>
+            {
+                Win32ShellService.PinToAllWorkspaces(this);
+                var waDip = ContentAwareWindowHelper.GetWorkAreaDip(this);
+                Left = Math.Max(waDip.Left + 12, waDip.Right - Width - 20);
+                Top = Math.Max(waDip.Top + 6, Win32ShellService.EffectiveTopBarHeightDip + 8);
+            };
 
             _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) };
             _timer.Tick += (_, _) => RefreshMedia();

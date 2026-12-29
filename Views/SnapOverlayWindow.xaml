@@ -8,10 +8,18 @@
         ShowInTaskbar="False"
         IsHitTestVisible="False"
         ResizeMode="NoResize">
-    <Border x:Name="GhostBorder" CornerRadius="14" BorderThickness="2" Margin="6">
+    <Border x:Name="GhostBorder" CornerRadius="{DynamicResource CardCornerRadius}" BorderThickness="3" Margin="6">
         <Border.Effect>
             <DropShadowEffect Color="Black" BlurRadius="16" ShadowDepth="2" Opacity="0.35"/>
         </Border.Effect>
-        <TextBlock x:Name="TxtZonePct" FontSize="24" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" Opacity="0.85"/>
+        <Border Background="{DynamicResource ThemePanelBgBrush}"
+                BorderBrush="{DynamicResource ThemeBorderBrush}"
+                BorderThickness="1"
+                CornerRadius="{DynamicResource PillCornerRadius}"
+                Padding="20,10"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center">
+            <TextBlock x:Name="TxtZonePct" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource ThemeAccentBrush}"/>
+        </Border>
     </Border>
 </Window>

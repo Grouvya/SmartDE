@@ -136,7 +136,7 @@ namespace GrouvyaDesktop.Services
             {
                 var psi = new ProcessStartInfo
                 {
-                    FileName = "sc.exe",
+                    FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "sc.exe"),
                     Arguments = $"start {svcName}",
                     UseShellExecute = true,
                     Verb = "runas",
@@ -205,6 +205,7 @@ namespace GrouvyaDesktop.Services
                     return _cachedDistros;
             }
             var list = new List<WslDistroInfo>();
+            bool querySucceeded = false;
             try
             {
                 var psi = new ProcessStartInfo
@@ -217,7 +218,9 @@ namespace GrouvyaDesktop.Services
                     CreateNoWindow = true,
                     StandardOutputEncoding = Encoding.Unicode
                 };
-                var (_, _, output, _) = RunProcessCapture(psi, 4000);
+                var (exited, exitCode, output, _) = RunProcessCapture(psi, 4000);
+                if (exited && (exitCode == 0 || output.Contains("no installed distributions", StringComparison.OrdinalIgnoreCase)))
+                    querySucceeded = true;
 
                 var lines = output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
                 foreach (var raw in lines.Skip(1)) // skip header "NAME STATE VERSION"
@@ -244,7 +247,7 @@ namespace GrouvyaDesktop.Services
             catch { }
             lock (_distroCacheLock)
             {
-                if (list.Count > 0)
+                if (list.Count > 0 || querySucceeded)
                 {
                     _cachedDistros = list;
                     _cachedDistrosAt = DateTime.UtcNow;
@@ -314,6 +317,30 @@ namespace GrouvyaDesktop.Services
             }
 
             return (null, "~");
+        }
+
+        private static int _wslAppWarmInFlight;
+
+        /// <summary>Returns cached WSL desktop apps without blocking the UI thread.
+        /// If the cache is empty or stale, kicks off a background refresh.</summary>
+        public static List<WslDesktopApp> GetCachedWslAppsNonBlocking()
+        {
+            List<WslDesktopApp>? snap;
+            bool needRefresh;
+            lock (_wslAppLock)
+            {
+                snap = _cachedWslApps != null ? new List<WslDesktopApp>(_cachedWslApps) : null;
+                needRefresh = _cachedWslApps == null || (DateTime.UtcNow - _cachedWslAppsAt).TotalMinutes >= 3;
+            }
+            if (needRefresh && System.Threading.Interlocked.CompareExchange(ref _wslAppWarmInFlight, 1, 0) == 0)
+            {
+                _ = System.Threading.Tasks.Task.Run(() =>
+                {
+                    try { GetAllWslApps(); }
+                    finally { System.Threading.Interlocked.Exchange(ref _wslAppWarmInFlight, 0); }
+                });
+            }
+            return snap ?? new List<WslDesktopApp>();
         }
 
         public static List<WslDesktopApp> GetAllWslApps(bool forceRefresh = false, bool rescanStopped = false)
@@ -846,6 +873,41 @@ for d in dirs:
                 : "";
         }
 
+        private static string QuoteWinArg(string value)
+        {
+            var sb = new StringBuilder(value.Length + 4);
+            sb.Append('"');
+            int backslashes = 0;
+            foreach (char c in value)
+            {
+                if (c is '\r' or '\n' or '\0') continue;
+                if (c == '\\')
+                {
+                    backslashes++;
+                }
+                else if (c == '"')
+                {
+                    sb.Append('\\', backslashes * 2 + 1);
+                    sb.Append('"');
+                    backslashes = 0;
+                }
+                else
+                {
+                    if (backslashes > 0)
+                    {
+                        sb.Append('\\', backslashes);
+                        backslashes = 0;
+                    }
+                    sb.Append(c);
+                }
+            }
+            if (backslashes > 0) sb.Append('\\', backslashes * 2);
+            sb.Append('"');
+            return sb.ToString();
+        }
+
+        private static string EscapePosixSingleQuoted(string value) => value.Replace("'", "'\\''");
+
         public static void LaunchWslAppWithSudo(string distro, string execCommand, string password, bool isTerminal = false)
         {
             try
@@ -857,12 +919,11 @@ for d in dirs:
 
                 if (isTerminal)
                 {
-                    string escapedCmd = innerCmd.Replace("\"", "\\\"");
-                    string distroArg = string.IsNullOrWhiteSpace(distro) ? "" : $"-d {distro} ";
+                    string distroArg = string.IsNullOrWhiteSpace(distro) ? "" : $"-d {QuoteWinArg(distro)} ";
                     var psi = new ProcessStartInfo
                     {
                         FileName = wslExe,
-                        Arguments = $"{distroArg}--cd ~ -- bash -lc \"sudo -E {escapedCmd}; exec bash\"",
+                        Arguments = $"{distroArg}--cd ~ -- bash -lc {QuoteWinArg($"sudo -E {innerCmd}; exec bash")}",
                         UseShellExecute = true
                     };
                     using var _ = Process.Start(psi);
@@ -952,12 +1013,11 @@ for d in dirs:
                 string wslExe = GetWslExePath();
                 if (isTerminal)
                 {
-                    string escapedCmd = execCommand.Replace("\"", "\\\"");
-                    string distroArg = string.IsNullOrWhiteSpace(distro) ? "" : $"-d {distro} ";
+                    string distroArg = string.IsNullOrWhiteSpace(distro) ? "" : $"-d {QuoteWinArg(distro)} ";
                     var psi = new ProcessStartInfo
                     {
                         FileName = wslExe,
-                        Arguments = $"{distroArg}--cd ~ -- bash -lc \"{escapedCmd}; exec bash\"",
+                        Arguments = $"{distroArg}--cd ~ -- bash -lc {QuoteWinArg($"{execCommand}; exec bash")}",
                         UseShellExecute = true
                     };
                     using var _ = Process.Start(psi);
@@ -1011,14 +1071,13 @@ for d in dirs:
                 if (string.IsNullOrWhiteSpace(distro))
                     distro = ConfigService.Current.WslDefaultDistro;
 
-                string distroArg = string.IsNullOrWhiteSpace(distro) ? "" : $"-d {distro} ";
+                string distroArg = string.IsNullOrWhiteSpace(distro) ? "" : $"-d {QuoteWinArg(distro)} ";
                 string wslExe = GetWslExePath();
-                string safeWslPath = wslPath.Replace("\"", "\\\"");
 
                 var psi = new ProcessStartInfo
                 {
                     FileName = wslExe,
-                    Arguments = $"{distroArg}--cd \"{safeWslPath}\"",
+                    Arguments = $"{distroArg}--cd {QuoteWinArg(wslPath)}",
                     UseShellExecute = true
                 };
                 using var _ = Process.Start(psi);
@@ -1177,12 +1236,14 @@ for d in dirs:
 
                 var (_, debWsl) = debWin != null ? WindowsPathToWsl(debWin) : (null, "");
                 var (_, rpmWsl) = rpmWin != null ? WindowsPathToWsl(rpmWin) : (null, "");
+                string safeDeb = EscapePosixSingleQuoted(debWsl);
+                string safeRpm = EscapePosixSingleQuoted(rpmWsl);
 
                 string installCmd =
                     $"if command -v dpkg >/dev/null 2>&1; then " +
-                    $"dpkg -i '{debWsl}' || (apt-get update && apt-get install -f -y); " +
+                    $"dpkg -i '{safeDeb}' || (apt-get update && apt-get install -f -y); " +
                     $"elif command -v rpm >/dev/null 2>&1; then " +
-                    $"rpm -Uvh --force '{rpmWsl}' || (command -v dnf >/dev/null 2>&1 && dnf install -y '{rpmWsl}'); " +
+                    $"rpm -Uvh --force '{safeRpm}' || (command -v dnf >/dev/null 2>&1 && dnf install -y '{safeRpm}'); " +
                     $"else echo 'Unsupported package manager'; exit 2; fi";
 
                 var psi = new ProcessStartInfo
@@ -1203,7 +1264,7 @@ for d in dirs:
                 psi.ArgumentList.Add(installCmd);
                 var (exited, exitCode, stdout, stderr) = RunProcessCapture(psi, 30000);
 
-                if ((exited && exitCode == 0) || IsConnectorInstalled(distro))
+                if (exited && exitCode == 0)
                 {
                     AppLog.Write($"WslConnector: installed in '{distro}' (exit={exitCode}).");
                     ForceWslDefaultDesktopEnvironment(distro);
@@ -1461,24 +1522,33 @@ for d in dirs:
             string tmpTar = Path.Combine(Path.GetTempPath(), $"smartde_clone_{Guid.NewGuid():N}.tar");
             try
             {
+                var source = GetDistros(forceRefresh: true)
+                    .FirstOrDefault(d => d.Name.Equals(sourceDistro, StringComparison.OrdinalIgnoreCase));
+                if (source == null) return (false, $"Could not find source distro {sourceDistro}.");
+                if (GetDistros(forceRefresh: true).Any(d => d.Name.Equals(newName, StringComparison.OrdinalIgnoreCase)))
+                    return (false, $"A distro named {newName} is already registered.");
+
+                string target = Path.GetFullPath(installDir);
+                if (Directory.Exists(target) && Directory.EnumerateFileSystemEntries(target).Any())
+                    return (false, "Choose an empty install folder so existing files are not overwritten.");
+                Directory.CreateDirectory(target);
+
                 var exp = ExportDistroSnapshot(sourceDistro, tmpTar);
                 if (!exp.Success) return exp;
-                Directory.CreateDirectory(installDir);
-                var psi = new ProcessStartInfo
-                {
-                    FileName = GetWslExePath(),
-                    RedirectStandardError = true,
-                    UseShellExecute = false,
-                    CreateNoWindow = true
-                };
-                psi.ArgumentList.Add("--import");
-                psi.ArgumentList.Add(newName);
-                psi.ArgumentList.Add(installDir);
-                psi.ArgumentList.Add(tmpTar);
-                var (exited, exitCode, _, err) = RunProcessCapture(psi, 300000);
+                var imported = ImportDistroSnapshot(newName, target, tmpTar, source.Version == "1" ? "1" : "2");
                 InvalidateAppCache();
-                if (!exited) return (false, $"Clone timed out for {sourceDistro}.");
-                return exitCode == 0 ? (true, $"Cloned {sourceDistro} as {newName}") : (false, err.Trim());
+                if (imported.Exited && imported.ExitCode == 0)
+                    return (true, $"Cloned {sourceDistro} as {newName}");
+
+                string failure = imported.Exited
+                    ? (string.IsNullOrWhiteSpace(imported.Error) ? "WSL import failed." : imported.Error.Trim())
+                    : $"Clone timed out for {sourceDistro}.";
+                if (GetDistros(forceRefresh: true).Any(d => d.Name.Equals(newName, StringComparison.OrdinalIgnoreCase)))
+                {
+                    var cleanup = UnregisterDistro(newName);
+                    if (!cleanup.Success) failure += $" Partial clone cleanup failed: {cleanup.Message}";
+                }
+                return (false, failure);
             }
             catch (Exception ex) { return (false, ex.Message); }
             finally
@@ -1515,21 +1585,31 @@ for d in dirs:
             return (memGb, procs, mirrored);
         }
 
-        public static void SaveGlobalWslConfig(int memoryGb, int processors, bool mirroredNet, string? distroForSystemd = null, bool systemdEnabled = true)
+        public static (bool Success, string Message) SaveGlobalWslConfig(int memoryGb, int processors, bool mirroredNet, string? distroForSystemd = null, bool systemdEnabled = true)
         {
             try
             {
                 string cfg = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".wslconfig");
-                var lines = new List<string>
+                var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 {
-                    "[wsl2]",
-                    $"memory={Math.Clamp(memoryGb, 1, 128)}GB",
-                    $"processors={Math.Clamp(processors, 1, Environment.ProcessorCount)}",
-                    "dnsTunneling=true",
-                    "autoProxy=true"
+                    ["memory"] = $"{Math.Clamp(memoryGb, 1, 128)}GB",
+                    ["processors"] = Math.Clamp(processors, 1, Environment.ProcessorCount).ToString(),
+                    ["dnsTunneling"] = "true",
+                    ["autoProxy"] = "true",
+                    ["networkingMode"] = mirroredNet ? "mirrored" : "nat"
                 };
-                if (mirroredNet) lines.Add("networkingMode=mirrored");
-                File.WriteAllLines(cfg, lines);
+                var lines = File.Exists(cfg) ? File.ReadAllLines(cfg).ToList() : new List<string>();
+                UpdateIniSection(lines, "wsl2", values);
+                string tmp = $"{cfg}.{Guid.NewGuid():N}.tmp";
+                try
+                {
+                    File.WriteAllText(tmp, string.Join(Environment.NewLine, lines) + Environment.NewLine, new UTF8Encoding(false));
+                    File.Move(tmp, cfg, overwrite: true);
+                }
+                finally
+                {
+                    try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+                }
 
                 if (!string.IsNullOrWhiteSpace(distroForSystemd))
                 {
@@ -1546,11 +1626,72 @@ for d in dirs:
                     psi.ArgumentList.Add("--");
                     psi.ArgumentList.Add("sh");
                     psi.ArgumentList.Add("-c");
-                    psi.ArgumentList.Add($"printf '[boot]\\nsystemd={(systemdEnabled ? "true" : "false")}\\n' > /etc/wsl.conf");
-                    RunProcessCapture(psi, 4000);
+                    string enabled = systemdEnabled ? "true" : "false";
+                    string awkScript = """
+                        BEGIN { inBoot=0; seen=0 }
+                        {
+                            line=$0
+                            if (line ~ /^[[:space:]]*\[/) {
+                                if (inBoot && !seen) { print "systemd=" value; seen=1 }
+                                inBoot=(tolower(line) ~ /^[[:space:]]*\[boot\][[:space:]]*$/)
+                            }
+                            if (inBoot && line ~ /^[[:space:]]*systemd[[:space:]]*=/) {
+                                if (!seen) { print "systemd=" value; seen=1 }
+                                next
+                            }
+                            print line
+                        }
+                        END {
+                            if (inBoot && !seen) { print "systemd=" value; seen=1 }
+                            if (!seen) { print ""; print "[boot]"; print "systemd=" value }
+                        }
+                        """;
+                    string script =
+                        "set -e; cfg=/etc/wsl.conf; touch \"$cfg\"; tmp=$(mktemp /etc/wsl.conf.smartde.XXXXXX); " +
+                        "trap 'rm -f \"$tmp\"' EXIT; awk -v value=" + enabled + " '" + awkScript + "' \"$cfg\" > \"$tmp\"; chmod 644 \"$tmp\"; mv \"$tmp\" \"$cfg\"";
+                    psi.ArgumentList.Add(script);
+                    var (exited, exitCode, _, stderr) = RunProcessCapture(psi, 15000);
+                    if (!exited || exitCode != 0)
+                        return (false, $"Saved global .wslconfig, but failed to update /etc/wsl.conf in {distroForSystemd}: {stderr.Trim()}");
                 }
+                return (true, "Saved WSL settings while preserving other .wslconfig and /etc/wsl.conf entries.");
             }
-            catch { }
+            catch (Exception ex) { return (false, ex.Message); }
+        }
+
+        private static void UpdateIniSection(List<string> lines, string section, IReadOnlyDictionary<string, string> values)
+        {
+            int start = -1;
+            int end = lines.Count;
+            for (int i = 0; i < lines.Count; i++)
+            {
+                string heading = lines[i].Trim();
+                if (heading.Length < 2 || heading[0] != '[' || heading[^1] != ']') continue;
+                string name = heading[1..^1].Trim();
+                if (start < 0 && name.Equals(section, StringComparison.OrdinalIgnoreCase)) start = i;
+                else if (start >= 0) { end = i; break; }
+            }
+            if (start < 0)
+            {
+                if (lines.Count > 0 && !string.IsNullOrWhiteSpace(lines[^1])) lines.Add("");
+                lines.Add($"[{section}]");
+                start = lines.Count - 1;
+                end = lines.Count;
+            }
+
+            var written = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = start + 1; i < end; i++)
+            {
+                int equals = lines[i].IndexOf('=');
+                if (equals < 0) continue;
+                string key = lines[i][..equals].Trim();
+                if (!values.TryGetValue(key, out string? value)) continue;
+                if (written.Add(key)) lines[i] = lines[i][..(equals + 1)] + value;
+                else { lines.RemoveAt(i); i--; end--; }
+            }
+
+            foreach (var pair in values)
+                if (!written.Contains(pair.Key)) lines.Insert(end++, $"{pair.Key}={pair.Value}");
         }
 
         public static List<(string Engine, string Id, string Name, string Status)> GetWslContainers(string distro)
@@ -1611,25 +1752,35 @@ for d in dirs:
         {
             try
             {
-                using var lxss = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Lxss");
-                if (lxss == null) return (null, 0);
-                foreach (var sub in lxss.GetSubKeyNames())
+                string? basePath = GetDistroInstallPath(distro);
+                if (string.IsNullOrWhiteSpace(basePath)) return (null, 0);
+                string vhdx = Path.Combine(basePath, "ext4.vhdx");
+                if (File.Exists(vhdx))
                 {
-                    using var k = lxss.OpenSubKey(sub);
-                    string? name = k?.GetValue("DistributionName") as string;
-                    if (!string.Equals(name, distro, StringComparison.OrdinalIgnoreCase)) continue;
-                    string? basePath = k?.GetValue("BasePath") as string;
-                    if (string.IsNullOrWhiteSpace(basePath)) continue;
-                    string vhdx = Path.Combine(basePath, "ext4.vhdx");
-                    if (File.Exists(vhdx))
-                    {
-                        double gb = new FileInfo(vhdx).Length / (1024.0 * 1024.0 * 1024.0);
-                        return (vhdx, Math.Round(gb, 2));
-                    }
+                    double gb = new FileInfo(vhdx).Length / (1024.0 * 1024.0 * 1024.0);
+                    return (vhdx, Math.Round(gb, 2));
                 }
             }
             catch { }
             return (null, 0);
+        }
+
+        private static string? GetDistroInstallPath(string distro)
+        {
+            try
+            {
+                using var lxss = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Lxss");
+                if (lxss == null) return null;
+                foreach (var sub in lxss.GetSubKeyNames())
+                {
+                    using var key = lxss.OpenSubKey(sub);
+                    if (!string.Equals(key?.GetValue("DistributionName") as string, distro, StringComparison.OrdinalIgnoreCase)) continue;
+                    string? basePath = key?.GetValue("BasePath") as string;
+                    if (!string.IsNullOrWhiteSpace(basePath)) return Path.GetFullPath(basePath);
+                }
+            }
+            catch { }
+            return null;
         }
 
         public static (bool Success, string Message) CompactDistroVhdx(string distro)
@@ -1637,6 +1788,7 @@ for d in dirs:
             var (vhdx, beforeGb) = GetDistroVhdxInfo(distro);
             if (string.IsNullOrWhiteSpace(vhdx) || !File.Exists(vhdx))
                 return (false, $"Could not locate ext4.vhdx for {distro}.");
+            string dpScript = Path.Combine(Path.GetTempPath(), $"smartde_compact_{Guid.NewGuid():N}.txt");
             try
             {
                 // Run fstrim inside WSL first, then terminate distro before compacting VHDX
@@ -1652,23 +1804,89 @@ for d in dirs:
 
                 TerminateDistro(distro);
 
-                string dpScript = Path.Combine(Path.GetTempPath(), $"smartde_compact_{Guid.NewGuid():N}.txt");
                 File.WriteAllText(dpScript, $"select vdisk file=\"{vhdx}\"\r\nattach vdisk readonly\r\ncompact vdisk\r\ndetach vdisk\r\nexit\r\n");
-                var psiDp = new ProcessStartInfo
+
+                bool isAdmin = false;
+                try
                 {
-                    FileName = "diskpart.exe",
-                    Arguments = $"/s \"{dpScript}\"",
+                    using var id = System.Security.Principal.WindowsIdentity.GetCurrent();
+                    isAdmin = new System.Security.Principal.WindowsPrincipal(id).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+                }
+                catch { }
+
+                bool dpExited;
+                int dpCode;
+                if (isAdmin)
+                {
+                    var psiDp = new ProcessStartInfo
+                    {
+                        FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "diskpart.exe"),
+                        Arguments = $"/s {QuoteWinArg(dpScript)}",
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
+                        UseShellExecute = false,
+                        CreateNoWindow = true
+                    };
+                    (dpExited, dpCode, _, _) = RunProcessCapture(psiDp, 120000);
+                }
+                else
+                {
+                    var psiDp = new ProcessStartInfo
+                    {
+                        FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "diskpart.exe"),
+                        Arguments = $"/s {QuoteWinArg(dpScript)}",
+                        UseShellExecute = true,
+                        Verb = "runas",
+                        WindowStyle = ProcessWindowStyle.Hidden
+                    };
+                    try
+                    {
+                        using var p = Process.Start(psiDp);
+                        if (p == null) return (false, "Could not start elevated diskpart.exe.");
+                        dpExited = p.WaitForExit(120000);
+                        if (!dpExited) { try { p.Kill(); } catch { } }
+                        dpCode = dpExited ? p.ExitCode : -1;
+                    }
+                    catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223)
+                    {
+                        return (false, "Administrator permission was cancelled — diskpart requires elevation to compact VHDX.");
+                    }
+                }
+
+                var (_, afterGb) = GetDistroVhdxInfo(distro);
+                return (dpExited && dpCode == 0, dpExited && dpCode == 0
+                    ? $"Compacted {distro}: {beforeGb:F2} GB -> {afterGb:F2} GB"
+                    : $"Compact failed (diskpart exit {dpCode}).");
+            }
+            catch (Exception ex) { return (false, ex.Message); }
+            finally
+            {
+                try { if (File.Exists(dpScript)) File.Delete(dpScript); } catch { }
+            }
+        }
+
+        public static bool IsDistroSystemdEnabled(string distro)
+        {
+            if (string.IsNullOrWhiteSpace(distro)) return false;
+            try
+            {
+                var psi = new ProcessStartInfo
+                {
+                    FileName = GetWslExePath(),
                     RedirectStandardOutput = true,
-                    RedirectStandardError = true,
                     UseShellExecute = false,
                     CreateNoWindow = true
                 };
-                var (dpExited, dpCode, _, _) = RunProcessCapture(psiDp, 120000);
-                try { File.Delete(dpScript); } catch { }
-                var (_, afterGb) = GetDistroVhdxInfo(distro);
-                return (dpExited && dpCode == 0, $"Compacted {distro}: {beforeGb:F2} GB -> {afterGb:F2} GB");
+                psi.ArgumentList.Add("-d");
+                psi.ArgumentList.Add(distro);
+                psi.ArgumentList.Add("--");
+                psi.ArgumentList.Add("sh");
+                psi.ArgumentList.Add("-c");
+                psi.ArgumentList.Add("grep -Eis '^[[:space:]]*systemd[[:space:]]*=[[:space:]]*true' /etc/wsl.conf >/dev/null 2>&1 && echo 1 || echo 0");
+                var (exited, _, outp, _) = RunProcessCapture(psi, 3000);
+                return exited && outp.Trim() == "1";
             }
-            catch (Exception ex) { return (false, ex.Message); }
+            catch { return false; }
         }
 
         public static string GetWslDiagnostics(string distro)
@@ -1835,16 +2053,19 @@ for d in dirs:
         public static (bool Success, string Message) InstallOnlineDistro(string distroName)
         {
             if (string.IsNullOrWhiteSpace(distroName)) return (false, "No distro selected.");
+            string safeDistro = distroName.Trim();
+            if (!System.Text.RegularExpressions.Regex.IsMatch(safeDistro, @"^[a-zA-Z0-9._-]+$"))
+                return (false, "Invalid distro name.");
             try
             {
                 var psi = new ProcessStartInfo
                 {
                     FileName = GetWslExePath(),
-                    Arguments = $"--install -d {distroName}",
+                    Arguments = $"--install -d {QuoteWinArg(safeDistro)}",
                     UseShellExecute = true
                 };
                 using var _ = Process.Start(psi);
-                return (true, $"Started installing {distroName} in a WSL setup window.");
+                return (true, $"Started installing {safeDistro} in a WSL setup window.");
             }
             catch (Exception ex) { return (false, ex.Message); }
         }
@@ -1879,17 +2100,18 @@ for d in dirs:
                 {
                     string k = System.Text.RegularExpressions.Regex.Replace(kv.Key.Trim(), @"[^a-zA-Z0-9_]", "");
                     if (string.IsNullOrEmpty(k)) continue;
-                    string v = kv.Value.Replace("'", "'\\''");
-                    sb.Append($"{k}={v}\\n");
+                    string v = (kv.Value ?? "").Replace("\r", "").Replace("\n", "");
+                    sb.Append(k).Append('=').Append(v).Append('\n');
                 }
-                string content = sb.ToString();
+                string escapedPayload = EscapePosixSingleQuoted(sb.ToString());
 
                 var targets = new List<string>();
                 if (!string.IsNullOrWhiteSpace(distro)) targets.Add(distro);
                 else
                 {
                     foreach (var d in GetDistros())
-                        if (!d.Name.StartsWith("docker-desktop", StringComparison.OrdinalIgnoreCase))
+                        if (!d.Name.StartsWith("docker-desktop", StringComparison.OrdinalIgnoreCase) &&
+                            d.State.Equals("Running", StringComparison.OrdinalIgnoreCase))
                             targets.Add(d.Name);
                 }
 
@@ -1903,7 +2125,7 @@ for d in dirs:
                     psi.ArgumentList.Add("--");
                     psi.ArgumentList.Add("sh");
                     psi.ArgumentList.Add("-c");
-                    psi.ArgumentList.Add($"mkdir -p /etc/environment.d && printf '{content}' > /etc/environment.d/98-smartde-shared.conf");
+                    psi.ArgumentList.Add($"mkdir -p /etc/environment.d && printf '%s' '{escapedPayload}' > /etc/environment.d/98-smartde-shared.conf");
                     RunProcessCapture(psi, 4000);
                 }
             }
@@ -2039,6 +2261,31 @@ for d in dirs:
             return jobs;
         }
 
+        public static string GetWslDefaultUser(string distro)
+        {
+            if (string.IsNullOrWhiteSpace(distro)) return "";
+            try
+            {
+                var psi = new ProcessStartInfo
+                {
+                    FileName = GetWslExePath(),
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                };
+                psi.ArgumentList.Add("-d");
+                psi.ArgumentList.Add(distro);
+                psi.ArgumentList.Add("--");
+                psi.ArgumentList.Add("sh");
+                psi.ArgumentList.Add("-lc");
+                psi.ArgumentList.Add("id -un");
+                var (exited, exitCode, output, _) = RunProcessCapture(psi, 5000);
+                return exited && exitCode == 0 ? output.Trim() : "";
+            }
+            catch { return ""; }
+        }
+
         public static List<(int Pid, string Cpu, string Mem, string Command)> GetWslProcesses(string distro)
         {
             var list = new List<(int, string, string, string)>();
@@ -2112,36 +2359,101 @@ for d in dirs:
             catch (Exception ex) { return (false, ex.Message); }
         }
 
+        private static (bool Exited, int ExitCode, string Error) ImportDistroSnapshot(string distro, string installDir, string tarPath, string version)
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = GetWslExePath(),
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            psi.ArgumentList.Add("--import");
+            psi.ArgumentList.Add(distro);
+            psi.ArgumentList.Add(installDir);
+            psi.ArgumentList.Add(tarPath);
+            psi.ArgumentList.Add("--version");
+            psi.ArgumentList.Add(version);
+            var (exited, exitCode, _, error) = RunProcessCapture(psi, 300000);
+            return (exited, exitCode, error);
+        }
+
+        private static bool IsSameOrDescendantPath(string parentPath, string candidatePath)
+        {
+            string parent = Path.GetFullPath(parentPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string candidate = Path.GetFullPath(candidatePath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            return string.Equals(parent, candidate, StringComparison.OrdinalIgnoreCase) ||
+                   candidate.StartsWith(parent + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+        }
+
         public static (bool Success, string Message) MoveDistroToFolder(string distro, string targetDir)
         {
             string tmpTar = Path.Combine(Path.GetTempPath(), $"smartde_move_{Guid.NewGuid():N}.tar");
+            bool preserveBackup = false;
             try
             {
+                var distroInfo = GetDistros(forceRefresh: true)
+                    .FirstOrDefault(d => d.Name.Equals(distro, StringComparison.OrdinalIgnoreCase));
+                string? originalDir = GetDistroInstallPath(distro);
+                if (distroInfo == null || string.IsNullOrWhiteSpace(originalDir))
+                    return (false, $"Could not locate the registered install path for {distro}.");
+
+                string target = Path.GetFullPath(targetDir);
+                if (IsSameOrDescendantPath(originalDir, target) || IsSameOrDescendantPath(target, originalDir))
+                    return (false, "The destination cannot overlap the current WSL distro folder.");
+                if (Directory.Exists(target) && Directory.EnumerateFileSystemEntries(target).Any())
+                    return (false, "Choose an empty destination folder so existing files are not overwritten.");
+                Directory.CreateDirectory(target);
+
                 var exp = ExportDistroSnapshot(distro, tmpTar);
                 if (!exp.Success) return exp;
                 var unreg = UnregisterDistro(distro);
-                if (!unreg.Success) return unreg;
-                Directory.CreateDirectory(targetDir);
-                var psi = new ProcessStartInfo
+                if (!unreg.Success)
                 {
-                    FileName = GetWslExePath(),
-                    RedirectStandardError = true,
-                    UseShellExecute = false,
-                    CreateNoWindow = true
-                };
-                psi.ArgumentList.Add("--import");
-                psi.ArgumentList.Add(distro);
-                psi.ArgumentList.Add(targetDir);
-                psi.ArgumentList.Add(tmpTar);
-                var (exited, exitCode, _, err) = RunProcessCapture(psi, 300000);
-                InvalidateAppCache(clearStoppedDistros: true);
-                if (!exited) return (false, $"Timed out importing {distro}.");
-                return exitCode == 0 ? (true, $"Moved {distro} to {targetDir}.") : (false, err.Trim());
+                    // A timed-out unregister can have an uncertain outcome.
+                    // Keep the completed export so the distro is recoverable
+                    // even if WSL removed it before the timeout was reported.
+                    preserveBackup = true;
+                    return (false, $"{unreg.Message} Recovery export preserved at {tmpTar}.");
+                }
+
+                string version = distroInfo.Version == "1" ? "1" : "2";
+                var moved = ImportDistroSnapshot(distro, target, tmpTar, version);
+                if (moved.Exited && moved.ExitCode == 0)
+                {
+                    InvalidateAppCache(clearStoppedDistros: true);
+                    return (true, $"Moved {distro} to {target}.");
+                }
+
+                string importError = moved.Exited
+                    ? (string.IsNullOrWhiteSpace(moved.Error) ? "WSL import failed." : moved.Error.Trim())
+                    : "WSL import timed out.";
+                if (GetDistros(forceRefresh: true).Any(d => d.Name.Equals(distro, StringComparison.OrdinalIgnoreCase)))
+                {
+                    var cleanup = UnregisterDistro(distro);
+                    if (!cleanup.Success)
+                    {
+                        preserveBackup = true;
+                        return (false, $"Move failed ({importError}); WSL could not remove the partial import. Recovery export preserved at {tmpTar}.");
+                    }
+                }
+
+                var restored = ImportDistroSnapshot(distro, originalDir, tmpTar, version);
+                if (restored.Exited && restored.ExitCode == 0)
+                {
+                    InvalidateAppCache(clearStoppedDistros: true);
+                    return (false, $"Move failed ({importError}), but the original distro was restored to {originalDir}.");
+                }
+
+                preserveBackup = true;
+                string restoreError = restored.Exited ? restored.Error.Trim() : "restore import timed out";
+                return (false, $"Move failed ({importError}) and automatic restore failed ({restoreError}). Recovery export preserved at {tmpTar}.");
             }
             catch (Exception ex) { return (false, ex.Message); }
             finally
             {
-                try { if (File.Exists(tmpTar)) File.Delete(tmpTar); } catch { }
+                if (!preserveBackup)
+                    try { if (File.Exists(tmpTar)) File.Delete(tmpTar); } catch { }
             }
         }
 
@@ -2159,7 +2471,7 @@ for d in dirs:
                 psi.ArgumentList.Add("--");
                 psi.ArgumentList.Add("sh");
                 psi.ArgumentList.Add("-c");
-                psi.ArgumentList.Add($"ln -sfn '{wslPath.Replace("'", "'\\''")}' \"$HOME/{name.Replace("\"", "")}\"");
+                psi.ArgumentList.Add($"ln -sfn '{wslPath.Replace("'", "'\\''")}' \"$HOME/\"'{name.Replace("'", "'\\''")}'");
                 var (exited, exitCode, _, _) = RunProcessCapture(psi, 4000);
                 return exited && exitCode == 0 ? (true, $"Linked ~/{name} -> {wslPath} in {distro}.") : (false, "ln failed.");
             }
@@ -2193,66 +2505,90 @@ for d in dirs:
         }
 
         private static readonly System.Threading.SemaphoreSlim _themeSyncLock = new(1, 1);
+        private static readonly object _themeSyncStateLock = new();
+        private static bool _themeSyncPending;
+        private static string? _themeSyncPendingDistro;
 
         public static void SyncThemeToWsl(string? distro = null)
         {
+            lock (_themeSyncStateLock)
+            {
+                _themeSyncPending = true;
+                // If any coalesced request targets all distros (null), keep null so none are skipped.
+                if (_themeSyncPendingDistro == null) _themeSyncPendingDistro = distro;
+                else if (distro == null || !string.Equals(_themeSyncPendingDistro, distro, StringComparison.OrdinalIgnoreCase))
+                    _themeSyncPendingDistro = null;
+            }
             if (!_themeSyncLock.Wait(0)) return;
             try
             {
-                string mode = "dark";
-                string bgHex = "#1E1E2E";
-                string fgHex = "#FFFFFF";
-                string accentHex = "#7C3AED";
-
-                if (ThemeEngine.BgBrush is System.Windows.Media.SolidColorBrush sbBg)
+                while (true)
                 {
-                    var c = sbBg.Color;
-                    bgHex = $"#{c.R:X2}{c.G:X2}{c.B:X2}";
-                    mode = (c.R * 0.299 + c.G * 0.587 + c.B * 0.114) < 140 ? "dark" : "light";
-                }
-                if (ThemeEngine.TextBrush is System.Windows.Media.SolidColorBrush sbFg)
-                    fgHex = $"#{sbFg.Color.R:X2}{sbFg.Color.G:X2}{sbFg.Color.B:X2}";
-                if (ThemeEngine.AccentBrush is System.Windows.Media.SolidColorBrush sbAcc)
-                    accentHex = $"#{sbAcc.Color.R:X2}{sbAcc.Color.G:X2}{sbAcc.Color.B:X2}";
-
-                var targets = new List<string>();
-                if (!string.IsNullOrWhiteSpace(distro))
-                    targets.Add(distro);
-                else
-                {
-                    foreach (var d in GetDistros())
-                        if (!d.Name.StartsWith("docker-desktop", StringComparison.OrdinalIgnoreCase) &&
-                            d.State.Equals("Running", StringComparison.OrdinalIgnoreCase))
-                            targets.Add(d.Name);
-                }
-
-                foreach (var d in targets)
-                {
-                    if (!IsConnectorInstalled(d)) continue;
-                    var psi = new ProcessStartInfo
+                    string? runDistro;
+                    lock (_themeSyncStateLock)
                     {
-                        FileName = GetWslExePath(),
-                        UseShellExecute = false,
-                        CreateNoWindow = true
-                    };
-                    psi.ArgumentList.Add("-d");
-                    psi.ArgumentList.Add(d);
-                    psi.ArgumentList.Add("-u");
-                    psi.ArgumentList.Add("root");
-                    psi.ArgumentList.Add("--");
-                    psi.ArgumentList.Add("smartde-wsl-connector");
-                    psi.ArgumentList.Add("sync-theme");
-                    psi.ArgumentList.Add(mode);
-                    psi.ArgumentList.Add(accentHex);
-                    psi.ArgumentList.Add(bgHex);
-                    psi.ArgumentList.Add(fgHex);
-                    using var pSync = Process.Start(psi);
+                        if (!_themeSyncPending) break;
+                        _themeSyncPending = false;
+                        runDistro = _themeSyncPendingDistro;
+                        _themeSyncPendingDistro = null;
+                    }
+
+                    // Use pure value-type Color calculations (thread-safe across background Task.Run
+                    // and accurate for gradient/picture-blended/Light/Pastel/Classic Retro themes too).
+                    var bgCol = ThemeEngine.GetEffectiveBackgroundColor();
+                    bool isLight = ThemeEngine.IsClassicRetroMode
+                        ? !ThemeEngine.IsClassicRetroDark
+                        : (ThemeEngine.RelativeLuminance(bgCol) > 0.34);
+                    string mode = isLight ? "light" : "dark";
+                    string bgHex = $"#{bgCol.R:X2}{bgCol.G:X2}{bgCol.B:X2}";
+                    string fgHex = isLight ? "#000000" : "#FFFFFF";
+                    var accCol = ThemeEngine.IsClassicRetroMode
+                        ? System.Windows.Media.Color.FromRgb(0x74, 0xB9, 0xDA)
+                        : ThemeEngine.ParseColor(ThemeEngine.AccentHex);
+                    string accentHex = $"#{accCol.R:X2}{accCol.G:X2}{accCol.B:X2}";
+
+                    var targets = new List<string>();
+                    if (!string.IsNullOrWhiteSpace(runDistro))
+                        targets.Add(runDistro);
+                    else
+                    {
+                        foreach (var d in GetDistros())
+                            if (!d.Name.StartsWith("docker-desktop", StringComparison.OrdinalIgnoreCase) &&
+                                d.State.Equals("Running", StringComparison.OrdinalIgnoreCase))
+                                targets.Add(d.Name);
+                    }
+
+                    foreach (var d in targets)
+                    {
+                        if (!IsConnectorInstalled(d)) continue;
+                        var psi = new ProcessStartInfo
+                        {
+                            FileName = GetWslExePath(),
+                            UseShellExecute = false,
+                            CreateNoWindow = true
+                        };
+                        psi.ArgumentList.Add("-d");
+                        psi.ArgumentList.Add(d);
+                        psi.ArgumentList.Add("-u");
+                        psi.ArgumentList.Add("root");
+                        psi.ArgumentList.Add("--");
+                        psi.ArgumentList.Add("smartde-wsl-connector");
+                        psi.ArgumentList.Add("sync-theme");
+                        psi.ArgumentList.Add(mode);
+                        psi.ArgumentList.Add(accentHex);
+                        psi.ArgumentList.Add(bgHex);
+                        psi.ArgumentList.Add(fgHex);
+                        RunProcessCapture(psi, 4000);
+                    }
                 }
             }
             catch { }
             finally
             {
                 _themeSyncLock.Release();
+                bool retry;
+                lock (_themeSyncStateLock) retry = _themeSyncPending;
+                if (retry) _ = System.Threading.Tasks.Task.Run(() => SyncThemeToWsl(null));
             }
         }
     }

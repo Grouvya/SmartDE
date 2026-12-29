@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Net.Http;
 using System.Security.Principal;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -50,29 +51,37 @@ namespace GrouvyaDesktop.Views
         private int _historyIndex = -1;
         private bool _updatingDistros = false;
         private bool _initializingStyle = true;
+        private bool _suppressDeactivateHide;
         private Paragraph _activeParagraph;
         private Brush _cachedTextBrush = Brushes.White;
         private Brush _cachedPromptBrush = Brushes.DeepSkyBlue;
         private Brush _cachedErrorBrush = Brushes.IndianRed;
+        private Window? _transRightsEasterEggWindow;
 
         public DropdownTerminalWindow()
         {
             InitializeComponent();
-            ContentAwareWindowHelper.Attach(this, preferredWidth: 940, preferredHeight: 500);
+            // Run even if TextBox's class handler marks the key handled. Plain
+            // Enter is a command submit here; Shift+Enter is inserted below.
+            TxtCommand.AddHandler(Keyboard.PreviewKeyDownEvent,
+                new KeyEventHandler(TxtCommand_PreviewKeyDown), handledEventsToo: true);
+            ContentAwareWindowHelper.Attach(this, preferredWidth: 1100, preferredHeight: 620);
             _activeParagraph = new Paragraph();
             TxtOutput.Document.Blocks.Clear();
             TxtOutput.Document.Blocks.Add(_activeParagraph);
 
             SourceInitialized += (_, _) => { Win32ShellService.PinToAllWorkspaces(this); ThemeEngine.ApplyGlassBackdrop(this, rounded: true); };
             Closing += (_, e) => { if (!App.IsShuttingDown) { e.Cancel = true; Hide(); } };
-            Deactivated += (_, _) => { _lastDeactivatedUtc = DateTime.UtcNow; Hide(); };
+            Deactivated += (_, _) => { if (_suppressDeactivateHide) return; _lastDeactivatedUtc = DateTime.UtcNow; Hide(); };
             Application.Current.Exit += (_, _) => DisposeAllSessions();
 
             InitStylePickers();
             LoadTerminalHistory();
             ApplyTheme();
             UpdateAdminBanner();
-            ThemeEngine.ThemeChanged += () => Dispatcher.BeginInvoke(() => { ApplyTheme(); UpdateAdminBanner(); });
+            Action themeHandler = () => Dispatcher.BeginInvoke(() => { ApplyTheme(); UpdateAdminBanner(); });
+            ThemeEngine.ThemeChanged += themeHandler;
+            Closed += (_, _) => ThemeEngine.ThemeChanged -= themeHandler;
             _ = LoadWslDistrosAsync();
         }
 
@@ -185,7 +194,6 @@ namespace GrouvyaDesktop.Views
             bool isAdmin = IsRunningAsAdministrator();
             AdminWarningBanner.Background = ThemeEngine.BrushFromHex(ThemeEngine.GetPalette().Warning, 0.16);
             AdminWarningBanner.BorderBrush = ThemeEngine.WarningBrush;
-            TxtAdminIcon.Foreground = ThemeEngine.WarningBrush;
             TxtAdminWarning.Foreground = ThemeEngine.TextBrush;
 
             if (isAdmin)
@@ -198,7 +206,9 @@ namespace GrouvyaDesktop.Views
                 TxtAdminWarning.Text = "WARNING: Terminal defaults to Administrator mode for external windows. Elevate session for inline Admin.";
                 BtnElevateNow.Visibility = Visibility.Visible;
                 BtnElevateNow.Background = ThemeEngine.WarningBrush;
-                BtnElevateNow.Foreground = Brushes.Black;
+                BtnElevateNow.Foreground = TerminalColorSchemes.GetRelativeLuminance(ThemeEngine.WarningBrush.Color) > 0.179
+                    ? Brushes.Black
+                    : Brushes.White;
                 BtnElevateNow.BorderBrush = ThemeEngine.WarningBrush;
             }
         }
@@ -207,6 +217,12 @@ namespace GrouvyaDesktop.Views
         {
             foreach (var s in _sessions.Values) s.Dispose();
             _sessions.Clear();
+            if (_splitProc != null)
+            {
+                try { if (!_splitProc.HasExited) _splitProc.Kill(entireProcessTree: true); } catch { }
+                try { _splitProc.Dispose(); } catch { }
+                _splitProc = null;
+            }
         }
 
         private string GetActiveSessionKey()
@@ -230,7 +246,7 @@ namespace GrouvyaDesktop.Views
             {
                 var (svc, distros) = await Task.Run(() => (WslService.GetServiceStatus(), WslService.GetDistros()));
                 var (exists, running, svcName, statusText) = svc;
-                BtnWslService.Content = exists ? $"{svcName}: {statusText}" : "WSL: Not Found";
+                TxtWslServiceLabel.Text = exists ? $"{svcName}: {statusText}" : "WSL: Not Found";
                 BtnWslService.Foreground = running ? ThemeEngine.SuccessBrush : ThemeEngine.WarningBrush;
 
                 CmbWslDistro.Items.Clear();
@@ -330,13 +346,22 @@ namespace GrouvyaDesktop.Views
                 proc.Exited += (_, _) =>
                 {
                     if (!App.IsShuttingDown)
-                        Dispatcher.BeginInvoke(() => AppendChunkToSession(key, session, $"\n--- {key} session exited ---\n"));
+                        Dispatcher.BeginInvoke(() =>
+                        {
+                            AppendChunkToSession(key, session, $"\n--- {key} session exited ---\n");
+                            TxtSessionBannerTitle.Text = "The shell session ended.";
+                            TxtSessionBannerTitle.Foreground = ThemeEngine.DangerBrush;
+                            TxtTermBannerRestart.Text = "Restart";
+                            BtnBannerRestart.IsEnabled = true;
+                            SessionExitedBanner.Visibility = Visibility.Visible;
+                        });
                 };
 
                 proc.Start();
                 session.Process = proc;
+                Dispatcher.BeginInvoke(() => SessionExitedBanner.Visibility = Visibility.Collapsed);
 
-                var encoding = _currentShell == ShellKind.Wsl ? Encoding.UTF8 : Encoding.Default;
+                var encoding = _currentShell == ShellKind.Wsl ? Encoding.UTF8 : GetWindowsConsoleEncoding();
                 _ = Task.Run(() => ReadStreamLoopAsync(key, session, proc.StandardOutput.BaseStream, encoding, isErr: false));
                 _ = Task.Run(() => ReadStreamLoopAsync(key, session, proc.StandardError.BaseStream, encoding, isErr: true));
             }
@@ -348,8 +373,23 @@ namespace GrouvyaDesktop.Views
             return session;
         }
 
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+        private static extern uint GetOEMCP();
+
+        private static Encoding GetWindowsConsoleEncoding()
+        {
+            try
+            {
+                Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+                int cp = (int)GetOEMCP();
+                if (cp > 0) return Encoding.GetEncoding(cp);
+            }
+            catch { }
+            return Encoding.Default;
+        }
+
         private static readonly Regex TokenRegex = new(@"\x1B(\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1B]*(?:\x07|\x1B\\)|[@-Z\\-_])", RegexOptions.Compiled);
-        private static readonly Regex PasswordPromptRegex = new(@"(?:password|passphrase|enter\s+pin|\[sudo\][^\n]*:)\s*:?\s*$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex PasswordPromptRegex = new(@"(?:password|passphrase|enter\s+pin|\[sudo\][^\n]*):\s*$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         private void SetPasswordInputMode(bool passwordMode)
         {
@@ -361,7 +401,7 @@ namespace GrouvyaDesktop.Views
                     TxtPassword.Visibility = Visibility.Visible;
                     TxtPassword.Password = "";
                     InputBorder.BorderBrush = ThemeEngine.AccentBrush;
-                    TxtPrompt.Text = "🔒 [sudo] password:";
+                    TxtPrompt.Text = "[sudo] password:";
                     TxtPassword.Focus();
                 }
             }
@@ -497,7 +537,7 @@ namespace GrouvyaDesktop.Views
                     brush = _cachedErrorBrush;
             }
 
-            _activeParagraph.Inlines.Add(new Run(segment) { Foreground = brush, FontWeight = weight });
+            AppColorEmojiService.AppendColoredInlines(_activeParagraph.Inlines, segment, TxtOutput.FontSize, brush, weight);
         }
 
         private static void ApplySgrCodes(string codes, Brush defaultBrush, ref Brush brush, ref FontWeight weight)
@@ -507,6 +547,19 @@ namespace GrouvyaDesktop.Views
                 brush = defaultBrush;
                 weight = FontWeights.Normal;
                 return;
+            }
+
+            var scheme = TerminalColorSchemes.Current;
+            Color bgCol;
+            try { bgCol = (Color)ColorConverter.ConvertFromString(scheme.Background); }
+            catch { bgCol = Color.FromRgb(20, 22, 26); }
+
+            static SolidColorBrush ReadableBrush(Color raw, Color bg, double minContrast = 4.2)
+            {
+                var safe = TerminalColorSchemes.EnsureReadableColor(raw, bg, minContrast);
+                var br = new SolidColorBrush(safe);
+                br.Freeze();
+                return br;
             }
 
             var parts = codes.Split(';');
@@ -522,31 +575,55 @@ namespace GrouvyaDesktop.Views
                     case 1:
                         weight = FontWeights.Bold;
                         break;
+                    case 2:
+                        // Dim / faint — keep clearly legible at ~72% opacity
+                        if (brush is SolidColorBrush dimSrc)
+                        {
+                            var dim = Color.FromArgb((byte)Math.Round(dimSrc.Color.A * 0.72), dimSrc.Color.R, dimSrc.Color.G, dimSrc.Color.B);
+                            var db = new SolidColorBrush(dim);
+                            db.Freeze();
+                            brush = db;
+                        }
+                        break;
                     case 22:
                         weight = FontWeights.Normal;
                         break;
                     case 39:
                         brush = defaultBrush;
                         break;
-                    // 19.9.0: the 16 ANSI colours come from the active
-                    // terminal colour scheme, not hard-coded hexes.
+                    // 16 ANSI colours from the active scheme with automatic contrast guard.
                     case 30: case 31: case 32: case 33:
                     case 34: case 35: case 36: case 37:
-                        brush = ThemeEngine.BrushFromHex(TerminalColorSchemes.Current.AnsiColor(c - 30));
+                        {
+                            Color raw;
+                            try { raw = (Color)ColorConverter.ConvertFromString(scheme.AnsiColor(c - 30)); }
+                            catch { raw = Colors.White; }
+                            brush = ReadableBrush(raw, bgCol, c == 30 ? 3.0 : 4.2);
+                        }
                         break;
                     case 90: case 91: case 92: case 93:
                     case 94: case 95: case 96: case 97:
-                        brush = ThemeEngine.BrushFromHex(TerminalColorSchemes.Current.AnsiColor(c - 90 + 8));
+                        {
+                            Color raw;
+                            try { raw = (Color)ColorConverter.ConvertFromString(scheme.AnsiColor(c - 90 + 8)); }
+                            catch { raw = Colors.White; }
+                            brush = ReadableBrush(raw, bgCol, c == 90 ? 3.4 : 4.5);
+                        }
                         break;
                     case 38:
-                        if (i + 4 < parts.Length && parts[i + 1] == "2" &&
+                        if (i + 2 < parts.Length && parts[i + 1] == "5" &&
+                            int.TryParse(parts[i + 2], out int idx256))
+                        {
+                            var raw = TerminalColorSchemes.Ansi256ToColor(idx256, scheme);
+                            brush = ReadableBrush(raw, bgCol, 4.2);
+                            i += 2;
+                        }
+                        else if (i + 4 < parts.Length && parts[i + 1] == "2" &&
                             byte.TryParse(parts[i + 2], out byte r) &&
                             byte.TryParse(parts[i + 3], out byte g) &&
                             byte.TryParse(parts[i + 4], out byte b))
                         {
-                            var br = new SolidColorBrush(Color.FromRgb(r, g, b));
-                            br.Freeze();
-                            brush = br;
+                            brush = ReadableBrush(Color.FromRgb(r, g, b), bgCol, 4.2);
                             i += 4;
                         }
                         break;
@@ -597,7 +674,7 @@ namespace GrouvyaDesktop.Views
             bool classic = ThemeEngine.IsClassicRetroMode;
             RootBorder.BorderBrush = ThemeEngine.BorderBrush;
             RootBorder.BorderThickness = new Thickness(classic ? 2 : 1);
-            RootBorder.CornerRadius = new CornerRadius(classic ? 10 : 16);
+            RootBorder.CornerRadius = new CornerRadius(classic ? 0 : 16);
             RootBorder.Effect = classic
                 ? ThemeEngine.CreateClassicShadowEffect()
                 : new System.Windows.Media.Effects.DropShadowEffect { Color = Colors.Black, BlurRadius = 22, ShadowDepth = 5, Opacity = 0.45 };
@@ -633,6 +710,20 @@ namespace GrouvyaDesktop.Views
             _cachedErrorBrush = ThemeEngine.BrushFromHex(ConfigService.Current.TerminalErrorColor);
 
             TxtHeader.Foreground = fg;
+            IconTermNewTab.Source = EmptyStateCard.GetIcon("fm-plus.png");
+            IconTermSplit.Source = EmptyStateCard.GetIcon("fm-split.png");
+            IconTermRestart.Source = EmptyStateCard.GetIcon("fm-sync.png");
+            IconTermOpen.Source = EmptyStateCard.GetIcon("fm-folder.png");
+            IconTermCopy.Source = EmptyStateCard.GetIcon("fm-copy.png");
+            IconTermSave.Source = EmptyStateCard.GetIcon("fm-save.png");
+            IconTermHistory.Source = EmptyStateCard.GetIcon("fm-clock.png");
+            IconTermClear.Source = EmptyStateCard.GetIcon("fm-trash.png");
+            IconShellPwsh.Source = EmptyStateCard.GetIcon("fm-terminal.png");
+            IconShellCmd.Source = EmptyStateCard.GetIcon("fm-run.png");
+            IconShellWsl.Source = EmptyStateCard.GetIcon("fm-wsl.png");
+            IconTermJump.Source = EmptyStateCard.GetIcon("fm-bookmark.png");
+            IconTermWslSvc.Source = EmptyStateCard.GetIcon("fm-wsl.png");
+            IconTermBannerRestart.Source = EmptyStateCard.GetIcon("fm-sync.png");
             LblFont.Foreground = ThemeEngine.TextSecondaryBrush;
             LblTermScheme.Foreground = ThemeEngine.TextSecondaryBrush;
             LblTermOpacity.Foreground = ThemeEngine.TextSecondaryBrush;
@@ -655,7 +746,7 @@ namespace GrouvyaDesktop.Views
             UpdateColorBtn(BtnTermPromptColor, "Prompt", ConfigService.Current.TerminalPromptColor);
             UpdateColorBtn(BtnTermErrorColor, "Error", ConfigService.Current.TerminalErrorColor);
 
-            foreach (var b in new[] { BtnRefreshWsl, BtnWslService, BtnSplitPane, BtnRestartSession, BtnOpenExternal, BtnCopyOutput, BtnSaveOutput, BtnHistory, BtnClear, BtnClose, BtnTermResetStyle, BtnFontDec, BtnFontInc, BtnNewTab, BtnFolderBookmarks, BtnHistoryClear })
+            foreach (var b in new[] { BtnRefreshWsl, BtnWslService, BtnSplitPane, BtnRestartSession, BtnOpenExternal, BtnCopyOutput, BtnSaveOutput, BtnHistory, BtnClear, BtnClose, BtnTermResetStyle, BtnFontDec, BtnFontInc, BtnNewTab, BtnNewTabMenu, BtnFolderBookmarks, BtnHistoryClear })
             {
                 b.Background = ThemeEngine.SurfaceBrush;
                 b.Foreground = fg;
@@ -747,17 +838,107 @@ namespace GrouvyaDesktop.Views
             btn.BorderThickness = active ? new Thickness(0, 0, 0, 2) : new Thickness(0);
         }
 
-        private static string? PickColorHex(string initialHex)
+        private string? PickColorHex(string initialHex)
         {
-            var c = ThemeEngine.ParseColor(initialHex);
-            using var dlg = new System.Windows.Forms.ColorDialog
+            // Ember #150: branded borderless hex + swatch color picker replacing WinForms ColorDialog.
+            string? picked = null;
+            var dlg = new Window
             {
-                FullOpen = true,
-                Color = System.Drawing.Color.FromArgb(c.R, c.G, c.B)
+                Title = "Terminal colors",
+                Width = 380,
+                Height = 252,
+                WindowStyle = WindowStyle.None,
+                AllowsTransparency = true,
+                Background = Brushes.Transparent,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                Owner = this,
+                Topmost = true
             };
-            return dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK
-                ? $"#{dlg.Color.R:X2}{dlg.Color.G:X2}{dlg.Color.B:X2}"
-                : null;
+            var card = new Border
+            {
+                Background = ThemeEngine.BlendedBgBrush,
+                BorderBrush = ThemeEngine.BorderBrush,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(ThemeEngine.IsClassicRetroMode ? 0 : 14),
+                Padding = new Thickness(16),
+                Effect = new System.Windows.Media.Effects.DropShadowEffect { Color = Colors.Black, BlurRadius = 22, ShadowDepth = 6, Opacity = 0.45 }
+            };
+            var stack = new StackPanel();
+            stack.Children.Add(new TextBlock { Text = "Terminal color", FontSize = 15, FontWeight = FontWeights.Bold, Foreground = ThemeEngine.TextBrush, Margin = new Thickness(0, 0, 0, 10) });
+
+            var inputRow = new Grid { Margin = new Thickness(0, 0, 0, 10) };
+            inputRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            inputRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var swatch = new Border { Width = 34, Height = 32, CornerRadius = new CornerRadius(7), BorderBrush = ThemeEngine.BorderBrush, BorderThickness = new Thickness(1), Margin = new Thickness(0, 0, 10, 0) };
+            var tbHex = new TextBox
+            {
+                Text = initialHex,
+                FontFamily = new FontFamily("IBM Plex Mono, Cascadia Mono, Consolas"),
+                FontSize = 13,
+                Padding = new Thickness(10, 6, 10, 6),
+                Background = ThemeEngine.InputBrush,
+                Foreground = ThemeEngine.TextBrush,
+                CaretBrush = ThemeEngine.TextBrush,
+                BorderBrush = ThemeEngine.BorderBrush
+            };
+            void RefreshPreview()
+            {
+                try { swatch.Background = new SolidColorBrush(ThemeEngine.ParseColor(tbHex.Text.Trim())); } catch { }
+            }
+            tbHex.TextChanged += (_, _) => RefreshPreview();
+            RefreshPreview();
+            Grid.SetColumn(tbHex, 1);
+            inputRow.Children.Add(swatch);
+            inputRow.Children.Add(tbHex);
+            stack.Children.Add(inputRow);
+
+            var paletteWrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 14) };
+            foreach (var hex in new[] { "#FAF7EF", "#FFAD75", "#88DDC1", "#FF938F", "#9EC8E1", "#CAB7F4", "#E3C980", "#B6B8B8", "#50392D", "#25282B", "#373B3F", "#191B1E" })
+            {
+                string h = hex;
+                var b = new Button
+                {
+                    Width = 24,
+                    Height = 24,
+                    Margin = new Thickness(0, 0, 6, 6),
+                    Background = new SolidColorBrush(ThemeEngine.ParseColor(h)),
+                    BorderBrush = ThemeEngine.BorderBrush,
+                    BorderThickness = new Thickness(1),
+                    Cursor = Cursors.Hand,
+                    ToolTip = h
+                };
+                b.Click += (_, _) => tbHex.Text = h;
+                paletteWrap.Children.Add(b);
+            }
+            stack.Children.Add(paletteWrap);
+
+            var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+            var cancelBtn = new Button { Content = "Cancel", Padding = new Thickness(14, 6, 14, 6), Margin = new Thickness(0, 0, 8, 0), Background = ThemeEngine.SurfaceBrush, Foreground = ThemeEngine.TextBrush, BorderBrush = ThemeEngine.BorderBrush, BorderThickness = new Thickness(1), Cursor = Cursors.Hand };
+            var applyBtn = new Button { Content = "Apply", Padding = new Thickness(16, 6, 16, 6), Background = ThemeEngine.AccentBrush, Foreground = ThemeEngine.ContrastOnAccentBrush, BorderThickness = new Thickness(0), FontWeight = FontWeights.SemiBold, Cursor = Cursors.Hand };
+            cancelBtn.Click += (_, _) => dlg.Close();
+            applyBtn.Click += (_, _) =>
+            {
+                string val = tbHex.Text.Trim();
+                if (!val.StartsWith("#")) val = "#" + val;
+                if (System.Text.RegularExpressions.Regex.IsMatch(val, "^#[0-9a-fA-F]{6}$"))
+                {
+                    picked = val.ToUpperInvariant();
+                    dlg.Close();
+                }
+            };
+            tbHex.KeyDown += (_, ke) => { if (ke.Key == Key.Enter) applyBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); else if (ke.Key == Key.Escape) dlg.Close(); };
+            dlg.KeyDown += (_, ke) => { if (ke.Key == Key.Escape) dlg.Close(); };
+            btns.Children.Add(cancelBtn);
+            btns.Children.Add(applyBtn);
+            stack.Children.Add(btns);
+            card.Child = stack;
+            dlg.Content = card;
+            dlg.Loaded += (_, _) => { tbHex.Focus(); tbHex.SelectAll(); };
+
+            _suppressDeactivateHide = true;
+            try { dlg.ShowDialog(); }
+            finally { _suppressDeactivateHide = false; }
+            return picked;
         }
 
         private void CmbFontFamily_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -821,11 +1002,11 @@ namespace GrouvyaDesktop.Views
 
         private void BtnTermResetStyle_Click(object sender, RoutedEventArgs e)
         {
-            ConfigService.Current.TerminalFontFamily = "Cascadia Code";
-            ConfigService.Current.TerminalFontSize = 12.5;
-            ConfigService.Current.TerminalTextColor = "#E2E8F0";
-            ConfigService.Current.TerminalPromptColor = "#38BDF8";
-            ConfigService.Current.TerminalErrorColor = "#FB7185";
+            ConfigService.Current.TerminalFontFamily = "IBM Plex Mono";
+            ConfigService.Current.TerminalFontSize = 15;
+            ConfigService.Current.TerminalTextColor = "#FAF7EF";
+            ConfigService.Current.TerminalPromptColor = "#FFAD75";
+            ConfigService.Current.TerminalErrorColor = "#FF938F";
             ConfigService.Current.TerminalSchemeName = "Grouvya Dark";
             ConfigService.Current.TerminalOpacityPercent = 100;
             ConfigService.Save();
@@ -853,8 +1034,30 @@ namespace GrouvyaDesktop.Views
             string key = GetActiveSessionKey();
             if (!_sessions.TryGetValue(key, out var session) || session.Process == null || session.Process.HasExited)
             {
+                if (isPassword)
+                {
+                    if (session != null) AppendToSession(key, session, "--- Session exited before password could be sent ---");
+                    return;
+                }
                 SwitchToActiveSession();
                 session = _sessions[key];
+            }
+
+            if (!isPassword)
+            {
+                string trigger = cmd.Trim();
+                bool showTransRights = trigger.Equals("Trans Rights!", StringComparison.OrdinalIgnoreCase) ||
+                                       trigger.Equals("Trans Rights Are Human Rights", StringComparison.OrdinalIgnoreCase);
+                bool standaloneKill = trigger.Equals("kill", StringComparison.OrdinalIgnoreCase);
+                if (showTransRights || standaloneKill)
+                {
+                    AppendToSession(key, session, $"{TxtPrompt.Text} {cmd}");
+                    if (standaloneKill)
+                        AppendToSession(key, session, "Violence is never the answer hehe <3");
+                    if (showTransRights)
+                        ShowTransRightsEasterEggWindow();
+                    return;
+                }
             }
 
             AppendToSession(key, session, isPassword ? $"{TxtPrompt.Text} ********" : $"{TxtPrompt.Text} {cmd}");
@@ -870,6 +1073,105 @@ namespace GrouvyaDesktop.Views
             {
                 AppendToSession(key, session, $"Write error: {ex.Message}");
             }
+        }
+
+        private void ShowTransRightsEasterEggWindow()
+        {
+            if (_transRightsEasterEggWindow?.IsVisible == true) return;
+
+            var flag = new Grid
+            {
+                Width = 520,
+                Height = 280,
+                ClipToBounds = true
+            };
+            Color[] colors =
+            {
+                Color.FromRgb(91, 206, 250), Color.FromRgb(245, 169, 184), Colors.White,
+                Color.FromRgb(245, 169, 184), Color.FromRgb(91, 206, 250)
+            };
+            for (int i = 0; i < colors.Length; i++)
+            {
+                flag.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+                var stripe = new Border { Background = new SolidColorBrush(colors[i]) };
+                flag.Children.Add(stripe);
+                Grid.SetRow(stripe, i);
+            }
+
+            var message = new TextBlock
+            {
+                Text = "SLAAAAAY!!!!!! <3",
+                FontFamily = new FontFamily("Segoe UI Variable Display, Segoe UI"),
+                FontSize = 36,
+                FontWeight = FontWeights.Black,
+                Foreground = new SolidColorBrush(Color.FromRgb(35, 27, 53)),
+                TextAlignment = TextAlignment.Center,
+                TextWrapping = TextWrapping.Wrap,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            var messageCard = new Border
+            {
+                Background = new SolidColorBrush(Color.FromArgb(205, 255, 255, 255)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(225, 255, 255, 255)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(20),
+                Padding = new Thickness(22, 17, 22, 17),
+                Margin = new Thickness(28),
+                Child = message,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            flag.Children.Add(messageCard);
+            Grid.SetRowSpan(messageCard, colors.Length);
+
+            var close = new Button
+            {
+                Content = EmptyStateCard.MakeIcon("fm-close.png", 13),
+                Width = 32,
+                Height = 32,
+                Background = new SolidColorBrush(Color.FromArgb(210, 255, 255, 255)),
+                Foreground = new SolidColorBrush(Color.FromRgb(35, 27, 53)),
+                BorderThickness = new Thickness(0),
+                Cursor = Cursors.Hand,
+                ToolTip = "Close",
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, 10, 10, 0)
+            };
+            close.Click += (_, _) => _transRightsEasterEggWindow?.Close();
+            flag.Children.Add(close);
+            Grid.SetRowSpan(close, colors.Length);
+
+            var eggWindow = new Window
+            {
+                Title = "Trans Rights Are Human Rights",
+                Width = 520,
+                Height = 280,
+                WindowStyle = WindowStyle.None,
+                ResizeMode = ResizeMode.NoResize,
+                AllowsTransparency = true,
+                Background = Brushes.Transparent,
+                ShowInTaskbar = false,
+                ShowActivated = false,
+                Topmost = true,
+                WindowStartupLocation = WindowStartupLocation.CenterScreen,
+                Content = new Border
+                {
+                    Child = flag,
+                    CornerRadius = new CornerRadius(ThemeEngine.IsClassicRetroMode ? 0 : 18),
+                    BorderThickness = new Thickness(2),
+                    BorderBrush = new SolidColorBrush(Color.FromArgb(235, 255, 255, 255)),
+                    ClipToBounds = true
+                }
+            };
+            _transRightsEasterEggWindow = eggWindow;
+            eggWindow.Closed += (_, _) =>
+            {
+                if (ReferenceEquals(_transRightsEasterEggWindow, eggWindow))
+                    _transRightsEasterEggWindow = null;
+            };
+            eggWindow.Show();
+            UiAnimationHelper.AnimatePopIn(eggWindow, 180);
         }
 
         private void TxtPassword_KeyDown(object sender, KeyEventArgs e)
@@ -948,28 +1250,87 @@ namespace GrouvyaDesktop.Views
             "python3", "code", "smartde-wsl-connector", "clear", "exit"
         };
 
+        // Common subcommands and parameters make Tab useful after the first
+        // word too. Full command lines recorded in history stay the most
+        // valuable suggestions, since they can restore a complete pipeline
+        // or a command with all of its arguments in one selection.
+        private static readonly Dictionary<string, string[]> CommonCommandParts = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["git"] = new[] { "status", "log", "diff", "add", "commit", "switch", "checkout", "branch", "fetch", "pull", "push", "rebase", "stash", "restore", "show", "grep" },
+            ["dotnet"] = new[] { "build", "test", "run", "publish", "restore", "clean", "format", "tool", "new", "list" },
+            ["npm"] = new[] { "install", "ci", "run", "test", "start", "update", "uninstall", "list", "init" },
+            ["wsl"] = new[] { "--list", "--status", "--shutdown", "--update", "--install", "--distribution", "--terminate" },
+            ["Get-ChildItem"] = new[] { "-Path", "-Recurse", "-Force", "-Filter", "-File", "-Directory", "-Name" },
+            ["Get-Content"] = new[] { "-Path", "-Raw", "-TotalCount", "-Tail", "-Wait", "-Encoding" },
+            ["Get-Process"] = new[] { "-Name", "-Id", "-IncludeUserName", "-Module" },
+            ["Get-Service"] = new[] { "-Name", "-DisplayName", "-DependentServices", "-RequiredServices" },
+            ["Set-Location"] = new[] { "-Path", "-LiteralPath", "-PassThru" },
+            ["Stop-Process"] = new[] { "-Name", "-Id", "-Force", "-PassThru", "-WhatIf" },
+            ["Invoke-WebRequest"] = new[] { "-Uri", "-OutFile", "-Method", "-Headers", "-Body", "-UseBasicParsing" }
+        };
+
         private List<string> GetAutocompleteSuggestions(string input)
         {
             var results = new List<string>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-            int lastSpace = input.LastIndexOf(' ');
-            string prefix = lastSpace >= 0 ? input.Substring(0, lastSpace + 1) : "";
-            string token = lastSpace >= 0 ? input.Substring(lastSpace + 1) : input;
+            string typed = input.TrimStart();
+            int lastSpace = typed.LastIndexOf(' ');
+            string prefix = lastSpace >= 0 ? typed.Substring(0, lastSpace + 1) : "";
+            string token = lastSpace >= 0 ? typed.Substring(lastSpace + 1) : typed;
 
-            // 1. Path / file completion when token looks like a path or is an argument
-            if (!string.IsNullOrEmpty(token) &&
-                (token.Contains('\\') || token.Contains('/') || token.StartsWith(".") || lastSpace >= 0))
+            // Put complete, previously used command lines first. This lets
+            // Tab recover long commands and pipelines instead of burying
+            // them under unrelated path matches for ordinary arguments.
+            foreach (var h in _history.AsEnumerable().Reverse())
+            {
+                string candidate = h.Trim();
+                if (candidate.Length == 0 || typed.Length == 0 ||
+                    !candidate.StartsWith(typed, StringComparison.OrdinalIgnoreCase)) continue;
+                if (seen.Add(candidate)) results.Add(candidate);
+                if (results.Count >= 10) return results;
+            }
+
+            // Complete a command's common subcommands/parameters, preserving
+            // the whole line typed so far (for example: `git che` ->
+            // `git checkout`).
+            if (lastSpace >= 0)
+            {
+                string[] words = typed.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                bool hasRootCommand = words.Length > 0 &&
+                    (words[0].Equals("git", StringComparison.OrdinalIgnoreCase) ||
+                     words[0].Equals("dotnet", StringComparison.OrdinalIgnoreCase) ||
+                     words[0].Equals("npm", StringComparison.OrdinalIgnoreCase) ||
+                     words[0].Equals("wsl", StringComparison.OrdinalIgnoreCase));
+                bool completingRootPart = hasRootCommand && words.Length <= 2;
+                bool completingPowerShellParameter = words.Length > 0 && token.StartsWith("-", StringComparison.Ordinal) &&
+                    CommonCommandParts.ContainsKey(words[0]);
+                if ((completingRootPart || completingPowerShellParameter) &&
+                    CommonCommandParts.TryGetValue(words[0], out var parts))
+                {
+                    foreach (string part in parts)
+                    {
+                        if (!part.StartsWith(token, StringComparison.OrdinalIgnoreCase)) continue;
+                        string candidate = prefix + part;
+                        if (seen.Add(candidate)) results.Add(candidate);
+                    }
+                }
+            }
+
+            // Complete paths only when the current token actually resembles
+            // a path. Previously every argument (including `git che`) was
+            // treated as a path and could crowd out whole-command history.
+            if (LooksLikePathToken(token))
             {
                 foreach (var p in GetPathCompletions(token))
                 {
                     string candidate = prefix + (p.Contains(' ') ? $"\"{p}\"" : p);
                     if (seen.Add(candidate)) results.Add(candidate);
-                    if (results.Count >= 12) return results;
+                    if (results.Count >= 14) return results;
                 }
             }
 
-            // 2. Shell command completion on first token
+            // Command names on the first token.
             if (lastSpace < 0)
             {
                 string[] cmds = _currentShell switch
@@ -988,17 +1349,17 @@ namespace GrouvyaDesktop.Views
                 }
             }
 
-            // 3. Persistent history matches (most recent first)
-            for (int i = _history.Count - 1; i >= 0 && results.Count < 14; i--)
-            {
-                string h = _history[i];
-                if (string.IsNullOrEmpty(input) || h.StartsWith(input, StringComparison.OrdinalIgnoreCase))
-                {
-                    if (seen.Add(h)) results.Add(h);
-                }
-            }
+            return results.Take(14).ToList();
+        }
 
-            return results;
+        private bool LooksLikePathToken(string token)
+        {
+            if (string.IsNullOrWhiteSpace(token)) return false;
+            string value = token.Trim('"', '\'');
+            if (value.StartsWith(".", StringComparison.Ordinal) || value.StartsWith("~", StringComparison.Ordinal)) return true;
+            if (_currentShell == ShellKind.Wsl && value.StartsWith("/", StringComparison.Ordinal)) return true;
+            if (value.Contains('\\') || value.Contains('/')) return true;
+            return value.Length >= 2 && char.IsLetter(value[0]) && value[1] == ':';
         }
 
         private List<string> GetPathCompletions(string token)
@@ -1065,7 +1426,7 @@ namespace GrouvyaDesktop.Views
             return matches;
         }
 
-        private void ApplyAutocompleteSelection()
+        private void ApplyAutocompleteSelection(bool executeCommand = false)
         {
             if (LstAutocomplete.SelectedItem is string s)
             {
@@ -1074,10 +1435,28 @@ namespace GrouvyaDesktop.Views
             }
             AutocompletePopup.IsOpen = false;
             TxtCommand.Focus();
+            if (executeCommand && !string.IsNullOrWhiteSpace(TxtCommand.Text))
+                SendCommandToActiveSession();
         }
 
         private void TxtCommand_PreviewKeyDown(object sender, KeyEventArgs e)
         {
+            if (e.Key == Key.Enter)
+            {
+                e.Handled = true;
+                if ((Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift)
+                {
+                    int start = TxtCommand.SelectionStart;
+                    TxtCommand.SelectedText = Environment.NewLine;
+                    TxtCommand.CaretIndex = start + Environment.NewLine.Length;
+                }
+                else if (AutocompletePopup.IsOpen)
+                    ApplyAutocompleteSelection(executeCommand: true);
+                else
+                    SendCommandToActiveSession();
+                return;
+            }
+
             if (e.Key == Key.Tab)
             {
                 e.Handled = true;
@@ -1146,11 +1525,6 @@ namespace GrouvyaDesktop.Views
                     if (LstAutocomplete.Items.Count > 0)
                         LstAutocomplete.SelectedIndex = Math.Max(0, LstAutocomplete.SelectedIndex - 1);
                 }
-                else if (e.Key == Key.Enter)
-                {
-                    e.Handled = true;
-                    ApplyAutocompleteSelection();
-                }
                 else if (e.Key == Key.Escape)
                 {
                     e.Handled = true;
@@ -1163,7 +1537,8 @@ namespace GrouvyaDesktop.Views
 
         private void LstAutocomplete_PreviewKeyDown(object sender, KeyEventArgs e)
         {
-            if (e.Key == Key.Enter) { e.Handled = true; ApplyAutocompleteSelection(); }
+            if (e.Key == Key.Enter && (Keyboard.Modifiers & ModifierKeys.Shift) != ModifierKeys.Shift)
+            { e.Handled = true; ApplyAutocompleteSelection(executeCommand: true); }
             else if (e.Key == Key.Escape) { e.Handled = true; AutocompletePopup.IsOpen = false; TxtCommand.Focus(); }
         }
 
@@ -1189,6 +1564,195 @@ namespace GrouvyaDesktop.Views
 
         private void BtnHistory_Click(object sender, RoutedEventArgs e) => OpenHistoryPopup();
 
+        private void BtnAiCommand_Click(object sender, RoutedEventArgs e)
+        {
+            bool classic = ThemeEngine.IsClassicRetroMode;
+            var dialog = new Window
+            {
+                Title = "Describe a terminal task",
+                Owner = this,
+                Width = 680,
+                SizeToContent = SizeToContent.Height,
+                WindowStyle = WindowStyle.None,
+                AllowsTransparency = true,
+                Background = Brushes.Transparent,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                ResizeMode = ResizeMode.NoResize,
+                ShowInTaskbar = false
+            };
+
+            var card = new Border
+            {
+                Background = ThemeEngine.PanelBgBrush,
+                BorderBrush = classic ? ThemeEngine.TextBrush : ThemeEngine.BorderBrush,
+                BorderThickness = new Thickness(classic ? 2 : 1),
+                CornerRadius = new CornerRadius(classic ? 0 : 14),
+                Padding = new Thickness(24, 20, 24, 20),
+                Margin = new Thickness(14),
+                Effect = classic ? ThemeEngine.CreateClassicShadowEffect() : new System.Windows.Media.Effects.DropShadowEffect { Color = Colors.Black, BlurRadius = 26, ShadowDepth = 8, Opacity = 0.42 }
+            };
+            var content = new StackPanel();
+            var hdr = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+            hdr.Children.Add(new TextBlock
+            {
+                Text = "Describe a terminal task",
+                FontSize = 19,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ThemeEngine.TextBrush
+            });
+            hdr.Children.Add(new TextBlock
+            {
+                Text = "Local Ollama",
+                FontSize = 12,
+                Foreground = ThemeEngine.TextSecondaryBrush,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            content.Children.Add(hdr);
+            content.Children.Add(new TextBlock
+            {
+                Text = "A local Ollama model drafts a command for the active shell. Review or edit it before using it; nothing runs automatically.",
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = ThemeEngine.TextSecondaryBrush,
+                FontSize = 12.5,
+                Margin = new Thickness(0, 0, 0, 12)
+            });
+
+            var requestBox = new TextBox
+            {
+                MinHeight = 64,
+                MaxHeight = 105,
+                AcceptsReturn = true,
+                TextWrapping = TextWrapping.Wrap,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Padding = new Thickness(10, 8, 10, 8),
+                Background = ThemeEngine.InputBrush,
+                Foreground = ThemeEngine.TextBrush,
+                CaretBrush = ThemeEngine.TextBrush,
+                BorderBrush = ThemeEngine.BorderBrush,
+                ToolTip = "Example: Find the 10 largest files under my Downloads folder"
+            };
+            content.Children.Add(requestBox);
+
+            var modelRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 0) };
+            modelRow.Children.Add(new TextBlock { Text = "Model", Foreground = ThemeEngine.TextSecondaryBrush, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
+            var modelBox = new TextBox
+            {
+                Text = "qwen2.5-coder:3b",
+                MinWidth = 220,
+                Padding = new Thickness(8, 5, 8, 5),
+                Background = ThemeEngine.InputBrush,
+                Foreground = ThemeEngine.TextBrush,
+                CaretBrush = ThemeEngine.TextBrush,
+                BorderBrush = ThemeEngine.BorderBrush
+            };
+            modelRow.Children.Add(modelBox);
+            modelRow.Children.Add(new TextBlock { Text = "Ollama must be running locally", Foreground = ThemeEngine.TextSecondaryBrush, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) });
+            content.Children.Add(modelRow);
+
+            var progress = new ProgressBar
+            {
+                Height = 4,
+                IsIndeterminate = true,
+                Margin = new Thickness(0, 10, 0, 0),
+                Background = ThemeEngine.BorderBrush,
+                Foreground = ThemeEngine.AccentBrush,
+                Visibility = Visibility.Collapsed
+            };
+            content.Children.Add(progress);
+
+            var monoFont = TryFindResource("MonoFont") as System.Windows.Media.FontFamily ?? new System.Windows.Media.FontFamily("IBM Plex Mono, Cascadia Mono, Consolas");
+            var resultBox = new TextBox
+            {
+                Margin = new Thickness(0, 10, 0, 0),
+                MinHeight = 140,
+                AcceptsReturn = true,
+                TextWrapping = TextWrapping.Wrap,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Padding = new Thickness(10, 8, 10, 8),
+                Background = ThemeEngine.InputBrush,
+                Foreground = ThemeEngine.AccentBrush,
+                CaretBrush = ThemeEngine.TextBrush,
+                BorderBrush = ThemeEngine.BorderBrush,
+                FontFamily = monoFont,
+                FontSize = 13.5
+            };
+            content.Children.Add(resultBox);
+
+            var footer = new DockPanel { Margin = new Thickness(0, 14, 0, 0), LastChildFill = false };
+            var status = new TextBlock { VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap, MaxWidth = 310, Foreground = ThemeEngine.TextSecondaryBrush, FontSize = 12 };
+            DockPanel.SetDock(status, Dock.Left);
+            footer.Children.Add(status);
+            var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+            var cancelButton = new Button { Content = "Cancel", Padding = new Thickness(14, 7, 14, 7), Margin = new Thickness(0, 0, 8, 0), Background = ThemeEngine.SurfaceBrush, Foreground = ThemeEngine.TextBrush, BorderBrush = ThemeEngine.BorderBrush, BorderThickness = new Thickness(1), Cursor = Cursors.Hand, IsCancel = true };
+            var generateButton = new Button { Content = "Generate", Padding = new Thickness(14, 7, 14, 7), Margin = new Thickness(0, 0, 8, 0), Background = ThemeEngine.SurfaceBrush, Foreground = ThemeEngine.TextBrush, BorderBrush = ThemeEngine.BorderBrush, BorderThickness = new Thickness(1), Cursor = Cursors.Hand, IsDefault = true };
+            var useButton = new Button { Content = "Use in terminal", Padding = new Thickness(14, 7, 14, 7), Background = ThemeEngine.AccentBrush, Foreground = ThemeEngine.ContrastOnAccentBrush, BorderBrush = ThemeEngine.AccentBrush, BorderThickness = new Thickness(1), FontWeight = FontWeights.SemiBold, Cursor = Cursors.Hand, IsEnabled = false };
+            actions.Children.Add(cancelButton);
+            actions.Children.Add(generateButton);
+            actions.Children.Add(useButton);
+            DockPanel.SetDock(actions, Dock.Right);
+            footer.Children.Add(actions);
+            content.Children.Add(footer);
+            card.Child = content;
+            dialog.Content = card;
+            dialog.MouseLeftButtonDown += (_, ev) => { if (ev.ButtonState == MouseButtonState.Pressed) try { dialog.DragMove(); } catch { } };
+
+            CancellationTokenSource? genCts = null;
+            cancelButton.Click += (_, _) =>
+            {
+                try { genCts?.Cancel(); } catch { }
+                dialog.Close();
+            };
+            generateButton.Click += async (_, _) =>
+            {
+                genCts?.Cancel();
+                genCts = new CancellationTokenSource();
+                var token = genCts.Token;
+                generateButton.IsEnabled = false;
+                useButton.IsEnabled = false;
+                progress.Visibility = Visibility.Visible;
+                status.Text = "Generating a command…";
+                status.Foreground = ThemeEngine.TextSecondaryBrush;
+                resultBox.Clear();
+                try
+                {
+                    string shell = _currentShell switch { ShellKind.Cmd => "CMD", ShellKind.Wsl => "WSL", _ => "PowerShell" };
+                    string draft = await AiTerminalCommandService.DraftCommandAsync(requestBox.Text, shell, modelBox.Text);
+                    if (token.IsCancellationRequested) return;
+                    resultBox.Text = draft;
+                    useButton.IsEnabled = !string.IsNullOrWhiteSpace(resultBox.Text);
+                    status.Text = "Review the command before using it.";
+                    status.Foreground = ThemeEngine.SuccessBrush;
+                }
+                catch (Exception ex)
+                {
+                    if (token.IsCancellationRequested) return;
+                    status.Text = ex.Message.Contains("connection", StringComparison.OrdinalIgnoreCase) || ex is HttpRequestException
+                        ? "Could not connect to Ollama. Start it, then try again."
+                        : ex.Message;
+                    status.Foreground = ThemeEngine.DangerBrush;
+                }
+                finally
+                {
+                    progress.Visibility = Visibility.Collapsed;
+                    generateButton.IsEnabled = true;
+                }
+            };
+            useButton.Click += (_, _) =>
+            {
+                if (string.IsNullOrWhiteSpace(resultBox.Text)) return;
+                TxtCommand.Text = resultBox.Text.Trim();
+                TxtCommand.CaretIndex = TxtCommand.Text.Length;
+                AutocompletePopup.IsOpen = false;
+                dialog.Close();
+                TxtCommand.Focus();
+            };
+            _suppressDeactivateHide = true;
+            try { dialog.ShowDialog(); }
+            finally { _suppressDeactivateHide = false; genCts?.Dispose(); }
+        }
+
         private void TxtHistorySearch_TextChanged(object sender, TextChangedEventArgs e)
             => RefreshHistoryList(TxtHistorySearch.Text);
 
@@ -1208,6 +1772,7 @@ namespace GrouvyaDesktop.Views
                 TxtCommand.Text = cmd;
                 TxtCommand.CaretIndex = cmd.Length;
                 TxtCommand.Focus();
+                SendCommandToActiveSession();
             }
         }
 
@@ -1223,6 +1788,7 @@ namespace GrouvyaDesktop.Views
         {
             if (e.Key == Key.Enter)
             {
+                if ((Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift) return;
                 e.Handled = true;
                 SendCommandToActiveSession();
             }
@@ -1313,6 +1879,10 @@ namespace GrouvyaDesktop.Views
 
         private void BtnRestartSession_Click(object sender, RoutedEventArgs e)
         {
+            TxtSessionBannerTitle.Text = "Starting a new shell session…";
+            TxtSessionBannerTitle.Foreground = ThemeEngine.AccentBrush;
+            TxtTermBannerRestart.Text = "Starting…";
+            BtnBannerRestart.IsEnabled = false;
             string key = GetActiveSessionKey();
             if (_sessions.TryGetValue(key, out var old))
             {
@@ -1320,6 +1890,9 @@ namespace GrouvyaDesktop.Views
                 _sessions.Remove(key);
             }
             SwitchToActiveSession();
+            SessionExitedBanner.Visibility = Visibility.Collapsed;
+            TxtTermBannerRestart.Text = "Restart";
+            BtnBannerRestart.IsEnabled = true;
             TxtCommand.Focus();
         }
 
@@ -1358,7 +1931,10 @@ namespace GrouvyaDesktop.Views
 
         private void BtnCopyOutput_Click(object sender, RoutedEventArgs e)
         {
-            string txt = new TextRange(TxtOutput.Document.ContentStart, TxtOutput.Document.ContentEnd).Text;
+            string key = GetActiveSessionKey();
+            string txt = _sessions.TryGetValue(key, out var sess) && sess.Buffer.Length > 0
+                ? TokenRegex.Replace(sess.Buffer.ToString(), "")
+                : new TextRange(TxtOutput.Document.ContentStart, TxtOutput.Document.ContentEnd).Text;
             if (string.IsNullOrWhiteSpace(txt)) return;
             ClipboardService.CopyToClipboard(txt.TrimEnd());
             NotificationService.AddToast("Terminal", "Output Copied", "Terminal buffer copied to clipboard.");
@@ -1366,7 +1942,10 @@ namespace GrouvyaDesktop.Views
 
         private void BtnSaveOutput_Click(object sender, RoutedEventArgs e)
         {
-            string txt = new TextRange(TxtOutput.Document.ContentStart, TxtOutput.Document.ContentEnd).Text;
+            string key = GetActiveSessionKey();
+            string txt = _sessions.TryGetValue(key, out var sess) && sess.Buffer.Length > 0
+                ? TokenRegex.Replace(sess.Buffer.ToString(), "")
+                : new TextRange(TxtOutput.Document.ContentStart, TxtOutput.Document.ContentEnd).Text;
             if (string.IsNullOrWhiteSpace(txt)) return;
             try
             {
@@ -1404,7 +1983,7 @@ namespace GrouvyaDesktop.Views
                 {
                     var psi = new ProcessStartInfo
                     {
-                        FileName = "cmd.exe",
+                        FileName = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "cmd.exe"),
                         Arguments = "/Q",
                         WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
                         RedirectStandardInput = true,
@@ -1450,9 +2029,9 @@ namespace GrouvyaDesktop.Views
         private void BtnFolderBookmarks_Click(object sender, RoutedEventArgs e)
         {
             var menu = new ContextMenu();
-            void AddJump(string label, string dir)
+            void AddJump(string label, string dir, string iconFile)
             {
-                var mi = new MenuItem { Header = label };
+                var mi = new MenuItem { Header = label, Icon = EmptyStateCard.MakeIcon(iconFile) };
                 mi.Click += (_, _) =>
                 {
                     if (_currentShell == ShellKind.Wsl && dir.Length >= 2 && dir[1] == ':')
@@ -1470,18 +2049,31 @@ namespace GrouvyaDesktop.Views
                 menu.Items.Add(mi);
             }
             string user = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            AddJump("User Profile", user);
-            AddJump("Desktop", Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory));
-            AddJump("Downloads", Path.Combine(user, "Downloads"));
-            AddJump("Documents", Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments));
+            AddJump("User Profile", user, "fm-home.png");
+            AddJump("Desktop", Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "fm-desktop.png");
+            AddJump("Downloads", Path.Combine(user, "Downloads"), "fm-downloads.png");
+            AddJump("Documents", Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "fm-documents.png");
             menu.Items.Add(new Separator());
-            var miBrowse = new MenuItem { Header = "Browse Folder..." };
+            var miBrowse = new MenuItem { Header = "Browse Folder...", Icon = EmptyStateCard.MakeIcon("fm-folder.png") };
             miBrowse.Click += (_, _) =>
             {
                 using var dlg = new System.Windows.Forms.FolderBrowserDialog();
-                if (dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK)
+                System.Windows.Forms.DialogResult res;
+                _suppressDeactivateHide = true;
+                try { res = dlg.ShowDialog(); }
+                finally { _suppressDeactivateHide = false; }
+                if (res == System.Windows.Forms.DialogResult.OK)
                 {
-                    TxtCommand.Text = $"cd \"{dlg.SelectedPath}\"";
+                    string picked = dlg.SelectedPath;
+                    if (_currentShell == ShellKind.Wsl && picked.Length >= 2 && picked[1] == ':')
+                    {
+                        string wslPath = $"/mnt/{char.ToLowerInvariant(picked[0])}{picked.Substring(2).Replace('\\', '/')}";
+                        TxtCommand.Text = $"cd \"{wslPath}\"";
+                    }
+                    else
+                    {
+                        TxtCommand.Text = $"cd \"{picked}\"";
+                    }
                     SendCommandToActiveSession();
                     TxtCommand.Focus();
                 }
@@ -1493,6 +2085,131 @@ namespace GrouvyaDesktop.Views
 
         private void BtnNewTab_Click(object sender, RoutedEventArgs e)
         {
+            CreateNewTab(_currentShell, _selectedWslDistro);
+        }
+
+        private void BtnNewTabMenu_Click(object sender, RoutedEventArgs e)
+        {
+            var menu = new ContextMenu
+            {
+                Background = ThemeEngine.BgBrush,
+                Foreground = ThemeEngine.TextBrush,
+                BorderBrush = ThemeEngine.BorderBrush,
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(4)
+            };
+
+            AddNewTabMenuItem(menu, "PowerShell", "Windows  •  ps", "fm-terminal.png", ShellKind.PowerShell, "", _currentShell == ShellKind.PowerShell);
+            AddNewTabMenuItem(menu, "Command Prompt", "Windows  •  cmd", "fm-run.png", ShellKind.Cmd, "", _currentShell == ShellKind.Cmd);
+
+            var wslHeader = new MenuItem
+            {
+                Header = "WSL distributions",
+                IsEnabled = false,
+                Foreground = ThemeEngine.TextSecondaryBrush,
+                FontSize = 10,
+                Padding = new Thickness(10, 5, 10, 5)
+            };
+            menu.Items.Add(new Separator { Background = ThemeEngine.BorderBrush });
+            menu.Items.Add(wslHeader);
+
+            var distros = CmbWslDistro.Items.Cast<object>()
+                .OfType<string>()
+                .Where(name => !string.IsNullOrWhiteSpace(name) && !name.StartsWith("(", StringComparison.Ordinal))
+                .ToList();
+            if (distros.Count == 0)
+            {
+                menu.Items.Add(new MenuItem
+                {
+                    Header = "No WSL distributions found",
+                    IsEnabled = false,
+                    Foreground = ThemeEngine.TextSecondaryBrush,
+                    Padding = new Thickness(10, 5, 10, 5)
+                });
+            }
+            else
+            {
+                foreach (string distro in distros)
+                    AddNewTabMenuItem(menu, distro, "WSL 2  •  Linux shell", "fm-wsl.png", ShellKind.Wsl, distro,
+                        _currentShell == ShellKind.Wsl && string.Equals(_selectedWslDistro, distro, StringComparison.OrdinalIgnoreCase));
+            }
+
+            BtnNewTabMenu.ContextMenu = menu;
+            menu.PlacementTarget = BtnNewTabMenu;
+            menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+            menu.IsOpen = true;
+        }
+
+        private void AddNewTabMenuItem(ContextMenu menu, string label, string subtitle, string iconFile, ShellKind shell, string distro, bool isCurrent)
+        {
+            var row = new Grid { MinWidth = 220 };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var iconTile = new Border
+            {
+                Width = 28,
+                Height = 28,
+                CornerRadius = new CornerRadius(ThemeEngine.IsClassicRetroMode ? 0 : 7),
+                Background = isCurrent ? ThemeEngine.SuccessTintBrush : ThemeEngine.SurfaceBrush,
+                Margin = new Thickness(0, 0, 10, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            var img = EmptyStateCard.MakeIcon(iconFile, 15);
+            img.HorizontalAlignment = HorizontalAlignment.Center;
+            img.VerticalAlignment = VerticalAlignment.Center;
+            iconTile.Child = img;
+            row.Children.Add(iconTile);
+
+            var txtStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            txtStack.Children.Add(new TextBlock
+            {
+                Text = label,
+                FontSize = 12.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ThemeEngine.TextBrush
+            });
+            txtStack.Children.Add(new TextBlock
+            {
+                Text = subtitle,
+                FontSize = 10.5,
+                Foreground = ThemeEngine.TextSecondaryBrush
+            });
+            Grid.SetColumn(txtStack, 1);
+            row.Children.Add(txtStack);
+
+            var arrow = new TextBlock
+            {
+                Text = isCurrent ? "Active" : "Open →",
+                FontSize = 10.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = isCurrent ? ThemeEngine.SuccessBrush : ThemeEngine.AccentBrush,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(12, 0, 0, 0)
+            };
+            Grid.SetColumn(arrow, 2);
+            row.Children.Add(arrow);
+
+            var item = new MenuItem
+            {
+                Header = row,
+                Foreground = ThemeEngine.TextBrush,
+                Padding = new Thickness(8, 6, 10, 6)
+            };
+            item.Click += (_, _) => CreateNewTab(shell, distro);
+            menu.Items.Add(item);
+        }
+
+        private void CreateNewTab(ShellKind shell, string distro)
+        {
+            _currentShell = shell;
+            if (shell == ShellKind.Wsl && !string.IsNullOrWhiteSpace(distro))
+            {
+                _selectedWslDistro = distro;
+                _updatingDistros = true;
+                try { CmbWslDistro.SelectedItem = distro; }
+                finally { _updatingDistros = false; }
+            }
             int id = _nextTabId++;
             _tabIds.Add(id);
             _activeTabId = id;
@@ -1579,26 +2296,57 @@ namespace GrouvyaDesktop.Views
         private void PromptRenameTab(int tabId)
         {
             string cur = _tabNames.TryGetValue(tabId, out var n) ? n : $"Tab {tabId}";
+            bool classic = ThemeEngine.IsClassicRetroMode;
             var dlg = new Window
             {
                 Title = "Rename Terminal Tab",
-                Width = 280,
+                Width = 380,
                 SizeToContent = SizeToContent.Height,
+                WindowStyle = WindowStyle.None,
+                AllowsTransparency = true,
+                Background = Brushes.Transparent,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner,
                 Owner = this,
                 ResizeMode = ResizeMode.NoResize,
-                Background = ThemeEngine.PanelBgBrush
+                ShowInTaskbar = false
             };
-            var st = new StackPanel { Margin = new Thickness(14) };
-            var tb = new TextBox { Text = cur, Background = ThemeEngine.SurfaceBrush, Foreground = ThemeEngine.TextBrush, BorderBrush = ThemeEngine.BorderBrush, Padding = new Thickness(6, 4, 6, 4), Margin = new Thickness(0, 0, 0, 10) };
-            tb.KeyDown += (_, ke) => { if (ke.Key == Key.Enter) dlg.DialogResult = true; };
-            var ok = new Button { Content = "Rename", Padding = new Thickness(12, 5, 12, 5), HorizontalAlignment = HorizontalAlignment.Right, Background = ThemeEngine.AccentBrush, Foreground = ThemeEngine.ContrastOnAccentBrush };
+            var card = new Border
+            {
+                Background = ThemeEngine.PanelBgBrush,
+                BorderBrush = classic ? ThemeEngine.TextBrush : ThemeEngine.BorderBrush,
+                BorderThickness = new Thickness(classic ? 2 : 1),
+                CornerRadius = new CornerRadius(classic ? 0 : 14),
+                Padding = new Thickness(22),
+                Margin = new Thickness(14),
+                Effect = classic ? ThemeEngine.CreateClassicShadowEffect() : new System.Windows.Media.Effects.DropShadowEffect { Color = Colors.Black, BlurRadius = 24, ShadowDepth = 8, Opacity = 0.42 }
+            };
+            var st = new StackPanel();
+            st.Children.Add(new TextBlock { Text = "Rename tab", FontSize = 17, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextBrush, Margin = new Thickness(0, 0, 0, 4) });
+            st.Children.Add(new TextBlock { Text = "Choose a label for this session.", FontSize = 12, Foreground = ThemeEngine.TextSecondaryBrush, Margin = new Thickness(0, 0, 0, 12) });
+            var tb = new TextBox { Text = cur, Background = ThemeEngine.InputBrush, Foreground = ThemeEngine.TextBrush, CaretBrush = ThemeEngine.TextBrush, BorderBrush = ThemeEngine.BorderBrush, Padding = new Thickness(10, 7, 10, 7), Margin = new Thickness(0, 0, 0, 16) };
+            tb.KeyDown += (_, ke) =>
+            {
+                if (ke.Key == Key.Enter) dlg.DialogResult = true;
+                else if (ke.Key == Key.Escape) dlg.DialogResult = false;
+            };
+            var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+            var cancel = new Button { Content = "Cancel", MinWidth = 90, Padding = new Thickness(14, 7, 14, 7), Margin = new Thickness(0, 0, 8, 0), Background = ThemeEngine.SurfaceBrush, Foreground = ThemeEngine.TextBrush, BorderBrush = ThemeEngine.BorderBrush, BorderThickness = new Thickness(1), Cursor = Cursors.Hand, IsCancel = true };
+            cancel.Click += (_, _) => dlg.DialogResult = false;
+            var ok = new Button { Content = "Rename", MinWidth = 90, Padding = new Thickness(14, 7, 14, 7), Background = ThemeEngine.AccentBrush, Foreground = ThemeEngine.ContrastOnAccentBrush, BorderBrush = ThemeEngine.AccentBrush, BorderThickness = new Thickness(1), FontWeight = FontWeights.SemiBold, Cursor = Cursors.Hand, IsDefault = true };
             ok.Click += (_, _) => dlg.DialogResult = true;
+            btns.Children.Add(cancel);
+            btns.Children.Add(ok);
             st.Children.Add(tb);
-            st.Children.Add(ok);
-            dlg.Content = st;
+            st.Children.Add(btns);
+            card.Child = st;
+            dlg.Content = card;
+            dlg.MouseLeftButtonDown += (_, ev) => { if (ev.ButtonState == MouseButtonState.Pressed) try { dlg.DragMove(); } catch { } };
             dlg.Loaded += (_, _) => { tb.Focus(); tb.SelectAll(); };
-            if (dlg.ShowDialog() == true && !string.IsNullOrWhiteSpace(tb.Text))
+            bool? renamed;
+            _suppressDeactivateHide = true;
+            try { renamed = dlg.ShowDialog(); }
+            finally { _suppressDeactivateHide = false; }
+            if (renamed == true && !string.IsNullOrWhiteSpace(tb.Text))
             {
                 _tabNames[tabId] = tb.Text.Trim();
                 RenderTabsBar();

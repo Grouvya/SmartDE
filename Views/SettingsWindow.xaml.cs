@@ -1,11 +1,15 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using GrouvyaDesktop.Services;
 using Microsoft.Win32;
 
@@ -13,20 +17,30 @@ namespace GrouvyaDesktop.Views
 {
     public partial class SettingsWindow : Window
     {
+        private sealed record SettingSearchHit(int TabIndex, string Section, string Label, string SearchText, FrameworkElement Target);
+        private readonly List<SettingSearchHit> _settingsSearchHits = new();
+        private List<SettingSearchHit>? _settingsSearchIndex;
+        private readonly System.Windows.Threading.DispatcherTimer _settingsSearchDebounce;
         public event Action? DesktopIconsToggled;
         public event Action? IconTintChanged;
         public event Action? DesktopWidgetsToggled;
         public event Action? TraySettingsChanged;
         public event Action? NextWallpaperRequested;
         public event Action? DesktopWallpaperChanged;
-        public event Action? EmojiFolderIconRequested;
         private bool _initializing = true;
         private int _activeTabIndex = 0;
 
         public SettingsWindow()
         {
             InitializeComponent();
-            ContentAwareWindowHelper.Attach(this, preferredWidth: 880, preferredHeight: 680);
+            _settingsSearchDebounce = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(110) };
+            _settingsSearchDebounce.Tick += (_, _) =>
+            {
+                _settingsSearchDebounce.Stop();
+                SearchSettings(TxtSettingsSearch.Text?.Trim() ?? "");
+            };
+            ContentAwareWindowHelper.Attach(this, preferredWidth: 1050, preferredHeight: 700);
+            Loaded += (_, _) => ApplySettingsCardDensity(ConfigService.Current.CompactSettingsLayout);
             SourceInitialized += (_, _) => { Win32ShellService.PinToAllWorkspaces(this); ThemeEngine.ApplyGlassBackdrop(this, rounded: true); };
             Closing += (_, e) => { if (!App.IsShuttingDown) { e.Cancel = true; Hide(); } };
             MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed) try { DragMove(); } catch { } };
@@ -34,7 +48,7 @@ namespace GrouvyaDesktop.Views
             SliderTransparency.Value = ConfigService.Current.TransparencyPercent;
             SliderImageBlend.Value = ConfigService.Current.BackgroundImageBlendPercent;
             ChkUseCustomColors.IsChecked = ConfigService.Current.UseCustomColors;
-            ChkReplaceTaskbar.IsChecked = ConfigService.Current.ReplaceWindowsTaskbar;
+            ChkWindowsShellIntegration.IsChecked = ConfigService.Current.UseWindowsShellIntegration;
             ChkReplaceExplorer.IsChecked = ConfigService.Current.ReplaceWindowsExplorer;
             ChkWslSmartDeChrome.IsChecked = ConfigService.Current.EnableWslSmartDeWindowChrome;
             LoadConnectorDistros();
@@ -57,7 +71,6 @@ namespace GrouvyaDesktop.Views
             CmbCornerBL.SelectedItem = ConfigService.Current.HotCornerBottomLeft;
             CmbCornerBR.SelectedItem = ConfigService.Current.HotCornerBottomRight;
             ChkStyleWindows.IsChecked = ConfigService.Current.StyleWindowsWithTheme;
-            ChkStartWithWindows.IsChecked = ConfigService.Current.StartWithWindows;
             ChkBlockWinKey.IsChecked = ConfigService.Current.BlockWinKeyMenu;
             ChkTopBarCpu.IsChecked = ConfigService.Current.ShowTopBarCpu;
             ChkTopBarRam.IsChecked = ConfigService.Current.ShowTopBarRam;
@@ -65,6 +78,8 @@ namespace GrouvyaDesktop.Views
             ChkAutoAudioDuck.IsChecked = ConfigService.Current.EnableAutoAudioDucking;
             ChkMinimizeOthersOnFocus.IsChecked = ConfigService.Current.MinimizeOthersOnFocus;
             ChkCompactTopBar.IsChecked = ConfigService.Current.CompactTopBar;
+            ChkCompactSettingsLayout.IsChecked = ConfigService.Current.CompactSettingsLayout;
+            ApplySettingsCardDensity(ConfigService.Current.CompactSettingsLayout);
             var screens = System.Windows.Forms.Screen.AllScreens;
             for (int i = 0; i < screens.Length; i++)
                 CmbWallpaperMonitor.Items.Add($"Display {i + 1}{(screens[i].Primary ? " (Primary)" : "")}");
@@ -82,8 +97,10 @@ namespace GrouvyaDesktop.Views
             ChkClassicRetroMode.IsChecked = ConfigService.Current.ClassicRetroMode;
             ChkClassicRetroDark.IsChecked = ConfigService.Current.ClassicRetroDark;
             ChkClassicRetroDark.IsEnabled = ConfigService.Current.ClassicRetroMode;
+            ChkSyncWindowsBgWithTheme.IsChecked = ConfigService.Current.SyncWindowsBackgroundWithTheme;
             ChkAiAbstractBg.IsChecked = ConfigService.Current.EnableAiAbstractBg;
             TxtAiBgPrompt.Text = ConfigService.Current.AiAbstractBgPrompt;
+            LoadAiBgControls();
             ChkWallpaperMute.IsChecked = ConfigService.Current.DesktopWallpaperMuted;
             ChkAutoThemeSchedule.IsChecked = ConfigService.Current.EnableAutoThemeSchedule;
             foreach (var k in ThemeEngine.Palettes.Keys)
@@ -105,6 +122,7 @@ namespace GrouvyaDesktop.Views
             ChkDesktopConnectedDrives.IsChecked = ConfigService.Current.ShowConnectedDrivesOnDesktop;
             ChkDesktopNetworkDrives.IsChecked = ConfigService.Current.ShowNetworkDrivesOnDesktop;
             ChkDesktopNetworkShares.IsChecked = ConfigService.Current.ShowNetworkSharesOnDesktop;
+            ApplyWindowsShellIntegrationControlState();
             _initializing = false;
 
             BuildThemeButtons();
@@ -128,12 +146,14 @@ namespace GrouvyaDesktop.Views
                     UiAnimationHelper.AnimateFadeIn(this, 140);
                 }
             };
-            ThemeEngine.ThemeChanged += () => Dispatcher.BeginInvoke(() =>
+            Action themeHandler = () => Dispatcher.BeginInvoke(() =>
             {
                 ApplyTheme();
                 BuildThemeButtons();
                 BuildAccentButtons();
             });
+            ThemeEngine.ThemeChanged += themeHandler;
+            Closed += (_, _) => ThemeEngine.ThemeChanged -= themeHandler;
         }
 
         private void BuildThemeButtons()
@@ -275,8 +295,9 @@ namespace GrouvyaDesktop.Views
             LblPictureBlend.Foreground = fg;
             TxtPicturePath.Foreground = ThemeEngine.TextSecondaryBrush;
             TxtPicturePath.Text = string.IsNullOrWhiteSpace(ThemeEngine.BackgroundImagePath)
-                ? "No picture selected"
+                ? "Smart DE default wallpaper"
                 : Path.GetFileName(ThemeEngine.BackgroundImagePath);
+            UpdateWallpaperPreview();
             LblImageBlend.Foreground = fg;
             LblImageBlend.Text = $"Picture Blend: {ThemeEngine.BackgroundImageBlendPercent}%";
             LblTransparency.Foreground = fg;
@@ -287,16 +308,19 @@ namespace GrouvyaDesktop.Views
             ChkMonochromeIcons.Foreground = fg;
             ChkClassicRetroMode.Foreground = fg;
             ChkClassicRetroDark.Foreground = fg;
-            TxtTitle.Foreground = ThemeEngine.IsClassicRetroMode ? Brushes.Black : fg;
+            ChkSyncWindowsBgWithTheme.Foreground = fg;
+            TxtTitle.Foreground = ThemeEngine.IsClassicRetroMode && !ThemeEngine.IsClassicRetroDark ? Brushes.Black : fg;
+            var appVer = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version;
+            TxtAboutSub.Text = appVer != null ? $"Version {appVer.Major}.{appVer.Minor}.{appVer.Build}  ·  About Grouvya!" : "About Grouvya!";
             RootBorder.BorderThickness = new Thickness(classic ? 2 : 1);
-            RootBorder.CornerRadius = new CornerRadius(classic ? 10 : 16);
+            RootBorder.CornerRadius = new CornerRadius(classic ? 0 : 16);
             RootBorder.Effect = classic
                 ? ThemeEngine.CreateClassicShadowEffect()
                 : new System.Windows.Media.Effects.DropShadowEffect { Color = Colors.Black, BlurRadius = 24, ShadowDepth = 6, Opacity = 0.48 };
             HeaderStrip.Background = classic ? ThemeEngine.BrushFromHex("#74B9DA") : ThemeEngine.SurfaceBrush;
             HeaderStrip.BorderBrush = ThemeEngine.BorderBrush;
             HeaderStrip.BorderThickness = classic ? new Thickness(0, 0, 0, 2) : new Thickness(1);
-            HeaderStrip.CornerRadius = classic ? new CornerRadius(8, 8, 0, 0) : new CornerRadius(14);
+            HeaderStrip.CornerRadius = classic ? new CornerRadius(0) : new CornerRadius(14);
             HeaderStrip.Margin = classic ? new Thickness(-16, -16, -16, 14) : new Thickness(0, 0, 0, 14);
             HeaderStrip.Padding = classic ? new Thickness(16, 10, 16, 10) : new Thickness(14, 9, 14, 9);
             SidebarRail.BorderThickness = new Thickness(classic ? 2 : 1);
@@ -335,9 +359,44 @@ namespace GrouvyaDesktop.Views
             PreviewBar.BorderBrush = ThemeEngine.BorderBrush;
             PreviewTxtBrand.Foreground = fg;
             PreviewIconMenu.Source = ColorfulIconHelper.GetAppLogo();
-            PreviewIconSearch.Source = ColorfulIconHelper.GetIcon("search");
-            PreviewIconTerm.Source = ColorfulIconHelper.GetIcon("terminal");
+            PreviewIconSearch.Source = EmptyStateCard.GetIcon("fm-search.png");
+            PreviewIconTerm.Source = EmptyStateCard.GetIcon("fm-terminal.png");
             PreviewIconSettings.Source = ColorfulIconHelper.GetSettingsLogo();
+            IconNavThemes.Source = EmptyStateCard.GetIcon("fm-palette.png");
+            IconNavWallpaper.Source = EmptyStateCard.GetIcon("fm-pictures.png");
+            IconNavDesktop.Source = EmptyStateCard.GetIcon("fm-desktop.png");
+            IconNavWindows.Source = EmptyStateCard.GetIcon("fm-windows.png");
+            IconNavTray.Source = EmptyStateCard.GetIcon("fm-sliders.png");
+            IconNavScripts.Source = EmptyStateCard.GetIcon("fm-code.png");
+            IconNavAbout.Source = EmptyStateCard.GetIcon("fm-props.png");
+            IconAboutDonate.Source = EmptyStateCard.GetIcon("fm-heart.png");
+            IconAboutUpdates.Source = EmptyStateCard.GetIcon("fm-sync.png");
+            IconExportTheme.Source = EmptyStateCard.GetIcon("fm-export.png");
+            IconImportTheme.Source = EmptyStateCard.GetIcon("fm-import.png");
+            IconAddSnapRule.Source = EmptyStateCard.GetIcon("fm-plus.png");
+            IconRestoreShell.Source = EmptyStateCard.GetIcon("fm-restore.png");
+            IconCopyHealth.Source = EmptyStateCard.GetIcon("fm-copy.png");
+            IconTrayShowAll.Source = EmptyStateCard.GetIcon("fm-eye.png");
+            IconTrayHideAll.Source = EmptyStateCard.GetIcon("fm-eye-off.png");
+            IconTrayRefresh.Source = EmptyStateCard.GetIcon("fm-sync.png");
+            IconExportProfile.Source = EmptyStateCard.GetIcon("fm-export.png");
+            IconImportProfile.Source = EmptyStateCard.GetIcon("fm-import.png");
+            IconResetProfile.Source = EmptyStateCard.GetIcon("fm-restore.png");
+            IconRestartSmartDe.Source = EmptyStateCard.GetIcon("fm-sync.png");
+            IconApplyHotkeys.Source = EmptyStateCard.GetIcon("fm-check.png");
+            IconResetHotkeys.Source = EmptyStateCard.GetIcon("fm-restore.png");
+            IconSettingsDone.Source = EmptyStateCard.GetIcon("fm-check.png");
+            IconPresetMinimal.Source = EmptyStateCard.GetIcon("fm-windows.png");
+            IconPresetProd.Source = EmptyStateCard.GetIcon("fm-rocket.png");
+            IconClearPicture.Source = EmptyStateCard.GetIcon("fm-trash.png");
+            IconNextWallpaper.Source = EmptyStateCard.GetIcon("fm-next.png");
+            IconReloadWallpaper.Source = EmptyStateCard.GetIcon("fm-sync.png");
+            IconClearWallpaper.Source = EmptyStateCard.GetIcon("fm-trash.png");
+            IconRestoreWallpaper.Source = EmptyStateCard.GetIcon("fm-restore.png");
+            IconAddWindowRule.Source = EmptyStateCard.GetIcon("fm-plus.png");
+            IconAddScript.Source = EmptyStateCard.GetIcon("fm-plus.png");
+            IconAddSched.Source = EmptyStateCard.GetIcon("fm-clock.png");
+            IconAddSnip.Source = EmptyStateCard.GetIcon("fm-plus.png");
             PreviewAccentPill.Background = ThemeEngine.AccentOrThemeGradientBrush;
             PreviewTxtAccent.Foreground = ThemeEngine.ContrastOnAccentBrush;
             UpdateNavButtonsStyle();
@@ -381,7 +440,6 @@ namespace GrouvyaDesktop.Views
             TraySettingsBox.Background = ThemeEngine.SurfaceBrush;
             TraySettingsBox.BorderBrush = ThemeEngine.BorderBrush;
             ChkUseCustomColors.Foreground = fg;
-            ChkReplaceTaskbar.Foreground = fg;
             ChkReplaceExplorer.Foreground = fg;
             ChkWslSmartDeChrome.Foreground = fg;
             TxtWslConnectorStatus.Foreground = ThemeEngine.TextSecondaryBrush;
@@ -403,17 +461,12 @@ namespace GrouvyaDesktop.Views
             ChkWslGpuAcceleration.Foreground = fg;
             LblGpuPreference.Foreground = ThemeEngine.TextSecondaryBrush;
             TxtGpuPrefHint.Foreground = ThemeEngine.TextSecondaryBrush;
-            ChkStartWithWindows.Foreground = fg;
             LblWinService.Foreground = fg;
+            ChkStartWithWindows.Foreground = fg;
             TxtServiceStatus.Foreground = fg;
+            TxtShellRecoveryStatus.Foreground = fg;
+            TxtWatchdogDetail.Foreground = ThemeEngine.TextSecondaryBrush;
             TxtServiceHint.Foreground = ThemeEngine.TextSecondaryBrush;
-            TxtRestoreExitNote.Foreground = ThemeEngine.TextSecondaryBrush;
-            foreach (var b in new[] { BtnServiceInstall, BtnServiceUninstall })
-            {
-                b.Background = ThemeEngine.SurfaceBrush;
-                b.Foreground = fg;
-                b.BorderBrush = ThemeEngine.BorderBrush;
-            }
             ChkTopBarCpu.Foreground = fg;
             ChkTopBarRam.Foreground = fg;
             ChkTopBarNetSpeed.Foreground = fg;
@@ -447,7 +500,7 @@ namespace GrouvyaDesktop.Views
                 BtnPickSlideshowFolder, BtnNextWallpaper,
                 BtnExportTheme, BtnImportTheme,
                 BtnTrayShowAll, BtnTrayHideAll, BtnTrayRefresh,
-                BtnWinSettings, BtnControlPanel, BtnGodMode, BtnUserFolder, BtnExportProfile, BtnImportProfile, BtnOpenConfigDir, BtnResetProfile, BtnViewLog, BtnResetDesktopLayout, BtnRestartSmartDe, BtnRestoreExit })
+                BtnExportProfile, BtnImportProfile, BtnOpenConfigDir, BtnResetProfile, BtnViewLog, BtnResetDesktopLayout, BtnRestartSmartDe })
             {
                 b.Background = ThemeEngine.SurfaceBrush;
                 b.Foreground = fg;
@@ -457,19 +510,121 @@ namespace GrouvyaDesktop.Views
             BtnDone.Foreground = ThemeEngine.ContrastOnAccentBrush;
         }
 
-        private static string? PickColorHex(string initialHex)
+        private readonly System.Windows.Threading.DispatcherTimer _sliderSaveTimer = new() { Interval = TimeSpan.FromMilliseconds(300) };
+        private bool _sliderSavePending;
+
+        private void ScheduleSliderConfigSave()
         {
-            var c = ThemeEngine.ParseColor(initialHex);
-            using var dlg = new System.Windows.Forms.ColorDialog
+            if (!_sliderSavePending)
             {
-                FullOpen = true,
-                Color = System.Drawing.Color.FromArgb(c.R, c.G, c.B)
-            };
-            if (dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK)
-            {
-                return $"#{dlg.Color.R:X2}{dlg.Color.G:X2}{dlg.Color.B:X2}";
+                _sliderSavePending = true;
+                _sliderSaveTimer.Tick -= OnSliderSaveTimerTick;
+                _sliderSaveTimer.Tick += OnSliderSaveTimerTick;
             }
-            return null;
+            _sliderSaveTimer.Stop();
+            _sliderSaveTimer.Start();
+        }
+
+        private void OnSliderSaveTimerTick(object? sender, EventArgs e)
+        {
+            _sliderSaveTimer.Stop();
+            if (!_sliderSavePending) return;
+            _sliderSavePending = false;
+            ConfigService.Save();
+        }
+
+        private T RunWithModalDialog<T>(Func<T> action)
+        {
+            bool prevTopmost = Topmost;
+            Topmost = false;
+            try { return action(); }
+            finally
+            {
+                Topmost = prevTopmost;
+                try { Activate(); } catch { }
+            }
+        }
+
+        private string? PickColorHex(string initialHex)
+        {
+            string? picked = null;
+            var dlg = new Window
+            {
+                Title = "Choose color",
+                Width = 380,
+                Height = 252,
+                WindowStyle = WindowStyle.None,
+                AllowsTransparency = true,
+                Background = Brushes.Transparent,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                Owner = this,
+                Topmost = true
+            };
+            var card = new Border
+            {
+                Background = ThemeEngine.BlendedBgBrush,
+                BorderBrush = ThemeEngine.BorderBrush,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(ThemeEngine.IsClassicRetroMode ? 0 : 14),
+                Padding = new Thickness(16),
+                Effect = new System.Windows.Media.Effects.DropShadowEffect { Color = Colors.Black, BlurRadius = 22, ShadowDepth = 6, Opacity = 0.45 }
+            };
+            var stack = new StackPanel();
+            stack.Children.Add(new TextBlock { Text = "Choose color", FontSize = 15, FontWeight = FontWeights.Bold, Foreground = ThemeEngine.TextBrush, Margin = new Thickness(0, 0, 0, 10) });
+
+            var inputRow = new Grid { Margin = new Thickness(0, 0, 0, 10) };
+            inputRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            inputRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var swatch = new Border { Width = 34, Height = 32, CornerRadius = new CornerRadius(7), BorderBrush = ThemeEngine.BorderBrush, BorderThickness = new Thickness(1), Margin = new Thickness(0, 0, 10, 0) };
+            var tbHex = new TextBox
+            {
+                Text = initialHex,
+                FontFamily = new FontFamily("IBM Plex Mono, Cascadia Mono, Consolas"),
+                FontSize = 13,
+                Padding = new Thickness(10, 6, 10, 6),
+                Background = ThemeEngine.InputBrush,
+                Foreground = ThemeEngine.TextBrush,
+                CaretBrush = ThemeEngine.TextBrush,
+                BorderBrush = ThemeEngine.BorderBrush
+            };
+            void RefreshPreview() { try { swatch.Background = new SolidColorBrush(ThemeEngine.ParseColor(tbHex.Text.Trim())); } catch { } }
+            tbHex.TextChanged += (_, _) => RefreshPreview();
+            RefreshPreview();
+            Grid.SetColumn(tbHex, 1);
+            inputRow.Children.Add(swatch);
+            inputRow.Children.Add(tbHex);
+            stack.Children.Add(inputRow);
+
+            var paletteWrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 14) };
+            foreach (var hex in new[] { "#FFAD75", "#88DDC1", "#9EC8E1", "#CAB7F4", "#E3C980", "#FF938F", "#FAF7EF", "#B6B8B8", "#50392D", "#25282B", "#373B3F", "#191B1E" })
+            {
+                string h = hex;
+                var b = new Button { Width = 24, Height = 24, Margin = new Thickness(0, 0, 6, 6), Background = new SolidColorBrush(ThemeEngine.ParseColor(h)), BorderBrush = ThemeEngine.BorderBrush, BorderThickness = new Thickness(1), Cursor = Cursors.Hand, ToolTip = h };
+                b.Click += (_, _) => tbHex.Text = h;
+                paletteWrap.Children.Add(b);
+            }
+            stack.Children.Add(paletteWrap);
+
+            var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+            var cancelBtn = new Button { Content = EmptyStateCard.MakeIconText("Cancel", "fm-exit.png", 12, 5), Padding = new Thickness(14, 6, 14, 6), Margin = new Thickness(0, 0, 8, 0), Background = ThemeEngine.SurfaceBrush, Foreground = ThemeEngine.TextBrush, BorderBrush = ThemeEngine.BorderBrush, BorderThickness = new Thickness(1), Cursor = Cursors.Hand };
+            var applyBtn = new Button { Content = EmptyStateCard.MakeIconText("Apply", "fm-save.png", 12, 5), Padding = new Thickness(16, 6, 16, 6), Background = ThemeEngine.AccentBrush, Foreground = ThemeEngine.ContrastOnAccentBrush, BorderThickness = new Thickness(0), FontWeight = FontWeights.SemiBold, Cursor = Cursors.Hand };
+            cancelBtn.Click += (_, _) => dlg.Close();
+            applyBtn.Click += (_, _) =>
+            {
+                string val = tbHex.Text.Trim();
+                if (!val.StartsWith("#")) val = "#" + val;
+                if (System.Text.RegularExpressions.Regex.IsMatch(val, "^#[0-9a-fA-F]{6}$")) { picked = val.ToUpperInvariant(); dlg.Close(); }
+            };
+            tbHex.KeyDown += (_, ke) => { if (ke.Key == Key.Enter) applyBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); else if (ke.Key == Key.Escape) dlg.Close(); };
+            dlg.KeyDown += (_, ke) => { if (ke.Key == Key.Escape) dlg.Close(); };
+            btns.Children.Add(cancelBtn);
+            btns.Children.Add(applyBtn);
+            stack.Children.Add(btns);
+            card.Child = stack;
+            dlg.Content = card;
+            dlg.Loaded += (_, _) => { tbHex.Focus(); tbHex.SelectAll(); };
+            RunWithModalDialog(() => dlg.ShowDialog());
+            return picked;
         }
 
         private void ChkUseCustomColors_Changed(object sender, RoutedEventArgs e)
@@ -547,11 +702,41 @@ namespace GrouvyaDesktop.Views
                 Title = "Select Picture to Blend with UI",
                 Filter = "Images (*.png;*.jpg;*.jpeg;*.webp;*.bmp)|*.png;*.jpg;*.jpeg;*.webp;*.bmp|All files (*.*)|*.*"
             };
-            if (dlg.ShowDialog() == true)
+            if (RunWithModalDialog(() => dlg.ShowDialog(this)) == true)
             {
                 ConfigService.Current.BackgroundImagePath = dlg.FileName;
                 ConfigService.Save();
                 ThemeEngine.SetBackgroundPicture(dlg.FileName, ConfigService.Current.BackgroundImageBlendPercent);
+            }
+        }
+
+        private void UpdateWallpaperPreview()
+        {
+            string previewPath = ThemeEngine.BackgroundImagePath;
+            if (string.IsNullOrWhiteSpace(previewPath) || !File.Exists(previewPath))
+                previewPath = SmartDeDefaultWallpaperService.AssetPath;
+
+            try
+            {
+                if (!File.Exists(previewPath))
+                {
+                    ImgWallpaperPreview.Source = null;
+                    return;
+                }
+
+                var image = new BitmapImage();
+                image.BeginInit();
+                image.CacheOption = BitmapCacheOption.OnLoad;
+                image.DecodePixelWidth = 720;
+                image.UriSource = new Uri(previewPath, UriKind.Absolute);
+                image.EndInit();
+                image.Freeze();
+                ImgWallpaperPreview.Source = image;
+            }
+            catch (Exception ex)
+            {
+                ImgWallpaperPreview.Source = null;
+                AppLog.Write($"Wallpaper preview failed: {ex.Message}");
             }
         }
 
@@ -600,7 +785,7 @@ namespace GrouvyaDesktop.Views
             {
                 Description = "Select Wallpaper Slideshow Folder"
             };
-            if (dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK)
+            if (RunWithModalDialog(() => dlg.ShowDialog()) == System.Windows.Forms.DialogResult.OK)
             {
                 ConfigService.Current.SlideshowFolder = dlg.SelectedPath;
                 ConfigService.Current.EnableWallpaperSlideshow = true;
@@ -619,7 +804,7 @@ namespace GrouvyaDesktop.Views
             if (_initializing) return;
             int val = (int)Math.Round(e.NewValue);
             ConfigService.Current.BackgroundImageBlendPercent = val;
-            ConfigService.Save();
+            ScheduleSliderConfigSave();
             ThemeEngine.SetBackgroundPicture(null, val);
         }
 
@@ -628,17 +813,167 @@ namespace GrouvyaDesktop.Views
             if (_initializing) return;
             int val = (int)Math.Round(e.NewValue);
             ConfigService.Current.TransparencyPercent = val;
-            ConfigService.Save();
+            ScheduleSliderConfigSave();
             ThemeEngine.SetTheme(ThemeEngine.CurrentTheme, transparencyPercent: val);
         }
 
-        private void ChkReplaceTaskbar_Changed(object sender, RoutedEventArgs e)
+        private async void ChkWindowsShellIntegration_Changed(object sender, RoutedEventArgs e)
         {
             if (_initializing) return;
-            bool replace = ChkReplaceTaskbar.IsChecked == true;
-            ConfigService.Current.ReplaceWindowsTaskbar = replace;
-            ConfigService.Save();
-            Win32ShellService.SetWindowsTaskbarVisible(!replace);
+            try
+            {
+                bool enabled = ChkWindowsShellIntegration.IsChecked == true;
+                if (enabled && !await EnsureDesktopWatchdogAsync())
+                {
+                    _initializing = true;
+                    ChkWindowsShellIntegration.IsChecked = false;
+                    _initializing = false;
+                    return;
+                }
+
+                ConfigService.Current.UseWindowsShellIntegration = enabled;
+                ConfigService.Save();
+                ServiceManager.WriteSharedConfig();
+                ApplyWindowsShellIntegrationControlState();
+
+                if (enabled)
+                {
+                    ShellCompatService.EnsureWindowsShellAvailable();
+                    Win32ShellService.SetWindowsTaskbarVisible(false);
+                    WindowsShellSurfaceService.Start();
+                    WinKeyBlockService.SetEnabled(true);
+                }
+                else
+                {
+                    WindowsShellSurfaceService.Stop();
+                    Win32ShellService.SetWindowsTaskbarVisible(true);
+                    WinKeyBlockService.ApplyFromConfig();
+                }
+                RefreshServiceStatusUi();
+            }
+            catch (Exception ex)
+            {
+                AppLog.Write($"Settings: ChkWindowsShellIntegration_Changed failed: {ex}");
+                NotificationService.AddToast("Desktop Mode", "Toggle Failed", ex.Message);
+            }
+        }
+
+        private async System.Threading.Tasks.Task<bool> EnsureDesktopWatchdogAsync()
+        {
+            SmartDeServiceState state = ServiceManager.GetState();
+            if (state == SmartDeServiceState.Running) return true;
+            if (state != SmartDeServiceState.NotInstalled && state != SmartDeServiceState.Stopped)
+            {
+                EmberMessageDialog.Show(this,
+                    $"The Smart DE watchdog service is {state} and cannot be verified as running. Desktop mode was not enabled.",
+                    "Crash recovery unavailable", MessageBoxButton.OK, MessageBoxImage.Warning, origin: "Settings");
+                return false;
+            }
+
+            bool install = state == SmartDeServiceState.NotInstalled;
+            string operation = install ? "install and start" : "start";
+            var answer = EmberMessageDialog.Show(this,
+                $"Smart DE needs its watchdog service to restore the Windows taskbar and restart the desktop after a crash. {operation} it now? Administrator approval may be required.",
+                "Enable Smart DE desktop", MessageBoxButton.YesNo, MessageBoxImage.Question, origin: "Settings");
+            if (answer != MessageBoxResult.Yes) return false;
+
+            ServiceManager.WriteSharedConfig();
+            if (ServiceManager.IsAdministrator())
+            {
+                if (install)
+                {
+                    var installed = ServiceManager.Install();
+                    if (!installed.Ok)
+                    {
+                        EmberMessageDialog.Show(this, installed.Error, "Watchdog installation failed", MessageBoxButton.OK, MessageBoxImage.Warning, origin: "Settings");
+                        return false;
+                    }
+                }
+                var started = ServiceManager.Start();
+                if (!started.Ok)
+                {
+                    EmberMessageDialog.Show(this, started.Error, "Watchdog start failed", MessageBoxButton.OK, MessageBoxImage.Warning, origin: "Settings");
+                    return false;
+                }
+            }
+            else if (!ServiceManager.RunElevatedMode(install ? "--install-service" : "--start-service"))
+            {
+                NotificationService.AddToast("Windows Service", "Action cancelled", "Administrator approval was cancelled, so desktop mode was not enabled.");
+                return false;
+            }
+
+            for (int i = 0; i < 15; i++)
+            {
+                await System.Threading.Tasks.Task.Delay(1000);
+                state = ServiceManager.GetState();
+                if (state == SmartDeServiceState.Running) return true;
+                if (state == SmartDeServiceState.NotInstalled) break;
+            }
+
+            EmberMessageDialog.Show(this,
+                "The Smart DE watchdog did not start. Desktop mode was left disabled so the Windows taskbar stays recoverable.",
+                "Crash recovery unavailable", MessageBoxButton.OK, MessageBoxImage.Warning, origin: "Settings");
+            return false;
+        }
+
+        private void ApplyWindowsShellIntegrationControlState()
+        {
+            bool integrated = ConfigService.Current.UseWindowsShellIntegration;
+            ChkBlockWinKey.IsEnabled = !integrated;
+            ChkBlockWinKey.ToolTip = integrated
+                ? "Solo Windows-key presses open Smart DE Start; Win+key shortcuts still pass through."
+                : null;
+        }
+
+        public void RefreshDesktopReplacementState()
+        {
+            bool wasInitializing = _initializing;
+            try
+            {
+                _initializing = true;
+                ChkWindowsShellIntegration.IsChecked = ConfigService.Current.UseWindowsShellIntegration;
+            }
+            finally { _initializing = wasInitializing; }
+            ApplyWindowsShellIntegrationControlState();
+            RefreshServiceStatusUi();
+        }
+
+        private void BtnRestoreWindowsShell_Click(object sender, RoutedEventArgs e)
+        {
+            if (!ConfigService.Current.UseWindowsShellIntegration) return;
+            var answer = EmberMessageDialog.Show(this,
+                "Turn off Smart DE desktop mode and restore the Windows desktop, taskbar, and Start menu now?",
+                "Restore Windows shell", MessageBoxButton.YesNo, MessageBoxImage.Question, origin: "Settings");
+            if (answer != MessageBoxResult.Yes) return;
+            ChkWindowsShellIntegration.IsChecked = false;
+        }
+
+        private void BtnCopyHealthSummary_Click(object sender, RoutedEventArgs e)
+        {
+            string summary = BuildHealthSummary();
+            ClipboardService.CopyToClipboard(summary);
+            NotificationService.AddToast("Smart DE Health", "Summary Copied", "The current recovery and settings status is on the clipboard.");
+        }
+
+        private static string BuildHealthSummary()
+        {
+            string uptime = "unknown";
+            try
+            {
+                using var process = Process.GetCurrentProcess();
+                TimeSpan duration = DateTime.Now - process.StartTime;
+                uptime = duration.TotalDays >= 1
+                    ? $"{(int)duration.TotalDays}d {duration:hh\\:mm\\:ss}"
+                    : duration.ToString(@"hh\:mm\:ss");
+            }
+            catch { }
+
+            string configState = ConfigService.IsReadOnlyDueToNewerVersion
+                ? "read-only; settings were created by a newer app version"
+                : ConfigService.LastSaveError == null
+                ? (File.Exists(ConfigService.LastKnownGoodBackupPath) ? "saved; backup available" : "saved; no backup yet")
+                : $"save error: {ConfigService.LastSaveError}";
+            return $"Smart DE {typeof(SettingsWindow).Assembly.GetName().Version} | Session uptime: {uptime} | Watchdog: {ServiceManager.GetState()} | Settings: {configState} | Last logged startup exception: {StartupCrashLog.GetLatestCrashSummary()}";
         }
 
         private void ChkReplaceExplorer_Changed(object sender, RoutedEventArgs e)
@@ -653,11 +988,6 @@ namespace GrouvyaDesktop.Views
                 replace
                     ? "Folders and drives now open in Smart DE Files."
                     : "Standard Windows Explorer has been restored.");
-        }
-
-        private void BtnOpenFileManager_Click(object sender, RoutedEventArgs e)
-        {
-            (System.Windows.Application.Current as App)?.OpenFileManager();
         }
 
         private void ChkWslSmartDeChrome_Changed(object sender, RoutedEventArgs e)
@@ -784,22 +1114,75 @@ namespace GrouvyaDesktop.Views
             ConfigService.Save();
             // Live toggle: the low-level hook is installed/removed right
             // away, no restart (WinKeyBlockService).
-            WinKeyBlockService.SetEnabled(ConfigService.Current.BlockWinKeyMenu);
+            WinKeyBlockService.SetEnabled(
+                ConfigService.Current.BlockWinKeyMenu || ConfigService.Current.UseWindowsShellIntegration);
         }
 
-        // 19.8.4 — the shell-service UI that used to live here
-        // (SyncShellServiceUiState, ChkRunAsShellService_Changed,
-        // BtnRollbackShell_Click, PerformRollback,
-        // ChkServiceKeepRunning_Changed) was DELETED with shell mode
-        // itself: there is no shell toggle and no rollback anymore.
-        // 19.8.6 — one taskbar rule is back, at Nia's request:
-        // "Restore Windows Taskbar & Exit" (BtnRestoreExit) is
-        // disabled while the service is INSTALLED. RefreshServiceStatusUi
-        // below manages its state (it runs on Settings open and after
-        // every install/uninstall action, so the flip is live), and
-        // the click handler routes through
-        // App.RequestRestoreTaskbarShutdown(), which refuses at the
-        // action level even if the button were somehow enabled.
+        private void ChkStartWithWindows_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_initializing) return;
+            bool enabled = ChkStartWithWindows.IsChecked == true;
+            SmartDeServiceState state = ServiceManager.GetState();
+
+            if (!enabled && App.IsDesktopReplacementActive())
+            {
+                _initializing = true;
+                ChkStartWithWindows.IsChecked = true;
+                _initializing = false;
+                EmberMessageDialog.Show(this,
+                    "Turn off Smart DE desktop mode before removing the watchdog that protects it from crashes.",
+                    "Desktop mode is active", MessageBoxButton.OK, MessageBoxImage.Information, origin: "Settings");
+                return;
+            }
+
+            if (!enabled)
+            {
+                if (state == SmartDeServiceState.NotInstalled &&
+                    (ConfigService.Current.StartWithWindows || Win32ShellService.HasLegacyStartWithWindows()))
+                {
+                    Win32ShellService.ClearLegacyStartWithWindows();
+                    ConfigService.Current.StartWithWindows = false;
+                    ConfigService.Save();
+                    RefreshServiceStatusUi();
+                    return;
+                }
+                var answer = EmberMessageDialog.Show(this,
+                    "Stop starting Smart DE with Windows and remove its crash recovery service?",
+                    "Disable startup and crash recovery", MessageBoxButton.YesNo, MessageBoxImage.Question, origin: "Settings", isDanger: true);
+                if (answer != MessageBoxResult.Yes)
+                {
+                    _initializing = true;
+                    ChkStartWithWindows.IsChecked = true;
+                    _initializing = false;
+                    return;
+                }
+                RunServiceAction("--uninstall-service", () => ServiceManager.Uninstall(), "uninstall");
+                return;
+            }
+
+            ServiceManager.WriteSharedConfig();
+            if (state == SmartDeServiceState.NotInstalled)
+            {
+                RunServiceAction("--install-service", () =>
+                {
+                    var installed = ServiceManager.Install();
+                    return installed.Ok ? ServiceManager.Start() : installed;
+                }, "install");
+            }
+            else if (state == SmartDeServiceState.Stopped)
+            {
+                RunServiceAction("--start-service", () => ServiceManager.Start(), "start");
+            }
+            else if (state != SmartDeServiceState.Running && state != SmartDeServiceState.StartPending)
+            {
+                _initializing = true;
+                ChkStartWithWindows.IsChecked = false;
+                _initializing = false;
+                EmberMessageDialog.Show(this,
+                    $"The watchdog service is {state}. Startup was not changed.",
+                    "Startup unavailable", MessageBoxButton.OK, MessageBoxImage.Warning, origin: "Settings");
+            }
+        }
 
         private void RefreshServiceStatusUi()
         {
@@ -816,72 +1199,86 @@ namespace GrouvyaDesktop.Views
                     SmartDeServiceState.Paused => "Installed — Paused",
                     _ => "Unknown"
                 };
-                bool installed = state != SmartDeServiceState.NotInstalled;
-                BtnServiceInstall.IsEnabled = !installed;
-                BtnServiceUninstall.IsEnabled = installed;
-                // 19.8.6 (Nia's rule): "Restore Windows Taskbar &
-                // Exit" is disabled while the service is installed.
-                // Same installed definition as ServiceManager.IsInstalled().
-                BtnRestoreExit.IsEnabled = !installed;
-                BtnRestoreExit.Opacity = installed ? 0.5 : 1.0;
-                BtnRestoreExit.ToolTip = installed
-                    ? "Disabled while the Smart DE service is installed. Uninstall the service to use this."
+                bool desktopMode = App.IsDesktopReplacementActive();
+                TxtShellRecoveryStatus.Text = desktopMode
+                    ? state == SmartDeServiceState.Running
+                        ? "Smart DE desktop is active. The watchdog is running and can restore Windows surfaces after a crash."
+                        : "Smart DE desktop mode is active, but watchdog recovery is unavailable. Restore Windows now."
+                    : "Windows desktop, taskbar, and Start menu are active.";
+                TxtWatchdogDetail.Text = ServiceManager.GetRecentRestartHistory(3);
+                TxtHealthSummary.Text = BuildHealthSummary();
+                BtnRestoreWindowsShell.IsEnabled = desktopMode;
+                bool legacyStartup = state == SmartDeServiceState.NotInstalled && Win32ShellService.HasLegacyStartWithWindows();
+                if (state != SmartDeServiceState.NotInstalled &&
+                    (ConfigService.Current.StartWithWindows || Win32ShellService.HasLegacyStartWithWindows()))
+                {
+                    Win32ShellService.ClearLegacyStartWithWindows();
+                    ConfigService.Current.StartWithWindows = false;
+                    ConfigService.Save();
+                }
+                if (legacyStartup)
+                    TxtServiceStatus.Text = "Service status: Legacy startup only (no crash recovery)";
+                TxtServiceStatus.Foreground = legacyStartup
+                    ? ThemeEngine.WarningBrush
+                    : state switch
+                    {
+                        SmartDeServiceState.Running => ThemeEngine.SuccessBrush,
+                        SmartDeServiceState.StartPending or SmartDeServiceState.StopPending or SmartDeServiceState.Paused => ThemeEngine.WarningBrush,
+                        SmartDeServiceState.Stopped => ThemeEngine.DangerBrush,
+                        _ => ThemeEngine.TextSecondaryBrush
+                    };
+                bool wasInitializing = _initializing;
+                try
+                {
+                    _initializing = true;
+                    ChkStartWithWindows.IsChecked = legacyStartup || state == SmartDeServiceState.Running || state == SmartDeServiceState.StartPending;
+                }
+                finally { _initializing = wasInitializing; }
+                ChkStartWithWindows.IsEnabled = !desktopMode &&
+                    state is SmartDeServiceState.NotInstalled or SmartDeServiceState.Stopped or SmartDeServiceState.Running;
+                ChkStartWithWindows.ToolTip = desktopMode
+                    ? "Required for desktop mode crash recovery. Turn off desktop mode before uninstalling the watchdog."
                     : null;
-                TxtRestoreExitNote.Visibility = installed ? Visibility.Visible : Visibility.Collapsed;
             }
             catch { TxtServiceStatus.Text = "Service status: Unknown"; }
         }
 
         private async void RunServiceAction(string modeArg, Func<(bool Ok, string Error)> direct, string actionName)
         {
-            if (ServiceManager.IsAdministrator())
+            try
             {
-                var (ok, err) = direct();
-                if (!ok)
-                    MessageBox.Show(err, $"Service {actionName} failed", MessageBoxButton.OK, MessageBoxImage.Warning);
-            }
-            else
-            {
-                // Not elevated: the action runs in an elevated copy of the exe
-                // (Program.Main handles the mode argument). Approve the UAC prompt.
-                if (!ServiceManager.RunElevatedMode(modeArg))
+                if (ServiceManager.IsAdministrator())
                 {
-                    NotificationService.AddToast("Windows Service", "Action cancelled",
-                        "The administrator (UAC) prompt was cancelled, so nothing changed.");
-                    RefreshServiceStatusUi();
-                    return;
+                    var (ok, err) = direct();
+                    if (!ok)
+                        EmberMessageDialog.Show(this, err, $"Service {actionName} failed", MessageBoxButton.OK, MessageBoxImage.Warning, origin: "Settings");
                 }
-                NotificationService.AddToast("Windows Service", "Approve the UAC prompt",
-                    $"An elevated copy of Smart DE is performing: {actionName}.");
+                else
+                {
+                    // Not elevated: the action runs in an elevated copy of the exe
+                    // (Program.Main handles the mode argument). Approve the UAC prompt.
+                    if (!ServiceManager.RunElevatedMode(modeArg))
+                    {
+                        NotificationService.AddToast("Windows Service", "Action cancelled",
+                            "The administrator (UAC) prompt was cancelled, so nothing changed.");
+                        RefreshServiceStatusUi();
+                        return;
+                    }
+                    NotificationService.AddToast("Windows Service", "Approve the UAC prompt",
+                        $"An elevated copy of Smart DE is performing: {actionName}.");
+                }
+                // The elevated process may take a moment — poll the status a few times.
+                for (int i = 0; i < 8; i++)
+                {
+                    await System.Threading.Tasks.Task.Delay(1200);
+                    RefreshServiceStatusUi();
+                }
             }
-            // The elevated process may take a moment — poll the status a few times.
-            for (int i = 0; i < 8; i++)
+            catch (Exception ex)
             {
-                await System.Threading.Tasks.Task.Delay(1200);
-                RefreshServiceStatusUi();
+                AppLog.Write($"Settings: RunServiceAction({actionName}) failed: {ex}");
+                NotificationService.AddToast("Windows Service", $"{actionName} Failed", ex.Message);
             }
-        }
-
-        private void BtnServiceInstall_Click(object sender, RoutedEventArgs e)
-        {
-            // Write the shared config from THIS process first (it holds the
-            // user's real settings); the elevated copy only creates it if missing.
-            ServiceManager.WriteSharedConfig();
-            RunServiceAction("--install-service", () =>
-            {
-                var r = ServiceManager.Install();
-                if (r.Ok) ServiceManager.Start();
-                return r;
-            }, "install");
-        }
-
-        private void BtnServiceUninstall_Click(object sender, RoutedEventArgs e)
-        {
-            var res = MessageBox.Show(
-                "Remove the Smart DE service? Smart DE will no longer start automatically when you sign in.",
-                "Uninstall Windows Service", MessageBoxButton.YesNo, MessageBoxImage.Question);
-            if (res != MessageBoxResult.Yes) return;
-            RunServiceAction("--uninstall-service", () => ServiceManager.Uninstall(), "uninstall");
         }
 
         private void ChkShowDesktopIcons_Changed(object sender, RoutedEventArgs e)
@@ -916,8 +1313,8 @@ namespace GrouvyaDesktop.Views
         // ── 19.9.0 (item D): icon tint ────────────────────────────────
         private static readonly (string Name, string Hex)[] IconTintPresets =
         {
-            ("Violet", "#7C3AED"), ("Sky", "#38BDF8"), ("Emerald", "#34D399"),
-            ("Amber", "#F59E0B"), ("Rose", "#F43F5E"), ("Cyan", "#22D3EE")
+            ("Ember", "#FFAD75"), ("Mint", "#88DDC1"), ("Sky", "#9EC8E1"),
+            ("Lavender", "#CAB7F4"), ("Sand", "#E3C980"), ("Coral", "#FF938F")
         };
 
         private void BuildIconTintSwatches()
@@ -972,7 +1369,7 @@ namespace GrouvyaDesktop.Views
             LblIconTintStrength.Text = $"Strength: {v}%";
             if (ConfigService.Current.IconTintStrength == v) return;
             ConfigService.Current.IconTintStrength = v;
-            ConfigService.Save();
+            ScheduleSliderConfigSave();
             IconTintHelper.Invalidate();
             IconTintChanged?.Invoke();
         }
@@ -1011,6 +1408,11 @@ namespace GrouvyaDesktop.Views
             string tm = TxtSchedTime.Text.Trim();
             string cmd = TxtSchedCmd.Text.Trim();
             if (string.IsNullOrEmpty(tm) || string.IsNullOrEmpty(cmd)) return;
+            if (ConfigService.Current.ScheduledTasks.Count >= 32)
+            {
+                NotificationService.AddToast("Scheduled Tasks", "Task Limit Reached", "Remove a scheduled task before adding another.");
+                return;
+            }
             ConfigService.Current.ScheduledTasks.Add(new Models.ScheduledTaskItem { TimeHHmm = tm, Command = cmd });
             ConfigService.Save();
             TxtSchedCmd.Text = "";
@@ -1021,16 +1423,44 @@ namespace GrouvyaDesktop.Views
         private void RenderScheduledTasks()
         {
             SchedListPanel.Children.Clear();
-            foreach (var t in ConfigService.Current.ScheduledTasks.ToList())
+            var tasks = ConfigService.Current.ScheduledTasks.ToList();
+            if (tasks.Count == 0)
+            {
+                SchedListPanel.Children.Add(EmptyStateCard.Create(
+                    "No scheduled tasks",
+                    "Add a time and command above to automate daily tasks.",
+                    "⏱",
+                    new Thickness(0, 4, 0, 4)));
+                return;
+            }
+            foreach (var t in tasks)
             {
                 var captured = t;
                 var row = new Grid { Margin = new Thickness(0, 2, 0, 2) };
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                row.Children.Add(new TextBlock { Text = $"{captured.TimeHHmm}  →  {captured.Command}", FontSize = 11.5, Foreground = ThemeEngine.TextBrush, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
-                var del = new Button { Content = "✕", Padding = new Thickness(6, 2, 6, 2), Background = ThemeEngine.SurfaceBrush, Foreground = ThemeEngine.TextBrush, BorderBrush = ThemeEngine.BorderBrush, BorderThickness = new Thickness(1), Cursor = Cursors.Hand };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                row.Children.Add(new TextBlock { Text = captured.RequiresApproval ? $"Paused import · {captured.TimeHHmm}  →  {captured.Command}" : $"{captured.TimeHHmm}  →  {captured.Command}", FontSize = 11.5, Foreground = captured.RequiresApproval ? ThemeEngine.WarningBrush : ThemeEngine.TextBrush, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
+                if (captured.RequiresApproval)
+                {
+                    var approve = new Button { Content = EmptyStateCard.MakeIconText("Review", "fm-preview.png", 11, 4), Padding = new Thickness(6, 2, 6, 2), Margin = new Thickness(3, 0, 3, 0), Background = ThemeEngine.SurfaceBrush, Foreground = ThemeEngine.AccentBrush, BorderBrush = ThemeEngine.BorderBrush, BorderThickness = new Thickness(1), Cursor = Cursors.Hand };
+                    approve.Click += (_, _) =>
+                    {
+                        string commandPreview = captured.Command.Length > 1800 ? captured.Command[..1800] + "…" : captured.Command;
+                        var answer = EmberMessageDialog.Show(this,
+                            $"This imported PowerShell command will run as your Windows user every day at {captured.TimeHHmm}. Only allow commands you trust.\n\n{commandPreview}\n\nEnable this scheduled command?",
+                            "Review Imported Scheduled Command", MessageBoxButton.YesNo, MessageBoxImage.Warning, origin: "Scripts & hotkeys");
+                        if (answer != MessageBoxResult.Yes) return;
+                        captured.RequiresApproval = false;
+                        ConfigService.Save();
+                        RenderScheduledTasks();
+                    };
+                    Grid.SetColumn(approve, 1);
+                    row.Children.Add(approve);
+                }
+                var del = new Button { Content = EmptyStateCard.MakeIcon("fm-trash.png", 11), Padding = new Thickness(6, 3, 6, 3), Background = ThemeEngine.SurfaceBrush, Foreground = ThemeEngine.TextBrush, BorderBrush = ThemeEngine.BorderBrush, BorderThickness = new Thickness(1), Cursor = Cursors.Hand, ToolTip = "Delete task" };
                 del.Click += (_, _) => { ConfigService.Current.ScheduledTasks.Remove(captured); ConfigService.Save(); RenderScheduledTasks(); };
-                Grid.SetColumn(del, 1);
+                Grid.SetColumn(del, 2);
                 row.Children.Add(del);
                 SchedListPanel.Children.Add(row);
             }
@@ -1058,7 +1488,7 @@ namespace GrouvyaDesktop.Views
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 row.Children.Add(new TextBlock { Text = $"{kv.Key}  →  {kv.Value}", FontSize = 11.5, Foreground = ThemeEngine.TextBrush, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
-                var del = new Button { Content = "✕", Padding = new Thickness(6, 2, 6, 2), Background = ThemeEngine.SurfaceBrush, Foreground = ThemeEngine.TextBrush, BorderBrush = ThemeEngine.BorderBrush, BorderThickness = new Thickness(1), Cursor = Cursors.Hand };
+                var del = new Button { Content = EmptyStateCard.MakeIcon("fm-trash.png", 11), Padding = new Thickness(6, 3, 6, 3), Background = ThemeEngine.SurfaceBrush, Foreground = ThemeEngine.TextBrush, BorderBrush = ThemeEngine.BorderBrush, BorderThickness = new Thickness(1), Cursor = Cursors.Hand, ToolTip = "Delete snippet" };
                 del.Click += (_, _) => { ConfigService.Current.TextSnippets.Remove(keyCopy); ConfigService.Save(); RenderTextSnippets(); };
                 Grid.SetColumn(del, 1);
                 row.Children.Add(del);
@@ -1155,6 +1585,68 @@ namespace GrouvyaDesktop.Views
             viewer.Activate();
         }
 
+        private void BtnExportDiagnostics_Click(object sender, RoutedEventArgs e)
+        {
+            var consent = EmberMessageDialog.Show(this,
+                "The ZIP includes Smart DE app and watchdog logs plus basic version, Windows, shell, and display status. Logs can contain local file paths and app names. Settings and credentials are not included. Continue?",
+                "Export Smart DE diagnostics", MessageBoxButton.YesNo, MessageBoxImage.Information, origin: "Settings");
+            if (consent != MessageBoxResult.Yes) return;
+
+            var dialog = new SaveFileDialog
+            {
+                Title = "Save Smart DE diagnostics",
+                FileName = $"SmartDE-Diagnostics-{DateTime.Now:yyyyMMdd-HHmmss}.zip",
+                DefaultExt = ".zip",
+                Filter = "ZIP archive (*.zip)|*.zip"
+            };
+            if (RunWithModalDialog(() => dialog.ShowDialog(this)) != true) return;
+
+            try
+            {
+                if (File.Exists(dialog.FileName))
+                    File.Delete(dialog.FileName);
+                using var archive = ZipFile.Open(dialog.FileName, ZipArchiveMode.Create);
+                string appLogPath = Path.Combine(UserDataPaths.RoamingAppData, "GrouvyaDesktop", "app.log");
+                var logWarnings = new List<string>();
+                try { AddDiagnosticFile(archive, appLogPath, "app.log"); }
+                catch (Exception ex) { logWarnings.Add($"Could not include app.log: {ex.Message}"); }
+                try { AddDiagnosticFile(archive, ServiceManager.ServiceLogPath, "service.log"); }
+                catch (Exception ex) { logWarnings.Add($"Could not include service.log: {ex.Message}"); }
+                var info = archive.CreateEntry("diagnostics.txt");
+                using (var writer = new StreamWriter(info.Open()))
+                {
+                    writer.WriteLine($"Smart DE version: {typeof(SettingsWindow).Assembly.GetName().Version}");
+                    writer.WriteLine($"Windows: {RuntimeInformation.OSDescription}");
+                    writer.WriteLine($"Process architecture: {RuntimeInformation.ProcessArchitecture}");
+                    writer.WriteLine($"Collected UTC: {DateTime.UtcNow:O}");
+                    writer.WriteLine($"Desktop integration active: {App.IsDesktopReplacementActive()}");
+                    writer.WriteLine($"Watchdog state: {ServiceManager.GetState()}");
+                    writer.WriteLine($"Windows high contrast: {ThemeEngine.IsSystemHighContrast}");
+                    writer.WriteLine($"Display count: {System.Windows.Forms.Screen.AllScreens.Length}");
+                    writer.WriteLine($"Health summary: {BuildHealthSummary()}");
+                    writer.WriteLine($"Settings schema version: {ConfigService.Current.ConfigSchemaVersion}");
+                    writer.WriteLine($"Last-known-good settings backup: {File.Exists(ConfigService.LastKnownGoodBackupPath)}");
+                    writer.WriteLine($"Recent watchdog recovery: {ServiceManager.GetRecentRestartHistory()}");
+                    foreach (string warning in logWarnings) writer.WriteLine(warning);
+                }
+                EmberMessageDialog.Show(this, "Diagnostics were exported. Review the ZIP before sharing it.",
+                    "Diagnostics exported", MessageBoxButton.OK, MessageBoxImage.Information, origin: "Settings");
+            }
+            catch (Exception ex)
+            {
+                EmberMessageDialog.Show(this, ex.Message, "Diagnostics export failed", MessageBoxButton.OK, MessageBoxImage.Warning, origin: "Settings");
+                AppLog.Write($"Diagnostics export failed: {ex}");
+            }
+        }
+
+        private static void AddDiagnosticFile(ZipArchive archive, string sourcePath, string entryName)
+        {
+            if (!File.Exists(sourcePath)) return;
+            using var source = new FileStream(sourcePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var destination = archive.CreateEntry(entryName, CompressionLevel.Optimal).Open();
+            source.CopyTo(destination);
+        }
+
         private void BtnResetDesktopLayout_Click(object sender, RoutedEventArgs e)
         {
             ConfigService.Current.DesktopIconPositions.Clear();
@@ -1209,13 +1701,13 @@ namespace GrouvyaDesktop.Views
         private class ThemePackDto
         {
             public string ThemeName { get; set; } = "Dark";
-            public string AccentColor { get; set; } = "#6200ea";
+            public string AccentColor { get; set; } = "#FFAD75";
             public int TransparencyPercent { get; set; } = 15;
             public bool UseCustomColors { get; set; }
-            public string CustomBgHex { get; set; } = "#1e1e2d";
-            public string CustomSurfaceHex { get; set; } = "#2d2d3d";
-            public string CustomTextHex { get; set; } = "#ffffff";
-            public string CustomBorderHex { get; set; } = "#3d3d3d";
+            public string CustomBgHex { get; set; } = "#191B1E";
+            public string CustomSurfaceHex { get; set; } = "#25282B";
+            public string CustomTextHex { get; set; } = "#FAF7EF";
+            public string CustomBorderHex { get; set; } = "#373B3F";
             public string BackgroundImagePath { get; set; } = "";
             public int BackgroundImageBlendPercent { get; set; } = 35;
         }
@@ -1228,22 +1720,30 @@ namespace GrouvyaDesktop.Views
                 Filter = "Grouvya Theme (*.grouvyatheme)|*.grouvyatheme",
                 FileName = $"{ConfigService.Current.ThemeName}.grouvyatheme"
             };
-            if (dlg.ShowDialog() == true)
+            if (RunWithModalDialog(() => dlg.ShowDialog(this)) == true)
             {
-                var dto = new ThemePackDto
+                try
                 {
-                    ThemeName = ConfigService.Current.ThemeName,
-                    AccentColor = ConfigService.Current.AccentColor,
-                    TransparencyPercent = ConfigService.Current.TransparencyPercent,
-                    UseCustomColors = ConfigService.Current.UseCustomColors,
-                    CustomBgHex = ConfigService.Current.CustomBgHex,
-                    CustomSurfaceHex = ConfigService.Current.CustomSurfaceHex,
-                    CustomTextHex = ConfigService.Current.CustomTextHex,
-                    CustomBorderHex = ConfigService.Current.CustomBorderHex,
-                    BackgroundImagePath = ConfigService.Current.BackgroundImagePath,
-                    BackgroundImageBlendPercent = ConfigService.Current.BackgroundImageBlendPercent
-                };
-                File.WriteAllText(dlg.FileName, System.Text.Json.JsonSerializer.Serialize(dto, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+                    var dto = new ThemePackDto
+                    {
+                        ThemeName = ConfigService.Current.ThemeName,
+                        AccentColor = ConfigService.Current.AccentColor,
+                        TransparencyPercent = ConfigService.Current.TransparencyPercent,
+                        UseCustomColors = ConfigService.Current.UseCustomColors,
+                        CustomBgHex = ConfigService.Current.CustomBgHex,
+                        CustomSurfaceHex = ConfigService.Current.CustomSurfaceHex,
+                        CustomTextHex = ConfigService.Current.CustomTextHex,
+                        CustomBorderHex = ConfigService.Current.CustomBorderHex,
+                        BackgroundImagePath = ConfigService.Current.BackgroundImagePath,
+                        BackgroundImageBlendPercent = ConfigService.Current.BackgroundImageBlendPercent
+                    };
+                    File.WriteAllText(dlg.FileName, System.Text.Json.JsonSerializer.Serialize(dto, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+                    NotificationService.AddToast("Theme Pack", "Exported", Path.GetFileName(dlg.FileName));
+                }
+                catch (Exception ex)
+                {
+                    EmberMessageDialog.Show(this, ex.Message, "Theme Export Failed", MessageBoxButton.OK, MessageBoxImage.Warning, origin: "Themes & Colors");
+                }
             }
         }
 
@@ -1254,7 +1754,7 @@ namespace GrouvyaDesktop.Views
                 Title = "Import GrouvyaDesktop Theme Pack",
                 Filter = "Grouvya Theme (*.grouvyatheme;*.json)|*.grouvyatheme;*.json"
             };
-            if (dlg.ShowDialog() == true)
+            if (RunWithModalDialog(() => dlg.ShowDialog(this)) == true)
             {
                 try
                 {
@@ -1278,15 +1778,6 @@ namespace GrouvyaDesktop.Views
                 }
                 catch { }
             }
-        }
-
-        private void ChkStartWithWindows_Changed(object sender, RoutedEventArgs e)
-        {
-            if (_initializing) return;
-            bool enabled = ChkStartWithWindows.IsChecked == true;
-            ConfigService.Current.StartWithWindows = enabled;
-            ConfigService.Save();
-            Win32ShellService.SetStartWithWindows(enabled);
         }
 
         private void ChkDockPrefs_Changed(object sender, RoutedEventArgs e)
@@ -1706,46 +2197,153 @@ namespace GrouvyaDesktop.Views
             NotificationService.AddToast("Hotkeys", "Defaults Restored", "Global hotkeys reset to defaults.");
         }
 
-        private void BtnWinSettings_Click(object sender, RoutedEventArgs e) => Win32ShellService.OpenWindowsSettings();
 
         private void TxtSettingsSearch_TextChanged(object sender, TextChangedEventArgs e)
         {
             string q = TxtSettingsSearch.Text?.Trim() ?? "";
             TxtSettingsSearchPlaceholder.Visibility = string.IsNullOrEmpty(TxtSettingsSearch.Text) ? Visibility.Visible : Visibility.Collapsed;
-            if (q.Length < 2) return;
+            if (q.Length < 2)
+            {
+                _settingsSearchDebounce.Stop();
+                _settingsSearchHits.Clear();
+                LstSettingsSearchResults.ItemsSource = null;
+                SettingsSearchPopup.IsOpen = false;
+                return;
+            }
+            _settingsSearchDebounce.Stop();
+            _settingsSearchDebounce.Start();
+        }
+
+        private void SearchSettings(string query)
+        {
+            if (query.Length < 2) return;
+            var searchTimer = System.Diagnostics.Stopwatch.StartNew();
+            _settingsSearchIndex ??= BuildSettingsSearchIndex();
+            _settingsSearchHits.Clear();
+            _settingsSearchHits.AddRange(_settingsSearchIndex
+                .Where(hit => hit.SearchText.Contains(query, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(hit => hit.Label.StartsWith(query, StringComparison.OrdinalIgnoreCase))
+                .ThenBy(hit => hit.Label, StringComparer.OrdinalIgnoreCase)
+                .Take(12));
+
+            if (_settingsSearchHits.Count == 0)
+            {
+                LstSettingsSearchResults.ItemsSource = null;
+                LstSettingsSearchResults.Visibility = Visibility.Collapsed;
+                SettingsSearchEmptyCard.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                SettingsSearchEmptyCard.Visibility = Visibility.Collapsed;
+                LstSettingsSearchResults.Visibility = Visibility.Visible;
+                LstSettingsSearchResults.ItemsSource = _settingsSearchHits.Select(hit => $"{hit.Label}  ·  {hit.Section}").ToList();
+                LstSettingsSearchResults.SelectedIndex = 0;
+            }
+            SettingsSearchPopup.IsOpen = true;
+            UiPerformanceMonitor.Record("Settings search", searchTimer, 120);
+        }
+
+        private List<SettingSearchHit> BuildSettingsSearchIndex()
+        {
             var tabs = new (int Index, FrameworkElement Panel)[]
             {
                 (0, TabThemes), (1, TabWallpaper), (2, TabDesktop),
                 (3, TabWindows), (4, TabTray), (5, TabScripts), (6, AboutOverlayPanel)
             };
+            string[] sectionNames = { "Themes & Colors", "Wallpaper & AI", "Desktop & Dock", "Windows & Tiling", "Tray & Shell", "Scripts & Hotkeys", "About Me" };
+            var index = new List<SettingSearchHit>(256);
             foreach (var (idx, panel) in tabs)
-            {
-                var match = FindMatchingControl(panel, q);
-                if (match != null)
-                {
-                    ShowSettingsTab(idx);
-                    Dispatcher.BeginInvoke(() => { try { match.BringIntoView(); } catch { } });
-                    return;
-                }
-            }
+                IndexSettingControls(panel, idx, sectionNames[idx], index);
+            return index;
         }
 
-        private static FrameworkElement? FindMatchingControl(DependencyObject root, string query)
+        private static void IndexSettingControls(DependencyObject root, int tabIndex, string section, List<SettingSearchHit> results)
         {
             int count = VisualTreeHelper.GetChildrenCount(root);
             for (int i = 0; i < count; i++)
             {
                 var child = VisualTreeHelper.GetChild(root, i);
-                if (child is CheckBox cb && cb.Content?.ToString()?.Contains(query, StringComparison.OrdinalIgnoreCase) == true)
-                    return cb;
-                if (child is Button b && b.Content?.ToString()?.Contains(query, StringComparison.OrdinalIgnoreCase) == true)
-                    return b;
-                if (child is TextBlock tb && !string.IsNullOrWhiteSpace(tb.Text) && tb.Text.Contains(query, StringComparison.OrdinalIgnoreCase))
-                    return tb;
-                var nested = FindMatchingControl(child, query);
-                if (nested != null) return nested;
+                string label = child switch
+                {
+                    CheckBox cb => cb.Content?.ToString() ?? "",
+                    Button button => button.Content?.ToString() ?? "",
+                    TextBlock text => text.Text,
+                    TextBox textBox => textBox.ToolTip?.ToString() ?? "",
+                    ComboBox comboBox => comboBox.ToolTip?.ToString() ?? "",
+                    _ => ""
+                };
+                string hint = child is FrameworkElement fe ? fe.ToolTip?.ToString() ?? "" : "";
+                if (child is FrameworkElement target && label.Length > 1 &&
+                    !results.Any(hit => ReferenceEquals(hit.Target, target)))
+                    results.Add(new SettingSearchHit(tabIndex, section, label.Trim(), $"{label} {hint} {section}", target));
+
+                IndexSettingControls(child, tabIndex, section, results);
             }
-            return null;
+        }
+
+        private void ActivateSettingsSearchHit()
+        {
+            int index = LstSettingsSearchResults.SelectedIndex;
+            if (index < 0 || index >= _settingsSearchHits.Count) return;
+            SettingSearchHit hit = _settingsSearchHits[index];
+            SettingsSearchPopup.IsOpen = false;
+            ShowSettingsTab(hit.TabIndex);
+            Dispatcher.BeginInvoke(() =>
+            {
+                try
+                {
+                    hit.Target.BringIntoView();
+                    if (hit.Target.Focusable) hit.Target.Focus();
+                }
+                catch { }
+            });
+        }
+
+        private void TxtSettingsSearch_PreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Escape)
+            {
+                e.Handled = true;
+                SettingsSearchPopup.IsOpen = false;
+                TxtSettingsSearch.Clear();
+            }
+            else if (e.Key == Key.Down && _settingsSearchHits.Count > 0)
+            {
+                e.Handled = true;
+                SettingsSearchPopup.IsOpen = true;
+                LstSettingsSearchResults.Focus();
+            }
+            else if (e.Key == Key.Enter)
+            {
+                if (_settingsSearchDebounce.IsEnabled)
+                {
+                    _settingsSearchDebounce.Stop();
+                    SearchSettings(TxtSettingsSearch.Text?.Trim() ?? "");
+                }
+                e.Handled = true;
+                if (_settingsSearchHits.Count == 0) return;
+                ActivateSettingsSearchHit();
+            }
+        }
+
+        private void LstSettingsSearchResults_PreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Enter)
+            {
+                e.Handled = true;
+                ActivateSettingsSearchHit();
+            }
+            else if (e.Key == Key.Escape)
+            {
+                e.Handled = true;
+                SettingsSearchPopup.IsOpen = false;
+                TxtSettingsSearch.Focus();
+            }
+        }
+
+        private void LstSettingsSearchResults_MouseDoubleClick(object sender, MouseButtonEventArgs e)
+        {
+            ActivateSettingsSearchHit();
         }
 
         private void BtnNav_Click(object sender, RoutedEventArgs e)
@@ -1756,7 +2354,21 @@ namespace GrouvyaDesktop.Views
 
         private void ShowSettingsTab(int idx)
         {
+            idx = Math.Clamp(idx, 0, 6);
             _activeTabIndex = idx;
+            string[] titles = { "Themes & Colors", "Wallpaper & AI", "Desktop & Dock", "Windows & Tiling", "Tray & Shell", "Scripts & Hotkeys", "About Smart DE" };
+            string[] descriptions =
+            {
+                "Personalize colors, contrast, and the app's visual style.",
+                "Choose desktop backgrounds, slideshow behavior, and generated artwork.",
+                "Manage desktop icons, widgets, dock behavior, and spacing.",
+                "Configure animation, window behavior, performance, and tiling.",
+                "Manage tray icons, shell integration, and startup recovery.",
+                "Edit hotkeys, snippets, and scheduled actions.",
+                "Version, project links, and update information."
+            };
+            TxtSettingsPageTitle.Text = titles[idx];
+            TxtSettingsPageDescription.Text = descriptions[idx];
             AboutOverlayPanel.Visibility = idx == 6 ? Visibility.Visible : Visibility.Collapsed;
             SettingsMainScroll.Visibility = idx == 6 ? Visibility.Collapsed : Visibility.Visible;
 
@@ -1767,6 +2379,36 @@ namespace GrouvyaDesktop.Views
             TabTray.Visibility = idx == 4 ? Visibility.Visible : Visibility.Collapsed;
             TabScripts.Visibility = idx == 5 ? Visibility.Visible : Visibility.Collapsed;
             UpdateNavButtonsStyle();
+        }
+
+        private void ChkCompactSettingsLayout_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_initializing) return;
+            bool compact = ChkCompactSettingsLayout.IsChecked == true;
+            ConfigService.Current.CompactSettingsLayout = compact;
+            ConfigService.Save();
+            ApplySettingsCardDensity(compact);
+        }
+
+        private void ApplySettingsCardDensity(bool compact)
+        {
+            if (!IsInitialized) return;
+            if (FindResource("SettingsSectionCard") is not Style regular ||
+                FindResource("CompactSettingsSectionCard") is not Style dense) return;
+
+            void Visit(DependencyObject parent)
+            {
+                int count = VisualTreeHelper.GetChildrenCount(parent);
+                for (int i = 0; i < count; i++)
+                {
+                    var child = VisualTreeHelper.GetChild(parent, i);
+                    if (child is Border border && (ReferenceEquals(border.Style, regular) || ReferenceEquals(border.Style, dense)))
+                        border.Style = compact ? dense : regular;
+                    Visit(child);
+                }
+            }
+
+            Visit(SettingsMainScroll);
         }
 
         private void UpdateNavButtonsStyle()
@@ -1785,50 +2427,45 @@ namespace GrouvyaDesktop.Views
                 navBtns[i].BorderThickness = active && classic ? new Thickness(1.5) : new Thickness(0);
                 navBtns[i].BorderBrush = active && classic ? ThemeEngine.BorderBrush : Brushes.Transparent;
             }
-            BtnNavEmojiFolder.Background = ThemeEngine.SurfaceBrush;
-            BtnNavEmojiFolder.Foreground = ThemeEngine.TextBrush;
-            BtnNavEmojiFolder.BorderBrush = ThemeEngine.BorderBrush;
         }
 
         private void BtnPresetMinimal_Click(object sender, RoutedEventArgs e)
         {
-            ConfigService.Current.ThemeName = "Dark";
-            ConfigService.Current.AccentColor = "#38BDF8";
+            ConfigService.Current.ThemeName = "Ember";
+            ConfigService.Current.AccentColor = "#FFAD75";
             ConfigService.Current.TransparencyPercent = 10;
             ConfigService.Current.ShowDesktopWidgets = false;
             ConfigService.Save();
-            ThemeEngine.SetTheme("Dark", "#38BDF8", 10);
+            ThemeEngine.SetTheme("Ember", "#FFAD75", 10);
             DesktopWidgetsToggled?.Invoke();
             SyncControlsFromConfig();
-            NotificationService.AddToast("Preset Applied", "Minimalist", "Clean dark theme with subtle transparency.");
+            NotificationService.AddToast("Preset Applied", "Minimalist", "Clean Ember theme with subtle transparency.");
         }
 
         private void BtnPresetProd_Click(object sender, RoutedEventArgs e)
         {
-            ConfigService.Current.ThemeName = "Dark";
-            ConfigService.Current.AccentColor = "#8B5CF6";
-            ConfigService.Current.TransparencyPercent = 18;
+            ConfigService.Current.ThemeName = "Ember";
+            ConfigService.Current.AccentColor = "#FFAD75";
+            ConfigService.Current.TransparencyPercent = 15;
             ConfigService.Current.ShowDesktopWidgets = true;
             ConfigService.Current.EnableSnapAssist = true;
             ConfigService.Save();
-            ThemeEngine.SetTheme("Dark", "#8B5CF6", 18);
+            ThemeEngine.SetTheme("Ember", "#FFAD75", 15);
             DesktopWidgetsToggled?.Invoke();
             SyncControlsFromConfig();
-            NotificationService.AddToast("Preset Applied", "Productivity", "Widgets, Snap Assist, and Violet accent enabled.");
+            NotificationService.AddToast("Preset Applied", "Productivity", "Ember theme with Widgets and Snap Assist enabled.");
         }
 
         private void BtnPresetGlass_Click(object sender, RoutedEventArgs e)
         {
-            ConfigService.Current.ThemeName = "Shattered Glass";
-            ConfigService.Current.AccentColor = "#60CDFF";
+            ConfigService.Current.ThemeName = "Ember";
+            ConfigService.Current.AccentColor = "#88DDC1";
             ConfigService.Current.TransparencyPercent = 28;
             ConfigService.Save();
-            ThemeEngine.SetTheme("Shattered Glass", "#60CDFF", 28);
+            ThemeEngine.SetTheme("Ember", "#88DDC1", 28);
             SyncControlsFromConfig();
-            NotificationService.AddToast("Preset Applied", "Glass Studio", "Shattered Glass theme with 28% translucency.");
+            NotificationService.AddToast("Preset Applied", "Glass Studio", "Translucent Ember theme with Mint accent.");
         }
-
-        private void BtnNavEmojiFolder_Click(object sender, RoutedEventArgs e) => EmojiFolderIconRequested?.Invoke();
 
         // 19.9.1: BtnOpenAbout_Click (the header "About Me" button) was
         // removed with its button — it duplicated the sidebar About Me
@@ -1895,11 +2532,15 @@ namespace GrouvyaDesktop.Views
                 Title = "Select Desktop Picture Wallpaper",
                 Filter = "Images (*.png;*.jpg;*.jpeg;*.bmp;*.webp)|*.png;*.jpg;*.jpeg;*.bmp;*.webp|All Files (*.*)|*.*"
             };
-            if (dlg.ShowDialog() == true)
+            if (RunWithModalDialog(() => dlg.ShowDialog(this)) == true)
             {
                 ConfigService.Current.DesktopWallpaperType = "Picture";
                 ConfigService.Current.DesktopWallpaperSource = dlg.FileName;
+                ConfigService.Current.SyncWindowsBackgroundWithTheme = false;
                 ConfigService.Save();
+                _initializing = true;
+                ChkSyncWindowsBgWithTheme.IsChecked = false;
+                _initializing = false;
                 UpdateDesktopWallpaperStatus();
                 DesktopWallpaperChanged?.Invoke();
             }
@@ -1912,11 +2553,15 @@ namespace GrouvyaDesktop.Views
                 Title = "Select Desktop Video Wallpaper",
                 Filter = "Videos (*.mp4;*.webm;*.mkv;*.mov;*.wmv;*.avi)|*.mp4;*.webm;*.mkv;*.mov;*.wmv;*.avi|All Files (*.*)|*.*"
             };
-            if (dlg.ShowDialog() == true)
+            if (RunWithModalDialog(() => dlg.ShowDialog(this)) == true)
             {
                 ConfigService.Current.DesktopWallpaperType = "Video";
                 ConfigService.Current.DesktopWallpaperSource = dlg.FileName;
+                ConfigService.Current.SyncWindowsBackgroundWithTheme = false;
                 ConfigService.Save();
+                _initializing = true;
+                ChkSyncWindowsBgWithTheme.IsChecked = false;
+                _initializing = false;
                 UpdateDesktopWallpaperStatus();
                 DesktopWallpaperChanged?.Invoke();
             }
@@ -1928,7 +2573,11 @@ namespace GrouvyaDesktop.Views
             if (string.IsNullOrEmpty(url)) return;
             ConfigService.Current.DesktopWallpaperType = "Webpage";
             ConfigService.Current.DesktopWallpaperSource = url;
+            ConfigService.Current.SyncWindowsBackgroundWithTheme = false;
             ConfigService.Save();
+            _initializing = true;
+            ChkSyncWindowsBgWithTheme.IsChecked = false;
+            _initializing = false;
             UpdateDesktopWallpaperStatus();
             DesktopWallpaperChanged?.Invoke();
         }
@@ -1977,11 +2626,520 @@ namespace GrouvyaDesktop.Views
             NotificationService.AddToast("Theme", dark ? "Classic Retro Dark ON" : "Classic Retro Light ON", "Classic retro polarity updated.");
         }
 
+        private void ChkSyncWindowsBgWithTheme_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_initializing) return;
+            bool enabled = ChkSyncWindowsBgWithTheme.IsChecked == true;
+            ConfigService.Current.SyncWindowsBackgroundWithTheme = enabled;
+            if (enabled && !ConfigService.Current.DesktopWallpaperType.Equals("None", StringComparison.OrdinalIgnoreCase))
+            {
+                ConfigService.Current.DesktopWallpaperType = "None";
+                ConfigService.Current.DesktopWallpaperSource = "";
+                UpdateDesktopWallpaperStatus();
+                DesktopWallpaperChanged?.Invoke();
+            }
+            ConfigService.Save();
+            if (enabled)
+            {
+                ThemeWallpaperService.ApplyForCurrentThemeAsync(force: true);
+                NotificationService.AddToast("Theme Background", "Windows Background Sync ON",
+                    "Windows desktop background & Light/Dark mode now follow Smart DE themes.");
+            }
+            else
+            {
+                ThemeWallpaperService.RestorePreviousWindowsWallpaper();
+                NotificationService.AddToast("Theme Background", "Windows Background Sync OFF",
+                    "Restored your previous Windows desktop wallpaper.");
+            }
+        }
+
+        private void LoadAiBgControls()
+        {
+            SldAiBgSpeed.Value = Math.Clamp(ConfigService.Current.AiAbstractBgSpeed <= 0 ? 1.0 : ConfigService.Current.AiAbstractBgSpeed, 0.25, 2.0);
+            SldAiBgDensity.Value = Math.Clamp(ConfigService.Current.AiAbstractBgDensity <= 0 ? 1.0 : ConfigService.Current.AiAbstractBgDensity, 0.4, 1.8);
+            SldAiBgIntensity.Value = Math.Clamp(ConfigService.Current.AiAbstractBgIntensity <= 0 ? 0.85 : ConfigService.Current.AiAbstractBgIntensity, 0.2, 1.0);
+            SldAiBgSoftness.Value = Math.Clamp(ConfigService.Current.AiAbstractBgSoftness, 0.0, 1.0);
+            SldAiBgOverlayMix.Value = Math.Clamp(ConfigService.Current.AiAbstractBgOverlayMix <= 0 ? 0.35 : ConfigService.Current.AiAbstractBgOverlayMix, 0.1, 0.9);
+            ChkAiBgMatchTheme.IsChecked = ConfigService.Current.AiAbstractBgMatchTheme;
+            ChkAiBgGrain.IsChecked = ConfigService.Current.AiAbstractBgGrain;
+            ChkAiBgTimeOfDay.IsChecked = ConfigService.Current.AiAbstractBgTimeOfDay;
+            ChkAiBgPauseFullscreen.IsChecked = ConfigService.Current.AiAbstractBgPauseFullscreen;
+            ChkAiBgGlobalParallax.IsChecked = ConfigService.Current.AiAbstractBgGlobalParallax;
+            ChkAiBgReactiveCpu.IsChecked = ConfigService.Current.AiAbstractBgReactiveCpu;
+
+            CmbAiBgOverlayStyle.ItemsSource = AiBackgroundGeneratorService.OverlayPresets;
+            CmbAiBgOverlayStyle.SelectedItem = string.IsNullOrWhiteSpace(ConfigService.Current.AiAbstractBgOverlayStyle)
+                ? "None" : ConfigService.Current.AiAbstractBgOverlayStyle;
+
+            CmbAiBgFpsCap.ItemsSource = new[] { "Auto", "60 FPS", "30 FPS", "15 FPS" };
+            CmbAiBgFpsCap.SelectedIndex = ConfigService.Current.AiAbstractBgFpsCap switch
+            {
+                60 => 1, 30 => 2, 15 => 3, _ => 0
+            };
+
+            CmbAiBgAutoCycle.ItemsSource = new[] { "Off", "5m", "15m", "30m", "60m" };
+            CmbAiBgAutoCycle.SelectedIndex = ConfigService.Current.AiAbstractBgAutoCycleMinutes switch
+            {
+                5 => 1, 15 => 2, 30 => 3, 60 => 4, _ => 0
+            };
+
+            UpdateAiBgLabels();
+            BuildAiBgPresetChips();
+            BuildAiBgCustomPaletteSwatches();
+            BuildAiBgFavorites();
+            BuildBuiltInWallpapersGallery();
+            UpdateAiBgPreview(crossFade: false);
+        }
+
+        private void BuildBuiltInWallpapersGallery()
+        {
+            if (BuiltInWallpapersPanel == null) return;
+            BuiltInWallpapersPanel.Children.Clear();
+            string currentSrc = ConfigService.Current.DesktopWallpaperSource ?? "";
+
+            foreach (var item in SmartDeDefaultWallpaperService.BuiltInWallpapers)
+            {
+                string fullPath = SmartDeDefaultWallpaperService.GetFullPath(item.RelativePath);
+                if (!System.IO.File.Exists(fullPath)) continue;
+
+                bool selected = false;
+                try
+                {
+                    if (!string.IsNullOrWhiteSpace(currentSrc))
+                        selected = System.IO.Path.GetFullPath(currentSrc)
+                            .Equals(System.IO.Path.GetFullPath(fullPath), StringComparison.OrdinalIgnoreCase);
+                }
+                catch { }
+
+                var card = new Border
+                {
+                    Width = 112,
+                    Margin = new Thickness(0, 0, 8, 8),
+                    CornerRadius = new CornerRadius(ThemeEngine.IsClassicRetroMode ? 0 : 10),
+                    BorderBrush = selected ? ThemeEngine.AccentBrush : ThemeEngine.BorderBrush,
+                    BorderThickness = new Thickness(selected ? 2 : 1),
+                    Background = ThemeEngine.SurfaceBrush,
+                    Cursor = Cursors.Hand,
+                    ClipToBounds = true,
+                    ToolTip = $"{item.Label} ({item.SizeHint}) — Click to set as wallpaper"
+                };
+
+                var stack = new StackPanel();
+                var thumbFrame = new Border
+                {
+                    Height = 60,
+                    ClipToBounds = true,
+                    Background = ThemeEngine.BgBrush
+                };
+                try
+                {
+                    var bmp = new System.Windows.Media.Imaging.BitmapImage();
+                    bmp.BeginInit();
+                    bmp.UriSource = new Uri(fullPath);
+                    bmp.DecodePixelWidth = 224;
+                    bmp.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+                    bmp.EndInit();
+                    bmp.Freeze();
+                    thumbFrame.Child = new Image
+                    {
+                        Source = bmp,
+                        Stretch = Stretch.UniformToFill
+                    };
+                }
+                catch { }
+
+                var meta = new StackPanel { Margin = new Thickness(7, 4, 7, 5) };
+                meta.Children.Add(new TextBlock
+                {
+                    Text = item.Label,
+                    FontSize = 10.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = ThemeEngine.TextBrush,
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                });
+                meta.Children.Add(new TextBlock
+                {
+                    Text = item.SizeHint,
+                    FontSize = 9.5,
+                    Foreground = ThemeEngine.TextSecondaryBrush
+                });
+
+                stack.Children.Add(thumbFrame);
+                stack.Children.Add(meta);
+                card.Child = stack;
+
+                var capturedItem = item;
+                card.MouseLeftButtonUp += (_, _) =>
+                {
+                    if (SmartDeDefaultWallpaperService.TrySetBuiltInWallpaper(capturedItem.RelativePath))
+                    {
+                        ConfigService.Save();
+                        UpdateDesktopWallpaperStatus();
+                        BuildBuiltInWallpapersGallery();
+                        DesktopWallpaperChanged?.Invoke();
+                        NotificationService.AddToast("Wallpaper", capturedItem.Label,
+                            $"Applied built-in {capturedItem.SizeHint} Smart DE wallpaper.");
+                    }
+                };
+                BuiltInWallpapersPanel.Children.Add(card);
+            }
+        }
+
+        private void BuildAiBgPresetChips()
+        {
+            AiBgPresetChips.Children.Clear();
+            string active = ConfigService.Current.AiAbstractBgStyle ?? "Auto";
+            foreach (var preset in AiBackgroundGeneratorService.StylePresets)
+            {
+                string captured = preset;
+                bool selected = active.Equals(captured, StringComparison.OrdinalIgnoreCase);
+                var chip = new Button
+                {
+                    Content = captured,
+                    Padding = new Thickness(9, 4, 9, 4),
+                    Margin = new Thickness(0, 0, 5, 5),
+                    FontSize = 11,
+                    BorderThickness = new Thickness(1),
+                    Background = selected ? ThemeEngine.AccentBrush : ThemeEngine.SurfaceBrush,
+                    Foreground = selected ? ThemeEngine.ContrastOnAccentBrush : ThemeEngine.TextBrush,
+                    BorderBrush = selected ? ThemeEngine.AccentBrush : ThemeEngine.BorderBrush,
+                    Cursor = Cursors.Hand
+                };
+                chip.Click += (_, _) =>
+                {
+                    ConfigService.Current.AiAbstractBgStyle = captured;
+                    ConfigService.Save();
+                    BuildAiBgPresetChips();
+                    UpdateAiBgPreview();
+                    if (ConfigService.Current.EnableAiAbstractBg)
+                    {
+                        AiBackgroundGeneratorService.InvalidateCache();
+                        ThemeEngine.SetTheme(ThemeEngine.CurrentTheme);
+                    }
+                };
+                AiBgPresetChips.Children.Add(chip);
+            }
+        }
+
+        private void BuildAiBgFavorites()
+        {
+            var favs = ConfigService.Current.AiAbstractBgFavorites;
+            AiBgFavoritesPanel.Children.Clear();
+            if (favs == null || favs.Count == 0)
+            {
+                AiBgFavoritesSection.Visibility = Visibility.Collapsed;
+                return;
+            }
+            AiBgFavoritesSection.Visibility = Visibility.Visible;
+            for (int i = 0; i < favs.Count; i++)
+            {
+                int idx = i;
+                var fav = favs[i];
+                var pill = new Border
+                {
+                    CornerRadius = new CornerRadius(ThemeEngine.IsClassicRetroMode ? 0 : 8),
+                    BorderBrush = ThemeEngine.BorderBrush,
+                    BorderThickness = new Thickness(1),
+                    Background = ThemeEngine.SurfaceBrush,
+                    Margin = new Thickness(0, 0, 6, 5),
+                    Padding = new Thickness(3),
+                    Cursor = Cursors.Hand,
+                    ToolTip = $"{fav.Name} ({fav.Style} · #{fav.Seed}) — Click to load"
+                };
+                var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                var swatch = new Border
+                {
+                    Width = 22,
+                    Height = 16,
+                    CornerRadius = new CornerRadius(ThemeEngine.IsClassicRetroMode ? 0 : 4),
+                    Background = AiBackgroundGeneratorService.CreatePreviewBrush(
+                        fav.Prompt, fav.Style, 1.0, 1.0, 0.9,
+                        ConfigService.Current.AiAbstractBgSoftness, fav.Seed,
+                        ConfigService.Current.AiAbstractBgMatchTheme, grain: false, timeOfDay: false),
+                    Margin = new Thickness(0, 0, 5, 0)
+                };
+                var label = new TextBlock
+                {
+                    Text = string.IsNullOrWhiteSpace(fav.Name) ? $"{fav.Style} #{fav.Seed}" : fav.Name,
+                    FontSize = 10.5,
+                    Foreground = ThemeEngine.TextBrush,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 0, 4, 0)
+                };
+                var delBtn = new Button
+                {
+                    Content = "×",
+                    FontSize = 10.5,
+                    Padding = new Thickness(3, 0, 3, 0),
+                    Background = Brushes.Transparent,
+                    BorderThickness = new Thickness(0),
+                    Foreground = ThemeEngine.TextSecondaryBrush,
+                    Cursor = Cursors.Hand,
+                    ToolTip = "Remove favorite"
+                };
+                delBtn.Click += (_, e) =>
+                {
+                    e.Handled = true;
+                    ConfigService.Current.AiAbstractBgFavorites.RemoveAt(idx);
+                    ConfigService.Save();
+                    BuildAiBgFavorites();
+                };
+                row.Children.Add(swatch);
+                row.Children.Add(label);
+                row.Children.Add(delBtn);
+                pill.Child = row;
+                pill.MouseLeftButtonUp += (_, _) =>
+                {
+                    ConfigService.Current.AiAbstractBgStyle = fav.Style;
+                    ConfigService.Current.AiAbstractBgPrompt = fav.Prompt;
+                    ConfigService.Current.AiAbstractBgSeed = fav.Seed;
+                    TxtAiBgPrompt.Text = fav.Prompt;
+                    ConfigService.Save();
+                    BuildAiBgPresetChips();
+                    UpdateAiBgPreview();
+                    if (ConfigService.Current.EnableAiAbstractBg)
+                    {
+                        AiBackgroundGeneratorService.InvalidateCache();
+                        ThemeEngine.SetTheme(ThemeEngine.CurrentTheme);
+                    }
+                };
+                AiBgFavoritesPanel.Children.Add(pill);
+            }
+        }
+
+        private void UpdateAiBgLabels()
+        {
+            LblAiBgSpeed.Text = $"Speed: {SldAiBgSpeed.Value:F2}x";
+            LblAiBgDensity.Text = $"Density: {SldAiBgDensity.Value:F1}x";
+            LblAiBgIntensity.Text = $"Intensity: {SldAiBgIntensity.Value * 100:F0}%";
+            LblAiBgSoftness.Text = $"Softness: {SldAiBgSoftness.Value * 100:F0}%";
+            LblAiBgOverlayMix.Text = $"Mix: {SldAiBgOverlayMix.Value * 100:F0}%";
+        }
+
+        private void UpdateAiBgPreview(bool crossFade = true)
+        {
+            try
+            {
+                string style = ConfigService.Current.AiAbstractBgStyle ?? "Auto";
+                string overlay = ConfigService.Current.AiAbstractBgOverlayStyle ?? "None";
+                string prompt = TxtAiBgPrompt.Text ?? ConfigService.Current.AiAbstractBgPrompt;
+                bool matchTheme = ChkAiBgMatchTheme.IsChecked == true;
+                bool grain = ChkAiBgGrain.IsChecked == true;
+                bool timeOfDay = ChkAiBgTimeOfDay.IsChecked == true;
+                var brush = AiBackgroundGeneratorService.CreatePreviewBrush(
+                    prompt, style, SldAiBgSpeed.Value, SldAiBgDensity.Value, SldAiBgIntensity.Value,
+                    SldAiBgSoftness.Value, ConfigService.Current.AiAbstractBgSeed, matchTheme, grain, timeOfDay);
+                if (crossFade)
+                    AiBackgroundGeneratorService.ApplyWithCrossFade(AiBgPreviewBorder, brush, 300);
+                else
+                    AiBgPreviewBorder.Background = brush;
+                string themeTag = matchTheme ? " · Theme" : (ConfigService.Current.AiAbstractBgCustomColors?.Count >= 2 ? " · Custom" : "");
+                string overlayTag = overlay != "None" ? $" + {overlay}" : "";
+                TxtAiBgPreviewLabel.Text = $"Live preview · {(style == "Auto" ? "Ember Mesh" : style)}{overlayTag} · #{ConfigService.Current.AiAbstractBgSeed}{themeTag}";
+            }
+            catch { }
+        }
+
+        private void BuildAiBgCustomPaletteSwatches()
+        {
+            AiBgCustomColorsPanel.Children.Clear();
+            var custom = ConfigService.Current.AiAbstractBgCustomColors;
+            string[] defaults = { "#FFAD75", "#88DDC1", "#CAB7F4" };
+            for (int i = 0; i < 3; i++)
+            {
+                string hex = (custom != null && i < custom.Count && !string.IsNullOrWhiteSpace(custom[i]))
+                    ? custom[i] : defaults[i];
+                Color col;
+                try { col = (Color)ColorConverter.ConvertFromString(hex); }
+                catch { col = Color.FromRgb(255, 173, 117); }
+                bool active = custom != null && custom.Count >= 2;
+                int slot = i;
+                var sw = new Border
+                {
+                    Width = 20,
+                    Height = 20,
+                    CornerRadius = new CornerRadius(ThemeEngine.IsClassicRetroMode ? 0 : 6),
+                    Background = new SolidColorBrush(col),
+                    BorderBrush = active ? ThemeEngine.AccentBrush : ThemeEngine.BorderBrush,
+                    BorderThickness = new Thickness(active ? 1.5 : 1),
+                    Opacity = active ? 1.0 : 0.45,
+                    Margin = new Thickness(0, 0, 5, 0),
+                    Cursor = Cursors.Hand,
+                    ToolTip = active ? $"Color {slot + 1}: {hex} (click to cycle)" : "Click Shuffle harmony or swatch to enable custom palette"
+                };
+                sw.MouseLeftButtonUp += (_, _) =>
+                {
+                    var rng = Random.Shared;
+                    double h = rng.NextDouble() * 360.0;
+                    string[] palettePool = { "#FFAD75", "#88DDC1", "#9EC8E1", "#CAB7F4", "#FF938F", "#E3C980", "#6BA8FF", "#FF6BAC", "#4FD1B2", "#F2CE74" };
+                    ConfigService.Current.AiAbstractBgCustomColors ??= new List<string>(defaults);
+                    while (ConfigService.Current.AiAbstractBgCustomColors.Count < 3)
+                        ConfigService.Current.AiAbstractBgCustomColors.Add(defaults[ConfigService.Current.AiAbstractBgCustomColors.Count]);
+                    ConfigService.Current.AiAbstractBgCustomColors[slot] = palettePool[(int)(h / 36.0) % palettePool.Length];
+                    ConfigService.Save();
+                    BuildAiBgCustomPaletteSwatches();
+                    UpdateAiBgPreview();
+                    if (ConfigService.Current.EnableAiAbstractBg)
+                    {
+                        AiBackgroundGeneratorService.InvalidateCache();
+                        ThemeEngine.SetTheme(ThemeEngine.CurrentTheme);
+                    }
+                };
+                AiBgCustomColorsPanel.Children.Add(sw);
+            }
+        }
+
+        private void BtnShuffleAiBgPalette_Click(object sender, RoutedEventArgs e)
+        {
+            string[][] harmonies =
+            {
+                new[] { "#FFAD75", "#88DDC1", "#CAB7F4" },
+                new[] { "#FF938F", "#FFAD75", "#E3C980" },
+                new[] { "#9EC8E1", "#88DDC1", "#89BBFC" },
+                new[] { "#CAB7F4", "#FF6BAC", "#6BA8FF" },
+                new[] { "#4FD1B2", "#78C98A", "#9EC8E1" },
+                new[] { "#E3C980", "#C9A554", "#FFAD75" }
+            };
+            var pick = harmonies[Random.Shared.Next(harmonies.Length)];
+            ConfigService.Current.AiAbstractBgCustomColors = new List<string>(pick);
+            ConfigService.Save();
+            BuildAiBgCustomPaletteSwatches();
+            UpdateAiBgPreview();
+            if (ConfigService.Current.EnableAiAbstractBg)
+            {
+                AiBackgroundGeneratorService.InvalidateCache();
+                ThemeEngine.SetTheme(ThemeEngine.CurrentTheme);
+            }
+        }
+
+        private void BtnResetAiBgPalette_Click(object sender, RoutedEventArgs e)
+        {
+            ConfigService.Current.AiAbstractBgCustomColors = new List<string>();
+            ConfigService.Save();
+            BuildAiBgCustomPaletteSwatches();
+            UpdateAiBgPreview();
+            if (ConfigService.Current.EnableAiAbstractBg)
+            {
+                AiBackgroundGeneratorService.InvalidateCache();
+                ThemeEngine.SetTheme(ThemeEngine.CurrentTheme);
+            }
+        }
+
+        private void AiBgCombo_Changed(object sender, SelectionChangedEventArgs e)
+        {
+            if (_initializing || CmbAiBgOverlayStyle == null || CmbAiBgFpsCap == null || CmbAiBgAutoCycle == null) return;
+            ConfigService.Current.AiAbstractBgOverlayStyle = CmbAiBgOverlayStyle.SelectedItem?.ToString() ?? "None";
+            ConfigService.Current.AiAbstractBgFpsCap = CmbAiBgFpsCap.SelectedIndex switch
+            {
+                1 => 60, 2 => 30, 3 => 15, _ => 0
+            };
+            ConfigService.Current.AiAbstractBgAutoCycleMinutes = CmbAiBgAutoCycle.SelectedIndex switch
+            {
+                1 => 5, 2 => 15, 3 => 30, 4 => 60, _ => 0
+            };
+            ConfigService.Save();
+            UpdateAiBgPreview();
+            if (ConfigService.Current.EnableAiAbstractBg)
+            {
+                AiBackgroundGeneratorService.InvalidateCache();
+                ThemeEngine.SetTheme(ThemeEngine.CurrentTheme);
+            }
+        }
+
+        private void AiBgOption_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_initializing || ChkAiBgMatchTheme == null || ChkAiBgGrain == null || ChkAiBgTimeOfDay == null || ChkAiBgPauseFullscreen == null || ChkAiBgGlobalParallax == null || ChkAiBgReactiveCpu == null) return;
+            ConfigService.Current.AiAbstractBgMatchTheme = ChkAiBgMatchTheme.IsChecked == true;
+            ConfigService.Current.AiAbstractBgGrain = ChkAiBgGrain.IsChecked == true;
+            ConfigService.Current.AiAbstractBgTimeOfDay = ChkAiBgTimeOfDay.IsChecked == true;
+            ConfigService.Current.AiAbstractBgPauseFullscreen = ChkAiBgPauseFullscreen.IsChecked == true;
+            ConfigService.Current.AiAbstractBgGlobalParallax = ChkAiBgGlobalParallax.IsChecked == true;
+            ConfigService.Current.AiAbstractBgReactiveCpu = ChkAiBgReactiveCpu.IsChecked == true;
+            ConfigService.Save();
+            UpdateAiBgPreview();
+            if (ConfigService.Current.EnableAiAbstractBg)
+            {
+                AiBackgroundGeneratorService.InvalidateCache();
+                ThemeEngine.SetTheme(ThemeEngine.CurrentTheme);
+            }
+        }
+
+        private void AiBgSlider_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
+        {
+            if (_initializing || LblAiBgSpeed == null || LblAiBgDensity == null || LblAiBgIntensity == null || LblAiBgSoftness == null || LblAiBgOverlayMix == null) return;
+            UpdateAiBgLabels();
+            ConfigService.Current.AiAbstractBgSpeed = SldAiBgSpeed.Value;
+            ConfigService.Current.AiAbstractBgDensity = SldAiBgDensity.Value;
+            ConfigService.Current.AiAbstractBgIntensity = SldAiBgIntensity.Value;
+            ConfigService.Current.AiAbstractBgSoftness = SldAiBgSoftness.Value;
+            ConfigService.Current.AiAbstractBgOverlayMix = SldAiBgOverlayMix.Value;
+            ConfigService.Save();
+            UpdateAiBgPreview(crossFade: false);
+            if (ConfigService.Current.EnableAiAbstractBg)
+            {
+                AiBackgroundGeneratorService.InvalidateCache();
+                ThemeEngine.SetTheme(ThemeEngine.CurrentTheme);
+            }
+        }
+
+        private void BtnSaveAiBgFavorite_Click(object sender, RoutedEventArgs e)
+        {
+            string style = ConfigService.Current.AiAbstractBgStyle ?? "Auto";
+            string prompt = string.IsNullOrWhiteSpace(TxtAiBgPrompt.Text) ? "ember" : TxtAiBgPrompt.Text.Trim();
+            int seed = ConfigService.Current.AiAbstractBgSeed;
+            ConfigService.Current.AiAbstractBgFavorites ??= new();
+            bool exists = ConfigService.Current.AiAbstractBgFavorites.Exists(f =>
+                f.Style.Equals(style, StringComparison.OrdinalIgnoreCase) &&
+                f.Prompt.Equals(prompt, StringComparison.OrdinalIgnoreCase) &&
+                f.Seed == seed);
+            if (!exists)
+            {
+                ConfigService.Current.AiAbstractBgFavorites.Add(new GrouvyaDesktop.Models.AiBgFavorite
+                {
+                    Name = $"{(style == "Auto" ? "Ember Mesh" : style)} #{seed}",
+                    Prompt = prompt,
+                    Style = style,
+                    Seed = seed
+                });
+                if (ConfigService.Current.AiAbstractBgFavorites.Count > 10)
+                    ConfigService.Current.AiAbstractBgFavorites.RemoveAt(0);
+                ConfigService.Save();
+                BuildAiBgFavorites();
+            }
+        }
+
+        private void AiBgPreviewBorder_MouseMove(object sender, MouseEventArgs e)
+        {
+            if (AiBgPreviewBorder.ActualWidth <= 0 || AiBgPreviewBorder.ActualHeight <= 0) return;
+            var pos = e.GetPosition(AiBgPreviewBorder);
+            double nx = (pos.X / AiBgPreviewBorder.ActualWidth) * 2.0 - 1.0;
+            double ny = (pos.Y / AiBgPreviewBorder.ActualHeight) * 2.0 - 1.0;
+            AiBackgroundGeneratorService.SetParallaxOffset(nx, ny);
+        }
+
+        private void AiBgPreviewBorder_MouseLeave(object sender, MouseEventArgs e)
+        {
+            AiBackgroundGeneratorService.SetParallaxOffset(0, 0);
+        }
+
+        private void BtnRerollAiBg_Click(object sender, RoutedEventArgs e)
+        {
+            ConfigService.Current.AiAbstractBgSeed = Random.Shared.Next(1, 99999);
+            ConfigService.Save();
+            UpdateAiBgPreview();
+            if (ConfigService.Current.EnableAiAbstractBg)
+            {
+                AiBackgroundGeneratorService.InvalidateCache();
+                ThemeEngine.SetTheme(ThemeEngine.CurrentTheme);
+            }
+        }
+
         private void ChkAiAbstractBg_Changed(object sender, RoutedEventArgs e)
         {
             if (_initializing) return;
             ConfigService.Current.EnableAiAbstractBg = ChkAiAbstractBg.IsChecked == true;
             ConfigService.Save();
+            UpdateAiBgPreview();
             AiBackgroundGeneratorService.InvalidateCache();
             ThemeEngine.SetTheme(ThemeEngine.CurrentTheme);
         }
@@ -1989,8 +3147,9 @@ namespace GrouvyaDesktop.Views
         private void BtnGenerateAiBg_Click(object sender, RoutedEventArgs e)
         {
             ConfigService.Current.AiAbstractBgPrompt = string.IsNullOrWhiteSpace(TxtAiBgPrompt.Text)
-                ? $"abstract-{Random.Shared.Next(100, 999)}"
+                ? "ember"
                 : TxtAiBgPrompt.Text.Trim();
+            ConfigService.Current.AiAbstractBgSeed = Random.Shared.Next(1, 99999);
             ConfigService.Current.EnableAiAbstractBg = true;
             ConfigService.Save();
 
@@ -1998,6 +3157,7 @@ namespace GrouvyaDesktop.Views
             ChkAiAbstractBg.IsChecked = true;
             _initializing = false;
 
+            UpdateAiBgPreview();
             AiBackgroundGeneratorService.InvalidateCache();
             ThemeEngine.SetTheme(ThemeEngine.CurrentTheme);
         }
@@ -2017,10 +3177,26 @@ namespace GrouvyaDesktop.Views
             UpdateDesktopWallpaperStatus();
             DesktopWallpaperChanged?.Invoke();
         }
-        private void BtnControlPanel_Click(object sender, RoutedEventArgs e) => Win32ShellService.OpenControlPanel();
-        private void BtnGodMode_Click(object sender, RoutedEventArgs e) => Win32ShellService.OpenGodMode();
-        private void BtnUserFolder_Click(object sender, RoutedEventArgs e) => Win32ShellService.OpenUserFolder();
-        private void BtnRestoreExit_Click(object sender, RoutedEventArgs e) => App.RequestRestoreTaskbarShutdown();
+
+        private void BtnRestoreSmartDEWallpaper_Click(object sender, RoutedEventArgs e)
+        {
+            if (!SmartDeDefaultWallpaperService.TrySetAsDesktopWallpaper())
+            {
+                NotificationService.AddToast("Wallpaper", "Default wallpaper unavailable", "The built-in Smart DE wallpaper file is missing from this installation.");
+                return;
+            }
+
+            ConfigService.Current.SyncWindowsBackgroundWithTheme = false;
+            ConfigService.Save();
+            _initializing = true;
+            ChkSyncWindowsBgWithTheme.IsChecked = false;
+            _initializing = false;
+            TxtWebWallpaperUrl.Text = "";
+            UpdateDesktopWallpaperStatus();
+            DesktopWallpaperChanged?.Invoke();
+            NotificationService.AddToast("Wallpaper", "Smart DE wallpaper restored", "The built-in Smart DE desktop wallpaper is active again.");
+        }
+
         private void ChkAutoThemeSchedule_Changed(object sender, RoutedEventArgs e)
         {
             if (_initializing) return;
@@ -2044,7 +3220,7 @@ namespace GrouvyaDesktop.Views
                 Filter = "JSON Profile (*.json)|*.json",
                 FileName = $"SmartDE-Profile-{DateTime.Now:yyyyMMdd}.json"
             };
-            if (dlg.ShowDialog() == true)
+            if (RunWithModalDialog(() => dlg.ShowDialog(this)) == true)
             {
                 ConfigService.ExportToFile(dlg.FileName);
                 NotificationService.AddToast("Smart DE", "Settings Exported", Path.GetFileName(dlg.FileName));
@@ -2058,14 +3234,18 @@ namespace GrouvyaDesktop.Views
                 Title = "Import Smart DE Profile",
                 Filter = "JSON Profile (*.json)|*.json"
             };
-            if (dlg.ShowDialog() == true && ConfigService.ImportFromFile(dlg.FileName))
+            if (RunWithModalDialog(() => dlg.ShowDialog(this)) == true && ConfigService.ImportFromFile(dlg.FileName))
             {
                 SyncControlsFromConfig();
                 ThemeEngine.SetTheme(ConfigService.Current.ThemeName, ConfigService.Current.AccentColor, ConfigService.Current.TransparencyPercent);
                 TraySettingsChanged?.Invoke();
                 DesktopIconsToggled?.Invoke();
                 DesktopWallpaperChanged?.Invoke();
-                NotificationService.AddToast("Smart DE", "Settings Imported", Path.GetFileName(dlg.FileName));
+                int pausedCommands = ConfigService.Current.CustomWidgets.Count(widget => widget.RequiresApproval) +
+                                     ConfigService.Current.ScheduledTasks.Count(task => task.RequiresApproval);
+                NotificationService.AddToast("Smart DE", "Settings Imported", pausedCommands > 0
+                    ? $"{Path.GetFileName(dlg.FileName)} · {pausedCommands} imported commands are paused for review."
+                    : Path.GetFileName(dlg.FileName));
             }
         }
 
@@ -2078,8 +3258,8 @@ namespace GrouvyaDesktop.Views
 
         private void BtnResetProfile_Click(object sender, RoutedEventArgs e)
         {
-            if (MessageBox.Show(this, "Reset all Smart DE settings to factory defaults?", "Reset Settings",
-                    MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+            if (EmberMessageDialog.Show(this, "Reset all Smart DE settings to factory defaults?", "Reset Settings",
+                    MessageBoxButton.YesNo, MessageBoxImage.Warning, origin: "Settings", isDanger: true) != MessageBoxResult.Yes)
                 return;
 
             ConfigService.ResetToDefaults();
@@ -2114,7 +3294,7 @@ namespace GrouvyaDesktop.Views
                 SliderTransparency.Value = ConfigService.Current.TransparencyPercent;
                 SliderImageBlend.Value = ConfigService.Current.BackgroundImageBlendPercent;
                 ChkUseCustomColors.IsChecked = ConfigService.Current.UseCustomColors;
-                ChkReplaceTaskbar.IsChecked = ConfigService.Current.ReplaceWindowsTaskbar;
+                ChkWindowsShellIntegration.IsChecked = ConfigService.Current.UseWindowsShellIntegration;
                 ChkReplaceExplorer.IsChecked = ConfigService.Current.ReplaceWindowsExplorer;
                 ChkWslSmartDeChrome.IsChecked = ConfigService.Current.EnableWslSmartDeWindowChrome;
             LoadConnectorDistros();
@@ -2128,8 +3308,8 @@ namespace GrouvyaDesktop.Views
                 ChkAutoGameMode.IsChecked = ConfigService.Current.AutoGameModeOnFullscreen;
                 ChkHotCorners.IsChecked = ConfigService.Current.EnableHotCorners;
                 ChkStyleWindows.IsChecked = ConfigService.Current.StyleWindowsWithTheme;
-                ChkStartWithWindows.IsChecked = ConfigService.Current.StartWithWindows;
                 ChkBlockWinKey.IsChecked = ConfigService.Current.BlockWinKeyMenu;
+                ApplyWindowsShellIntegrationControlState();
                 RefreshServiceStatusUi();
                 ChkTopBarCpu.IsChecked = ConfigService.Current.ShowTopBarCpu;
                 ChkTopBarRam.IsChecked = ConfigService.Current.ShowTopBarRam;
@@ -2137,6 +3317,8 @@ namespace GrouvyaDesktop.Views
                 ChkAutoAudioDuck.IsChecked = ConfigService.Current.EnableAutoAudioDucking;
                 ChkMinimizeOthersOnFocus.IsChecked = ConfigService.Current.MinimizeOthersOnFocus;
                 ChkCompactTopBar.IsChecked = ConfigService.Current.CompactTopBar;
+                ChkCompactSettingsLayout.IsChecked = ConfigService.Current.CompactSettingsLayout;
+                ApplySettingsCardDensity(ConfigService.Current.CompactSettingsLayout);
                 ChkShowDesktopIcons.IsChecked = ConfigService.Current.ShowDesktopIcons;
                 ChkShowStoreApps.IsChecked = ConfigService.Current.ShowStoreApps;
                 ChkLockFences.IsChecked = ConfigService.Current.FencesLocked;
@@ -2146,6 +3328,7 @@ namespace GrouvyaDesktop.Views
             ChkClassicRetroMode.IsChecked = ConfigService.Current.ClassicRetroMode;
             ChkClassicRetroDark.IsChecked = ConfigService.Current.ClassicRetroDark;
             ChkClassicRetroDark.IsEnabled = ConfigService.Current.ClassicRetroMode;
+            ChkSyncWindowsBgWithTheme.IsChecked = ConfigService.Current.SyncWindowsBackgroundWithTheme;
                 ChkAiAbstractBg.IsChecked = ConfigService.Current.EnableAiAbstractBg;
                 ChkAutoThemeSchedule.IsChecked = ConfigService.Current.EnableAutoThemeSchedule;
                 ChkSmartDesktopStacks.IsChecked = ConfigService.Current.UseSmartDesktopCategories;
@@ -2154,6 +3337,24 @@ namespace GrouvyaDesktop.Views
             if (CmbDockSize.Items.Count == 0)
                 foreach (var sz in new[] { "Compact (40px)", "Normal (50px)", "Large (60px)" }) CmbDockSize.Items.Add(sz);
             CmbDockSize.SelectedIndex = ConfigService.Current.DockIconSize <= 42 ? 0 : (ConfigService.Current.DockIconSize >= 58 ? 2 : 1);
+                ChkSlideshow.IsChecked = ConfigService.Current.EnableWallpaperSlideshow;
+                CmbWindowLayoutStyle.SelectedItem = ConfigService.Current.WindowLayoutStyle;
+                CmbWindowBackdrop.SelectedItem = ConfigService.Current.WindowBackdropStyle;
+                CmbDayTheme.SelectedItem = ConfigService.Current.DayThemeName;
+                CmbNightTheme.SelectedItem = ConfigService.Current.NightThemeName;
+                var hk = ConfigService.Current.Hotkeys;
+                TxtHkSearch.Text = hk.StartSearch;
+                TxtHkTerm.Text = hk.Terminal;
+                TxtHkQuick.Text = hk.QuickSettings;
+                TxtHkSwitch.Text = hk.WindowSwitcher;
+                TxtHkClip.Text = hk.Clipboard;
+                TxtHkColor.Text = hk.ColorPicker;
+                TxtHkTop.Text = hk.AlwaysOnTop;
+                TxtHkRun.Text = hk.RunDialog;
+                RenderScheduledTasks();
+                RenderWindowRules();
+                RenderQuickScripts();
+                BuildIconTintSwatches();
                 UpdateDesktopWallpaperStatus();
             }
             finally
@@ -2162,6 +3363,10 @@ namespace GrouvyaDesktop.Views
             }
         }
 
-        private void BtnClose_Click(object sender, RoutedEventArgs e) => Hide();
+        private void BtnClose_Click(object sender, RoutedEventArgs e)
+        {
+            OnSliderSaveTimerTick(null, EventArgs.Empty);
+            Hide();
+        }
     }
 }

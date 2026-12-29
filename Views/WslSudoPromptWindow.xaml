@@ -13,7 +13,7 @@
         ResizeMode="NoResize"
         WindowStartupLocation="CenterScreen"
         KeyDown="Window_KeyDown">
-    <Border x:Name="RootBorder" CornerRadius="16" BorderThickness="1.2" Padding="18" Margin="10">
+    <Border x:Name="RootBorder" CornerRadius="{DynamicResource CardCornerRadius}" BorderThickness="1.2" Padding="18" Margin="10">
         <Border.Effect>
             <DropShadowEffect Color="Black" BlurRadius="26" ShadowDepth="6" Opacity="0.52"/>
         </Border.Effect>
@@ -27,7 +27,7 @@
             </Grid.RowDefinitions>
 
             <!-- Top accent hairline -->
-            <Border Grid.Row="0" Height="1" VerticalAlignment="Top" Margin="10,-17,10,0" Background="#28FFFFFF" IsHitTestVisible="False"/>
+            <Border Grid.Row="0" Height="1" VerticalAlignment="Top" Margin="10,-17,10,0" Background="{DynamicResource ThemeBorderBrush}" Opacity="0.4" IsHitTestVisible="False"/>
 
             <!-- Header -->
             <Grid Grid.Row="0" Margin="0,0,0,10">
@@ -37,9 +37,8 @@
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
-                <Border x:Name="IconBadge" Grid.Column="0" Width="32" Height="32" CornerRadius="10" Margin="0,0,10,0" VerticalAlignment="Center">
-                    <TextBlock x:Name="TxtLockGlyph" Text="&#xE72E;" FontFamily="{StaticResource IconFont}" FontSize="15"
-                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                <Border x:Name="IconBadge" Grid.Column="0" Width="34" Height="34" CornerRadius="{DynamicResource PillCornerRadius}" Margin="0,0,10,0" VerticalAlignment="Center" Background="Transparent">
+                    <Image Source="pack://application:,,,/Assets/FileManager/fm-sudo.png" Width="34" Height="34" RenderOptions.BitmapScalingMode="HighQuality"/>
                 </Border>
                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
                     <TextBlock x:Name="TxtTitle" Text="WSL Sudo Authentication" FontSize="14.5" FontWeight="Bold" TextWrapping="Wrap"/>
@@ -49,12 +48,14 @@
                 <Border x:Name="DistroBadge" Grid.Column="2" CornerRadius="8" Padding="9,4" Margin="8,0,6,0" VerticalAlignment="Center" BorderThickness="1">
                     <TextBlock x:Name="TxtDistro" Text="WSL" FontSize="11" FontWeight="Bold"/>
                 </Border>
-                <Button x:Name="BtnClose" Grid.Column="3" Click="BtnCancel_Click" Content="&#xE8BB;" FontFamily="{StaticResource IconFont}"
-                        Padding="8,5" BorderThickness="1" Cursor="Hand" VerticalAlignment="Center" ToolTip="Cancel (Esc)"/>
+                <Button x:Name="BtnClose" Grid.Column="3" Click="BtnCancel_Click"
+                        Padding="8,5" BorderThickness="1" Cursor="Hand" VerticalAlignment="Center" ToolTip="Cancel (Esc)">
+                    <Image Source="pack://application:,,,/Assets/FileManager/fm-close.png" Width="12" Height="12" RenderOptions.BitmapScalingMode="HighQuality"/>
+                </Button>
             </Grid>
 
             <!-- App & Command Info Card -->
-            <Border x:Name="CmdCard" Grid.Row="1" CornerRadius="10" BorderThickness="1" Padding="11,8" Margin="0,0,0,12">
+            <Border x:Name="CmdCard" Grid.Row="1" CornerRadius="{DynamicResource PillCornerRadius}" BorderThickness="1" Padding="11,8" Margin="0,0,0,12">
                 <StackPanel>
                     <TextBlock x:Name="TxtAppName" Text="Linux Application" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap"/>
                     <TextBlock x:Name="TxtCommand" Text="sudo ..." FontFamily="{StaticResource MonoFont}" FontSize="11.5"
@@ -63,7 +64,7 @@
             </Border>
 
             <!-- Password Prompt Bar -->
-            <Border x:Name="InputBar" Grid.Row="2" CornerRadius="11" BorderThickness="1.2" Padding="10,7" Margin="0,0,0,8">
+            <Border x:Name="InputBar" Grid.Row="2" CornerRadius="{DynamicResource PillCornerRadius}" BorderThickness="1.2" Padding="10,7" Margin="0,0,0,8">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto"/>
@@ -83,9 +84,14 @@
                         <TextBlock x:Name="TxtPwdPlaceholder" Text="Enter WSL Linux password..."
                                    FontSize="12" Opacity="0.5" VerticalAlignment="Center" IsHitTestVisible="False"/>
                     </Grid>
-                    <Button x:Name="BtnToggleShow" Grid.Column="2" Click="BtnToggleShow_Click" Content="Show"
+                    <Button x:Name="BtnToggleShow" Grid.Column="2" Click="BtnToggleShow_Click"
                             FontSize="11" Padding="8,3" Margin="8,0,0,0" BorderThickness="1" Cursor="Hand"
-                            ToolTip="Show / hide password"/>
+                            ToolTip="Show / hide password">
+                        <StackPanel Orientation="Horizontal">
+                            <Image x:Name="IconToggleShow" Source="pack://application:,,,/Assets/FileManager/fm-preview.png" Width="12" Height="12" Margin="0,0,4,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <TextBlock x:Name="TxtToggleShow" Text="Show" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
                 </Grid>
             </Border>
 
@@ -102,10 +108,20 @@
                 <TextBlock x:Name="TxtHint" Grid.Column="0" Text="Press Enter to authenticate • Esc to cancel"
                            FontSize="11" Opacity="0.72" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,10,0"/>
                 <WrapPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
-                    <Button x:Name="BtnCancel" Click="BtnCancel_Click" Content="Cancel"
-                            Padding="12,7" Margin="0,0,8,0" BorderThickness="1" Cursor="Hand"/>
-                    <Button x:Name="BtnAuth" Click="BtnAuth_Click" Content="Authenticate &amp; Launch"
-                            Padding="14,7" FontWeight="SemiBold" BorderThickness="0" Cursor="Hand"/>
+                    <Button x:Name="BtnCancel" Click="BtnCancel_Click"
+                            Padding="12,7" Margin="0,0,8,0" BorderThickness="1" Cursor="Hand">
+                        <StackPanel Orientation="Horizontal">
+                            <Image Source="pack://application:,,,/Assets/FileManager/fm-exit.png" Width="12" Height="12" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <TextBlock Text="Cancel" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="BtnAuth" Click="BtnAuth_Click"
+                            Padding="14,7" FontWeight="SemiBold" BorderThickness="0" Cursor="Hand">
+                        <StackPanel Orientation="Horizontal">
+                            <Image Source="pack://application:,,,/Assets/FileManager/fm-lock.png" Width="13" Height="13" Margin="0,0,6,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <TextBlock x:Name="TxtBtnAuthLabel" Text="Authenticate &amp; Launch" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
                 </WrapPanel>
             </Grid>
         </Grid>

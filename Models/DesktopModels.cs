@@ -6,8 +6,10 @@ namespace GrouvyaDesktop.Models
 {
     public class DesktopConfig
     {
-        public string ThemeName { get; set; } = "Dark";
-        public string AccentColor { get; set; } = "#6200ea";
+        // Increment when persisted settings require a one-time migration.
+        public int ConfigSchemaVersion { get; set; } = 0;
+        public string ThemeName { get; set; } = "Ember";
+        public string AccentColor { get; set; } = "#FFAD75";
         public int TransparencyPercent { get; set; } = 15; // 15% transparent = 85% opaque
         public bool UseCustomColors { get; set; } = false;
         public string CustomBgHex { get; set; } = "#1e1e2d";
@@ -18,17 +20,20 @@ namespace GrouvyaDesktop.Models
         public int BackgroundImageBlendPercent { get; set; } = 35;
         public string DesktopWallpaperType { get; set; } = "None"; // None, Picture, Video, Webpage
         public string DesktopWallpaperSource { get; set; } = "";
+        public bool DefaultSmartDEWallpaperInitialized { get; set; } = false;
         public bool DesktopWallpaperMuted { get; set; } = true;
         public bool AutoAccentFromPicture { get; set; } = false;
         public bool EnableWallpaperSlideshow { get; set; } = false;
         public string SlideshowFolder { get; set; } = "";
         public int SlideshowIntervalMinutes { get; set; } = 15;
-        public bool ReplaceWindowsTaskbar { get; set; } = true;
+        public bool UseWindowsShellIntegration { get; set; } = false;
         public bool RunAsWindowsShellService { get; set; } = false;
         public bool ShellReplacementEnabled { get; set; } = false; // LEGACY (pre-19.8.4): was written by the shell-replacement toggle when it registered Smart DE as the Winlogon shell. Nothing sets it anymore — the 19.8.4 safety restore only READS it (as corroboration) and CLEARS it. Kept so old config files load cleanly.
         public bool BlockWinKeyMenu { get; set; } = false; // swallow a solo Windows-key press so it can't open the Windows Start menu (WinKeyBlockService); Win+key combos still pass through
         public bool AutostartPromptDone { get; set; } = false; // the first-run "Start Smart DE with Windows?" (service autostart) question has been answered (or the service was already installed) — never ask again
         public bool StyleWindowsWithTheme { get; set; } = true;
+        public bool SyncWindowsBackgroundWithTheme { get; set; } = true;
+        public string PreviousWindowsWallpaperPath { get; set; } = "";
         public string WindowLayoutStyle { get; set; } = "Floating (Themed)"; // Floating (Themed), Master-Stack, 2-Column Split, Grid Layout, Centered Cascade
         public string WindowBackdropStyle { get; set; } = "Auto (By Theme)"; // Auto (By Theme), Acrylic Glass, Mica, Tabbed Mica, Solid Theme
         public bool ClassicRetroMode { get; set; } = false;
@@ -52,6 +57,24 @@ namespace GrouvyaDesktop.Models
         public Dictionary<string, string> WslSharedEnvVars { get; set; } = new();
         public bool EnableAiAbstractBg { get; set; } = false;
         public string AiAbstractBgPrompt { get; set; } = "neon aurora ocean";
+        public string AiAbstractBgStyle { get; set; } = "Auto"; // Auto, Ember Mesh, Ember Sparks, Aurora, Bokeh, Constellation, Topo Lines, Liquid Silk, Iridescent Glass, Light Streaks, Geometric, Calm Waves
+        public string AiAbstractBgOverlayStyle { get; set; } = "None"; // None, Ember Sparks, Constellation, Bokeh, Topo Lines, Light Streaks, Calm Waves
+        public double AiAbstractBgOverlayMix { get; set; } = 0.35; // 0.1–0.9
+        public double AiAbstractBgSpeed { get; set; } = 1.0; // 0.25–2.0
+        public double AiAbstractBgDensity { get; set; } = 1.0; // 0.4–1.8
+        public double AiAbstractBgIntensity { get; set; } = 0.85; // 0.2–1.0
+        public double AiAbstractBgSoftness { get; set; } = 0.0; // 0.0–1.0
+        public int AiAbstractBgSeed { get; set; } = 42;
+        public bool AiAbstractBgMatchTheme { get; set; } = false;
+        public bool AiAbstractBgGrain { get; set; } = true;
+        public bool AiAbstractBgTimeOfDay { get; set; } = false;
+        public bool AiAbstractBgPauseFullscreen { get; set; } = true;
+        public bool AiAbstractBgGlobalParallax { get; set; } = true;
+        public bool AiAbstractBgReactiveCpu { get; set; } = false;
+        public int AiAbstractBgFpsCap { get; set; } = 0; // 0 = Auto, 60, 30, 15
+        public int AiAbstractBgAutoCycleMinutes { get; set; } = 0; // 0 = Off, 5, 15, 30, 60
+        public List<string> AiAbstractBgCustomColors { get; set; } = new();
+        public List<AiBgFavorite> AiAbstractBgFavorites { get; set; } = new();
         public bool UseMonochromeIcons { get; set; } = false;
         public string IconTintColor { get; set; } = "#7C3AED"; // 19.9.0 (item D): icon tint colour for Smart DE's menus + desktop icons (incl. inside fences)
         public int IconTintStrength { get; set; } = 0; // 19.9.0 (item D): 0–100; 0 = off, icons untouched. One shared setting drives menus, desktop and fences.
@@ -64,8 +87,8 @@ namespace GrouvyaDesktop.Models
         public bool EnableHighRefreshRateUi { get; set; } = true;
         public string GpuAdapterPreference { get; set; } = "Auto"; // Auto, HighPerformance, PowerSaving
         public bool EnableWslGpuAcceleration { get; set; } = true;
-        public bool StartWithWindows { get; set; } = false;
-        public bool ServiceKeepRunning { get; set; } = true; // watchdog service restarts the UI after a crash (not after a deliberate Exit)
+        public bool StartWithWindows { get; set; } = false; // LEGACY: startup is managed by the watchdog service.
+        public bool ServiceKeepRunning { get; set; } = true; // LEGACY: the installed watchdog always restarts Smart DE after a crash.
         public bool KeepExplorerForCompatibility { get; set; } = true; // LEGACY (pre-19.8.4 shell mode): kept the Explorer companion resident. Unused since 19.8.4 — Explorer is the shell again and is never auto-started. Kept so old config files load cleanly.
         public bool ProcessStartupItems { get; set; } = true; // LEGACY (pre-19.8.4 shell mode): Smart DE processed Run/RunOnce keys + Startup folders at sign-in. Unused since 19.8.4 — Explorer does this itself again. Kept so old config files load cleanly.
         public bool ShowDesktopIcons { get; set; } = true;
@@ -75,6 +98,24 @@ namespace GrouvyaDesktop.Models
         public bool WidgetsPanelPinned { get; set; } = false; // 19.9.0: the desktop widgets panel is pinned in place (drag disabled) — the panel is the one desktop widget surface, so the pin is stored for it
         public double WidgetsPanelLeft { get; set; } = double.NaN; // 19.9.0: last widgets-panel position (NaN = never moved, use the default spot); saved so a pinned panel is still where she left it after a restart
         public double WidgetsPanelTop { get; set; } = double.NaN;
+        public string WidgetsPanelDockSide { get; set; } = "None";
+        public double WidgetsPanelWidth { get; set; } = 365;
+        public double WidgetsPanelHeight { get; set; } = 680;
+        public bool WidgetsCompactMode { get; set; }
+        public bool WidgetsIconPhobic { get; set; } = true;
+        public Dictionary<string, bool> WidgetVisibility { get; set; } = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Focus"] = true, ["Media"] = false, ["Stats"] = false, ["Weather"] = true,
+            ["Hardware"] = false, ["Storage"] = false, ["Battery"] = false,
+            ["Workspace"] = false, ["Today"] = true, ["Notes"] = true, ["Custom"] = false
+        };
+        public List<string> WidgetOrder { get; set; } = new()
+        {
+            "Weather", "Focus", "Today", "Notes", "Media", "Stats", "Hardware", "Storage", "Battery", "Workspace", "Custom"
+        };
+        public Dictionary<string, WidgetLayoutPreset> WidgetLayoutPresets { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+        public string WidgetPingTarget { get; set; } = "1.1.1.1";
+        public int WidgetPingIntervalSeconds { get; set; } = 30;
         public string StickyNoteText { get; set; } = "Welcome to Smart DE!\n• Drag icons between Desktop, Menu & Dock\n• Alt+Space: Search   Ctrl+`: Terminal   Alt+Q: Quick Settings";
         public Dictionary<int, string> WorkspaceNames { get; set; } = new()
         {
@@ -91,11 +132,11 @@ namespace GrouvyaDesktop.Models
         public bool ShowConnectedDrivesOnDesktop { get; set; } = false;
         public bool ShowNetworkDrivesOnDesktop { get; set; } = false;
         public bool ShowNetworkSharesOnDesktop { get; set; } = false;
-        public string TerminalFontFamily { get; set; } = "Cascadia Code";
-        public double TerminalFontSize { get; set; } = 12.5;
-        public string TerminalTextColor { get; set; } = "#E2E8F0";
-        public string TerminalPromptColor { get; set; } = "#38BDF8";
-        public string TerminalErrorColor { get; set; } = "#FB7185";
+        public string TerminalFontFamily { get; set; } = "IBM Plex Mono";
+        public double TerminalFontSize { get; set; } = 15;
+        public string TerminalTextColor { get; set; } = "#FAF7EF";
+        public string TerminalPromptColor { get; set; } = "#FFAD75";
+        public string TerminalErrorColor { get; set; } = "#FF938F";
         public string TerminalSchemeName { get; set; } = "Grouvya Dark"; // 19.9.0: named terminal colour scheme (Services/TerminalColorSchemes.cs) — drives the console background + the 16-colour ANSI palette; picking a scheme also writes its text/prompt/error colours into the three fields above
         public int TerminalOpacityPercent { get; set; } = 100; // 19.9.0: terminal background translucency (55–100); 100 = fully opaque
         public List<string> TrayIconOrder { get; set; } = new();
@@ -127,6 +168,7 @@ namespace GrouvyaDesktop.Models
         public string HotCornerBottomRight { get; set; } = "None";
         public int NightLightPercent { get; set; } = 0;
         public List<PinnedApp> TopBarQuickApps { get; set; } = new();
+        public bool DefaultQuickAppsSeeded { get; set; } = false;
         public bool FlipperLockOnUnplug { get; set; } = false;
         public bool HasCompletedFirstRunPrompt { get; set; } = false;
         public bool ShowTopBarCpu { get; set; } = true;
@@ -135,7 +177,7 @@ namespace GrouvyaDesktop.Models
         public bool EnableAutoAudioDucking { get; set; } = true;
         public List<string> StickyNotes { get; set; } = new() { "", "", "" };
         public int ActiveStickyNoteIndex { get; set; } = 0;
-        public string StickyNoteColorHex { get; set; } = "";
+        public string StickyNoteColorHex { get; set; } = "#F1DDAF";
         public bool EnableAutoThemeSchedule { get; set; } = false;
         public string DayThemeName { get; set; } = "Light";
         public string NightThemeName { get; set; } = "Dark";
@@ -155,6 +197,7 @@ namespace GrouvyaDesktop.Models
         };
         public List<string> FavoriteApps { get; set; } = new();
         public bool CompactTopBar { get; set; } = false;
+        public bool CompactSettingsLayout { get; set; } = false;
         public int DockIconSize { get; set; } = 50;
         public bool AutoHideDock { get; set; } = true;
         public bool WeatherUseFahrenheit { get; set; } = false;
@@ -187,6 +230,7 @@ namespace GrouvyaDesktop.Models
         public string TimeHHmm { get; set; } = "09:00";
         public string Command { get; set; } = "";
         public string LastRunDate { get; set; } = "";
+        public bool RequiresApproval { get; set; }
     }
 
     public class ScratchpadTodoItem
@@ -352,8 +396,10 @@ namespace GrouvyaDesktop.Models
         public string Tooltip { get; set; } = "";
         public string ProcessName { get; set; } = "";
         public string ExecutablePath { get; set; } = "";
+        public string RegistryId { get; set; } = "";
         public bool IsPromoted { get; set; }
         public int ProcessId { get; set; }
+        public long ProcessStartTimeUtcTicks { get; set; }
         public IntPtr Hwnd { get; set; }
         public ImageSource? Icon { get; set; }
     }
@@ -424,9 +470,26 @@ namespace GrouvyaDesktop.Models
 
     public class CustomWidgetConfig
     {
+        public string Id { get; set; } = Guid.NewGuid().ToString("N");
         public string Title { get; set; } = "System Info";
         public string Shell { get; set; } = "PowerShell";
         public string Command { get; set; } = "";
         public int RefreshSeconds { get; set; } = 10;
+        public bool RequiresApproval { get; set; }
+    }
+
+    public class WidgetLayoutPreset
+    {
+        public List<string> Order { get; set; } = new();
+        public Dictionary<string, bool> Visibility { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+        public bool Compact { get; set; }
+    }
+
+    public class AiBgFavorite
+    {
+        public string Name { get; set; } = "";
+        public string Prompt { get; set; } = "ember";
+        public string Style { get; set; } = "Auto";
+        public int Seed { get; set; } = 42;
     }
 }

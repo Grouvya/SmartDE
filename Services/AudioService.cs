@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows.Media;
 
@@ -24,6 +25,9 @@ namespace GrouvyaDesktop.Services
 
     public static class AudioService
     {
+        [DllImport("ole32.dll")]
+        private static extern int PropVariantClear(ref PROPVARIANT pvar);
+
         [ComImport]
         [Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
         private class MMDeviceEnumerator { }
@@ -34,32 +38,32 @@ namespace GrouvyaDesktop.Services
         [Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         private interface IMMDeviceEnumerator
         {
-            int EnumAudioEndpoints(EDataFlow dataFlow, int dwStateMask, out IntPtr ppDevices);
-            int GetDefaultAudioEndpoint(EDataFlow dataFlow, ERole role, out IMMDevice ppEndpoint);
+            [PreserveSig] int EnumAudioEndpoints(EDataFlow dataFlow, int dwStateMask, out IntPtr ppDevices);
+            [PreserveSig] int GetDefaultAudioEndpoint(EDataFlow dataFlow, ERole role, out IMMDevice ppEndpoint);
         }
 
         [Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         private interface IMMDevice
         {
-            int Activate(ref Guid iid, int dwClsCtx, IntPtr pActivationParams, [MarshalAs(UnmanagedType.IUnknown)] out object ppInterface);
-            int OpenPropertyStore(int stgmAccess, out IPropertyStore ppProperties);
-            int GetId([MarshalAs(UnmanagedType.LPWStr)] out string ppstrId);
-            int GetState(out int pdwState);
+            [PreserveSig] int Activate(ref Guid iid, int dwClsCtx, IntPtr pActivationParams, [MarshalAs(UnmanagedType.IUnknown)] out object ppInterface);
+            [PreserveSig] int OpenPropertyStore(int stgmAccess, out IPropertyStore ppProperties);
+            [PreserveSig] int GetId([MarshalAs(UnmanagedType.LPWStr)] out string ppstrId);
+            [PreserveSig] int GetState(out int pdwState);
         }
 
         [Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         private interface IMMDeviceCollection
         {
-            int GetCount(out uint pcDevices);
-            int Item(uint nDevice, out IMMDevice ppDevice);
+            [PreserveSig] int GetCount(out uint pcDevices);
+            [PreserveSig] int Item(uint nDevice, out IMMDevice ppDevice);
         }
 
         [Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         private interface IPropertyStore
         {
-            int GetCount(out uint cProps);
-            int GetAt(uint iProp, out PROPERTYKEY pkey);
-            int GetValue(ref PROPERTYKEY key, out PROPVARIANT pv);
+            [PreserveSig] int GetCount(out uint cProps);
+            [PreserveSig] int GetAt(uint iProp, out PROPERTYKEY pkey);
+            [PreserveSig] int GetValue(ref PROPERTYKEY key, out PROPVARIANT pv);
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -86,201 +90,237 @@ namespace GrouvyaDesktop.Services
         [Guid("F8679F50-850A-41CF-9C72-430F290290C8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         private interface IPolicyConfig
         {
-            int GetMixFormat(string pszDeviceName, IntPtr ppFormat);
-            int GetDeviceFormat(string pszDeviceName, int bDefault, IntPtr ppFormat);
-            int ResetDeviceFormat(string pszDeviceName);
-            int SetDeviceFormat(string pszDeviceName, IntPtr pEndpointFormat, IntPtr mixFormat);
-            int GetProcessingPeriod(string pszDeviceName, int bDefault, IntPtr pmftDefaultPeriod, IntPtr pmftMinimumPeriod);
-            int SetProcessingPeriod(string pszDeviceName, IntPtr pmftPeriod);
-            int GetShareMode(string pszDeviceName, IntPtr pMode);
-            int SetShareMode(string pszDeviceName, IntPtr mode);
-            int GetPropertyValue(string pszDeviceName, int bFxStore, IntPtr key, IntPtr pv);
-            int SetPropertyValue(string pszDeviceName, int bFxStore, IntPtr key, IntPtr pv);
-            int SetDefaultEndpoint([MarshalAs(UnmanagedType.LPWStr)] string wszDeviceId, ERole eRole);
-            int SetEndpointVisibility(string pszDeviceName, int bVisible);
+            [PreserveSig] int GetMixFormat([MarshalAs(UnmanagedType.LPWStr)] string pszDeviceName, IntPtr ppFormat);
+            [PreserveSig] int GetDeviceFormat([MarshalAs(UnmanagedType.LPWStr)] string pszDeviceName, int bDefault, IntPtr ppFormat);
+            [PreserveSig] int ResetDeviceFormat([MarshalAs(UnmanagedType.LPWStr)] string pszDeviceName);
+            [PreserveSig] int SetDeviceFormat([MarshalAs(UnmanagedType.LPWStr)] string pszDeviceName, IntPtr pEndpointFormat, IntPtr mixFormat);
+            [PreserveSig] int GetProcessingPeriod([MarshalAs(UnmanagedType.LPWStr)] string pszDeviceName, int bDefault, IntPtr pmftDefaultPeriod, IntPtr pmftMinimumPeriod);
+            [PreserveSig] int SetProcessingPeriod([MarshalAs(UnmanagedType.LPWStr)] string pszDeviceName, IntPtr pmftPeriod);
+            [PreserveSig] int GetShareMode([MarshalAs(UnmanagedType.LPWStr)] string pszDeviceName, IntPtr pMode);
+            [PreserveSig] int SetShareMode([MarshalAs(UnmanagedType.LPWStr)] string pszDeviceName, IntPtr mode);
+            [PreserveSig] int GetPropertyValue([MarshalAs(UnmanagedType.LPWStr)] string pszDeviceName, int bFxStore, IntPtr key, IntPtr pv);
+            [PreserveSig] int SetPropertyValue([MarshalAs(UnmanagedType.LPWStr)] string pszDeviceName, int bFxStore, IntPtr key, IntPtr pv);
+            [PreserveSig] int SetDefaultEndpoint([MarshalAs(UnmanagedType.LPWStr)] string wszDeviceId, ERole eRole);
+            [PreserveSig] int SetEndpointVisibility([MarshalAs(UnmanagedType.LPWStr)] string pszDeviceName, int bVisible);
         }
 
         [Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         private interface IAudioEndpointVolume
         {
-            int RegisterControlChangeNotify(IntPtr pNotify);
-            int UnregisterControlChangeNotify(IntPtr pNotify);
-            int GetChannelCount(out uint pnChannelCount);
-            int SetMasterVolumeLevel(float fLevelDB, Guid pguidEventContext);
-            int SetMasterVolumeLevelScalar(float fLevel, Guid pguidEventContext);
-            int GetMasterVolumeLevel(out float pfLevelDB);
-            int GetMasterVolumeLevelScalar(out float pfLevel);
-            int SetChannelVolumeLevel(uint nChannel, float fLevelDB, Guid pguidEventContext);
-            int SetChannelVolumeLevelScalar(uint nChannel, float fLevel, Guid pguidEventContext);
-            int GetChannelVolumeLevel(uint nChannel, out float pfLevelDB);
-            int GetChannelVolumeLevelScalar(uint nChannel, out float pfLevel);
-            int SetMute([MarshalAs(UnmanagedType.Bool)] bool bMute, Guid pguidEventContext);
-            int GetMute(out bool pbMute);
+            [PreserveSig] int RegisterControlChangeNotify(IntPtr pNotify);
+            [PreserveSig] int UnregisterControlChangeNotify(IntPtr pNotify);
+            [PreserveSig] int GetChannelCount(out uint pnChannelCount);
+            [PreserveSig] int SetMasterVolumeLevel(float fLevelDB, ref Guid pguidEventContext);
+            [PreserveSig] int SetMasterVolumeLevelScalar(float fLevel, ref Guid pguidEventContext);
+            [PreserveSig] int GetMasterVolumeLevel(out float pfLevelDB);
+            [PreserveSig] int GetMasterVolumeLevelScalar(out float pfLevel);
+            [PreserveSig] int SetChannelVolumeLevel(uint nChannel, float fLevelDB, ref Guid pguidEventContext);
+            [PreserveSig] int SetChannelVolumeLevelScalar(uint nChannel, float fLevel, ref Guid pguidEventContext);
+            [PreserveSig] int GetChannelVolumeLevel(uint nChannel, out float pfLevelDB);
+            [PreserveSig] int GetChannelVolumeLevelScalar(uint nChannel, out float pfLevel);
+            [PreserveSig] int SetMute([MarshalAs(UnmanagedType.Bool)] bool bMute, ref Guid pguidEventContext);
+            [PreserveSig] int GetMute([MarshalAs(UnmanagedType.Bool)] out bool pbMute);
         }
 
         [Guid("77AA99A0-1BD6-484F-8B70-469FD08D6976"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         private interface IAudioSessionManager2
         {
-            int GetAudioSessionControl(IntPtr AudioSessionGuid, uint StreamFlags, out IntPtr SessionControl);
-            int GetSimpleAudioVolume(IntPtr AudioSessionGuid, uint StreamFlags, out IntPtr AudioVolume);
-            int GetSessionEnumerator(out IAudioSessionEnumerator SessionEnum);
+            [PreserveSig] int GetAudioSessionControl(IntPtr AudioSessionGuid, uint StreamFlags, out IntPtr SessionControl);
+            [PreserveSig] int GetSimpleAudioVolume(IntPtr AudioSessionGuid, uint StreamFlags, out IntPtr AudioVolume);
+            [PreserveSig] int GetSessionEnumerator(out IAudioSessionEnumerator SessionEnum);
         }
 
         [Guid("E2F5BB11-0570-40CA-ACDD-3AA01277DEE8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         private interface IAudioSessionEnumerator
         {
-            int GetCount(out int SessionCount);
-            int GetSession(int SessionCount, out IAudioSessionControl Session);
+            [PreserveSig] int GetCount(out int SessionCount);
+            [PreserveSig] int GetSession(int SessionCount, out IAudioSessionControl Session);
         }
 
         [Guid("F4B1A599-7266-4319-A8CA-E70ACB11E8CD"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         private interface IAudioSessionControl
         {
-            int GetState(out int pRetVal);
-            int GetDisplayName([MarshalAs(UnmanagedType.LPWStr)] out string pRetVal);
-            int SetDisplayName([MarshalAs(UnmanagedType.LPWStr)] string Value, Guid EventContext);
-            int GetIconPath([MarshalAs(UnmanagedType.LPWStr)] out string pRetVal);
-            int SetIconPath([MarshalAs(UnmanagedType.LPWStr)] string Value, Guid EventContext);
-            int GetGroupingParam(out Guid pRetVal);
-            int SetGroupingParam(Guid Override, Guid EventContext);
-            int RegisterAudioSessionNotification(IntPtr NewNotifications);
-            int UnregisterAudioSessionNotification(IntPtr NewNotifications);
+            [PreserveSig] int GetState(out int pRetVal);
+            [PreserveSig] int GetDisplayName([MarshalAs(UnmanagedType.LPWStr)] out string pRetVal);
+            [PreserveSig] int SetDisplayName([MarshalAs(UnmanagedType.LPWStr)] string Value, ref Guid EventContext);
+            [PreserveSig] int GetIconPath([MarshalAs(UnmanagedType.LPWStr)] out string pRetVal);
+            [PreserveSig] int SetIconPath([MarshalAs(UnmanagedType.LPWStr)] string Value, ref Guid EventContext);
+            [PreserveSig] int GetGroupingParam(out Guid pRetVal);
+            [PreserveSig] int SetGroupingParam(ref Guid Override, ref Guid EventContext);
+            [PreserveSig] int RegisterAudioSessionNotification(IntPtr NewNotifications);
+            [PreserveSig] int UnregisterAudioSessionNotification(IntPtr NewNotifications);
         }
 
         [Guid("bfb7ff88-7239-4fc9-8fa2-07c950be9c6d"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         private interface IAudioSessionControl2
         {
-            int GetState(out int pRetVal);
-            int GetDisplayName([MarshalAs(UnmanagedType.LPWStr)] out string pRetVal);
-            int SetDisplayName([MarshalAs(UnmanagedType.LPWStr)] string Value, Guid EventContext);
-            int GetIconPath([MarshalAs(UnmanagedType.LPWStr)] out string pRetVal);
-            int SetIconPath([MarshalAs(UnmanagedType.LPWStr)] string Value, Guid EventContext);
-            int GetGroupingParam(out Guid pRetVal);
-            int SetGroupingParam(Guid Override, Guid EventContext);
-            int RegisterAudioSessionNotification(IntPtr NewNotifications);
-            int UnregisterAudioSessionNotification(IntPtr NewNotifications);
-            int GetSessionIdentifier([MarshalAs(UnmanagedType.LPWStr)] out string pRetVal);
-            int GetSessionInstanceIdentifier([MarshalAs(UnmanagedType.LPWStr)] out string pRetVal);
-            int GetProcessId(out uint pRetVal);
-            int IsSystemSoundsSession();
-            int SetDuckingPreference(bool optOut);
+            [PreserveSig] int GetState(out int pRetVal);
+            [PreserveSig] int GetDisplayName([MarshalAs(UnmanagedType.LPWStr)] out string pRetVal);
+            [PreserveSig] int SetDisplayName([MarshalAs(UnmanagedType.LPWStr)] string Value, ref Guid EventContext);
+            [PreserveSig] int GetIconPath([MarshalAs(UnmanagedType.LPWStr)] out string pRetVal);
+            [PreserveSig] int SetIconPath([MarshalAs(UnmanagedType.LPWStr)] string Value, ref Guid EventContext);
+            [PreserveSig] int GetGroupingParam(out Guid pRetVal);
+            [PreserveSig] int SetGroupingParam(ref Guid Override, ref Guid EventContext);
+            [PreserveSig] int RegisterAudioSessionNotification(IntPtr NewNotifications);
+            [PreserveSig] int UnregisterAudioSessionNotification(IntPtr NewNotifications);
+            [PreserveSig] int GetSessionIdentifier([MarshalAs(UnmanagedType.LPWStr)] out string pRetVal);
+            [PreserveSig] int GetSessionInstanceIdentifier([MarshalAs(UnmanagedType.LPWStr)] out string pRetVal);
+            [PreserveSig] int GetProcessId(out uint pRetVal);
+            [PreserveSig] int IsSystemSoundsSession();
+            [PreserveSig] int SetDuckingPreference([MarshalAs(UnmanagedType.Bool)] bool optOut);
         }
 
         [Guid("87CE5498-68D6-44E5-9215-6DA47EF883D8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         private interface ISimpleAudioVolume
         {
-            int SetMasterVolume(float fLevel, Guid EventContext);
-            int GetMasterVolume(out float pfLevel);
-            int SetMute([MarshalAs(UnmanagedType.Bool)] bool bMute, Guid EventContext);
-            int GetMute(out bool pbMute);
+            [PreserveSig] int SetMasterVolume(float fLevel, ref Guid EventContext);
+            [PreserveSig] int GetMasterVolume(out float pfLevel);
+            [PreserveSig] int SetMute([MarshalAs(UnmanagedType.Bool)] bool bMute, ref Guid EventContext);
+            [PreserveSig] int GetMute([MarshalAs(UnmanagedType.Bool)] out bool pbMute);
+        }
+
+        private static void SafeRelease(object? comObj)
+        {
+            if (comObj != null)
+            {
+                try { Marshal.ReleaseComObject(comObj); } catch { }
+            }
         }
 
         private static IAudioEndpointVolume? GetVolumeObject()
         {
+            IMMDeviceEnumerator? enumerator = null;
+            IMMDevice? device = null;
             try
             {
-                var enumerator = (IMMDeviceEnumerator)new MMDeviceEnumerator();
-                enumerator.GetDefaultAudioEndpoint(EDataFlow.eRender, ERole.eMultimedia, out var device);
+                enumerator = (IMMDeviceEnumerator)new MMDeviceEnumerator();
+                if (enumerator.GetDefaultAudioEndpoint(EDataFlow.eRender, ERole.eMultimedia, out device) != 0 || device == null)
+                    return null;
                 var iid = typeof(IAudioEndpointVolume).GUID;
-                device.Activate(ref iid, 23, IntPtr.Zero, out var obj);
-                Marshal.ReleaseComObject(device);
-                Marshal.ReleaseComObject(enumerator);
+                if (device.Activate(ref iid, 23, IntPtr.Zero, out var obj) != 0)
+                    return null;
                 return obj as IAudioEndpointVolume;
             }
             catch { return null; }
+            finally
+            {
+                SafeRelease(device);
+                SafeRelease(enumerator);
+            }
         }
 
         private static IAudioSessionManager2? GetSessionManager()
         {
+            IMMDeviceEnumerator? enumerator = null;
+            IMMDevice? device = null;
             try
             {
-                var enumerator = (IMMDeviceEnumerator)new MMDeviceEnumerator();
-                enumerator.GetDefaultAudioEndpoint(EDataFlow.eRender, ERole.eMultimedia, out var device);
+                enumerator = (IMMDeviceEnumerator)new MMDeviceEnumerator();
+                if (enumerator.GetDefaultAudioEndpoint(EDataFlow.eRender, ERole.eMultimedia, out device) != 0 || device == null)
+                    return null;
                 var iid = typeof(IAudioSessionManager2).GUID;
-                device.Activate(ref iid, 23, IntPtr.Zero, out var obj);
-                Marshal.ReleaseComObject(device);
-                Marshal.ReleaseComObject(enumerator);
+                if (device.Activate(ref iid, 23, IntPtr.Zero, out var obj) != 0)
+                    return null;
                 return obj as IAudioSessionManager2;
             }
             catch { return null; }
+            finally
+            {
+                SafeRelease(device);
+                SafeRelease(enumerator);
+            }
         }
 
         public static (int Percent, bool IsMuted) GetMasterVolume()
         {
+            IAudioEndpointVolume? vol = null;
             try
             {
-                var vol = GetVolumeObject();
+                vol = GetVolumeObject();
                 if (vol == null) return (50, false);
-                vol.GetMasterVolumeLevelScalar(out float level);
-                vol.GetMute(out bool muted);
-                Marshal.ReleaseComObject(vol);
+                if (vol.GetMasterVolumeLevelScalar(out float level) != 0) level = 0.5f;
+                if (vol.GetMute(out bool muted) != 0) muted = false;
                 return ((int)Math.Round(level * 100), muted);
             }
             catch { return (50, false); }
+            finally { SafeRelease(vol); }
         }
 
         public static void SetMasterVolume(int percent)
         {
+            IAudioEndpointVolume? vol = null;
             try
             {
-                var vol = GetVolumeObject();
+                vol = GetVolumeObject();
                 if (vol == null) return;
-                vol.SetMasterVolumeLevelScalar(Math.Clamp(percent, 0, 100) / 100f, Guid.Empty);
-                Marshal.ReleaseComObject(vol);
+                var ctx = Guid.Empty;
+                vol.SetMasterVolumeLevelScalar(Math.Clamp(percent, 0, 100) / 100f, ref ctx);
             }
             catch { }
+            finally { SafeRelease(vol); }
         }
 
         public static void SetMute(bool mute)
         {
+            IAudioEndpointVolume? vol = null;
             try
             {
-                var vol = GetVolumeObject();
+                vol = GetVolumeObject();
                 if (vol == null) return;
-                vol.SetMute(mute, Guid.Empty);
-                Marshal.ReleaseComObject(vol);
+                var ctx = Guid.Empty;
+                vol.SetMute(mute, ref ctx);
             }
             catch { }
+            finally { SafeRelease(vol); }
         }
 
         private static IAudioEndpointVolume? GetMicVolumeObject()
         {
+            IMMDeviceEnumerator? enumerator = null;
+            IMMDevice? dev = null;
             try
             {
-                var enumerator = (IMMDeviceEnumerator)new MMDeviceEnumerator();
-                enumerator.GetDefaultAudioEndpoint(EDataFlow.eCapture, ERole.eMultimedia, out var dev);
+                enumerator = (IMMDeviceEnumerator)new MMDeviceEnumerator();
+                if (enumerator.GetDefaultAudioEndpoint(EDataFlow.eCapture, ERole.eMultimedia, out dev) != 0 || dev == null)
+                    return null;
                 var iid = typeof(IAudioEndpointVolume).GUID;
-                dev.Activate(ref iid, 23, IntPtr.Zero, out var obj);
-                Marshal.ReleaseComObject(dev);
-                Marshal.ReleaseComObject(enumerator);
-                return (IAudioEndpointVolume)obj;
+                if (dev.Activate(ref iid, 23, IntPtr.Zero, out var obj) != 0)
+                    return null;
+                return obj as IAudioEndpointVolume;
             }
             catch { return null; }
+            finally
+            {
+                SafeRelease(dev);
+                SafeRelease(enumerator);
+            }
         }
 
         public static bool GetMicMute()
         {
+            IAudioEndpointVolume? vol = null;
             try
             {
-                var vol = GetMicVolumeObject();
+                vol = GetMicVolumeObject();
                 if (vol == null) return false;
-                vol.GetMute(out bool muted);
-                Marshal.ReleaseComObject(vol);
-                return muted;
+                return vol.GetMute(out bool muted) == 0 && muted;
             }
             catch { return false; }
+            finally { SafeRelease(vol); }
         }
 
         public static void SetMicMute(bool mute)
         {
+            IAudioEndpointVolume? vol = null;
             try
             {
-                var vol = GetMicVolumeObject();
+                vol = GetMicVolumeObject();
                 if (vol == null) return;
-                vol.SetMute(mute, Guid.Empty);
-                Marshal.ReleaseComObject(vol);
+                var ctx = Guid.Empty;
+                vol.SetMute(mute, ref ctx);
             }
             catch { }
+            finally { SafeRelease(vol); }
         }
 
         public static List<AudioSessionItem> GetAudioSessions()
@@ -293,24 +333,23 @@ namespace GrouvyaDesktop.Services
             {
                 mgr = GetSessionManager();
                 if (mgr == null) return list;
-                mgr.GetSessionEnumerator(out enumr);
-                if (enumr == null) return list;
+                if (mgr.GetSessionEnumerator(out enumr) != 0 || enumr == null) return list;
 
-                enumr.GetCount(out int count);
+                if (enumr.GetCount(out int count) != 0) return list;
                 for (int i = 0; i < count; i++)
                 {
                     IAudioSessionControl? ctrl = null;
                     try
                     {
-                        enumr.GetSession(i, out ctrl);
-                        if (ctrl == null) continue;
+                        if (enumr.GetSession(i, out ctrl) != 0 || ctrl == null) continue;
 
                         if (ctrl is not IAudioSessionControl2 ctrl2) continue;
-                        ctrl2.GetProcessId(out uint pid);
+                        if (ctrl2.GetProcessId(out uint pid) != 0) continue;
                         if (!seenPids.Add(pid)) continue;
 
                         string name = "";
                         ImageSource? icon = null;
+                        // S_OK (0) = system sounds session; S_FALSE (1) = regular application session
                         if (ctrl2.IsSystemSoundsSession() == 0 || pid == 0)
                         {
                             name = "System Sounds";
@@ -330,7 +369,8 @@ namespace GrouvyaDesktop.Services
 
                             if (string.IsNullOrWhiteSpace(name))
                             {
-                                ctrl.GetDisplayName(out name);
+                                if (ctrl.GetDisplayName(out string dn) == 0)
+                                    name = dn ?? "";
                             }
                         }
 
@@ -340,9 +380,10 @@ namespace GrouvyaDesktop.Services
                         bool muted = false;
                         if (ctrl is ISimpleAudioVolume sav)
                         {
-                            sav.GetMasterVolume(out float f);
-                            sav.GetMute(out muted);
-                            volPct = (int)Math.Round(f * 100);
+                            if (sav.GetMasterVolume(out float f) == 0)
+                                volPct = (int)Math.Round(f * 100);
+                            if (sav.GetMute(out bool m) == 0)
+                                muted = m;
                         }
 
                         list.Add(new AudioSessionItem
@@ -357,27 +398,35 @@ namespace GrouvyaDesktop.Services
                     catch { }
                     finally
                     {
-                        if (ctrl != null) try { Marshal.ReleaseComObject(ctrl); } catch { }
+                        SafeRelease(ctrl);
                     }
                 }
             }
             catch { }
             finally
             {
-                if (enumr != null) try { Marshal.ReleaseComObject(enumr); } catch { }
-                if (mgr != null) try { Marshal.ReleaseComObject(mgr); } catch { }
+                SafeRelease(enumr);
+                SafeRelease(mgr);
             }
             return list;
         }
 
         public static void SetSessionVolume(uint pid, int percent)
         {
-            UpdateSessionAudio(pid, sav => sav.SetMasterVolume(Math.Clamp(percent, 0, 100) / 100f, Guid.Empty));
+            UpdateSessionAudio(pid, sav =>
+            {
+                var ctx = Guid.Empty;
+                sav.SetMasterVolume(Math.Clamp(percent, 0, 100) / 100f, ref ctx);
+            });
         }
 
         public static void SetSessionMute(uint pid, bool mute)
         {
-            UpdateSessionAudio(pid, sav => sav.SetMute(mute, Guid.Empty));
+            UpdateSessionAudio(pid, sav =>
+            {
+                var ctx = Guid.Empty;
+                sav.SetMute(mute, ref ctx);
+            });
         }
 
         private static void UpdateSessionAudio(uint targetPid, Action<ISimpleAudioVolume> action)
@@ -388,35 +437,33 @@ namespace GrouvyaDesktop.Services
             {
                 mgr = GetSessionManager();
                 if (mgr == null) return;
-                mgr.GetSessionEnumerator(out enumr);
-                if (enumr == null) return;
-                enumr.GetCount(out int count);
+                if (mgr.GetSessionEnumerator(out enumr) != 0 || enumr == null) return;
+                if (enumr.GetCount(out int count) != 0) return;
 
                 for (int i = 0; i < count; i++)
                 {
                     IAudioSessionControl? ctrl = null;
                     try
                     {
-                        enumr.GetSession(i, out ctrl);
+                        if (enumr.GetSession(i, out ctrl) != 0 || ctrl == null) continue;
                         if (ctrl is IAudioSessionControl2 ctrl2)
                         {
-                            ctrl2.GetProcessId(out uint pid);
-                            if (pid == targetPid && ctrl is ISimpleAudioVolume sav)
+                            if (ctrl2.GetProcessId(out uint pid) == 0 && pid == targetPid && ctrl is ISimpleAudioVolume sav)
                                 action(sav);
                         }
                     }
                     catch { }
                     finally
                     {
-                        if (ctrl != null) try { Marshal.ReleaseComObject(ctrl); } catch { }
+                        SafeRelease(ctrl);
                     }
                 }
             }
             catch { }
             finally
             {
-                if (enumr != null) try { Marshal.ReleaseComObject(enumr); } catch { }
-                if (mgr != null) try { Marshal.ReleaseComObject(mgr); } catch { }
+                SafeRelease(enumr);
+                SafeRelease(mgr);
             }
         }
 
@@ -429,20 +476,20 @@ namespace GrouvyaDesktop.Services
             {
                 enumerator = (IMMDeviceEnumerator)new MMDeviceEnumerator();
                 string defaultId = "";
+                IMMDevice? defDev = null;
                 try
                 {
-                    enumerator.GetDefaultAudioEndpoint(EDataFlow.eRender, ERole.eMultimedia, out var defDev);
-                    defDev?.GetId(out defaultId);
-                    if (defDev != null) Marshal.ReleaseComObject(defDev);
+                    if (enumerator.GetDefaultAudioEndpoint(EDataFlow.eRender, ERole.eMultimedia, out defDev) == 0 && defDev != null)
+                        defDev.GetId(out defaultId);
                 }
                 catch { }
+                finally { SafeRelease(defDev); }
 
-                enumerator.EnumAudioEndpoints(EDataFlow.eRender, 0x00000001 /* DEVICE_STATE_ACTIVE */, out IntPtr colPtr);
-                if (colPtr != IntPtr.Zero)
+                if (enumerator.EnumAudioEndpoints(EDataFlow.eRender, 0x00000001 /* DEVICE_STATE_ACTIVE */, out IntPtr colPtr) == 0 && colPtr != IntPtr.Zero)
                 {
                     collection = (IMMDeviceCollection)Marshal.GetObjectForIUnknown(colPtr);
                     Marshal.Release(colPtr);
-                    collection.GetCount(out uint count);
+                    if (collection.GetCount(out uint count) != 0) return list;
                     var pkey = new PROPERTYKEY { fmtid = new Guid("A45C254E-DF1C-4EFD-8020-67D146A850E0"), pid = 14 };
 
                     for (uint i = 0; i < count; i++)
@@ -451,15 +498,22 @@ namespace GrouvyaDesktop.Services
                         IPropertyStore? store = null;
                         try
                         {
-                            collection.Item(i, out dev);
-                            if (dev == null) continue;
-                            dev.GetId(out string id);
+                            if (collection.Item(i, out dev) != 0 || dev == null) continue;
+                            if (dev.GetId(out string id) != 0 || string.IsNullOrEmpty(id)) continue;
                             string name = id;
                             if (dev.OpenPropertyStore(0 /* STGM_READ */, out store) == 0 && store != null)
                             {
-                                if (store.GetValue(ref pkey, out var pv) == 0 && pv.vt == 31 /* VT_LPWSTR */ && pv.p != IntPtr.Zero)
+                                var pv = default(PROPVARIANT);
+                                try
                                 {
-                                    name = Marshal.PtrToStringUni(pv.p) ?? id;
+                                    if (store.GetValue(ref pkey, out pv) == 0 && pv.vt == 31 /* VT_LPWSTR */ && pv.p != IntPtr.Zero)
+                                    {
+                                        name = Marshal.PtrToStringUni(pv.p) ?? id;
+                                    }
+                                }
+                                finally
+                                {
+                                    try { PropVariantClear(ref pv); } catch { }
                                 }
                             }
                             list.Add(new AudioDeviceInfo
@@ -472,8 +526,8 @@ namespace GrouvyaDesktop.Services
                         catch { }
                         finally
                         {
-                            if (store != null) try { Marshal.ReleaseComObject(store); } catch { }
-                            if (dev != null) try { Marshal.ReleaseComObject(dev); } catch { }
+                            SafeRelease(store);
+                            SafeRelease(dev);
                         }
                     }
                 }
@@ -481,12 +535,13 @@ namespace GrouvyaDesktop.Services
             catch { }
             finally
             {
-                if (collection != null) try { Marshal.ReleaseComObject(collection); } catch { }
-                if (enumerator != null) try { Marshal.ReleaseComObject(enumerator); } catch { }
+                SafeRelease(collection);
+                SafeRelease(enumerator);
             }
             return list;
         }
 
+        private static readonly object _duckLock = new();
         private static readonly Dictionary<uint, int> _preDuckVolumes = new();
         private static bool _isDucked = false;
 
@@ -508,30 +563,40 @@ namespace GrouvyaDesktop.Services
 
         public static void SetAudioDucking(bool duck)
         {
-            if (duck == _isDucked) return;
-            _isDucked = duck;
+            List<(uint Pid, int Vol)> toApply = new();
+            lock (_duckLock)
+            {
+                if (duck == _isDucked) return;
+                _isDucked = duck;
+                if (!duck)
+                {
+                    foreach (var kv in _preDuckVolumes)
+                        toApply.Add((kv.Key, kv.Value));
+                    _preDuckVolumes.Clear();
+                }
+            }
+
             try
             {
-                var sessions = GetAudioSessions();
                 if (duck)
                 {
-                    _preDuckVolumes.Clear();
-                    foreach (var s in sessions)
+                    var sessions = GetAudioSessions();
+                    lock (_duckLock)
                     {
-                        string n = s.DisplayName.ToLowerInvariant();
-                        if (n.Contains("spotify") || n.Contains("vlc") || n.Contains("chrome") || n.Contains("msedge") || n.Contains("firefox") || n.Contains("brave"))
+                        _preDuckVolumes.Clear();
+                        foreach (var s in sessions)
                         {
-                            _preDuckVolumes[s.ProcessId] = s.VolumePercent;
-                            if (s.VolumePercent > 25) SetSessionVolume(s.ProcessId, 25);
+                            string n = s.DisplayName.ToLowerInvariant();
+                            if (n.Contains("spotify") || n.Contains("vlc") || n.Contains("chrome") || n.Contains("msedge") || n.Contains("firefox") || n.Contains("brave"))
+                            {
+                                _preDuckVolumes[s.ProcessId] = s.VolumePercent;
+                                if (s.VolumePercent > 25) toApply.Add((s.ProcessId, 25));
+                            }
                         }
                     }
                 }
-                else
-                {
-                    foreach (var kv in _preDuckVolumes)
-                        SetSessionVolume(kv.Key, kv.Value);
-                    _preDuckVolumes.Clear();
-                }
+                foreach (var (pid, vol) in toApply)
+                    SetSessionVolume(pid, vol);
             }
             catch { }
         }
@@ -539,15 +604,16 @@ namespace GrouvyaDesktop.Services
         public static void SetDefaultOutputDevice(string deviceId)
         {
             if (string.IsNullOrWhiteSpace(deviceId)) return;
+            IPolicyConfig? policy = null;
             try
             {
-                var policy = (IPolicyConfig)new PolicyConfigClient();
+                policy = (IPolicyConfig)new PolicyConfigClient();
                 policy.SetDefaultEndpoint(deviceId, ERole.eConsole);
                 policy.SetDefaultEndpoint(deviceId, ERole.eMultimedia);
                 policy.SetDefaultEndpoint(deviceId, ERole.eCommunications);
-                Marshal.ReleaseComObject(policy);
             }
             catch { }
+            finally { SafeRelease(policy); }
         }
     }
 }

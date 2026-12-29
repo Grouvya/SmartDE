@@ -41,16 +41,27 @@ namespace GrouvyaDesktop.Services
         public static event Action? RunDialogHotkey;
 
         private static IntPtr _hwnd;
+        private static HwndSource? _hwndSource;
 
         public static void Register(Window hostWindow)
         {
             try
             {
-                _hwnd = new WindowInteropHelper(hostWindow).Handle;
-                if (_hwnd == IntPtr.Zero) return;
+                IntPtr nextHwnd = new WindowInteropHelper(hostWindow).Handle;
+                if (nextHwnd == IntPtr.Zero) return;
 
-                var src = HwndSource.FromHwnd(_hwnd);
-                src?.AddHook(WndProc);
+                if (_hwnd != IntPtr.Zero)
+                {
+                    UnregisterAll();
+                }
+                if (_hwndSource != null)
+                {
+                    try { _hwndSource.RemoveHook(WndProc); } catch { }
+                    _hwndSource = null;
+                }
+                _hwnd = nextHwnd;
+                _hwndSource = HwndSource.FromHwnd(_hwnd);
+                _hwndSource?.AddHook(WndProc);
 
                 RegisterConfiguredHotkeys();
             }
@@ -93,7 +104,7 @@ namespace GrouvyaDesktop.Services
             if (string.IsNullOrWhiteSpace(combo)) return false;
 
             var parts = combo.Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            if (parts.Length == 0) return false;
+            if (parts.Length < 2) return false;
 
             for (int i = 0; i < parts.Length - 1; i++)
             {
@@ -102,7 +113,10 @@ namespace GrouvyaDesktop.Services
                 else if (m == "ALT") mods |= MOD_ALT;
                 else if (m == "SHIFT") mods |= MOD_SHIFT;
                 else if (m is "WIN" or "WINDOWS") mods |= MOD_WIN;
+                else return false; // reject unknown/misspelled modifiers instead of registering bare keys
             }
+
+            if (mods == 0) return false;
 
             string key = parts[^1].ToUpperInvariant();
             vk = key switch
@@ -118,7 +132,7 @@ namespace GrouvyaDesktop.Services
                 _ => 0
             };
 
-            return vk != 0;
+            return vk != 0 && mods != 0;
         }
 
         public static void UnregisterAll()
@@ -130,6 +144,17 @@ namespace GrouvyaDesktop.Services
                     UnregisterHotKey(_hwnd, id);
             }
             catch { }
+        }
+
+        public static void Shutdown()
+        {
+            UnregisterAll();
+            if (_hwndSource != null)
+            {
+                try { _hwndSource.RemoveHook(WndProc); } catch { }
+                _hwndSource = null;
+            }
+            _hwnd = IntPtr.Zero;
         }
 
         private static IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)

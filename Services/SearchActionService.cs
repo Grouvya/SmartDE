@@ -46,13 +46,14 @@ namespace GrouvyaDesktop.Services
                 string term = q.Substring(8).Trim();
                 if (!string.IsNullOrEmpty(term))
                 {
+                    string safeTerm = term.Replace("'", "'\\''").Replace("\r", "").Replace("\n", "");
                     return new SpotlightResult
                     {
                         Title = $"Search WSL Home: {term}",
                         Subtitle = "Find matching files inside your default WSL distro",
                         IsScriptAction = true,
                         ScriptShell = "WSL",
-                        ScriptCommand = $"find ~ -iname '*{term.Replace("'", "")}*' 2>/dev/null | head -n 40"
+                        ScriptCommand = $"find ~ -iname '*{safeTerm}*' 2>/dev/null | head -n 40"
                     };
                 }
             }
@@ -75,17 +76,19 @@ namespace GrouvyaDesktop.Services
             }
             if (q.StartsWith("apt:", StringComparison.OrdinalIgnoreCase) || q.StartsWith("dnf:", StringComparison.OrdinalIgnoreCase))
             {
-                string pkg = q.Substring(4).Trim();
+                string rawPkgs = q.Substring(4).Trim();
                 string mgr = q.StartsWith("apt:", StringComparison.OrdinalIgnoreCase) ? "sudo apt-get update && sudo apt-get install -y" : "sudo dnf install -y";
-                if (!string.IsNullOrEmpty(pkg))
+                var tokens = rawPkgs.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                if (tokens.Length > 0 && tokens.All(t => Regex.IsMatch(t, @"^[a-zA-Z0-9][a-zA-Z0-9.+\-:_]*$")))
                 {
+                    string safePkgs = string.Join(" ", tokens);
                     return new SpotlightResult
                     {
-                        Title = $"Install Linux Package: {pkg}",
-                        Subtitle = $"Run '{mgr} {pkg}' in WSL",
+                        Title = $"Install Linux Package: {safePkgs}",
+                        Subtitle = $"Run '{mgr} {safePkgs}' in WSL",
                         IsScriptAction = true,
                         ScriptShell = "WSL",
-                        ScriptCommand = $"{mgr} {pkg}"
+                        ScriptCommand = $"{mgr} -- {safePkgs}"
                     };
                 }
             }
@@ -370,6 +373,39 @@ namespace GrouvyaDesktop.Services
             return null;
         }
 
+        private static string QuoteWinArg(string value)
+        {
+            var sb = new System.Text.StringBuilder(value.Length + 4);
+            sb.Append('"');
+            int backslashes = 0;
+            foreach (char c in value)
+            {
+                if (c is '\r' or '\n' or '\0') continue;
+                if (c == '\\')
+                {
+                    backslashes++;
+                }
+                else if (c == '"')
+                {
+                    sb.Append('\\', backslashes * 2 + 1);
+                    sb.Append('"');
+                    backslashes = 0;
+                }
+                else
+                {
+                    if (backslashes > 0)
+                    {
+                        sb.Append('\\', backslashes);
+                        backslashes = 0;
+                    }
+                    sb.Append(c);
+                }
+            }
+            if (backslashes > 0) sb.Append('\\', backslashes * 2);
+            sb.Append('"');
+            return sb.ToString();
+        }
+
         public static void RunQuickScript(string shell, string command)
         {
             if (string.IsNullOrWhiteSpace(command)) return;
@@ -378,8 +414,8 @@ namespace GrouvyaDesktop.Services
                 var (exe, args) = shell.ToUpperInvariant() switch
                 {
                     "CMD" => ("cmd.exe", $"/k {command}"),
-                    "WSL" => ("wsl.exe", $"-- bash -lc \"{command.Replace("\"", "\\\"")}; exec bash\""),
-                    _ => ("powershell.exe", $"-NoExit -Command \"{command.Replace("\"", "\\\"")}\"")
+                    "WSL" => ("wsl.exe", $"-- bash -lc {QuoteWinArg($"{command}; exec bash")}"),
+                    _ => ("powershell.exe", $"-NoExit -Command {QuoteWinArg(command)}")
                 };
                 using var _ = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
                 {

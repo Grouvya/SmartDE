@@ -33,7 +33,10 @@ namespace GrouvyaDesktop.Services
         private static GlobalSystemMediaTransportControlsSessionManager? _sessionMgr;
         private static SmtcMediaInfo _cachedSmtc = new();
         private static DateTime _lastSmtcRefreshUtc = DateTime.MinValue;
-        private static bool _smtcRefreshInFlight;
+        private static int _smtcRefreshInFlight;
+        private static (string Label, ImageSource? Icon, IntPtr Hwnd, bool HasMedia) _cachedWindowFallback = ("No media playing", null, IntPtr.Zero, false);
+        private static DateTime _lastWindowFallbackUtc = DateTime.MinValue;
+        private static int _windowFallbackInFlight;
 
         private static void SendMediaKey(byte vk)
         {
@@ -48,8 +51,16 @@ namespace GrouvyaDesktop.Services
             {
                 _ = Task.Run(async () =>
                 {
-                    try { await session.TryTogglePlayPauseAsync(); }
-                    catch { SendMediaKey(VK_MEDIA_PLAY_PAUSE); }
+                    try
+                    {
+                        if (!await session.TryTogglePlayPauseAsync())
+                            SendMediaKey(VK_MEDIA_PLAY_PAUSE);
+                    }
+                    catch
+                    {
+                        _sessionMgr = null;
+                        SendMediaKey(VK_MEDIA_PLAY_PAUSE);
+                    }
                 });
                 return;
             }
@@ -63,8 +74,16 @@ namespace GrouvyaDesktop.Services
             {
                 _ = Task.Run(async () =>
                 {
-                    try { await session.TrySkipNextAsync(); }
-                    catch { SendMediaKey(VK_MEDIA_NEXT_TRACK); }
+                    try
+                    {
+                        if (!await session.TrySkipNextAsync())
+                            SendMediaKey(VK_MEDIA_NEXT_TRACK);
+                    }
+                    catch
+                    {
+                        _sessionMgr = null;
+                        SendMediaKey(VK_MEDIA_NEXT_TRACK);
+                    }
                 });
                 return;
             }
@@ -78,8 +97,16 @@ namespace GrouvyaDesktop.Services
             {
                 _ = Task.Run(async () =>
                 {
-                    try { await session.TrySkipPreviousAsync(); }
-                    catch { SendMediaKey(VK_MEDIA_PREV_TRACK); }
+                    try
+                    {
+                        if (!await session.TrySkipPreviousAsync())
+                            SendMediaKey(VK_MEDIA_PREV_TRACK);
+                    }
+                    catch
+                    {
+                        _sessionMgr = null;
+                        SendMediaKey(VK_MEDIA_PREV_TRACK);
+                    }
                 });
                 return;
             }
@@ -89,13 +116,17 @@ namespace GrouvyaDesktop.Services
         private static GlobalSystemMediaTransportControlsSession? TryGetCurrentSession()
         {
             try { return _sessionMgr?.GetCurrentSession(); }
-            catch { return null; }
+            catch
+            {
+                _sessionMgr = null;
+                return null;
+            }
         }
 
         public static async Task<SmtcMediaInfo> RefreshSmtcAsync()
         {
-            if (_smtcRefreshInFlight) return _cachedSmtc;
-            _smtcRefreshInFlight = true;
+            if (System.Threading.Interlocked.CompareExchange(ref _smtcRefreshInFlight, 1, 0) != 0)
+                return _cachedSmtc;
             try
             {
                 _sessionMgr ??= await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
@@ -140,16 +171,17 @@ namespace GrouvyaDesktop.Services
                     IsPlaying = playback?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing,
                     Thumbnail = thumbBmp
                 };
-                _lastSmtcRefreshUtc = DateTime.UtcNow;
                 return _cachedSmtc;
             }
             catch
             {
+                _sessionMgr = null;
                 return _cachedSmtc;
             }
             finally
             {
-                _smtcRefreshInFlight = false;
+                _lastSmtcRefreshUtc = DateTime.UtcNow;
+                System.Threading.Interlocked.Exchange(ref _smtcRefreshInFlight, 0);
             }
         }
 
@@ -157,31 +189,54 @@ namespace GrouvyaDesktop.Services
 
         public static (string Label, ImageSource? Icon, IntPtr Hwnd, bool HasMedia) GetNowPlayingInfo()
         {
-            if ((DateTime.UtcNow - _lastSmtcRefreshUtc).TotalSeconds >= 2.0 && !_smtcRefreshInFlight)
+            if ((DateTime.UtcNow - _lastSmtcRefreshUtc).TotalSeconds >= 2.0 &&
+                System.Threading.Volatile.Read(ref _smtcRefreshInFlight) == 0)
                 _ = RefreshSmtcAsync();
 
-            if (_cachedSmtc.HasSession && !string.IsNullOrWhiteSpace(_cachedSmtc.Title))
+            var smtc = _cachedSmtc;
+            if (smtc.HasSession && !string.IsNullOrWhiteSpace(smtc.Title))
             {
-                string label = string.IsNullOrWhiteSpace(_cachedSmtc.Artist)
-                    ? _cachedSmtc.Title
-                    : $"{_cachedSmtc.Title} — {_cachedSmtc.Artist}";
-                return (label, _cachedSmtc.Thumbnail, IntPtr.Zero, true);
+                string label = string.IsNullOrWhiteSpace(smtc.Artist)
+                    ? smtc.Title
+                    : $"{smtc.Title} — {smtc.Artist}";
+                return (label, smtc.Thumbnail, IntPtr.Zero, true);
             }
 
-            var wins = Win32ShellService.GetOpenWindows();
-            var media = wins.FirstOrDefault(w =>
-                w.ProcessName.Contains("Spotify", StringComparison.OrdinalIgnoreCase) ||
-                w.ProcessName.Contains("vlc", StringComparison.OrdinalIgnoreCase) ||
-                w.ProcessName.Contains("foobar", StringComparison.OrdinalIgnoreCase) ||
-                w.ProcessName.Contains("AppleMusic", StringComparison.OrdinalIgnoreCase) ||
-                w.ProcessName.Contains("Tidal", StringComparison.OrdinalIgnoreCase) ||
-                w.Title.Contains("YouTube", StringComparison.OrdinalIgnoreCase) ||
-                w.Title.Contains("SoundCloud", StringComparison.OrdinalIgnoreCase));
+            // Refresh window-title fallback asynchronously so UI callers never block on GetOpenWindows().
+            if ((DateTime.UtcNow - _lastWindowFallbackUtc).TotalSeconds >= 2.0 &&
+                System.Threading.Interlocked.CompareExchange(ref _windowFallbackInFlight, 1, 0) == 0)
+            {
+                _ = Task.Run(() =>
+                {
+                    try
+                    {
+                        var wins = Win32ShellService.GetOpenWindows();
+                        var media = wins.FirstOrDefault(w =>
+                            w.ProcessName.Contains("Spotify", StringComparison.OrdinalIgnoreCase) ||
+                            w.ProcessName.Contains("vlc", StringComparison.OrdinalIgnoreCase) ||
+                            w.ProcessName.Contains("foobar", StringComparison.OrdinalIgnoreCase) ||
+                            w.ProcessName.Contains("AppleMusic", StringComparison.OrdinalIgnoreCase) ||
+                            w.ProcessName.Contains("Tidal", StringComparison.OrdinalIgnoreCase) ||
+                            w.Title.Contains("YouTube", StringComparison.OrdinalIgnoreCase) ||
+                            w.Title.Contains("SoundCloud", StringComparison.OrdinalIgnoreCase));
 
-            if (media != null)
-                return (media.Title, media.Icon, media.Hwnd, true);
+                        _cachedWindowFallback = media != null
+                            ? (media.Title, media.Icon, media.Hwnd, true)
+                            : ("No media playing", null, IntPtr.Zero, false);
+                    }
+                    catch
+                    {
+                        _cachedWindowFallback = ("No media playing", null, IntPtr.Zero, false);
+                    }
+                    finally
+                    {
+                        _lastWindowFallbackUtc = DateTime.UtcNow;
+                        System.Threading.Interlocked.Exchange(ref _windowFallbackInFlight, 0);
+                    }
+                });
+            }
 
-            return ("No media playing", null, IntPtr.Zero, false);
+            return _cachedWindowFallback;
         }
 
         public static string GetNowPlayingLabel()

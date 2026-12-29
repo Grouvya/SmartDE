@@ -27,6 +27,13 @@ namespace GrouvyaDesktop.Services
             _reminderTimer.Start();
         }
 
+        public static void Stop()
+        {
+            try { _timer.Stop(); } catch { }
+            try { _reminderTimer.Stop(); } catch { }
+            IsRunning = false;
+        }
+
         private static void CheckDueReminders()
         {
             try
@@ -35,7 +42,8 @@ namespace GrouvyaDesktop.Services
                 foreach (var r in ConfigService.Current.Reminders)
                 {
                     if (r.Done || !string.Equals(r.Date, today, StringComparison.OrdinalIgnoreCase)) continue;
-                    if (_notifiedReminders.Add(r.Id))
+                    string key = $"{r.Id}|{r.Date}";
+                    if (_notifiedReminders.Add(key))
                     {
                         NotificationService.AddToast("Reminder", r.Title, $"Scheduled for today ({r.Date})",
                             "Mark Done", () => { r.Done = true; ConfigService.Save(); });
@@ -108,7 +116,18 @@ namespace GrouvyaDesktop.Services
                     IsBreak ? "Focus session complete!" : "Break finished!",
                     IsBreak ? $"Take a {_breakMinutes}-minute break." : $"Starting {_workMinutes}-minute focus session.",
                     IsBreak ? "Skip Break" : "Pause",
-                    () => { if (IsBreak) { IsBreak = false; RemainingSeconds = _workMinutes * 60; Updated?.Invoke(); } else Pause(); });
+                    () =>
+                    {
+                        if (IsBreak)
+                        {
+                            IsBreak = false;
+                            RemainingSeconds = _workMinutes * 60;
+                            if (ConfigService.Current.SyncDndWithPomodoro)
+                                FocusDndSyncRequested?.Invoke(true);
+                            Updated?.Invoke();
+                        }
+                        else Pause();
+                    });
                 if (ConfigService.Current.SyncDndWithPomodoro)
                     FocusDndSyncRequested?.Invoke(!IsBreak);
             }

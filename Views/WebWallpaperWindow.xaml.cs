@@ -118,6 +118,15 @@ namespace GrouvyaDesktop.Views
             try { WallpaperWeb.InvokeScript("eval", new object[] { js }); } catch { }
         }
 
+        [DllImport("user32.dll")]
+        private static extern IntPtr MonitorFromPoint(POINT pt, uint dwFlags);
+
+        [DllImport("shcore.dll")]
+        private static extern int GetDpiForMonitor(IntPtr hmonitor, int dpiType, out uint dpiX, out uint dpiY);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct POINT { public int X; public int Y; }
+
         private void PositionFullScreen()
         {
             var screens = System.Windows.Forms.Screen.AllScreens;
@@ -125,9 +134,25 @@ namespace GrouvyaDesktop.Views
                 ? screens[_targetScreenIndex]
                 : System.Windows.Forms.Screen.PrimaryScreen;
             var bounds = screen?.Bounds ?? new System.Drawing.Rectangle(0, 0, 1920, 1080);
-            var source = PresentationSource.FromVisual(this);
-            double sx = source?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
-            double sy = source?.CompositionTarget?.TransformToDevice.M22 ?? 1.0;
+
+            double sx = 1.0, sy = 1.0;
+            try
+            {
+                IntPtr mon = MonitorFromPoint(new POINT { X = bounds.Left + bounds.Width / 2, Y = bounds.Top + bounds.Height / 2 }, 2);
+                if (mon != IntPtr.Zero && GetDpiForMonitor(mon, 0, out uint dx, out uint dy) == 0 && dx >= 96 && dy >= 96)
+                {
+                    sx = dx / 96.0;
+                    sy = dy / 96.0;
+                }
+                else
+                {
+                    var source = PresentationSource.FromVisual(this)
+                        ?? (Application.Current?.MainWindow != null ? PresentationSource.FromVisual(Application.Current.MainWindow) : null);
+                    sx = source?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
+                    sy = source?.CompositionTarget?.TransformToDevice.M22 ?? 1.0;
+                }
+            }
+            catch { }
 
             Left = bounds.Left / sx;
             Top = bounds.Top / sy;
@@ -220,10 +245,12 @@ namespace GrouvyaDesktop.Views
 
         private void NavigateWallpaper(string targetUrl)
         {
+            if (!Uri.TryCreate(targetUrl, UriKind.Absolute, out var uri))
+                return;
             Show();
             PositionFullScreen();
             SendToBottom();
-            WallpaperWeb.Navigate(new Uri(targetUrl));
+            WallpaperWeb.Navigate(uri);
         }
 
         private string EnsureLocalServerStarted(string entryPath)
@@ -270,7 +297,6 @@ namespace GrouvyaDesktop.Views
                     try
                     {
                         string rel = Uri.UnescapeDataString(ctx.Request.Url?.AbsolutePath ?? "/").TrimStart('/');
-                        ctx.Response.Headers["Access-Control-Allow-Origin"] = "*";
                         ctx.Response.Headers["Cache-Control"] = "no-store";
 
                         if (rel == "__inline__.html" && !string.IsNullOrEmpty(_inlineHtml))
@@ -292,9 +318,10 @@ namespace GrouvyaDesktop.Views
                             {
                                 string ext = Path.GetExtension(full);
                                 ctx.Response.ContentType = MimeTypes.TryGetValue(ext, out var mime) ? mime : "application/octet-stream";
-                                byte[] bytes = await File.ReadAllBytesAsync(full, ct);
-                                ctx.Response.ContentLength64 = bytes.Length;
-                                await ctx.Response.OutputStream.WriteAsync(bytes, 0, bytes.Length, ct);
+                                await using var file = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.Read,
+                                    bufferSize: 81920, useAsync: true);
+                                ctx.Response.ContentLength64 = file.Length;
+                                await file.CopyToAsync(ctx.Response.OutputStream, 81920, ct);
                                 ctx.Response.Close();
                                 return;
                             }
@@ -308,13 +335,24 @@ namespace GrouvyaDesktop.Views
             }
         }
 
+        public void RefreshPosition()
+        {
+            if (IsVisible) PositionFullScreen();
+        }
+
         private void StopLocalServer()
         {
-            try { _serverCts?.Cancel(); } catch { }
-            try { _serverCts?.Dispose(); } catch { }
-            try { _localServer?.Stop(); _localServer?.Close(); } catch { }
-            _localServer = null;
-            _serverCts = null;
+            var cts = Interlocked.Exchange(ref _serverCts, null);
+            if (cts != null)
+            {
+                try { cts.Cancel(); } catch { }
+                try { cts.Dispose(); } catch { }
+            }
+            var srv = Interlocked.Exchange(ref _localServer, null);
+            if (srv != null)
+            {
+                try { srv.Stop(); srv.Close(); } catch { }
+            }
         }
 
         public void StopAndHide()

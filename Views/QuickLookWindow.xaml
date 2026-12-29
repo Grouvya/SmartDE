@@ -8,14 +8,14 @@
         ShowInTaskbar="False"
         ResizeMode="CanResizeWithGrip"
         WindowStartupLocation="CenterScreen"
-        Width="760"
-        Height="560"
-        MinWidth="460"
-        MinHeight="340">
+        Width="1012"
+        Height="610"
+        MinWidth="620"
+        MinHeight="420">
     <WindowChrome.WindowChrome>
         <WindowChrome CaptionHeight="0" ResizeBorderThickness="6" GlassFrameThickness="0" UseAeroCaptionButtons="False"/>
     </WindowChrome.WindowChrome>
-    <Border x:Name="RootBorder" CornerRadius="16" BorderThickness="1" Padding="16" Margin="8">
+    <Border x:Name="RootBorder" CornerRadius="{DynamicResource CardCornerRadius}" BorderThickness="1" Padding="16" Margin="8">
         <Border.Effect>
             <DropShadowEffect Color="Black" BlurRadius="24" ShadowDepth="6" Opacity="0.5"/>
         </Border.Effect>
@@ -23,9 +23,8 @@
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="*"/>
-                <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
-            <Border Grid.Row="0" Height="1" VerticalAlignment="Top" Margin="14,-15,14,0" Background="#22FFFFFF" IsHitTestVisible="False"/>
+            <Border Grid.Row="0" Height="1" VerticalAlignment="Top" Margin="14,-15,14,0" Background="{DynamicResource ThemeBorderBrush}" Opacity="0.65" IsHitTestVisible="False"/>
 
             <!-- Header -->
             <Grid Grid.Row="0" Margin="0,0,0,10">
@@ -36,48 +35,122 @@
                 <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0">
                     <Image x:Name="ImgFileIcon" Width="22" Height="22" Margin="0,0,8,0"/>
                     <TextBlock x:Name="TxtFileName" Text="Quick Look" FontSize="15" FontWeight="Bold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                    <Border x:Name="ExtBadge" CornerRadius="6" Padding="7,2" Margin="8,0,0,0" VerticalAlignment="Center" Visibility="Collapsed">
+                    <Border x:Name="ExtBadge" CornerRadius="{DynamicResource ChipCornerRadius}" Padding="7,2" Margin="8,0,0,0" VerticalAlignment="Center" Visibility="Collapsed">
                         <TextBlock x:Name="TxtExtBadge" FontSize="10" FontWeight="Bold"/>
                     </Border>
                 </StackPanel>
                 <WrapPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                    <Button x:Name="BtnCopyImage" Click="BtnCopyImage_Click" Content="Copy Img" Padding="10,4" Margin="0,2,6,2" BorderThickness="1" Cursor="Hand" Visibility="Collapsed" ToolTip="Copy Image to Clipboard"/>
-                    <Button x:Name="BtnCrypto" Click="BtnCrypto_Click" Content="Encrypt" Padding="10,4" Margin="0,2,6,2" BorderThickness="1" Cursor="Hand" Visibility="Collapsed" ToolTip="AES-256 Encrypt or Decrypt File"/>
-                    <Button x:Name="BtnCopyPath" Click="BtnCopyPath_Click" Content="Copy Path" Padding="10,4" Margin="0,2,6,2" BorderThickness="1" Cursor="Hand" ToolTip="Copy Full File or Folder Path"/>
-                    <Button x:Name="BtnShareQr" Click="BtnShareQr_Click" Content="QR Share" Padding="10,4" Margin="0,2,6,2" BorderThickness="1" Cursor="Hand" ToolTip="Serve File on Local Wi-Fi &amp; Show QR Code"/>
-                    <Button x:Name="BtnCopyHash" Click="BtnCopyHash_Click" Content="SHA-256" Padding="10,4" Margin="0,2,6,2" BorderThickness="1" Cursor="Hand" ToolTip="Compute &amp; Copy SHA-256 Checksum"/>
-                    <Button x:Name="BtnOpenFile" Click="BtnOpenFile_Click" Content="Open" Padding="10,4" Margin="0,2,6,2" BorderThickness="1" Cursor="Hand"/>
-                    <Button x:Name="BtnClose" Click="BtnClose_Click" Content="&#xE8BB;" FontFamily="{StaticResource IconFont}" Padding="8,4" Margin="0,2,0,2" BorderThickness="1" Cursor="Hand"/>
+                    <Button x:Name="BtnClose" Click="BtnClose_Click" Padding="8,4" Margin="0,2,0,2" BorderThickness="1" Cursor="Hand" ToolTip="Close">
+                        <Image Source="pack://application:,,,/Assets/FileManager/fm-close.png" Width="12" Height="12" RenderOptions.BitmapScalingMode="HighQuality"/>
+                    </Button>
                 </WrapPanel>
             </Grid>
 
-            <!-- Preview Content -->
-            <Border x:Name="ContentCard" Grid.Row="1" CornerRadius="12" BorderThickness="1" Padding="10" ClipToBounds="True">
-                <Grid>
-                    <Image x:Name="ImgPreview" Stretch="Uniform" Visibility="Collapsed"/>
-                    <Grid x:Name="MediaPreviewPanel" Visibility="Collapsed">
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="*"/>
-                            <RowDefinition Height="Auto"/>
-                        </Grid.RowDefinitions>
-                        <MediaElement x:Name="MediaPreview" LoadedBehavior="Manual" UnloadedBehavior="Stop" Stretch="Uniform"/>
-                        <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,8,0,0">
-                            <Button x:Name="BtnMediaToggle" Click="BtnMediaToggle_Click" Content="⏸ Pause" Padding="10,4" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand"/>
-                            <Button x:Name="BtnMediaMute" Click="BtnMediaMute_Click" Content="🔊 Mute" Padding="10,4" BorderThickness="1" Cursor="Hand"/>
-                        </StackPanel>
-                    </Grid>
-                    <TextBox x:Name="TxtPreview" IsReadOnly="True" Background="Transparent" BorderThickness="0"
-                             FontFamily="{StaticResource MonoFont}" FontSize="12" TextWrapping="NoWrap"
-                             HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" Visibility="Collapsed"/>
-                    <ScrollViewer x:Name="FolderPreviewScroll" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
-                        <StackPanel x:Name="FolderPreviewList"/>
-                    </ScrollViewer>
-                    <TextBlock x:Name="TxtBinaryInfo" FontSize="13" TextWrapping="Wrap" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"/>
+            <!-- Preview plus Ember 290px details/actions rail (frame #36). -->
+            <Grid Grid.Row="1">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="284"/>
+                </Grid.ColumnDefinitions>
+                <Grid Grid.Column="0" Margin="0,0,10,0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <Border x:Name="ContentCard" Grid.Row="0" CornerRadius="{DynamicResource SectionCardCornerRadius}" BorderThickness="1" Padding="10" ClipToBounds="True">
+                        <Grid>
+                            <Image x:Name="ImgPreview" Stretch="Uniform" Visibility="Collapsed"/>
+                            <Grid x:Name="MediaPreviewPanel" Visibility="Collapsed">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="*"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+                                <MediaElement x:Name="MediaPreview" LoadedBehavior="Manual" UnloadedBehavior="Stop" Stretch="Uniform"/>
+                                <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,8,0,0">
+                                    <Button x:Name="BtnMediaToggle" Click="BtnMediaToggle_Click" Padding="10,4" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Image x:Name="IconMediaToggle" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                            <TextBlock x:Name="TxtMediaToggle" Text="Pause" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </Button>
+                                    <Button x:Name="BtnMediaMute" Click="BtnMediaMute_Click" Padding="10,4" BorderThickness="1" Cursor="Hand">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Image x:Name="IconMediaMute" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                            <TextBlock x:Name="TxtMediaMute" Text="Mute" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </Button>
+                                </StackPanel>
+                            </Grid>
+                            <TextBox x:Name="TxtPreview" IsReadOnly="True" Background="Transparent" BorderThickness="0"
+                                     FontFamily="{StaticResource MonoFont}" FontSize="12" TextWrapping="NoWrap"
+                                     HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" Visibility="Collapsed"/>
+                            <ScrollViewer x:Name="FolderPreviewScroll" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
+                                <StackPanel x:Name="FolderPreviewList"/>
+                            </ScrollViewer>
+                            <TextBlock x:Name="TxtBinaryInfo" FontSize="13" TextWrapping="Wrap" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"/>
+                        </Grid>
+                    </Border>
+                    <TextBlock Grid.Row="1" Text="Space   Close preview" FontSize="12" Foreground="{DynamicResource ThemeTextSecondaryBrush}" Margin="4,10,0,2"/>
                 </Grid>
-            </Border>
-
-            <!-- Metadata Footer -->
-            <TextBlock x:Name="TxtMetaFooter" Grid.Row="2" Text="" FontSize="11" Margin="0,8,0,0" TextTrimming="CharacterEllipsis"/>
+                <Border x:Name="ActionPanel" Grid.Column="1" CornerRadius="{DynamicResource SectionCardCornerRadius}" BorderThickness="1" Padding="14">
+                    <DockPanel LastChildFill="True">
+                        <Grid DockPanel.Dock="Bottom" Margin="0,12,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Button x:Name="BtnCrypto" Grid.Column="0" Click="BtnCrypto_Click" Padding="10,7" Margin="0,0,5,0" BorderThickness="1" Cursor="Hand" Visibility="Collapsed" ToolTip="AES-256 encrypt or decrypt file">
+                                <StackPanel Orientation="Horizontal">
+                                    <Image x:Name="IconQuickLock" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                    <TextBlock x:Name="TxtQuickLock" Text="Encrypt" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="BtnOpenFile" Grid.Column="1" Click="BtnOpenFile_Click" Padding="10,7" Margin="5,0,0,0" BorderThickness="1" Cursor="Hand">
+                                <StackPanel Orientation="Horizontal">
+                                    <Image x:Name="IconQuickOpen" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                    <TextBlock Text="Open" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+                        <StackPanel>
+                            <StackPanel Orientation="Horizontal" Margin="2,0,0,6">
+                                <Image Source="pack://application:,,,/Assets/FileManager/fm-props.png" Width="13" Height="13" Margin="0,0,6,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                <TextBlock Text="Details" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextSecondaryBrush}" VerticalAlignment="Center"/>
+                            </StackPanel>
+                            <TextBlock x:Name="TxtMetaFooter" Text="" FontSize="12" TextWrapping="Wrap" Margin="2,0,0,14"/>
+                            <Border Height="1" Background="{DynamicResource ThemeBorderBrush}" Margin="0,0,0,12"/>
+                            <StackPanel Orientation="Horizontal" Margin="2,0,0,8">
+                                <Image Source="pack://application:,,,/Assets/FileManager/fm-run.png" Width="13" Height="13" Margin="0,0,6,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                <TextBlock Text="Quick actions" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextSecondaryBrush}" VerticalAlignment="Center"/>
+                            </StackPanel>
+                            <Button x:Name="BtnCopyImage" Click="BtnCopyImage_Click" Padding="10,7" Margin="0,0,0,7" BorderThickness="1" Cursor="Hand" Visibility="Collapsed" ToolTip="Copy image to clipboard">
+                                <StackPanel Orientation="Horizontal">
+                                    <Image x:Name="IconQuickCopyImage" Width="14" Height="14" Margin="0,0,7,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                    <TextBlock Text="Copy image" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="BtnCopyPath" Click="BtnCopyPath_Click" Padding="10,7" Margin="0,0,0,7" BorderThickness="1" Cursor="Hand" ToolTip="Copy full file or folder path">
+                                <StackPanel Orientation="Horizontal">
+                                    <Image x:Name="IconQuickCopyPath" Width="14" Height="14" Margin="0,0,7,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                    <TextBlock Text="Copy path" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="BtnShareQr" Click="BtnShareQr_Click" Padding="10,7" Margin="0,0,0,7" BorderThickness="1" Cursor="Hand" ToolTip="Serve file on local Wi-Fi and show QR code">
+                                <StackPanel Orientation="Horizontal">
+                                    <Image x:Name="IconQuickQr" Width="14" Height="14" Margin="0,0,7,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                    <TextBlock Text="Share via QR" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="BtnCopyHash" Click="BtnCopyHash_Click" Padding="10,7" Margin="0,0,0,7" BorderThickness="1" Cursor="Hand" ToolTip="Compute and copy SHA-256 checksum">
+                                <StackPanel Orientation="Horizontal">
+                                    <Image x:Name="IconQuickHash" Width="14" Height="14" Margin="0,0,7,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                    <TextBlock x:Name="TxtQuickHash" Text="SHA-256" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+            </Grid>
         </Grid>
     </Border>
 </Window>

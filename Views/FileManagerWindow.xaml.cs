@@ -39,10 +39,10 @@ namespace GrouvyaDesktop.Views
 
         private static readonly Dictionary<string, Color> TagColors = new(StringComparer.OrdinalIgnoreCase)
         {
-            ["Important"] = Color.FromRgb(239, 68, 68),
-            ["Work"] = Color.FromRgb(59, 130, 246),
-            ["Media"] = Color.FromRgb(168, 85, 247),
-            ["Archive"] = Color.FromRgb(16, 185, 129)
+            ["Important"] = Color.FromRgb(198, 40, 40),
+            ["Work"] = Color.FromRgb(29, 78, 216),
+            ["Media"] = Color.FromRgb(126, 34, 206),
+            ["Archive"] = Color.FromRgb(15, 118, 82)
         };
 
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
@@ -67,11 +67,11 @@ namespace GrouvyaDesktop.Views
                 ThisPcPath => "This PC",
                 RecycleBinPath => "Recycle Bin",
                 _ when CurrentPath.StartsWith(ZipPrefix, StringComparison.Ordinal) =>
-                    "📦 " + Path.GetFileName(CurrentPath.Substring(ZipPrefix.Length).Split('|')[0]),
+                    Path.GetFileName(CurrentPath.Substring(ZipPrefix.Length).Split('|')[0]),
                 _ when CurrentPath.StartsWith(TagPrefix, StringComparison.Ordinal) =>
-                    "🏷 " + CurrentPath.Substring(TagPrefix.Length),
+                    CurrentPath.Substring(TagPrefix.Length),
                 _ when CurrentPath.StartsWith(SmartPrefix, StringComparison.Ordinal) =>
-                    "🔎 " + CurrentPath.Substring(SmartPrefix.Length),
+                    CurrentPath.Substring(SmartPrefix.Length),
                 _ => Path.GetFileName(CurrentPath.TrimEnd('\\')) is { Length: > 0 } n ? n : CurrentPath
             };
         }
@@ -173,6 +173,7 @@ namespace GrouvyaDesktop.Views
         private CancellationTokenSource? _searchCts;
         private CancellationTokenSource? _thumbCts;
         private CancellationTokenSource? _opCts;
+        private readonly object _undoLock = new();
         private readonly Stack<(string Kind, string Src, string Dest)> _undoStack = new();
         private string _sortMode = "NameAsc";
         private bool _isCutClipboard;
@@ -184,6 +185,10 @@ namespace GrouvyaDesktop.Views
         private readonly bool _isStandalone;
         private bool _isClampingBounds;
         private Action? _themeChangedHandler;
+        private System.Windows.Interop.HwndSource? _hwndSource;
+        private System.Windows.Interop.HwndSourceHook? _hwndHook;
+        private QuickLookWindow? _standaloneQuickLook;
+        private BatchRenameWindow? _standaloneBatchRename;
         private FileItemEntry? _renamingEntry;
         private string _typeAheadBuffer = "";
         private DateTime _typeAheadLastUtc = DateTime.MinValue;
@@ -214,6 +219,34 @@ namespace GrouvyaDesktop.Views
             Closed += (_, _) =>
             {
                 StopWatcher();
+                try { _watcherDebounce.Stop(); } catch { }
+                foreach (var cts in new[]
+                {
+                    System.Threading.Interlocked.Exchange(ref _searchCts, null),
+                    System.Threading.Interlocked.Exchange(ref _thumbCts, null),
+                    System.Threading.Interlocked.Exchange(ref _opCts, null)
+                })
+                {
+                    if (cts == null) continue;
+                    try { cts.Cancel(); } catch { }
+                    try { cts.Dispose(); } catch { }
+                }
+                if (_hwndSource != null && _hwndHook != null)
+                {
+                    try { _hwndSource.RemoveHook(_hwndHook); } catch { }
+                    _hwndSource = null;
+                    _hwndHook = null;
+                }
+                if (_standaloneQuickLook != null)
+                {
+                    try { _standaloneQuickLook.Close(); } catch { }
+                    _standaloneQuickLook = null;
+                }
+                if (_standaloneBatchRename != null)
+                {
+                    try { _standaloneBatchRename.Close(); } catch { }
+                    _standaloneBatchRename = null;
+                }
                 if (_themeChangedHandler != null)
                 {
                     ThemeEngine.ThemeChanged -= _themeChangedHandler;
@@ -227,12 +260,14 @@ namespace GrouvyaDesktop.Views
                 ThemeEngine.ApplyGlassBackdrop(this, rounded: true);
                 if (System.Windows.Interop.HwndSource.FromHwnd(new System.Windows.Interop.WindowInteropHelper(this).Handle) is { } src)
                 {
-                    src.AddHook((IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled) =>
+                    _hwndSource = src;
+                    _hwndHook = (IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled) =>
                     {
                         if (msg == 0x0232 /* WM_EXITSIZEMOVE */ && WindowState == WindowState.Normal && !_isSoftMaximized)
                             Dispatcher.BeginInvoke(ClampWindowToSafeBounds);
                         return IntPtr.Zero;
-                    });
+                    };
+                    src.AddHook(_hwndHook);
                 }
             };
             StateChanged += (_, _) => ApplySafeBoundsForState();
@@ -245,6 +280,7 @@ namespace GrouvyaDesktop.Views
             {
                 if (IsLoaded && WindowState == WindowState.Normal && Mouse.LeftButton != MouseButtonState.Pressed)
                     ClampWindowToSafeBounds();
+                SidebarCol.Width = new GridLength(ActualWidth < 980 ? 72 : 225);
             };
             Loaded += (_, _) => ClampWindowToSafeBounds();
 
@@ -407,7 +443,9 @@ namespace GrouvyaDesktop.Views
         private static ImageSource? GetFastIcon(string fullPath, bool isDirectory)
         {
             if (isDirectory)
-                return LoadFmIcon("fm-folder.png") ?? IconHelper.GetIconForPath(fullPath, isDirectory: true);
+                return IconHelper.GetDesktopIniFolderIcon(fullPath)
+                       ?? IconHelper.GetIconForPath(fullPath, isDirectory: true)
+                       ?? LoadFmIcon("fm-folder.png");
 
             string ext = Path.GetExtension(fullPath).ToLowerInvariant();
             if (ext is ".exe" or ".lnk" or ".ico" or ".url")
@@ -484,6 +522,18 @@ namespace GrouvyaDesktop.Views
                     Cursor = Cursors.Hand
                 };
                 var sp = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                string tabIconFile = tab.CurrentPath switch
+                {
+                    ThisPcPath => "fm-pc.png",
+                    RecycleBinPath => "fm-trash.png",
+                    _ when tab.CurrentPath.StartsWith(ZipPrefix, StringComparison.Ordinal) => "fm-zip.png",
+                    _ when tab.CurrentPath.StartsWith(TagPrefix, StringComparison.Ordinal) => "fm-tag.png",
+                    _ when tab.CurrentPath.StartsWith(SmartPrefix, StringComparison.Ordinal) => "fm-search.png",
+                    _ => "fm-folder.png"
+                };
+                var tabImg = EmptyStateCard.MakeIcon(tabIconFile, 12);
+                tabImg.Margin = new Thickness(0, 0, 5, 0);
+                sp.Children.Add(tabImg);
                 sp.Children.Add(new TextBlock
                 {
                     Text = tab.Title,
@@ -496,9 +546,8 @@ namespace GrouvyaDesktop.Views
                 });
                 var closeBtn = new Button
                 {
-                    Content = "✕",
-                    FontSize = 9.5,
-                    Padding = new Thickness(4, 0, 4, 0),
+                    Content = EmptyStateCard.MakeIcon("fm-close.png", 9),
+                    Padding = new Thickness(4, 2, 4, 2),
                     Margin = new Thickness(6, 0, 0, 0),
                     Background = Brushes.Transparent,
                     BorderThickness = new Thickness(0),
@@ -544,6 +593,11 @@ namespace GrouvyaDesktop.Views
 
             _allEntries = new List<FileItemEntry>();
 
+            if (path != RecycleBinPath)
+            {
+                StandardOpsPanel.Visibility = Visibility.Visible;
+                RecycleOpsPanel.Visibility = Visibility.Collapsed;
+            }
             if (path == ThisPcPath)
             {
                 TxtTitle.Text = "Smart DE Files — This PC";
@@ -551,10 +605,17 @@ namespace GrouvyaDesktop.Views
                 {
                     try
                     {
-                        string label = drv.IsReady && !string.IsNullOrWhiteSpace(drv.VolumeLabel)
+                        DriveType driveType = drv.DriveType;
+                        bool isNetworkDrive = driveType == DriveType.Network;
+                        bool isReady = !isNetworkDrive && drv.IsReady;
+                        string label = isNetworkDrive
+                            ? $"Network ({drv.Name.TrimEnd('\\')})"
+                            : isReady && !string.IsNullOrWhiteSpace(drv.VolumeLabel)
                             ? $"{drv.VolumeLabel} ({drv.Name.TrimEnd('\\')})"
                             : $"Local Disk ({drv.Name.TrimEnd('\\')})";
-                        string sizeText = drv.IsReady
+                        string sizeText = isNetworkDrive
+                            ? "Network share"
+                            : isReady
                             ? $"{FormatSize(drv.AvailableFreeSpace)} free / {FormatSize(drv.TotalSize)}"
                             : "Not ready";
                         _allEntries.Add(new FileItemEntry
@@ -563,8 +624,8 @@ namespace GrouvyaDesktop.Views
                             FullPath = drv.Name,
                             IsDirectory = true,
                             IsDrive = true,
-                            SizeBytes = drv.IsReady ? drv.TotalSize : 0,
-                            TypeText = drv.DriveType.ToString(),
+                            SizeBytes = isReady ? drv.TotalSize : 0,
+                            TypeText = driveType.ToString(),
                             SizeText = sizeText,
                             IconSize = _gridIconSize,
                             Icon = LoadFmIcon("fm-drive.png") ?? IconHelper.GetIconForPath(drv.Name, isDirectory: true)
@@ -577,6 +638,8 @@ namespace GrouvyaDesktop.Views
             else if (path == RecycleBinPath)
             {
                 TxtTitle.Text = "Smart DE Files — Recycle Bin";
+                StandardOpsPanel.Visibility = Visibility.Collapsed;
+                RecycleOpsPanel.Visibility = Visibility.Visible;
                 LoadRecycleBinEntries();
                 TxtStatusRight.Text = "Recycle Bin";
             }
@@ -609,7 +672,12 @@ namespace GrouvyaDesktop.Views
                         fallback = Directory.GetParent(fallback.TrimEnd('\\'))?.FullName;
                     path = string.IsNullOrEmpty(fallback) ? ThisPcPath : fallback;
                     CurrentTab.CurrentPath = path;
-                    if (path == ThisPcPath) { LoadDirectory(ThisPcPath); return; }
+                    if (path != RecycleBinPath)
+            {
+                StandardOpsPanel.Visibility = Visibility.Visible;
+                RecycleOpsPanel.Visibility = Visibility.Collapsed;
+            }
+            if (path == ThisPcPath) { LoadDirectory(ThisPcPath); return; }
                 }
 
                 TxtTitle.Text = $"Smart DE Files — {CurrentTab.Title}";
@@ -684,12 +752,20 @@ namespace GrouvyaDesktop.Views
             _ = DetectGitRepoAsync(path);
         }
 
+        private void BtnRecycleRestore_Click(object sender, RoutedEventArgs e)
+        {
+            foreach (var item in GetSelectedEntries().Where(s => s.IsRecycleItem).ToList())
+                RestoreRecycleItem(item);
+        }
+
+        private void BtnRecycleEmpty_Click(object sender, RoutedEventArgs e) => EmptyRecycleBin();
+
         private void LoadRecycleBinEntries()
         {
             string? sid = System.Security.Principal.WindowsIdentity.GetCurrent().User?.Value;
             if (string.IsNullOrEmpty(sid)) return;
 
-            foreach (var drv in DriveInfo.GetDrives().Where(d => d.IsReady && d.DriveType == DriveType.Fixed))
+            foreach (var drv in DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Fixed && d.IsReady))
             {
                 string binDir = Path.Combine(drv.Name, "$Recycle.Bin", sid);
                 if (!Directory.Exists(binDir)) continue;
@@ -739,72 +815,6 @@ namespace GrouvyaDesktop.Views
                 }
                 catch { }
             }
-
-            TagsPanel.Children.Clear();
-            foreach (var kv in TagColors)
-            {
-                string tagName = kv.Key;
-                Color col = kv.Value;
-                var sp = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-                sp.Children.Add(new System.Windows.Shapes.Ellipse
-                {
-                    Width = 10,
-                    Height = 10,
-                    Fill = new SolidColorBrush(col),
-                    Margin = new Thickness(2, 0, 8, 0),
-                    VerticalAlignment = VerticalAlignment.Center
-                });
-                int count = ConfigService.Current.FileManagerTags.Values.Count(v => string.Equals(v, tagName, StringComparison.OrdinalIgnoreCase));
-                sp.Children.Add(new TextBlock { Text = $"{tagName} ({count})", VerticalAlignment = VerticalAlignment.Center });
-                var btn = new Button
-                {
-                    Content = sp,
-                    HorizontalContentAlignment = HorizontalAlignment.Left,
-                    Style = (Style)FindResource("FmBtn"),
-                    BorderThickness = new Thickness(0),
-                    Padding = new Thickness(10, 4, 8, 4),
-                    Margin = new Thickness(0, 1, 0, 1),
-                    FontSize = 12
-                };
-                btn.Click += (_, _) => NavigateTo(TagPrefix + tagName);
-                TagsPanel.Children.Add(btn);
-            }
-
-            SmartFiltersPanel.Children.Clear();
-            foreach (var kv in ConfigService.Current.FileManagerSmartSearches)
-            {
-                string fName = kv.Key;
-                var btn = MakeSidebarButton(fName, "fm-search.png");
-                btn.Click += (_, _) => NavigateTo(SmartPrefix + fName);
-                SmartFiltersPanel.Children.Add(btn);
-            }
-
-            NetworkPanel.Children.Clear();
-            foreach (var drv in DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Network))
-                AddSidebarLink(drv.Name.TrimEnd('\\'), drv.Name, NetworkPanel, "fm-drive.png");
-            foreach (var net in ConfigService.Current.FileManagerNetworkPaths)
-                AddSidebarLink(net, net, NetworkPanel, "fm-drive.png");
-
-            if (ConfigService.Current.EnableWslDesktopIntegration)
-            {
-                _ = System.Threading.Tasks.Task.Run(() =>
-                {
-                    try
-                    {
-                        var distros = WslService.GetDistros()
-                            .Where(d => !d.Name.StartsWith("docker-desktop", StringComparison.OrdinalIgnoreCase))
-                            .Select(d => (d.Name, Root: $@"\\wsl.localhost\{d.Name}"))
-                            .ToList();
-                        if (distros.Count == 0) return;
-                        Dispatcher.InvokeAsync(() =>
-                        {
-                            foreach (var d in distros)
-                                AddSidebarLink($"WSL: {d.Name}", d.Root, NetworkPanel, "fm-terminal.png");
-                        });
-                    }
-                    catch { }
-                });
-            }
         }
 
         private async Task LoadGridThumbnailsAsync()
@@ -842,7 +852,7 @@ namespace GrouvyaDesktop.Views
             }
         }
 
-        private void RefreshCurrentFolder(bool keepSelection)
+        public void RefreshCurrentFolder(bool keepSelection = true)
         {
             if (_tabs.Count == 0) return;
             var selected = keepSelection ? GetSelectedEntries().Select(x => x.FullPath).ToHashSet(StringComparer.OrdinalIgnoreCase) : null;
@@ -934,6 +944,11 @@ namespace GrouvyaDesktop.Views
                 _ => path
             };
 
+            if (path != RecycleBinPath)
+            {
+                StandardOpsPanel.Visibility = Visibility.Visible;
+                RecycleOpsPanel.Visibility = Visibility.Collapsed;
+            }
             if (path == ThisPcPath)
             {
                 BreadcrumbPanel.Children.Add(MakeCrumb("This PC", ThisPcPath, "fm-pc.png"));
@@ -1025,15 +1040,14 @@ namespace GrouvyaDesktop.Views
             var path = CurrentTab.CurrentPath;
             if (path == ThisPcPath || path == RecycleBinPath)
             {
-                BtnBookmark.Content = "☆";
+                IconBookmark.Source = LoadFmIcon("fm-star-outline.png");
                 BtnBookmark.IsEnabled = false;
                 return;
             }
             BtnBookmark.IsEnabled = true;
             var cfg = ConfigService.Current;
             bool pinned = cfg.FileManagerBookmarks.Any(b => string.Equals(b, path, StringComparison.OrdinalIgnoreCase));
-            BtnBookmark.Content = pinned ? "★" : "☆";
-            BtnBookmark.Foreground = pinned ? ThemeEngine.AccentBrush : ThemeEngine.TextBrush;
+            IconBookmark.Source = LoadFmIcon(pinned ? "fm-star.png" : "fm-star-outline.png");
         }
 
         private void UpdateToolbarStates()
@@ -1067,7 +1081,9 @@ namespace GrouvyaDesktop.Views
                 TxtSelectionBarCount.Text = selBytes > 0
                     ? $"{sel.Count} selected ({FormatSize(selBytes)})"
                     : $"{sel.Count} selected";
-                BtnSelOpen.Content = sel.Any(s => s.IsRecycleItem) ? "Restore" : "Open";
+                bool hasRecycle = sel.Any(s => s.IsRecycleItem);
+                IconSelOpen.Source = LoadFmIcon(hasRecycle ? "fm-restore.png" : "fm-folder.png");
+                TxtSelOpen.Text = hasRecycle ? "Restore" : "Open";
                 BtnSelCut.IsEnabled = hasNonDriveSel;
                 BtnSelCopy.IsEnabled = hasNonDriveSel;
                 BtnSelDup.IsEnabled = canWriteFolder && hasNonDriveSel;
@@ -1135,14 +1151,14 @@ namespace GrouvyaDesktop.Views
                     else if (File.Exists(target)) Win32ShellService.Launch(target);
                 };
                 var bmMenu = new ContextMenu();
-                bmMenu.Items.Add(MakeMenuItem("Unpin from Quick Access", (_, _) => TogglePinFolder(target)));
+                bmMenu.Items.Add(MakeMenuItem("Unpin from Quick Access", (_, _) => TogglePinFolder(target), "fm-pin.png"));
                 if (isFile)
                 {
                     bmMenu.Items.Add(MakeMenuItem("Open Containing Folder", (_, _) =>
                     {
                         NavigateTo(Path.GetDirectoryName(target) ?? ThisPcPath);
                         SelectItemByPath(target);
-                    }));
+                    }, "fm-folder.png"));
                 }
                 btn.ContextMenu = bmMenu;
                 BookmarksPanel.Children.Add(btn);
@@ -1154,7 +1170,11 @@ namespace GrouvyaDesktop.Views
             {
                 try
                 {
-                    string lbl = drv.IsReady && !string.IsNullOrWhiteSpace(drv.VolumeLabel)
+                    // Mapped drives are shown in NetworkPanel below; querying IsReady,
+                    // volume labels, or free space here can block on disconnected shares.
+                    if (drv.DriveType == DriveType.Network) continue;
+                    bool isReady = drv.IsReady;
+                    string lbl = isReady && !string.IsNullOrWhiteSpace(drv.VolumeLabel)
                         ? $"{drv.VolumeLabel} ({drv.Name.TrimEnd('\\')})"
                         : $"Disk ({drv.Name.TrimEnd('\\')})";
                     var btn = MakeSidebarButton(lbl, "fm-drive.png");
@@ -1162,7 +1182,7 @@ namespace GrouvyaDesktop.Views
                     btn.Click += (_, _) => NavigateTo(dPath);
                     DrivesPanel.Children.Add(btn);
 
-                    if (drv.IsReady && drv.TotalSize > 0)
+                    if (isReady && drv.TotalSize > 0)
                     {
                         double pct = (double)(drv.TotalSize - drv.AvailableFreeSpace) / drv.TotalSize;
                         var bar = new ProgressBar
@@ -1222,9 +1242,9 @@ namespace GrouvyaDesktop.Views
 
             NetworkPanel.Children.Clear();
             foreach (var drv in DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Network))
-                AddSidebarLink(drv.Name.TrimEnd('\\'), drv.Name, NetworkPanel, "fm-drive.png");
+                AddSidebarLink(drv.Name.TrimEnd('\\'), drv.Name, NetworkPanel, "fm-network.png");
             foreach (var net in ConfigService.Current.FileManagerNetworkPaths)
-                AddSidebarLink(net, net, NetworkPanel, "fm-drive.png");
+                AddSidebarLink(net, net, NetworkPanel, "fm-network.png");
 
             if (ConfigService.Current.EnableWslDesktopIntegration)
             {
@@ -1240,7 +1260,7 @@ namespace GrouvyaDesktop.Views
                         Dispatcher.InvokeAsync(() =>
                         {
                             foreach (var d in distros)
-                                AddSidebarLink($"WSL: {d.Name}", d.Root, NetworkPanel, "fm-terminal.png");
+                                AddSidebarLink($"WSL: {d.Name}", d.Root, NetworkPanel, "fm-wsl.png");
                         });
                     }
                     catch { }
@@ -1259,8 +1279,10 @@ namespace GrouvyaDesktop.Views
         private void BuildFolderTree()
         {
             FolderTree.Items.Clear();
-            foreach (var drv in DriveInfo.GetDrives().Where(d => d.IsReady))
+            foreach (var drv in DriveInfo.GetDrives())
             {
+                // Avoid readiness probes on mapped shares during synchronous window setup.
+                if (drv.DriveType == DriveType.Network) continue;
                 var node = new TreeViewItem
                 {
                     Header = MakeTreeHeader(drv.Name.TrimEnd('\\'), "fm-drive.png"),
@@ -1335,9 +1357,9 @@ namespace GrouvyaDesktop.Views
 
             NetworkPanel.Children.Clear();
             foreach (var drv in DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Network))
-                AddSidebarLink(drv.Name.TrimEnd('\\'), drv.Name, NetworkPanel, "fm-drive.png");
+                AddSidebarLink(drv.Name.TrimEnd('\\'), drv.Name, NetworkPanel, "fm-network.png");
             foreach (var net in ConfigService.Current.FileManagerNetworkPaths)
-                AddSidebarLink(net, net, NetworkPanel, "fm-drive.png");
+                AddSidebarLink(net, net, NetworkPanel, "fm-network.png");
 
             if (ConfigService.Current.EnableWslDesktopIntegration)
             {
@@ -1353,7 +1375,7 @@ namespace GrouvyaDesktop.Views
                         Dispatcher.InvokeAsync(() =>
                         {
                             foreach (var d in distros)
-                                AddSidebarLink($"WSL: {d.Name}", d.Root, NetworkPanel, "fm-terminal.png");
+                                AddSidebarLink($"WSL: {d.Name}", d.Root, NetworkPanel, "fm-wsl.png");
                         });
                     }
                     catch { }
@@ -1536,15 +1558,17 @@ namespace GrouvyaDesktop.Views
         {
             try
             {
-                if (BtnPreviewPlay.Content?.ToString()?.Contains("Pause") == true)
+                if (TxtPreviewPlay.Text == "Pause")
                 {
                     PreviewMedia.Pause();
-                    BtnPreviewPlay.Content = "▶ Play";
+                    IconPreviewPlay.Source = LoadFmIcon("fm-play.png");
+                    TxtPreviewPlay.Text = "Play";
                 }
                 else
                 {
                     PreviewMedia.Play();
-                    BtnPreviewPlay.Content = "⏸ Pause";
+                    IconPreviewPlay.Source = LoadFmIcon("fm-pause.png");
+                    TxtPreviewPlay.Text = "Pause";
                 }
             }
             catch { }
@@ -1555,7 +1579,8 @@ namespace GrouvyaDesktop.Views
             try
             {
                 PreviewMedia.Stop();
-                BtnPreviewPlay.Content = "▶ Play";
+                IconPreviewPlay.Source = LoadFmIcon("fm-play.png");
+                TxtPreviewPlay.Text = "Play";
             }
             catch { }
         }
@@ -1591,7 +1616,8 @@ namespace GrouvyaDesktop.Views
                 {
                     PreviewMedia.Source = new Uri(item.FullPath);
                     PreviewMediaPanel.Visibility = Visibility.Visible;
-                    BtnPreviewPlay.Content = "▶ Play";
+                    IconPreviewPlay.Source = LoadFmIcon("fm-play.png");
+                    TxtPreviewPlay.Text = "Play";
                     if (ext is ".mp4" or ".mkv" or ".mov" or ".webm")
                         PreviewIconImg.Visibility = Visibility.Collapsed;
                 }
@@ -1728,11 +1754,55 @@ namespace GrouvyaDesktop.Views
                 NativeShellContextMenuService.InvokeDefaultVerb(this, item.FullPath, item.Name);
         }
 
+        private static bool IsValidSingleSegmentName(string name)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return false;
+            string trimmed = name.Trim();
+            if (trimmed is "." or ".." || trimmed.Contains('\\') || trimmed.Contains('/') || trimmed.Contains(':'))
+                return false;
+            return trimmed.IndexOfAny(Path.GetInvalidFileNameChars()) < 0;
+        }
+
+        private static bool SafeClipboardContainsFileDrop()
+        {
+            try { return Clipboard.ContainsFileDropList(); } catch { return false; }
+        }
+
+        private static bool SafeClipboardContainsImage()
+        {
+            try { return Clipboard.ContainsImage(); } catch { return false; }
+        }
+
+        private static bool SafeClipboardContainsText()
+        {
+            try { return Clipboard.ContainsText(); } catch { return false; }
+        }
+
+        private static string SafeClipboardGetText()
+        {
+            try { return Clipboard.ContainsText() ? (Clipboard.GetText() ?? "") : ""; } catch { return ""; }
+        }
+
+        private void PushUndo(string kind, string src, string dest)
+        {
+            lock (_undoLock) _undoStack.Push((kind, src, dest));
+        }
+
+        private bool HasUndo()
+        {
+            lock (_undoLock) return _undoStack.Count > 0;
+        }
+
         private void CreateNewFolder()
         {
             if (CurrentTab.CurrentPath == ThisPcPath || CurrentTab.CurrentPath == RecycleBinPath) return;
             string? name = PromptText("New Folder", "Folder name:", "New Folder");
             if (string.IsNullOrWhiteSpace(name)) return;
+            if (!IsValidSingleSegmentName(name))
+            {
+                NotificationService.AddToast("Smart DE Files", "Invalid Folder Name", "Folder names cannot contain path separators or invalid characters.");
+                return;
+            }
             try
             {
                 string target = Path.Combine(CurrentTab.CurrentPath, name.Trim());
@@ -1753,6 +1823,11 @@ namespace GrouvyaDesktop.Views
             if (CurrentTab.CurrentPath == ThisPcPath || CurrentTab.CurrentPath == RecycleBinPath) return;
             string? name = PromptText("New File", "File name:", defaultName);
             if (string.IsNullOrWhiteSpace(name)) return;
+            if (!IsValidSingleSegmentName(name))
+            {
+                NotificationService.AddToast("Smart DE Files", "Invalid File Name", "File names cannot contain path separators or invalid characters.");
+                return;
+            }
             try
             {
                 string target = Path.Combine(CurrentTab.CurrentPath, name.Trim());
@@ -1793,26 +1868,26 @@ namespace GrouvyaDesktop.Views
         private void PasteFromClipboard()
         {
             if (CurrentTab.CurrentPath == ThisPcPath || CurrentTab.CurrentPath == RecycleBinPath || !Directory.Exists(CurrentTab.CurrentPath)) return;
-            if (Clipboard.ContainsFileDropList())
+            try
             {
-                var files = Clipboard.GetFileDropList();
-                if (files.Count == 0) return;
-
-                bool isMove = _isCutClipboard;
-                if (!isMove && Clipboard.GetDataObject()?.GetData("Preferred DropEffect") is MemoryStream ms && ms.Length >= 4)
+                if (SafeClipboardContainsFileDrop())
                 {
-                    if (BitConverter.ToInt32(ms.ToArray(), 0) == 2) isMove = true;
+                    var files = Clipboard.GetFileDropList();
+                    if (files.Count == 0) return;
+
+                    bool isMove = _isCutClipboard;
+                    if (!isMove && Clipboard.GetDataObject()?.GetData("Preferred DropEffect") is MemoryStream ms && ms.Length >= 4)
+                    {
+                        if (BitConverter.ToInt32(ms.ToArray(), 0) == 2) isMove = true;
+                    }
+                    if (isMove) _isCutClipboard = false;
+
+                    var list = files.Cast<string>().Where(s => !string.IsNullOrWhiteSpace(s)).ToList();
+                    _ = TransferToFolderAsync(list, CurrentTab.CurrentPath, isMove);
+                    return;
                 }
-                if (isMove) _isCutClipboard = false;
 
-                var list = files.Cast<string>().Where(s => !string.IsNullOrWhiteSpace(s)).ToList();
-                _ = TransferToFolderAsync(list, CurrentTab.CurrentPath, isMove);
-                return;
-            }
-
-            if (Clipboard.ContainsImage())
-            {
-                try
+                if (SafeClipboardContainsImage())
                 {
                     var img = Clipboard.GetImage();
                     if (img != null)
@@ -1825,16 +1900,12 @@ namespace GrouvyaDesktop.Views
                         SelectItemByPath(dest);
                         NotificationService.AddToast("Clipboard Pasted", "Saved Image", Path.GetFileName(dest));
                     }
+                    return;
                 }
-                catch (Exception ex) { NotificationService.AddToast("Paste Image Failed", ex.Message, ""); }
-                return;
-            }
 
-            if (Clipboard.ContainsText())
-            {
-                try
+                if (SafeClipboardContainsText())
                 {
-                    string txt = Clipboard.GetText() ?? "";
+                    string txt = SafeClipboardGetText();
                     if (!string.IsNullOrEmpty(txt))
                     {
                         string dest = GetUniqueDestinationPath(CurrentTab.CurrentPath, $"Clipboard_{DateTime.Now:yyyyMMdd_HHmmss}.txt");
@@ -1844,7 +1915,74 @@ namespace GrouvyaDesktop.Views
                         NotificationService.AddToast("Clipboard Pasted", "Saved Text", Path.GetFileName(dest));
                     }
                 }
-                catch (Exception ex) { NotificationService.AddToast("Paste Text Failed", ex.Message, ""); }
+            }
+            catch (Exception ex)
+            {
+                NotificationService.AddToast("Paste Failed", ex.Message, "");
+            }
+        }
+
+        private readonly System.Threading.ManualResetEventSlim _opPauseGate = new(true);
+        private string _transferActiveTitle = "Copying files";
+        private string _transferSubSummary = "";
+        private int _transferDoneCount;
+        private int _transferTotalCount;
+
+        private void BtnTransferClose_Click(object sender, RoutedEventArgs e)
+            => TransferDrawer.Visibility = Visibility.Collapsed;
+
+        private void BtnInlineCopyTo_Click(object sender, RoutedEventArgs e) => InlineTransferToTarget(isMove: false);
+        private void BtnInlineMoveTo_Click(object sender, RoutedEventArgs e) => InlineTransferToTarget(isMove: true);
+
+        private void InlineTransferToTarget(bool isMove)
+        {
+            var items = GetSelectedEntries().Where(s => !s.IsDrive && !s.IsRecycleItem).Select(s => s.FullPath).ToList();
+            if (items.Count == 0)
+            {
+                TxtStatusLeft.Text = "Select one or more items first.";
+                return;
+            }
+            string dest = _showSplitPane && Directory.Exists(_secondaryPath) ? _secondaryPath : "";
+            if (string.IsNullOrEmpty(dest))
+            {
+                var dlg = new Microsoft.Win32.OpenFolderDialog
+                {
+                    Title = isMove ? "Move selected items to folder" : "Copy selected items to folder",
+                    InitialDirectory = Directory.Exists(CurrentTab.CurrentPath) ? CurrentTab.CurrentPath : ""
+                };
+                if (dlg.ShowDialog(this) != true || !Directory.Exists(dlg.FolderName)) return;
+                dest = dlg.FolderName;
+            }
+            _ = TransferToFolderAsync(items, dest, isMove);
+        }
+
+        private void BtnPauseOp_Click(object sender, RoutedEventArgs e)
+        {
+            if (_opPauseGate.IsSet)
+            {
+                _opPauseGate.Reset();
+                IconPauseOp.Source = LoadFmIcon("fm-play.png");
+                TxtPauseOp.Text = "Resume";
+                IconTransferPause.Source = LoadFmIcon("fm-play.png");
+                TxtTransferPause.Text = "Resume";
+                TxtProgress.Text = "Paused";
+                TxtTransferTitle.Text = "Transfer paused";
+                TxtTransferTitle.Foreground = ThemeEngine.TextSecondaryBrush;
+                TxtTransferPct.Foreground = ThemeEngine.TextSecondaryBrush;
+                TransferProgressBar.Foreground = ThemeEngine.TextSecondaryBrush;
+                TxtTransferMeta.Text = $"{_transferDoneCount} of {_transferTotalCount} items  ·  Paused";
+            }
+            else
+            {
+                _opPauseGate.Set();
+                IconPauseOp.Source = LoadFmIcon("fm-pause.png");
+                TxtPauseOp.Text = "Pause";
+                IconTransferPause.Source = LoadFmIcon("fm-pause.png");
+                TxtTransferPause.Text = "Pause";
+                TxtTransferTitle.Text = _transferActiveTitle;
+                TxtTransferTitle.Foreground = ThemeEngine.AccentBrush;
+                TxtTransferPct.Foreground = ThemeEngine.AccentBrush;
+                TransferProgressBar.Foreground = ThemeEngine.AccentBrush;
             }
         }
 
@@ -1852,79 +1990,254 @@ namespace GrouvyaDesktop.Views
         {
             if (sources.Count == 0 || !Directory.Exists(destDir)) return;
 
+            _opPauseGate.Set();
+            IconPauseOp.Source = LoadFmIcon("fm-pause.png");
+            TxtPauseOp.Text = "Pause";
+            IconTransferPause.Source = LoadFmIcon("fm-pause.png");
+            TxtTransferPause.Text = "Pause";
             _opCts?.Cancel();
-            _opCts = new CancellationTokenSource();
-            var ct = _opCts.Token;
+            var operation = new CancellationTokenSource();
+            _opCts = operation;
+            var ct = operation.Token;
+
+            string srcLabel = Path.GetFileName((Path.GetDirectoryName(sources[0]) ?? sources[0]).TrimEnd('\\'));
+            string dstLabel = Path.GetFileName(destDir.TrimEnd('\\'));
+            if (string.IsNullOrEmpty(srcLabel)) srcLabel = sources[0];
+            if (string.IsNullOrEmpty(dstLabel)) dstLabel = destDir;
+
+            _transferActiveTitle = isMove ? "Moving files" : "Copying files";
+            _transferSubSummary = $"{sources.Count} item{(sources.Count == 1 ? "" : "s")} from {srcLabel} to {dstLabel}";
+            _transferDoneCount = 0;
+            _transferTotalCount = sources.Count;
 
             ProgressPanel.Visibility = Visibility.Visible;
             OpProgressBar.Value = 0;
             TxtProgress.Text = isMove ? "Moving..." : "Copying...";
 
+            TransferDrawer.Visibility = Visibility.Visible;
+            TxtTransferTitle.Text = _transferActiveTitle;
+            TxtTransferTitle.Foreground = ThemeEngine.AccentBrush;
+            TxtTransferSub.Text = _transferSubSummary;
+            TxtTransferPct.Text = "0%";
+            TxtTransferPct.Foreground = ThemeEngine.AccentBrush;
+            TransferProgressBar.Value = 0;
+            TransferProgressBar.Foreground = ThemeEngine.AccentBrush;
+            TxtTransferMeta.Text = $"0 of {sources.Count} items";
+            BtnTransferCancel.Visibility = Visibility.Visible;
+            BtnTransferPause.Visibility = Visibility.Visible;
+            BtnTransferClose.Visibility = Visibility.Collapsed;
+
             ConflictChoice? applyAllChoice = null;
-            int done = 0;
-
-            foreach (var src in sources)
+            int processed = 0;
+            int completed = 0;
+            int skipped = 0;
+            int failed = 0;
+            int replaced = 0;
+            long bytesTransferred = 0;
+            string? lastError = null;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            void UpdateProgress()
             {
-                if (ct.IsCancellationRequested) break;
-                string name = Path.GetFileName(src.TrimEnd('\\'));
-                string dest = Path.Combine(destDir, name);
-
-                if ((File.Exists(dest) || Directory.Exists(dest)) && !string.Equals(src, dest, StringComparison.OrdinalIgnoreCase))
-                {
-                    bool applyAll = false;
-                    var choice = applyAllChoice ?? PromptConflict(name, out applyAll);
-                    if (applyAllChoice == null && applyAll) applyAllChoice = choice;
-                    if (choice == ConflictChoice.Skip) { done++; continue; }
-                    if (choice == ConflictChoice.KeepBoth) dest = GetUniqueDestinationPath(destDir, name);
-                }
-                else if (string.Equals(src, dest, StringComparison.OrdinalIgnoreCase))
-                {
-                    if (isMove) { done++; continue; }
-                    dest = GetUniqueDestinationPath(destDir, name);
-                }
-
-                string finalDest = dest;
-                await Task.Run(() =>
-                {
-                    try
-                    {
-                        if (Directory.Exists(src))
-                        {
-                            if (isMove)
-                            {
-                                if (Directory.Exists(finalDest)) FileSystem.DeleteDirectory(finalDest, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
-                                FileSystem.MoveDirectory(src, finalDest, UIOption.OnlyErrorDialogs);
-                            }
-                            else
-                            {
-                                FileSystem.CopyDirectory(src, finalDest, true);
-                            }
-                            _undoStack.Push((isMove ? "Move" : "Copy", src, finalDest));
-                        }
-                        else if (File.Exists(src))
-                        {
-                            if (isMove) File.Move(src, finalDest, overwrite: true);
-                            else File.Copy(src, finalDest, overwrite: true);
-                            _undoStack.Push((isMove ? "Move" : "Copy", src, finalDest));
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        Dispatcher.BeginInvoke(() => NotificationService.AddToast("Smart DE Files", "Transfer Error", $"{name}: {ex.Message}"));
-                    }
-                }, ct);
-
-                done++;
-                OpProgressBar.Value = Math.Round(done * 100.0 / sources.Count);
-                TxtProgress.Text = $"{(isMove ? "Moving" : "Copying")} {done}/{sources.Count}";
+                _transferDoneCount = processed;
+                double pct = Math.Round(processed * 100.0 / sources.Count);
+                double secs = Math.Max(0.15, sw.Elapsed.TotalSeconds);
+                double mbps = bytesTransferred / (1024.0 * 1024.0) / secs;
+                OpProgressBar.Value = pct;
+                TxtProgress.Text = $"{(isMove ? "Moving" : "Copying")} {processed}/{sources.Count}";
+                TransferProgressBar.Value = pct;
+                TxtTransferPct.Text = $"{pct:0}%";
+                TxtTransferMeta.Text = _opPauseGate.IsSet
+                    ? (bytesTransferred > 0 ? $"{processed} of {sources.Count} items  ·  {mbps:F1} MB/s" : $"{processed} of {sources.Count} items")
+                    : $"{processed} of {sources.Count} items  ·  Paused";
             }
 
-            ProgressPanel.Visibility = Visibility.Collapsed;
-            RefreshCurrentFolder(keepSelection: false);
-            if (_showSplitPane) LoadSecondaryDirectory(_secondaryPath);
-            TxtStatusLeft.Text = ct.IsCancellationRequested
-                ? "Transfer cancelled"
-                : $"{(isMove ? "Moved" : "Copied")} {done} item(s)";
+            try
+            {
+                foreach (var src in sources)
+                {
+                    if (ct.IsCancellationRequested || !ReferenceEquals(_opCts, operation)) break;
+                    if (!_opPauseGate.IsSet)
+                    {
+                        await Task.Run(() => _opPauseGate.Wait(ct));
+                        if (ct.IsCancellationRequested || !ReferenceEquals(_opCts, operation)) break;
+                    }
+                    string name = Path.GetFileName(src.TrimEnd('\\'));
+                    string dest = Path.Combine(destDir, name);
+
+                    // Copying a folder into itself (or one of its descendants)
+                    // makes the copy recursively discover its own output until
+                    // the disk fills or Windows rejects the path. Reject it for
+                    // both copy and move before prompting about destination names.
+                    if (Directory.Exists(src) && IsSameOrDescendantPath(src, destDir))
+                    {
+                        NotificationService.AddToast("Smart DE Files", "Transfer Skipped", $"'{name}' cannot be copied or moved into itself.");
+                        skipped++;
+                        processed++;
+                        UpdateProgress();
+                        continue;
+                    }
+
+                    if (!Directory.Exists(src) && !File.Exists(src))
+                    {
+                        skipped++;
+                        processed++;
+                        UpdateProgress();
+                        continue;
+                    }
+
+                    bool replaceExisting = false;
+                    if ((File.Exists(dest) || Directory.Exists(dest)) && !string.Equals(src, dest, StringComparison.OrdinalIgnoreCase))
+                    {
+                        bool applyAll = false;
+                        var choice = applyAllChoice ?? PromptConflict(name, src, dest, out applyAll);
+                        if (applyAllChoice == null && applyAll) applyAllChoice = choice;
+                        if (choice == ConflictChoice.Skip)
+                        {
+                            skipped++;
+                            processed++;
+                            UpdateProgress();
+                            continue;
+                        }
+                        if (choice == ConflictChoice.KeepBoth) dest = GetUniqueDestinationPath(destDir, name);
+                        else replaceExisting = true;
+                    }
+                    else if (string.Equals(src, dest, StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (isMove)
+                        {
+                            skipped++;
+                            processed++;
+                            UpdateProgress();
+                            continue;
+                        }
+                        dest = GetUniqueDestinationPath(destDir, name);
+                    }
+
+                    string finalDest = dest;
+                    string? error = await Task.Run(() =>
+                    {
+                        try
+                        {
+                            if (replaceExisting)
+                            {
+                                if (File.Exists(finalDest))
+                                    FileSystem.DeleteFile(finalDest, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
+                                if (Directory.Exists(finalDest))
+                                    FileSystem.DeleteDirectory(finalDest, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
+                            }
+
+                            if (Directory.Exists(src))
+                            {
+                                if (isMove)
+                                {
+                                    FileSystem.MoveDirectory(src, finalDest, UIOption.OnlyErrorDialogs);
+                                }
+                                else
+                                {
+                                    FileSystem.CopyDirectory(src, finalDest, true);
+                                }
+                                PushUndo(isMove ? "Move" : "Copy", src, finalDest);
+                            }
+                            else if (File.Exists(src))
+                            {
+                                long fLen = 0;
+                                try { fLen = new FileInfo(src).Length; } catch { }
+                                if (isMove) FileSystem.MoveFile(src, finalDest, UIOption.OnlyErrorDialogs);
+                                else File.Copy(src, finalDest, overwrite: false);
+                                System.Threading.Interlocked.Add(ref bytesTransferred, fLen);
+                                PushUndo(isMove ? "Move" : "Copy", src, finalDest);
+                            }
+                            else return "The source item no longer exists.";
+
+                            return null;
+                        }
+                        catch (Exception ex)
+                        {
+                            return ex.Message;
+                        }
+                    });
+
+                    if (!ReferenceEquals(_opCts, operation)) return;
+                    processed++;
+                    if (error == null)
+                    {
+                        completed++;
+                        if (replaceExisting) replaced++;
+                    }
+                    else
+                    {
+                        failed++;
+                        lastError = error;
+                        NotificationService.AddToast("Smart DE Files", "Transfer Error", $"{name}: {error}");
+                    }
+                    UpdateProgress();
+                }
+
+                if (!ReferenceEquals(_opCts, operation)) return;
+                RefreshCurrentFolder(keepSelection: false);
+                if (_showSplitPane) LoadSecondaryDirectory(_secondaryPath);
+                string result = $"{(isMove ? "Moved" : "Copied")} {completed} item(s)";
+                if (skipped > 0) result += $", skipped {skipped}";
+                if (failed > 0) result += $", failed {failed}";
+                if (replaced > 0) result += $", sent {replaced} replaced item(s) to Recycle Bin";
+                if (ct.IsCancellationRequested) result = $"Transfer cancelled after {completed} completed item(s)";
+                TxtStatusLeft.Text = result;
+
+                // Persistent Complete / Failed Close card (#323–#324)
+                BtnTransferCancel.Visibility = Visibility.Collapsed;
+                BtnTransferPause.Visibility = Visibility.Collapsed;
+                BtnTransferClose.Visibility = Visibility.Visible;
+                if (failed > 0 || ct.IsCancellationRequested)
+                {
+                    TxtTransferTitle.Text = ct.IsCancellationRequested ? "Transfer cancelled" : "Transfer failed";
+                    TxtTransferTitle.Foreground = ThemeEngine.DangerBrush;
+                    TxtTransferPct.Foreground = ThemeEngine.DangerBrush;
+                    TransferProgressBar.Foreground = ThemeEngine.DangerBrush;
+                    TxtTransferSub.Text = ct.IsCancellationRequested
+                        ? $"Cancelled after {completed} of {sources.Count} item(s)."
+                        : (string.IsNullOrWhiteSpace(lastError) ? "One or more items could not be transferred." : lastError);
+                    TxtTransferMeta.Text = $"{completed} item(s) transferred before stopping";
+                }
+                else
+                {
+                    TxtTransferTitle.Text = "Transfer complete";
+                    TxtTransferTitle.Foreground = ThemeEngine.SuccessBrush;
+                    TxtTransferPct.Text = "100%";
+                    TxtTransferPct.Foreground = ThemeEngine.SuccessBrush;
+                    TransferProgressBar.Value = 100;
+                    TransferProgressBar.Foreground = ThemeEngine.SuccessBrush;
+                    TxtTransferSub.Text = $"{completed} item{(completed == 1 ? "" : "s")} {(isMove ? "moved" : "copied")} to {dstLabel}";
+                    TxtTransferMeta.Text = bytesTransferred > 0
+                        ? $"{completed} of {sources.Count} items  ·  {FormatSize(bytesTransferred)}"
+                        : $"{completed} of {sources.Count} items";
+                }
+            }
+            catch (Exception ex)
+            {
+                if (ReferenceEquals(_opCts, operation))
+                {
+                    AppLog.Write($"File transfer failed: {ex.GetType().Name}: {ex.Message}");
+                    NotificationService.AddToast("Smart DE Files", "Transfer Failed", ex.Message);
+                    BtnTransferCancel.Visibility = Visibility.Collapsed;
+                    BtnTransferPause.Visibility = Visibility.Collapsed;
+                    BtnTransferClose.Visibility = Visibility.Visible;
+                    TxtTransferTitle.Text = "Transfer failed";
+                    TxtTransferTitle.Foreground = ThemeEngine.DangerBrush;
+                    TxtTransferPct.Foreground = ThemeEngine.DangerBrush;
+                    TransferProgressBar.Foreground = ThemeEngine.DangerBrush;
+                    TxtTransferSub.Text = ex.Message;
+                    TxtTransferMeta.Text = $"{completed} item(s) transferred before stopping";
+                }
+            }
+            finally
+            {
+                if (ReferenceEquals(_opCts, operation))
+                {
+                    _opCts = null;
+                    ProgressPanel.Visibility = Visibility.Collapsed;
+                }
+                operation.Dispose();
+            }
         }
 
         private void BtnCancelOp_Click(object sender, RoutedEventArgs e) => _opCts?.Cancel();
@@ -1942,6 +2255,22 @@ namespace GrouvyaDesktop.Views
                 string alt = Path.Combine(destDir, $"{stem} ({i}){ext}");
                 if (!File.Exists(alt) && !Directory.Exists(alt)) return alt;
                 i++;
+            }
+        }
+
+        private static bool IsSameOrDescendantPath(string parentPath, string candidatePath)
+        {
+            try
+            {
+                string parent = Path.GetFullPath(parentPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                string candidate = Path.GetFullPath(candidatePath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                if (string.Equals(parent, candidate, StringComparison.OrdinalIgnoreCase)) return true;
+                string parentPrefix = parent + Path.DirectorySeparatorChar;
+                return candidate.StartsWith(parentPrefix, StringComparison.OrdinalIgnoreCase);
+            }
+            catch
+            {
+                return false;
             }
         }
 
@@ -1975,6 +2304,11 @@ namespace GrouvyaDesktop.Views
             entry.IsRenaming = false;
             _renamingEntry = null;
             if (string.IsNullOrWhiteSpace(newName) || newName == entry.Name) return false;
+            if (!IsValidSingleSegmentName(newName))
+            {
+                NotificationService.AddToast("Smart DE Files", "Invalid Name", "Names cannot contain path separators or invalid characters.");
+                return false;
+            }
 
             try
             {
@@ -1982,7 +2316,7 @@ namespace GrouvyaDesktop.Views
                 string dest = Path.Combine(parent, newName);
                 if (entry.IsDirectory) Directory.Move(entry.FullPath, dest);
                 else File.Move(entry.FullPath, dest);
-                _undoStack.Push(("Rename", entry.FullPath, dest));
+                PushUndo("Rename", entry.FullPath, dest);
                 RefreshCurrentFolder(keepSelection: false);
                 SelectItemByPath(dest);
                 return true;
@@ -2044,30 +2378,51 @@ namespace GrouvyaDesktop.Views
 
         #endregion
 
-        private void DuplicateSelected()
+        private void DuplicateSelected() => _ = DuplicateSelectedAsync();
+
+        private async Task DuplicateSelectedAsync()
         {
             if (CurrentTab.CurrentPath == ThisPcPath || CurrentTab.CurrentPath == RecycleBinPath) return;
             var sel = GetSelectedEntries().Where(s => !s.IsDrive && !s.IsRecycleItem).ToList();
             if (sel.Count == 0) return;
 
+            string curDir = CurrentTab.CurrentPath;
+            ProgressPanel.Visibility = Visibility.Visible;
+            TxtProgress.Text = "Duplicating...";
             string? lastCreated = null;
-            foreach (var item in sel)
+            try
             {
-                try
+                lastCreated = await Task.Run(() =>
                 {
-                    string parent = Path.GetDirectoryName(item.FullPath) ?? CurrentTab.CurrentPath;
-                    string stem = item.IsDirectory ? item.Name : Path.GetFileNameWithoutExtension(item.Name);
-                    string ext = item.IsDirectory ? "" : Path.GetExtension(item.Name);
-                    string dest = GetUniqueDestinationPath(parent, $"{stem} - Copy{ext}");
-                    if (item.IsDirectory) FileSystem.CopyDirectory(item.FullPath, dest, UIOption.OnlyErrorDialogs);
-                    else FileSystem.CopyFile(item.FullPath, dest, UIOption.OnlyErrorDialogs);
-                    _undoStack.Push(("Copy", item.FullPath, dest));
-                    lastCreated = dest;
-                }
-                catch (Exception ex)
-                {
-                    NotificationService.AddToast("Smart DE Files", "Duplicate Failed", ex.Message);
-                }
+                    string? last = null;
+                    foreach (var item in sel)
+                    {
+                        try
+                        {
+                            string parent = Path.GetDirectoryName(item.FullPath) ?? curDir;
+                            string stem = item.IsDirectory ? item.Name : Path.GetFileNameWithoutExtension(item.Name);
+                            string ext = item.IsDirectory ? "" : Path.GetExtension(item.Name);
+                            string dest = GetUniqueDestinationPath(parent, $"{stem} - Copy{ext}");
+                            if (item.IsDirectory) FileSystem.CopyDirectory(item.FullPath, dest, UIOption.OnlyErrorDialogs);
+                            else FileSystem.CopyFile(item.FullPath, dest, UIOption.OnlyErrorDialogs);
+                            PushUndo("Copy", item.FullPath, dest);
+                            last = dest;
+                        }
+                        catch (Exception ex)
+                        {
+                            Dispatcher.BeginInvoke(() => NotificationService.AddToast("Smart DE Files", "Duplicate Failed", ex.Message));
+                        }
+                    }
+                    return last;
+                });
+            }
+            catch (Exception ex)
+            {
+                NotificationService.AddToast("Smart DE Files", "Duplicate Failed", ex.Message);
+            }
+            finally
+            {
+                ProgressPanel.Visibility = Visibility.Collapsed;
             }
             RefreshCurrentFolder(keepSelection: false);
             if (lastCreated != null) SelectItemByPath(lastCreated);
@@ -2085,18 +2440,23 @@ namespace GrouvyaDesktop.Views
 
         private void UndoLastAction()
         {
-            if (_undoStack.Count == 0)
+            (string kind, string src, string dest) op;
+            lock (_undoLock)
             {
-                TxtStatusLeft.Text = "Nothing to undo";
-                return;
+                if (_undoStack.Count == 0)
+                {
+                    TxtStatusLeft.Text = "Nothing to undo";
+                    return;
+                }
+                op = _undoStack.Pop();
             }
-            var (kind, src, dest) = _undoStack.Pop();
+            var (kind, src, dest) = op;
             try
             {
                 if (kind == "Rename" || kind == "Move")
                 {
-                    if (Directory.Exists(dest)) Directory.Move(dest, src);
-                    else if (File.Exists(dest)) File.Move(dest, src);
+                    if (Directory.Exists(dest)) FileSystem.MoveDirectory(dest, src, UIOption.OnlyErrorDialogs);
+                    else if (File.Exists(dest)) FileSystem.MoveFile(dest, src, UIOption.OnlyErrorDialogs);
                 }
                 else if (kind == "Copy")
                 {
@@ -2142,14 +2502,29 @@ namespace GrouvyaDesktop.Views
                     string name = Path.GetFileNameWithoutExtension(targetPath.TrimEnd('\\'));
                     if (string.IsNullOrEmpty(name)) name = "Drive";
                     string lnkPath = GetUniqueDestinationPath(destFolder, $"{name} - Shortcut.lnk");
-                    string ps = $"$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{lnkPath.Replace("'", "''")}');$s.TargetPath='{targetPath.Replace("'", "''")}';$s.Save()";
-                    using (var p = Process.Start(new ProcessStartInfo("powershell.exe", $"-NoProfile -WindowStyle Hidden -Command \"{ps}\"")
+                    var shortcutStart = new ProcessStartInfo("powershell.exe")
                     {
                         CreateNoWindow = true,
                         UseShellExecute = false
-                    }))
+                    };
+                    shortcutStart.ArgumentList.Add("-NoProfile");
+                    shortcutStart.ArgumentList.Add("-NonInteractive");
+                    shortcutStart.ArgumentList.Add("-WindowStyle");
+                    shortcutStart.ArgumentList.Add("Hidden");
+                    shortcutStart.ArgumentList.Add("-Command");
+                    shortcutStart.ArgumentList.Add("$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:SMARTDE_SHORTCUT_PATH);$s.TargetPath=$env:SMARTDE_SHORTCUT_TARGET;$s.Save()");
+                    shortcutStart.Environment["SMARTDE_SHORTCUT_PATH"] = lnkPath;
+                    shortcutStart.Environment["SMARTDE_SHORTCUT_TARGET"] = targetPath;
+                    using (var p = Process.Start(shortcutStart))
                     {
-                        p?.WaitForExit(3000);
+                        if (p == null) throw new IOException("Windows could not start the shortcut helper.");
+                        if (!p.WaitForExit(5000))
+                        {
+                            try { p.Kill(entireProcessTree: true); } catch { }
+                            throw new TimeoutException("Shortcut creation timed out.");
+                        }
+                        if (p.ExitCode != 0 || !File.Exists(lnkPath))
+                            throw new IOException("Windows did not create the shortcut file.");
                     }
                     Dispatcher.BeginInvoke(() =>
                     {
@@ -2213,20 +2588,26 @@ namespace GrouvyaDesktop.Views
             });
         }
 
-        private void EmptyRecycleBin()
+        private async void EmptyRecycleBin()
         {
-            var res = MessageBox.Show("Empty the Windows Recycle Bin permanently?", "Empty Recycle Bin",
-                MessageBoxButton.YesNo, MessageBoxImage.Warning);
+            var res = EmberMessageDialog.Show(this, "Empty the Windows Recycle Bin permanently?", "Empty Recycle Bin",
+                MessageBoxButton.YesNo, MessageBoxImage.Warning, origin: "Smart DE Files", isDanger: true);
             if (res != MessageBoxResult.Yes) return;
+            ProgressPanel.Visibility = Visibility.Visible;
+            TxtProgress.Text = "Emptying Recycle Bin...";
             try
             {
-                SHEmptyRecycleBin(IntPtr.Zero, null, 0x00000001);
+                await Task.Run(() => SHEmptyRecycleBin(IntPtr.Zero, null, 0x00000001));
                 if (CurrentTab.CurrentPath == RecycleBinPath) RefreshCurrentFolder(false);
                 NotificationService.AddToast("Recycle Bin", "Emptied", "Recycle Bin has been emptied.");
             }
             catch (Exception ex)
             {
                 NotificationService.AddToast("Recycle Bin", "Error", ex.Message);
+            }
+            finally
+            {
+                ProgressPanel.Visibility = Visibility.Collapsed;
             }
         }
 
@@ -2263,65 +2644,91 @@ namespace GrouvyaDesktop.Views
             UpdateToolbarStates();
         }
 
-        private void DeleteSelected(bool permanent)
+        private async void DeleteSelected(bool permanent)
         {
             var sel = GetSelectedEntries().Where(s => !s.IsDrive).ToList();
             if (sel.Count == 0) return;
 
             if (permanent || sel.Any(s => s.IsRecycleItem))
             {
-                var res = MessageBox.Show(
+                var res = EmberMessageDialog.Show(
+                    this,
                     $"Permanently delete {sel.Count} item(s)? This cannot be undone.",
                     "Permanent Delete",
                     MessageBoxButton.YesNo,
-                    MessageBoxImage.Warning);
+                    MessageBoxImage.Warning,
+                    origin: "Smart DE Files",
+                    isDanger: true);
                 if (res != MessageBoxResult.Yes) return;
                 permanent = true;
             }
 
-            foreach (var item in sel)
+            bool isPerm = permanent;
+            ProgressPanel.Visibility = Visibility.Visible;
+            TxtProgress.Text = isPerm ? "Deleting permanently..." : "Moving to Recycle Bin...";
+            try
             {
-                try
+                await Task.Run(() =>
                 {
-                    if (item.IsDirectory)
+                    foreach (var item in sel)
                     {
-                        FileSystem.DeleteDirectory(
-                            item.FullPath,
-                            UIOption.OnlyErrorDialogs,
-                            permanent ? RecycleOption.DeletePermanently : RecycleOption.SendToRecycleBin);
+                        try
+                        {
+                            if (item.IsDirectory)
+                            {
+                                FileSystem.DeleteDirectory(
+                                    item.FullPath,
+                                    UIOption.OnlyErrorDialogs,
+                                    isPerm ? RecycleOption.DeletePermanently : RecycleOption.SendToRecycleBin);
+                            }
+                            else
+                            {
+                                FileSystem.DeleteFile(
+                                    item.FullPath,
+                                    UIOption.OnlyErrorDialogs,
+                                    isPerm ? RecycleOption.DeletePermanently : RecycleOption.SendToRecycleBin);
+                            }
+                            if (item.IsRecycleItem)
+                            {
+                                string infoFile = Path.Combine(Path.GetDirectoryName(item.FullPath) ?? "", "$I" + Path.GetFileName(item.FullPath).Substring(2));
+                                try { if (File.Exists(infoFile)) File.Delete(infoFile); } catch { }
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            Dispatcher.BeginInvoke(() => NotificationService.AddToast("Smart DE Files", "Delete Failed", $"{item.Name}: {ex.Message}"));
+                        }
                     }
-                    else
-                    {
-                        FileSystem.DeleteFile(
-                            item.FullPath,
-                            UIOption.OnlyErrorDialogs,
-                            permanent ? RecycleOption.DeletePermanently : RecycleOption.SendToRecycleBin);
-                    }
-                    if (item.IsRecycleItem)
-                    {
-                        string infoFile = Path.Combine(Path.GetDirectoryName(item.FullPath) ?? "", "$I" + Path.GetFileName(item.FullPath).Substring(2));
-                        try { if (File.Exists(infoFile)) File.Delete(infoFile); } catch { }
-                    }
-                }
-                catch (Exception ex)
-                {
-                    NotificationService.AddToast("Smart DE Files", "Delete Failed", $"{item.Name}: {ex.Message}");
-                }
+                });
+            }
+            catch (Exception ex)
+            {
+                NotificationService.AddToast("Smart DE Files", "Delete Failed", ex.Message);
+            }
+            finally
+            {
+                ProgressPanel.Visibility = Visibility.Collapsed;
             }
             RefreshCurrentFolder(keepSelection: false);
         }
 
-        private void ZipOrExtractSelected()
+        private void ZipOrExtractSelected() => _ = ZipOrExtractSelectedAsync();
+
+        private async Task ZipOrExtractSelectedAsync()
         {
             var sel = GetSelectedEntries().Where(s => !s.IsDrive && !s.IsRecycleItem).ToList();
             if (sel.Count == 0 || CurrentTab.CurrentPath is ThisPcPath or RecycleBinPath) return;
 
+            string curDir = CurrentTab.CurrentPath;
             if (sel.Count == 1 && !sel[0].IsDirectory && sel[0].FullPath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
             {
+                string srcZip = sel[0].FullPath;
+                string outDir = GetUniqueDestinationPath(curDir, Path.GetFileNameWithoutExtension(sel[0].Name));
+                ProgressPanel.Visibility = Visibility.Visible;
+                TxtProgress.Text = "Extracting ZIP...";
                 try
                 {
-                    string outDir = GetUniqueDestinationPath(CurrentTab.CurrentPath, Path.GetFileNameWithoutExtension(sel[0].Name));
-                    ZipFile.ExtractToDirectory(sel[0].FullPath, outDir);
+                    await Task.Run(() => ZipFile.ExtractToDirectory(srcZip, outDir));
                     RefreshCurrentFolder(keepSelection: false);
                     SelectItemByPath(outDir);
                     NotificationService.AddToast("Smart DE Files", "Extracted ZIP", Path.GetFileName(outDir));
@@ -2330,22 +2737,29 @@ namespace GrouvyaDesktop.Views
                 {
                     NotificationService.AddToast("Smart DE Files", "Extract Failed", ex.Message);
                 }
+                finally
+                {
+                    ProgressPanel.Visibility = Visibility.Collapsed;
+                }
                 return;
             }
 
+            string zipName = sel.Count == 1
+                ? Path.GetFileNameWithoutExtension(sel[0].Name) + ".zip"
+                : "Archive.zip";
+            string zipPath = GetUniqueDestinationPath(curDir, zipName);
+            ProgressPanel.Visibility = Visibility.Visible;
+            TxtProgress.Text = "Creating ZIP...";
             try
             {
-                string zipName = sel.Count == 1
-                    ? Path.GetFileNameWithoutExtension(sel[0].Name) + ".zip"
-                    : "Archive.zip";
-                string zipPath = GetUniqueDestinationPath(CurrentTab.CurrentPath, zipName);
-                using (var archive = ZipFile.Open(zipPath, ZipArchiveMode.Create))
+                await Task.Run(() =>
                 {
+                    using var archive = ZipFile.Open(zipPath, ZipArchiveMode.Create);
                     foreach (var item in sel)
                     {
                         if (item.IsDirectory)
                         {
-                            string baseLen = Path.GetDirectoryName(item.FullPath) ?? CurrentTab.CurrentPath;
+                            string baseLen = Path.GetDirectoryName(item.FullPath) ?? curDir;
                             foreach (var file in Directory.EnumerateFiles(item.FullPath, "*", System.IO.SearchOption.AllDirectories))
                             {
                                 string entryName = Path.GetRelativePath(baseLen, file);
@@ -2357,33 +2771,40 @@ namespace GrouvyaDesktop.Views
                             archive.CreateEntryFromFile(item.FullPath, item.Name);
                         }
                     }
-                }
+                });
                 RefreshCurrentFolder(keepSelection: false);
                 SelectItemByPath(zipPath);
                 NotificationService.AddToast("Smart DE Files", "Created ZIP", Path.GetFileName(zipPath));
             }
             catch (Exception ex)
             {
+                try { if (File.Exists(zipPath)) File.Delete(zipPath); } catch { }
                 NotificationService.AddToast("Smart DE Files", "ZIP Failed", ex.Message);
+            }
+            finally
+            {
+                ProgressPanel.Visibility = Visibility.Collapsed;
             }
         }
 
-        private void EncryptOrDecryptSelected()
+        private async void EncryptOrDecryptSelected()
         {
             var sel = GetSelectedEntries().Where(s => !s.IsDirectory && !s.IsDrive && !s.IsRecycleItem).ToList();
             if (sel.Count == 0) return;
 
             var target = sel[0];
             bool isDecrypt = target.FullPath.EndsWith(".sde", StringComparison.OrdinalIgnoreCase);
-            string? pwd = PromptText(isDecrypt ? "AES Decrypt (.sde)" : "AES Encrypt File",
-                isDecrypt ? $"Enter password to decrypt {target.Name}:" : $"Enter password to encrypt {target.Name}:", "");
+            string? pwd = PromptPassword(isDecrypt ? "AES Decrypt (.sde)" : "AES Encrypt File",
+                isDecrypt ? $"Enter password to decrypt {target.Name}:" : $"Enter password to encrypt {target.Name}:");
             if (string.IsNullOrEmpty(pwd)) return;
 
+            ProgressPanel.Visibility = Visibility.Visible;
+            TxtProgress.Text = isDecrypt ? "Decrypting..." : "Encrypting...";
             try
             {
-                string outFile = isDecrypt
+                string outFile = await Task.Run(() => isDecrypt
                     ? FileCryptoService.DecryptFile(target.FullPath, pwd)
-                    : FileCryptoService.EncryptFile(target.FullPath, pwd);
+                    : FileCryptoService.EncryptFile(target.FullPath, pwd));
                 RefreshCurrentFolder(keepSelection: false);
                 SelectItemByPath(outFile);
                 NotificationService.AddToast("Smart DE Files", isDecrypt ? "Decrypted" : "Encrypted", Path.GetFileName(outFile));
@@ -2392,22 +2813,19 @@ namespace GrouvyaDesktop.Views
             {
                 NotificationService.AddToast("Smart DE Files", isDecrypt ? "Decrypt Failed" : "Encrypt Failed", ex.Message);
             }
+            finally
+            {
+                ProgressPanel.Visibility = Visibility.Collapsed;
+            }
         }
 
-        #endregion
-
-        #region Prompt & Conflict Dialogs
-
-        private ConflictChoice PromptConflict(string fileName, out bool applyAll)
+        private string? PromptPassword(string title, string label)
         {
-            bool all = false;
-            ConflictChoice choice = ConflictChoice.Skip;
-
             var dlg = new Window
             {
-                Title = "File Conflict",
-                Width = 410,
-                Height = 185,
+                Title = title,
+                Width = 390,
+                Height = 165,
                 WindowStyle = WindowStyle.None,
                 AllowsTransparency = true,
                 Background = Brushes.Transparent,
@@ -2426,29 +2844,149 @@ namespace GrouvyaDesktop.Views
             };
 
             var sp = new StackPanel();
-            sp.Children.Add(new TextBlock
+            sp.Children.Add(new TextBlock { Text = title, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextBrush, Margin = new Thickness(0, 0, 0, 6) });
+            sp.Children.Add(new TextBlock { Text = label, FontSize = 12, Foreground = ThemeEngine.TextSecondaryBrush, Margin = new Thickness(0, 0, 0, 6) });
+
+            var pb = new PasswordBox
             {
-                Text = "Replace or Skip File",
-                FontSize = 14,
-                FontWeight = FontWeights.SemiBold,
+                Background = ThemeEngine.SurfaceBrush,
                 Foreground = ThemeEngine.TextBrush,
-                Margin = new Thickness(0, 0, 0, 6)
-            });
+                CaretBrush = ThemeEngine.TextBrush,
+                BorderBrush = ThemeEngine.BorderBrush,
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(8, 5, 8, 5),
+                FontSize = 12.5
+            };
+            sp.Children.Add(pb);
+
+            string? result = null;
+            var btnRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
+            var btnCancel = new Button { Content = EmptyStateCard.MakeIconText("Cancel", "fm-exit.png", 12, 5), Style = (Style)FindResource("FmBtn"), Margin = new Thickness(0, 0, 8, 0), Padding = new Thickness(14, 5, 14, 5) };
+            btnCancel.Click += (_, _) => dlg.Close();
+            var btnOk = new Button { Content = EmptyStateCard.MakeIconText("OK", "fm-run.png", 12, 5), Style = (Style)FindResource("FmAccentBtn"), Padding = new Thickness(16, 5, 16, 5) };
+            btnOk.Click += (_, _) => { result = pb.Password; dlg.Close(); };
+
+            pb.KeyDown += (_, e) =>
+            {
+                if (e.Key == Key.Enter) { result = pb.Password; dlg.Close(); }
+                else if (e.Key == Key.Escape) dlg.Close();
+            };
+
+            btnRow.Children.Add(btnCancel);
+            btnRow.Children.Add(btnOk);
+            sp.Children.Add(btnRow);
+            root.Child = sp;
+            dlg.Content = root;
+            dlg.Loaded += (_, _) => pb.Focus();
+            dlg.ShowDialog();
+            return result;
+        }
+
+        #endregion
+
+        #region Prompt & Conflict Dialogs
+
+        private ConflictChoice PromptConflict(string fileName, string srcPath, string destPath, out bool applyAll)
+        {
+            bool all = false;
+            ConflictChoice choice = ConflictChoice.Skip;
+
+            bool classic = ThemeEngine.IsClassicRetroMode;
+            var dlg = new Window
+            {
+                Title = "File conflict",
+                Width = 540,
+                SizeToContent = SizeToContent.Height,
+                WindowStyle = WindowStyle.None,
+                AllowsTransparency = true,
+                Background = Brushes.Transparent,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                Owner = this
+            };
+
+            var root = new Border
+            {
+                CornerRadius = new CornerRadius(classic ? 0 : 14),
+                Background = ThemeEngine.PanelBgBrush,
+                BorderBrush = classic ? ThemeEngine.TextBrush : ThemeEngine.BorderBrush,
+                BorderThickness = new Thickness(classic ? 2 : 1),
+                Padding = new Thickness(22),
+                Margin = new Thickness(12),
+                Effect = classic ? ThemeEngine.CreateClassicShadowEffect() : new System.Windows.Media.Effects.DropShadowEffect { Color = Colors.Black, BlurRadius = 24, ShadowDepth = 8, Opacity = 0.42 }
+            };
+
+            var sp = new StackPanel();
+            var hdr = new Grid { Margin = new Thickness(0, 0, 0, 10) };
+            hdr.Children.Add(new TextBlock { Text = "File conflict", FontSize = 18, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextBrush });
+            var closeX = EmptyStateCard.MakeIcon("fm-close.png", 12);
+            closeX.HorizontalAlignment = HorizontalAlignment.Right;
+            closeX.VerticalAlignment = VerticalAlignment.Center;
+            closeX.Cursor = Cursors.Hand;
+            closeX.ToolTip = "Close";
+            closeX.MouseLeftButtonUp += (_, _) => { choice = ConflictChoice.Skip; dlg.Close(); };
+            hdr.Children.Add(closeX);
+            sp.Children.Add(hdr);
             sp.Children.Add(new TextBlock
             {
-                Text = $"\"{fileName}\" already exists in the destination folder.",
-                FontSize = 12,
+                Text = $"The destination already contains {fileName}.",
+                FontSize = 13,
                 TextWrapping = TextWrapping.Wrap,
                 Foreground = ThemeEngine.TextSecondaryBrush,
-                Margin = new Thickness(0, 0, 0, 10)
+                Margin = new Thickness(0, 0, 0, 14)
             });
+
+            Border MakeInfoCard(string label, string path)
+            {
+                string sz = "Folder";
+                string mod = "—";
+                try
+                {
+                    if (File.Exists(path))
+                    {
+                        var fi = new FileInfo(path);
+                        sz = FormatSize(fi.Length);
+                        mod = fi.LastWriteTime.ToString("g");
+                    }
+                    else if (Directory.Exists(path))
+                    {
+                        mod = new DirectoryInfo(path).LastWriteTime.ToString("g");
+                    }
+                }
+                catch { }
+                return new Border
+                {
+                    Background = ThemeEngine.SurfaceBrush,
+                    BorderBrush = ThemeEngine.BorderBrush,
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(classic ? 0 : 8),
+                    Padding = new Thickness(14, 12, 14, 12),
+                    Child = new StackPanel
+                    {
+                        Children =
+                        {
+                            new TextBlock { Text = label, FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextSecondaryBrush },
+                            new TextBlock { Text = sz, FontSize = 17, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextBrush, Margin = new Thickness(0, 4, 0, 4) },
+                            new TextBlock { Text = mod, FontSize = 11.5, Foreground = ThemeEngine.TextSecondaryBrush }
+                        }
+                    }
+                };
+            }
+
+            var compareGrid = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2, Margin = new Thickness(0, 0, 0, 14) };
+            var incomingCard = MakeInfoCard("Incoming file", srcPath);
+            incomingCard.Margin = new Thickness(0, 0, 6, 0);
+            var existingCard = MakeInfoCard("Existing file", destPath);
+            existingCard.Margin = new Thickness(6, 0, 0, 0);
+            compareGrid.Children.Add(incomingCard);
+            compareGrid.Children.Add(existingCard);
+            sp.Children.Add(compareGrid);
 
             var chkAll = new CheckBox
             {
                 Content = "Apply to all remaining conflicts",
                 Foreground = ThemeEngine.TextBrush,
                 FontSize = 12,
-                Margin = new Thickness(0, 0, 0, 12)
+                Margin = new Thickness(0, 0, 0, 16)
             };
             sp.Children.Add(chkAll);
 
@@ -2459,14 +2997,15 @@ namespace GrouvyaDesktop.Views
                 {
                     Content = lbl,
                     Style = (Style)FindResource(accent ? "FmAccentBtn" : "FmBtn"),
-                    Padding = new Thickness(12, 5, 12, 5),
-                    Margin = new Thickness(6, 0, 0, 0)
+                    MinWidth = 100,
+                    Padding = new Thickness(14, 7, 14, 7),
+                    Margin = new Thickness(8, 0, 0, 0)
                 };
                 b.Click += (_, _) => { choice = c; all = chkAll.IsChecked == true; dlg.Close(); };
                 return b;
             }
             row.Children.Add(MakeAction("Skip", ConflictChoice.Skip));
-            row.Children.Add(MakeAction("Keep Both", ConflictChoice.KeepBoth));
+            row.Children.Add(MakeAction("Keep both", ConflictChoice.KeepBoth));
             row.Children.Add(MakeAction("Replace", ConflictChoice.Replace, accent: true));
 
             sp.Children.Add(row);
@@ -2574,15 +3113,24 @@ namespace GrouvyaDesktop.Views
 
         #region UI Events & Context Menu
 
-        private static Rect GetSafeShellBounds()
+        private Rect GetSafeShellBounds()
         {
-            var wa = SystemParameters.WorkArea;
+            var wa = ContentAwareWindowHelper.GetWorkAreaDip(this);
             var cfg = ConfigService.Current;
-            double topBarH = Win32ShellService.CurrentTopBarHeightDip > 0
-                ? Win32ShellService.CurrentTopBarHeightDip
-                : (cfg.CompactTopBar ? 68 : 80);
-            double safeTop = Math.Max(wa.Top, topBarH + 6);
-            double dockReserve = cfg.AutoHideDock ? 8 : (cfg.DockIconSize + 38);
+            bool onPrimary = true;
+            try
+            {
+                IntPtr hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+                if (hwnd != IntPtr.Zero)
+                    onPrimary = System.Windows.Forms.Screen.FromHandle(hwnd).Primary;
+            }
+            catch { }
+
+            double topBarH = onPrimary
+                ? (Win32ShellService.CurrentTopBarHeightDip > 0 ? Win32ShellService.CurrentTopBarHeightDip : (cfg.CompactTopBar ? 68 : 80))
+                : 34;
+            double safeTop = Math.Max(wa.Top, wa.Top + (wa.Top < topBarH ? topBarH - wa.Top + 6 : 4));
+            double dockReserve = (onPrimary && !cfg.AutoHideDock) ? (cfg.DockIconSize + 38) : 8;
             double safeBottom = Math.Max(safeTop + 360, wa.Bottom - dockReserve);
             return new Rect(wa.Left + 4, safeTop, Math.Max(600, wa.Width - 8), Math.Max(360, safeBottom - safeTop));
         }
@@ -2621,7 +3169,7 @@ namespace GrouvyaDesktop.Views
                     Height = _restoreBounds.Height;
                 }
                 OuterShell.Margin = new Thickness(4);
-                BtnMax.Content = "□";
+                IconMax.Source = LoadFmIcon("fm-maximize.png");
                 ClampWindowToSafeBounds();
             }
             else
@@ -2634,7 +3182,7 @@ namespace GrouvyaDesktop.Views
                 Width = safe.Width;
                 Height = safe.Height;
                 OuterShell.Margin = new Thickness(0);
-                BtnMax.Content = "❐";
+                IconMax.Source = LoadFmIcon("fm-restore-win.png");
             }
         }
 
@@ -2652,7 +3200,7 @@ namespace GrouvyaDesktop.Views
             if (!_isSoftMaximized)
             {
                 OuterShell.Margin = new Thickness(4);
-                BtnMax.Content = "□";
+                IconMax.Source = LoadFmIcon("fm-maximize.png");
                 ClampWindowToSafeBounds();
             }
         }
@@ -2682,7 +3230,7 @@ namespace GrouvyaDesktop.Views
                     _isSoftMaximized = false;
                     WindowState = WindowState.Normal;
                     OuterShell.Margin = new Thickness(4);
-                    BtnMax.Content = "□";
+                    IconMax.Source = LoadFmIcon("fm-maximize.png");
                     if (_restoreBounds.Width >= MinWidth && _restoreBounds.Height >= MinHeight)
                     {
                         Width = _restoreBounds.Width;
@@ -2826,9 +3374,9 @@ namespace GrouvyaDesktop.Views
             menu.Items.Add(MakeMenuItem("Copy address as quoted path (Ctrl+Shift+C)", (_, _) => CopyAsPath(true)));
             menu.Items.Add(MakeMenuItem("Edit address (Ctrl+L)", (_, _) => EnterAddressEditMode()));
 
-            if (Clipboard.ContainsText())
+            if (SafeClipboardContainsText())
             {
-                string clip = (Clipboard.GetText() ?? "").Trim().Trim('"');
+                string clip = SafeClipboardGetText().Trim().Trim('"');
                 if (!string.IsNullOrEmpty(clip))
                 {
                     menu.Items.Add(MakeMenuItem("Paste and go", (_, _) =>
@@ -2983,11 +3531,21 @@ namespace GrouvyaDesktop.Views
                 LoadDirectory(CurrentTab.CurrentPath);
         }
 
+        private CancellationToken ResetSearchCts()
+        {
+            var next = new CancellationTokenSource();
+            var prev = System.Threading.Interlocked.Exchange(ref _searchCts, next);
+            if (prev != null)
+            {
+                try { prev.Cancel(); } catch { }
+                try { prev.Dispose(); } catch { }
+            }
+            return next.Token;
+        }
+
         private async Task RunContentSearchAsync(string rootPath, string query)
         {
-            _searchCts?.Cancel();
-            _searchCts = new CancellationTokenSource();
-            var ct = _searchCts.Token;
+            var ct = ResetSearchCts();
             TxtStatusLeft.Text = $"Searching inside files for \"{query}\"...";
 
             try
@@ -3054,9 +3612,7 @@ namespace GrouvyaDesktop.Views
 
         private async Task RunDeepSearchAsync(string rootPath, string query)
         {
-            _searchCts?.Cancel();
-            _searchCts = new CancellationTokenSource();
-            var ct = _searchCts.Token;
+            var ct = ResetSearchCts();
             TxtStatusLeft.Text = $"Searching subfolders for \"{query}\"...";
 
             try
@@ -3109,15 +3665,15 @@ namespace GrouvyaDesktop.Views
         private void SetSortMode(string mode)
         {
             _sortMode = mode;
-            BtnSort.Content = mode switch
+            TxtSortBtn.Text = mode switch
             {
-                "NameDesc" => "⇅ Sort: Name ↓",
-                "DateDesc" => "⇅ Sort: Date ↓",
-                "DateAsc" => "⇅ Sort: Date ↑",
-                "SizeDesc" => "⇅ Sort: Size ↓",
-                "SizeAsc" => "⇅ Sort: Size ↑",
-                "TypeAsc" => "⇅ Sort: Type ↑",
-                _ => "⇅ Sort: Name ↑"
+                "NameDesc" => "Sort: Name ↓",
+                "DateDesc" => "Sort: Date ↓",
+                "DateAsc" => "Sort: Date ↑",
+                "SizeDesc" => "Sort: Size ↓",
+                "SizeAsc" => "Sort: Size ↑",
+                "TypeAsc" => "Sort: Type ↑",
+                _ => "Sort: Name ↑"
             };
             foreach (var entry in _allEntries) ApplyTagDisplay(entry);
 
@@ -3168,7 +3724,8 @@ namespace GrouvyaDesktop.Views
             DetailsList.Visibility = _isGridView ? Visibility.Collapsed : Visibility.Visible;
             GridIconsList.Visibility = _isGridView ? Visibility.Visible : Visibility.Collapsed;
             SliderIconSize.Visibility = _isGridView ? Visibility.Visible : Visibility.Collapsed;
-            BtnViewMode.Content = _isGridView ? "⊞ Grid" : "☰ Details";
+            IconViewMode.Source = LoadFmIcon(_isGridView ? "fm-grid.png" : "fm-list.png");
+            TxtViewModeBtn.Text = _isGridView ? "Grid" : "Details";
             if (_isGridView) _ = LoadGridThumbnailsAsync();
         }
 
@@ -3198,22 +3755,41 @@ namespace GrouvyaDesktop.Views
         private void BtnZip_Click(object sender, RoutedEventArgs e) => ZipOrExtractSelected();
         private void BtnEncrypt_Click(object sender, RoutedEventArgs e) => EncryptOrDecryptSelected();
 
+        private void OpenQuickLookForPath(string path)
+        {
+            if (Application.Current is App app && !_isStandalone)
+            {
+                app.OpenQuickLook(path);
+                return;
+            }
+            if (_standaloneQuickLook == null || !_standaloneQuickLook.IsLoaded)
+            {
+                _standaloneQuickLook = new QuickLookWindow(isSingleton: false);
+                _standaloneQuickLook.Closed += (_, _) => _standaloneQuickLook = null;
+            }
+            _standaloneQuickLook.PreviewPath(path);
+        }
+
         private void BtnQuickLook_Click(object sender, RoutedEventArgs e)
         {
             var sel = GetSelectedEntries().FirstOrDefault(s => !s.IsDrive);
             if (sel == null) return;
-            if (Application.Current is App app && !_isStandalone)
-                app.OpenQuickLook(sel.FullPath);
-            else
-                new QuickLookWindow().PreviewPath(sel.FullPath);
+            OpenQuickLookForPath(sel.FullPath);
         }
 
         private void BtnBatchRename_Click(object sender, RoutedEventArgs e)
         {
             if (Application.Current is App app && !_isStandalone)
+            {
                 app.OpenBatchRename();
-            else
-                new BatchRenameWindow().OpenWindow();
+                return;
+            }
+            if (_standaloneBatchRename == null || !_standaloneBatchRename.IsLoaded)
+            {
+                _standaloneBatchRename = new BatchRenameWindow(isSingleton: false);
+                _standaloneBatchRename.Closed += (_, _) => _standaloneBatchRename = null;
+            }
+            _standaloneBatchRename.OpenWindow();
         }
 
         private void BtnTerminal_Click(object sender, RoutedEventArgs e)
@@ -3342,10 +3918,7 @@ namespace GrouvyaDesktop.Views
                     var extras = new List<NativeMenuExtraItem>();
                     if (entry.IsDirectory)
                         extras.Add(NativeMenuExtraItem.Item("Open in Left Pane", () => NavigateTo(entry.FullPath)));
-                    extras.Add(NativeMenuExtraItem.Item("QuickLook Preview", () =>
-                    {
-                        if (Application.Current is App app && !_isStandalone) app.OpenQuickLook(entry.FullPath);
-                    }));
+                    extras.Add(NativeMenuExtraItem.Item("QuickLook Preview", () => OpenQuickLookForPath(entry.FullPath)));
                     extras.Add(NativeMenuExtraItem.Item("Copy Path", () => ClipboardService.CopyToClipboard($"\"{entry.FullPath}\"")));
                     extras.Add(NativeMenuExtraItem.Item("Refresh Right Pane", () => LoadSecondaryDirectory(_secondaryPath)));
                     if (NativeShellContextMenuService.ShowForItems(this, new[] { entry.FullPath }, extras, clickPt))
@@ -3616,12 +4189,17 @@ namespace GrouvyaDesktop.Views
                     emojiSub.Add(NativeMenuExtraItem.Separator());
                     emojiSub.Add(NativeMenuExtraItem.Item("Clear Emoji", () => SetFolderEmoji(first, null)));
                     tools.Add(NativeMenuExtraItem.Submenu("Folder Emoji Badge", emojiSub));
+                    tools.Add(NativeMenuExtraItem.Item("Customize Folder Icon (Emoji Folder Icon)...", () =>
+                    {
+                        if (Application.Current is App appHost)
+                            appHost.OpenEmojiFolderIcon(first.FullPath);
+                    }));
                 }
                 else
                 {
                     if (ConfigService.Current.EnableWslDesktopIntegration)
                     {
-                        var wslApps = WslService.GetAllWslApps().Where(a => !a.IsTerminal).Take(12).ToList();
+                        var wslApps = WslService.GetCachedWslAppsNonBlocking().Where(a => !a.IsTerminal).Take(12).ToList();
                         if (wslApps.Count > 0)
                         {
                             var wslSub = wslApps.Select(wa =>
@@ -3755,20 +4333,22 @@ namespace GrouvyaDesktop.Views
                 NativeMenuExtraItem.Item("Open in Windows Explorer", () => Win32ShellService.Launch("explorer.exe", $"\"{curFolder}\""))
             };
 
-            if (_undoStack.Count > 0)
+            if (HasUndo())
                 smartSub.Insert(4, NativeMenuExtraItem.Item("Undo (Ctrl+Z)", () => UndoLastAction()));
-            if (Clipboard.ContainsImage())
+            if (SafeClipboardContainsImage())
                 smartSub.Insert(4, NativeMenuExtraItem.Item("Paste Image as PNG (Ctrl+V)", () => PasteFromClipboard()));
-            else if (Clipboard.ContainsText())
+            else if (SafeClipboardContainsText())
                 smartSub.Insert(4, NativeMenuExtraItem.Item("Paste Text as .txt (Ctrl+V)", () => PasteFromClipboard()));
 
             top.Add(NativeMenuExtraItem.Submenu("Smart DE Files", smartSub));
             return top;
         }
 
-        private static MenuItem MakeMenuItem(string header, RoutedEventHandler onClick)
+        private static MenuItem MakeMenuItem(string header, RoutedEventHandler onClick, string? iconFile = null)
         {
             var mi = new MenuItem { Header = header };
+            if (!string.IsNullOrEmpty(iconFile))
+                mi.Icon = EmptyStateCard.MakeIcon(iconFile);
             mi.Click += onClick;
             return mi;
         }
@@ -3781,42 +4361,42 @@ namespace GrouvyaDesktop.Views
 
             if (first != null && first.IsRecycleItem)
             {
-                menu.Items.Add(MakeMenuItem("Restore", (_, _) => { foreach (var s in sel) RestoreRecycleItem(s); }));
-                menu.Items.Add(MakeMenuItem("Delete Permanently", (_, _) => DeleteSelected(true)));
+                menu.Items.Add(MakeMenuItem("Restore", (_, _) => { foreach (var s in sel) RestoreRecycleItem(s); }, "fm-restore.png"));
+                menu.Items.Add(MakeMenuItem("Delete Permanently", (_, _) => DeleteSelected(true), "fm-delete-perm.png"));
                 menu.Items.Add(new Separator());
-                menu.Items.Add(MakeMenuItem("Empty Recycle Bin", (_, _) => EmptyRecycleBin()));
+                menu.Items.Add(MakeMenuItem("Empty Recycle Bin", (_, _) => EmptyRecycleBin(), "fm-trash.png"));
                 return menu;
             }
 
             if (first != null && first.IsZipEntry)
             {
-                menu.Items.Add(MakeMenuItem(first.IsDirectory ? "Open Folder" : "Preview / Open", (_, _) => OpenSelectedItems(false)));
-                menu.Items.Add(MakeMenuItem("Extract to Archive Folder", (_, _) => ExtractZipEntryToHost(first)));
+                menu.Items.Add(MakeMenuItem(first.IsDirectory ? "Open Folder" : "Preview / Open", (_, _) => OpenSelectedItems(false), first.IsDirectory ? "fm-folder.png" : "fm-quicklook.png"));
+                menu.Items.Add(MakeMenuItem("Extract to Archive Folder", (_, _) => ExtractZipEntryToHost(first), "fm-zip.png"));
                 return menu;
             }
 
             if (first != null)
             {
-                menu.Items.Add(MakeMenuItem("Open", (_, _) => OpenSelectedItems(false)));
+                menu.Items.Add(MakeMenuItem("Open", (_, _) => OpenSelectedItems(false), "fm-run.png"));
 
                 if (first.IsDirectory || first.IsDrive)
                 {
-                    menu.Items.Add(MakeMenuItem("Open in New Tab", (_, _) => OpenSelectedItems(true)));
-                    menu.Items.Add(MakeMenuItem("Open in New Window", (_, _) => new FileManagerWindow(first.FullPath, standalone: true).Show()));
+                    menu.Items.Add(MakeMenuItem("Open in New Tab", (_, _) => OpenSelectedItems(true), "fm-plus.png"));
+                    menu.Items.Add(MakeMenuItem("Open in New Window", (_, _) => new FileManagerWindow(first.FullPath, standalone: true).Show(), "fm-windows.png"));
                     if (!first.IsDrive)
                     {
                         bool isPinned = ConfigService.Current.FileManagerBookmarks.Any(b => string.Equals(b, first.FullPath, StringComparison.OrdinalIgnoreCase));
-                        menu.Items.Add(MakeMenuItem(isPinned ? "Unpin from Quick Access" : "Pin to Quick Access", (_, _) => TogglePinFolder(first.FullPath)));
-                        menu.Items.Add(MakeMenuItem("Calculate Folder Size", (_, _) => CalculateFolderSizeAsync(first)));
+                        menu.Items.Add(MakeMenuItem(isPinned ? "Unpin from Quick Access" : "Pin to Quick Access", (_, _) => TogglePinFolder(first.FullPath), "fm-pin.png"));
+                        menu.Items.Add(MakeMenuItem("Calculate Folder Size", (_, _) => CalculateFolderSizeAsync(first), "fm-chart.png"));
                         menu.Items.Add(MakeMenuItem("Open in Terminal", (_, _) =>
                         {
                             try { using var _ = Process.Start(new ProcessStartInfo("wt.exe", $"-d \"{first.FullPath}\"") { UseShellExecute = true }); }
                             catch { Win32ShellService.Launch("powershell.exe", $"-NoExit -Command \"Set-Location -LiteralPath '{first.FullPath.Replace("'", "''")}'\""); }
-                        }));
+                        }, "fm-terminal.png"));
                         if (ConfigService.Current.EnableWslDesktopIntegration)
                         {
                             menu.Items.Add(MakeMenuItem("Open in WSL Terminal", (_, _) =>
-                                WslService.LaunchWslTerminalInFolder(first.FullPath)));
+                                WslService.LaunchWslTerminalInFolder(first.FullPath), "fm-wsl.png"));
                             menu.Items.Add(MakeMenuItem("Link Folder into WSL (~)", async (_, _) =>
                             {
                                 try
@@ -3835,18 +4415,18 @@ namespace GrouvyaDesktop.Views
                                 {
                                     NotificationService.AddToast("WSL Symlink", "Link Failed", ex.Message);
                                 }
-                            }));
+                            }, "fm-wsl.png"));
                         }
                     }
                 }
                 else
                 {
-                    menu.Items.Add(MakeMenuItem("Open With...", (_, _) => OpenWithDialog(first.FullPath)));
-                    menu.Items.Add(MakeMenuItem("Run as Administrator", (_, _) => Win32ShellService.Launch(first.FullPath, asAdmin: true)));
-                    menu.Items.Add(MakeMenuItem("Edit in Notepad", (_, _) => Win32ShellService.Launch("notepad.exe", $"\"{first.FullPath}\"")));
+                    menu.Items.Add(MakeMenuItem("Open With...", (_, _) => OpenWithDialog(first.FullPath), "fm-app.png"));
+                    menu.Items.Add(MakeMenuItem("Run as Administrator", (_, _) => Win32ShellService.Launch(first.FullPath, asAdmin: true), "fm-sudo.png"));
+                    menu.Items.Add(MakeMenuItem("Edit in Notepad", (_, _) => Win32ShellService.Launch("notepad.exe", $"\"{first.FullPath}\""), "fm-rename.png"));
                     if (ConfigService.Current.EnableWslDesktopIntegration)
                     {
-                        var wslOpenMenu = new MenuItem { Header = "Open in WSL Linux App" };
+                        var wslOpenMenu = new MenuItem { Header = "Open in WSL Linux App", Icon = EmptyStateCard.MakeIcon("fm-wsl.png") };
                         wslOpenMenu.Items.Add(new MenuItem { Header = "Loading WSL apps...", IsEnabled = false });
                         bool wslAppsLoaded = false;
                         wslOpenMenu.SubmenuOpened += async (_, _) =>
@@ -3871,7 +4451,7 @@ namespace GrouvyaDesktop.Views
                                         {
                                             var (_, wslFile) = WslService.WindowsPathToWsl(first.FullPath);
                                             WslService.LaunchWslApp(captured.Distro, $"{captured.Exec} \"{wslFile}\"", isTerminal: false);
-                                        }));
+                                        }, "fm-wsl.png"));
                                     }
                                 }
                             }
@@ -3883,7 +4463,7 @@ namespace GrouvyaDesktop.Views
                         };
                         menu.Items.Add(wslOpenMenu);
                     }
-                    menu.Items.Add(MakeMenuItem("QuickLook Preview (Space)", BtnQuickLook_Click));
+                    menu.Items.Add(MakeMenuItem("QuickLook Preview (Space)", BtnQuickLook_Click, "fm-quicklook.png"));
                 }
 
                 if (!first.IsDrive)
@@ -3892,52 +4472,60 @@ namespace GrouvyaDesktop.Views
                     {
                         try { using var _ = Process.Start(new ProcessStartInfo("code", $"\"{first.FullPath}\"") { UseShellExecute = true }); }
                         catch (Exception ex) { NotificationService.AddToast("VS Code", "Launch Failed", ex.Message); }
-                    }));
+                    }, "fm-code.png"));
 
-                    var tagMenu = new MenuItem { Header = "Tag" };
+                    var tagMenu = new MenuItem { Header = "Tag", Icon = EmptyStateCard.MakeIcon("fm-tag.png") };
                     foreach (var kv in TagColors)
                     {
                         string tName = kv.Key;
-                        tagMenu.Items.Add(MakeMenuItem(tName, (_, _) => { foreach (var s in sel) SetItemTag(s, tName); }));
+                        var tMi = MakeMenuItem(tName, (_, _) => { foreach (var s in sel) SetItemTag(s, tName); });
+                        tMi.Icon = new System.Windows.Shapes.Ellipse
+                        {
+                            Width = 10,
+                            Height = 10,
+                            Fill = new SolidColorBrush(kv.Value),
+                            VerticalAlignment = VerticalAlignment.Center
+                        };
+                        tagMenu.Items.Add(tMi);
                     }
                     tagMenu.Items.Add(new Separator());
-                    tagMenu.Items.Add(MakeMenuItem("Clear Tag", (_, _) => { foreach (var s in sel) SetItemTag(s, null); }));
+                    tagMenu.Items.Add(MakeMenuItem("Clear Tag", (_, _) => { foreach (var s in sel) SetItemTag(s, null); }, "fm-restore.png"));
                     menu.Items.Add(tagMenu);
 
                     if (first.IsDirectory)
                     {
-                        var emojiMenu = new MenuItem { Header = "Folder Emoji Badge" };
+                        var emojiMenu = new MenuItem { Header = "Folder Emoji Badge", Icon = EmptyStateCard.MakeIcon("fm-star.png") };
                         foreach (var em in new[] { "🎵", "🚀", "💼", "🎮", "📸", "🔒", "⭐", "📁" })
                         {
                             string eVal = em;
                             emojiMenu.Items.Add(MakeMenuItem(eVal, (_, _) => SetFolderEmoji(first, eVal)));
                         }
                         emojiMenu.Items.Add(new Separator());
-                        emojiMenu.Items.Add(MakeMenuItem("Clear Emoji", (_, _) => SetFolderEmoji(first, null)));
+                        emojiMenu.Items.Add(MakeMenuItem("Clear Emoji", (_, _) => SetFolderEmoji(first, null), "fm-restore.png"));
                         menu.Items.Add(emojiMenu);
                     }
                     else
                     {
                         bool isFilePinned = ConfigService.Current.FileManagerBookmarks.Any(b => string.Equals(b, first.FullPath, StringComparison.OrdinalIgnoreCase));
-                        menu.Items.Add(MakeMenuItem(isFilePinned ? "Unpin from Quick Access" : "Pin to Quick Access", (_, _) => TogglePinFolder(first.FullPath)));
-                        menu.Items.Add(MakeMenuItem("Share via Local Wi-Fi QR...", (_, _) => ShareFileViaQr(first.FullPath)));
-                        menu.Items.Add(MakeMenuItem("Verify SHA-256 Checksum...", (_, _) => _ = VerifyFileChecksumAsync(first.FullPath)));
+                        menu.Items.Add(MakeMenuItem(isFilePinned ? "Unpin from Quick Access" : "Pin to Quick Access", (_, _) => TogglePinFolder(first.FullPath), "fm-pin.png"));
+                        menu.Items.Add(MakeMenuItem("Share via Local Wi-Fi QR...", (_, _) => ShareFileViaQr(first.FullPath), "fm-qr.png"));
+                        menu.Items.Add(MakeMenuItem("Verify SHA-256 Checksum...", (_, _) => _ = VerifyFileChecksumAsync(first.FullPath), "fm-hash.png"));
 
                         if (sel.Count == 2 && !sel[1].IsDirectory && !sel[1].IsDrive)
-                            menu.Items.Add(MakeMenuItem("Compare Files (Line Diff)...", (_, _) => CompareTextFiles(sel[0].FullPath, sel[1].FullPath)));
+                            menu.Items.Add(MakeMenuItem("Compare Files (Line Diff)...", (_, _) => CompareTextFiles(sel[0].FullPath, sel[1].FullPath), "fm-split.png"));
 
                         if (first.FullPath.EndsWith(".iso", StringComparison.OrdinalIgnoreCase))
                         {
-                            menu.Items.Add(MakeMenuItem("Mount ISO", (_, _) => MountOrUnmountIso(first.FullPath, mount: true)));
-                            menu.Items.Add(MakeMenuItem("Unmount ISO", (_, _) => MountOrUnmountIso(first.FullPath, mount: false)));
+                            menu.Items.Add(MakeMenuItem("Mount ISO", (_, _) => MountOrUnmountIso(first.FullPath, mount: true), "fm-disc.png"));
+                            menu.Items.Add(MakeMenuItem("Unmount ISO", (_, _) => MountOrUnmountIso(first.FullPath, mount: false), "fm-eject.png"));
                         }
                         else if (first.FullPath.EndsWith(".part001", StringComparison.OrdinalIgnoreCase))
                         {
-                            menu.Items.Add(MakeMenuItem("Merge Split Parts", (_, _) => _ = MergeSplitPartsAsync(first.FullPath)));
+                            menu.Items.Add(MakeMenuItem("Merge Split Parts", (_, _) => _ = MergeSplitPartsAsync(first.FullPath), "fm-sync.png"));
                         }
                         else
                         {
-                            menu.Items.Add(MakeMenuItem("Split File (Chunks)...", (_, _) => _ = SplitFileAsync(first.FullPath)));
+                            menu.Items.Add(MakeMenuItem("Split File (Chunks)...", (_, _) => _ = SplitFileAsync(first.FullPath), "fm-split.png"));
                         }
                     }
 
@@ -3945,48 +4533,48 @@ namespace GrouvyaDesktop.Views
                         Path.GetExtension(s.FullPath).ToLowerInvariant() is ".png" or ".jpg" or ".jpeg" or ".bmp" or ".webp").ToList();
                     if (selectedImages.Count > 0)
                     {
-                        var imgMenu = new MenuItem { Header = selectedImages.Count > 1 ? $"Image Tools ({selectedImages.Count} files)" : "Image Tools" };
-                        imgMenu.Items.Add(MakeMenuItem("Convert to PNG", (_, _) => _ = BatchTransformImagesAsync(selectedImages.Select(x => x.FullPath).ToList(), "png")));
-                        imgMenu.Items.Add(MakeMenuItem("Convert to JPG", (_, _) => _ = BatchTransformImagesAsync(selectedImages.Select(x => x.FullPath).ToList(), "jpg")));
-                        imgMenu.Items.Add(MakeMenuItem("Rotate 90° CW", (_, _) => _ = BatchTransformImagesAsync(selectedImages.Select(x => x.FullPath).ToList(), "rotate90")));
-                        imgMenu.Items.Add(MakeMenuItem("Resize 50%", (_, _) => _ = BatchTransformImagesAsync(selectedImages.Select(x => x.FullPath).ToList(), "resize50")));
+                        var imgMenu = new MenuItem { Header = selectedImages.Count > 1 ? $"Image Tools ({selectedImages.Count} files)" : "Image Tools", Icon = EmptyStateCard.MakeIcon("fm-pictures.png") };
+                        imgMenu.Items.Add(MakeMenuItem("Convert to PNG", (_, _) => _ = BatchTransformImagesAsync(selectedImages.Select(x => x.FullPath).ToList(), "png"), "fm-pictures.png"));
+                        imgMenu.Items.Add(MakeMenuItem("Convert to JPG", (_, _) => _ = BatchTransformImagesAsync(selectedImages.Select(x => x.FullPath).ToList(), "jpg"), "fm-pictures.png"));
+                        imgMenu.Items.Add(MakeMenuItem("Rotate 90° CW", (_, _) => _ = BatchTransformImagesAsync(selectedImages.Select(x => x.FullPath).ToList(), "rotate90"), "fm-rotate.png"));
+                        imgMenu.Items.Add(MakeMenuItem("Resize 50%", (_, _) => _ = BatchTransformImagesAsync(selectedImages.Select(x => x.FullPath).ToList(), "resize50"), "fm-crop.png"));
                         imgMenu.Items.Add(new Separator());
-                        imgMenu.Items.Add(MakeMenuItem("Strip EXIF Metadata", (_, _) => _ = StripExifForSelectionAsync(sel)));
+                        imgMenu.Items.Add(MakeMenuItem("Strip EXIF Metadata", (_, _) => _ = StripExifForSelectionAsync(sel), "fm-shred.png"));
                         menu.Items.Add(imgMenu);
                     }
-                    menu.Items.Add(MakeMenuItem("Set Modified Date...", (_, _) => SetModifiedDateForSelection(sel)));
+                    menu.Items.Add(MakeMenuItem("Set Modified Date...", (_, _) => SetModifiedDateForSelection(sel), "fm-calendar.png"));
                 }
 
                 menu.Items.Add(new Separator());
-                menu.Items.Add(MakeMenuItem("Cut (Ctrl+X)", (_, _) => CopySelectionToClipboard(true)));
-                menu.Items.Add(MakeMenuItem("Copy (Ctrl+C)", (_, _) => CopySelectionToClipboard(false)));
-                menu.Items.Add(MakeMenuItem("Copy as Path (Ctrl+Shift+C)", (_, _) => CopyAsPath(false)));
+                menu.Items.Add(MakeMenuItem("Cut (Ctrl+X)", (_, _) => CopySelectionToClipboard(true), "fm-cut.png"));
+                menu.Items.Add(MakeMenuItem("Copy (Ctrl+C)", (_, _) => CopySelectionToClipboard(false), "fm-copy.png"));
+                menu.Items.Add(MakeMenuItem("Copy as Path (Ctrl+Shift+C)", (_, _) => CopyAsPath(false), "fm-copy.png"));
 
                 if (!first.IsDrive && CurrentTab.CurrentPath is not (ThisPcPath or RecycleBinPath))
                 {
-                    menu.Items.Add(MakeMenuItem("Duplicate (Ctrl+D)", (_, _) => DuplicateSelected()));
-                    menu.Items.Add(MakeMenuItem("Create Shortcut", (_, _) => CreateShortcut(first.FullPath, CurrentTab.CurrentPath)));
+                    menu.Items.Add(MakeMenuItem("Duplicate (Ctrl+D)", (_, _) => DuplicateSelected(), "fm-dupes.png"));
+                    menu.Items.Add(MakeMenuItem("Create Shortcut", (_, _) => CreateShortcut(first.FullPath, CurrentTab.CurrentPath), "fm-move.png"));
 
-                    var sendTo = new MenuItem { Header = "Send to" };
+                    var sendTo = new MenuItem { Header = "Send to", Icon = EmptyStateCard.MakeIcon("fm-move.png") };
                     sendTo.Items.Add(MakeMenuItem("Desktop (create shortcut)", (_, _) =>
-                        CreateShortcut(first.FullPath, Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory))));
+                        CreateShortcut(first.FullPath, Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory)), "fm-desktop.png"));
                     sendTo.Items.Add(MakeMenuItem("Documents", (_, _) =>
-                        _ = TransferToFolderAsync(sel.Select(s => s.FullPath).ToList(), Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), isMove: false)));
-                    sendTo.Items.Add(MakeMenuItem("Compressed (zipped) folder", (_, _) => ZipOrExtractSelected()));
-                    sendTo.Items.Add(MakeMenuItem("Clipboard (as path)", (_, _) => CopyAsPath(false)));
+                        _ = TransferToFolderAsync(sel.Select(s => s.FullPath).ToList(), Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), isMove: false), "fm-documents.png"));
+                    sendTo.Items.Add(MakeMenuItem("Compressed (zipped) folder", (_, _) => ZipOrExtractSelected(), "fm-zip.png"));
+                    sendTo.Items.Add(MakeMenuItem("Clipboard (as path)", (_, _) => CopyAsPath(false), "fm-copy.png"));
                     menu.Items.Add(sendTo);
                 }
 
                 if (!first.IsDrive)
                 {
                     menu.Items.Add(new Separator());
-                    menu.Items.Add(MakeMenuItem("Rename (F2)", (_, _) => RenameSelected()));
-                    menu.Items.Add(MakeMenuItem("Batch Rename...", BtnBatchRename_Click));
+                    menu.Items.Add(MakeMenuItem("Rename (F2)", (_, _) => RenameSelected(), "fm-rename.png"));
+                    menu.Items.Add(MakeMenuItem("Batch Rename...", BtnBatchRename_Click, "fm-batch.png"));
                     menu.Items.Add(MakeMenuItem(
                         !first.IsDirectory && first.FullPath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
                             ? "Extract Here"
                             : "Compress to ZIP",
-                        (_, _) => ZipOrExtractSelected()));
+                        (_, _) => ZipOrExtractSelected(), "fm-zip.png"));
 
                     if (!first.IsDirectory)
                     {
@@ -3994,17 +4582,17 @@ namespace GrouvyaDesktop.Views
                             first.FullPath.EndsWith(".sde", StringComparison.OrdinalIgnoreCase)
                                 ? "Decrypt (.sde)"
                                 : "Encrypt (AES .sde)",
-                            (_, _) => EncryptOrDecryptSelected()));
-                        menu.Items.Add(MakeMenuItem("Compute SHA-256 Hash", (_, _) => ComputeSha256(first.FullPath)));
+                            (_, _) => EncryptOrDecryptSelected(), "fm-lock.png"));
+                        menu.Items.Add(MakeMenuItem("Compute SHA-256 Hash", (_, _) => ComputeSha256(first.FullPath), "fm-hash.png"));
                     }
 
                     menu.Items.Add(MakeMenuItem("Reveal in Windows Explorer", (_, _) =>
-                        Win32ShellService.Launch("explorer.exe", $"/select,\"{first.FullPath}\"")));
+                        Win32ShellService.Launch("explorer.exe", $"/select,\"{first.FullPath}\""), "fm-folder.png"));
                     menu.Items.Add(new Separator());
-                    menu.Items.Add(MakeMenuItem("Delete to Recycle Bin (Del)", (_, _) => DeleteSelected(false)));
-                    menu.Items.Add(MakeMenuItem("Delete Permanently (Shift+Del)", (_, _) => DeleteSelected(true)));
+                    menu.Items.Add(MakeMenuItem("Delete to Recycle Bin (Del)", (_, _) => DeleteSelected(false), "fm-trash.png"));
+                    menu.Items.Add(MakeMenuItem("Delete Permanently (Shift+Del)", (_, _) => DeleteSelected(true), "fm-delete-perm.png"));
                     if (!first.IsDirectory)
-                        menu.Items.Add(MakeMenuItem("Secure Shred (3-Pass Wipe)", (_, _) => _ = SecureShredSelectedAsync(sel)));
+                        menu.Items.Add(MakeMenuItem("Secure Shred (3-Pass Wipe)", (_, _) => _ = SecureShredSelectedAsync(sel), "fm-shred.png"));
                 }
 
                 menu.Items.Add(new Separator());
@@ -4019,78 +4607,78 @@ namespace GrouvyaDesktop.Views
                             if (NativeShellContextMenuService.ShowForItems(this, nativePaths))
                                 RefreshCurrentFolder(keepSelection: true);
                         });
-                    }));
+                    }, "fm-windows.png"));
                 }
-                menu.Items.Add(MakeMenuItem("Properties (Alt+Enter)", (_, _) => Win32ShellService.ShowFileProperties(first.FullPath)));
+                menu.Items.Add(MakeMenuItem("Properties (Alt+Enter)", (_, _) => Win32ShellService.ShowFileProperties(first.FullPath), "fm-props.png"));
             }
             else
             {
-                var viewMenu = new MenuItem { Header = "View" };
-                viewMenu.Items.Add(MakeMenuItem(_isGridView ? "Details List" : "✓ Details List", (_, _) => { if (_isGridView) BtnViewMode_Click(this, new RoutedEventArgs()); }));
-                viewMenu.Items.Add(MakeMenuItem(_isGridView ? "✓ Large Icons" : "Large Icons", (_, _) => { if (!_isGridView) BtnViewMode_Click(this, new RoutedEventArgs()); }));
+                var viewMenu = new MenuItem { Header = "View", Icon = EmptyStateCard.MakeIcon("fm-preview.png") };
+                viewMenu.Items.Add(MakeMenuItem(_isGridView ? "Details List" : "✓ Details List", (_, _) => { if (_isGridView) BtnViewMode_Click(this, new RoutedEventArgs()); }, "fm-logs.png"));
+                viewMenu.Items.Add(MakeMenuItem(_isGridView ? "✓ Large Icons" : "Large Icons", (_, _) => { if (!_isGridView) BtnViewMode_Click(this, new RoutedEventArgs()); }, "fm-grid.png"));
                 viewMenu.Items.Add(new Separator());
-                viewMenu.Items.Add(MakeMenuItem(_showHidden ? "✓ Show Hidden & System Files" : "Show Hidden & System Files", (_, _) => BtnHidden_Click(this, new RoutedEventArgs())));
-                viewMenu.Items.Add(MakeMenuItem(_showSplitPane ? "✓ Dual-Pane Split View (F3)" : "Dual-Pane Split View (F3)", (_, _) => BtnSplitPane_Click(this, new RoutedEventArgs())));
-                viewMenu.Items.Add(MakeMenuItem(_showPreview ? "✓ Preview Pane" : "Preview Pane", (_, _) => BtnPreviewToggle_Click(this, new RoutedEventArgs())));
+                viewMenu.Items.Add(MakeMenuItem(_showHidden ? "✓ Show Hidden & System Files" : "Show Hidden & System Files", (_, _) => BtnHidden_Click(this, new RoutedEventArgs()), _showHidden ? "fm-preview.png" : "fm-eye-off.png"));
+                viewMenu.Items.Add(MakeMenuItem(_showSplitPane ? "✓ Dual-Pane Split View (F3)" : "Dual-Pane Split View (F3)", (_, _) => BtnSplitPane_Click(this, new RoutedEventArgs()), "fm-split.png"));
+                viewMenu.Items.Add(MakeMenuItem(_showPreview ? "✓ Preview Pane" : "Preview Pane", (_, _) => BtnPreviewToggle_Click(this, new RoutedEventArgs()), "fm-quicklook.png"));
                 menu.Items.Add(viewMenu);
 
-                var sortMenu = new MenuItem { Header = "Sort by" };
-                sortMenu.Items.Add(MakeMenuItem("Name (A → Z)", (_, _) => SetSortMode("NameAsc")));
-                sortMenu.Items.Add(MakeMenuItem("Name (Z → A)", (_, _) => SetSortMode("NameDesc")));
-                sortMenu.Items.Add(MakeMenuItem("Date Modified (Newest)", (_, _) => SetSortMode("DateDesc")));
-                sortMenu.Items.Add(MakeMenuItem("Type", (_, _) => SetSortMode("TypeAsc")));
-                sortMenu.Items.Add(MakeMenuItem("Size (Largest)", (_, _) => SetSortMode("SizeDesc")));
+                var sortMenu = new MenuItem { Header = "Sort by", Icon = EmptyStateCard.MakeIcon("fm-filter.png") };
+                sortMenu.Items.Add(MakeMenuItem("Name (A → Z)", (_, _) => SetSortMode("NameAsc"), "fm-filter.png"));
+                sortMenu.Items.Add(MakeMenuItem("Name (Z → A)", (_, _) => SetSortMode("NameDesc"), "fm-filter.png"));
+                sortMenu.Items.Add(MakeMenuItem("Date Modified (Newest)", (_, _) => SetSortMode("DateDesc"), "fm-calendar.png"));
+                sortMenu.Items.Add(MakeMenuItem("Type", (_, _) => SetSortMode("TypeAsc"), "fm-tag.png"));
+                sortMenu.Items.Add(MakeMenuItem("Size (Largest)", (_, _) => SetSortMode("SizeDesc"), "fm-chart.png"));
                 menu.Items.Add(sortMenu);
 
-                menu.Items.Add(MakeMenuItem("Refresh (F5)", (_, _) => RefreshCurrentFolder(true)));
+                menu.Items.Add(MakeMenuItem("Refresh (F5)", (_, _) => RefreshCurrentFolder(true), "fm-sync.png"));
 
                 if (CurrentTab.CurrentPath == RecycleBinPath)
                 {
                     menu.Items.Add(new Separator());
-                    menu.Items.Add(MakeMenuItem("Empty Recycle Bin", (_, _) => EmptyRecycleBin()));
+                    menu.Items.Add(MakeMenuItem("Empty Recycle Bin", (_, _) => EmptyRecycleBin(), "fm-delete-perm.png"));
                     return menu;
                 }
 
                 if (CurrentTab.CurrentPath != ThisPcPath)
                 {
                     menu.Items.Add(new Separator());
-                    var newMenu = new MenuItem { Header = "New" };
-                    newMenu.Items.Add(MakeMenuItem("Folder (Ctrl+Shift+N)", (_, _) => CreateNewFolder()));
-                    newMenu.Items.Add(MakeMenuItem("Text Document (.txt)", (_, _) => CreateNewFileWithExt("New Text Document.txt", "")));
-                    newMenu.Items.Add(MakeMenuItem("Markdown Document (.md)", (_, _) => CreateNewFileWithExt("New Note.md", "# Title\n\n")));
-                    newMenu.Items.Add(MakeMenuItem("JSON File (.json)", (_, _) => CreateNewFileWithExt("data.json", "{\n  \n}\n")));
-                    newMenu.Items.Add(MakeMenuItem("PowerShell Script (.ps1)", (_, _) => CreateNewFileWithExt("script.ps1", "# PowerShell script\n")));
-                    newMenu.Items.Add(MakeMenuItem("Batch Script (.bat)", (_, _) => CreateNewFileWithExt("script.bat", "@echo off\n")));
+                    var newMenu = new MenuItem { Header = "New", Icon = EmptyStateCard.MakeIcon("fm-plus.png") };
+                    newMenu.Items.Add(MakeMenuItem("Folder (Ctrl+Shift+N)", (_, _) => CreateNewFolder(), "fm-folder.png"));
+                    newMenu.Items.Add(MakeMenuItem("Text Document (.txt)", (_, _) => CreateNewFileWithExt("New Text Document.txt", ""), "fm-file.png"));
+                    newMenu.Items.Add(MakeMenuItem("Markdown Document (.md)", (_, _) => CreateNewFileWithExt("New Note.md", "# Title\n\n"), "fm-rename.png"));
+                    newMenu.Items.Add(MakeMenuItem("JSON File (.json)", (_, _) => CreateNewFileWithExt("data.json", "{\n  \n}\n"), "fm-code.png"));
+                    newMenu.Items.Add(MakeMenuItem("PowerShell Script (.ps1)", (_, _) => CreateNewFileWithExt("script.ps1", "# PowerShell script\n"), "fm-terminal.png"));
+                    newMenu.Items.Add(MakeMenuItem("Batch Script (.bat)", (_, _) => CreateNewFileWithExt("script.bat", "@echo off\n"), "fm-terminal.png"));
                     newMenu.Items.Add(new Separator());
-                    newMenu.Items.Add(MakeMenuItem("Symbolic Link / Junction...", (_, _) => CreateSymlinkOrJunction()));
+                    newMenu.Items.Add(MakeMenuItem("Symbolic Link / Junction...", (_, _) => CreateSymlinkOrJunction(), "fm-move.png"));
                     menu.Items.Add(newMenu);
 
-                    if (Clipboard.ContainsFileDropList())
-                        menu.Items.Add(MakeMenuItem("Paste (Ctrl+V)", (_, _) => PasteFromClipboard()));
-                    else if (Clipboard.ContainsImage())
-                        menu.Items.Add(MakeMenuItem("Paste Image as PNG (Ctrl+V)", (_, _) => PasteFromClipboard()));
-                    else if (Clipboard.ContainsText())
-                        menu.Items.Add(MakeMenuItem("Paste Text as .txt (Ctrl+V)", (_, _) => PasteFromClipboard()));
-                    if (_undoStack.Count > 0)
-                        menu.Items.Add(MakeMenuItem("Undo (Ctrl+Z)", (_, _) => UndoLastAction()));
+                    if (SafeClipboardContainsFileDrop())
+                        menu.Items.Add(MakeMenuItem("Paste (Ctrl+V)", (_, _) => PasteFromClipboard(), "fm-paste.png"));
+                    else if (SafeClipboardContainsImage())
+                        menu.Items.Add(MakeMenuItem("Paste Image as PNG (Ctrl+V)", (_, _) => PasteFromClipboard(), "fm-pictures.png"));
+                    else if (SafeClipboardContainsText())
+                        menu.Items.Add(MakeMenuItem("Paste Text as .txt (Ctrl+V)", (_, _) => PasteFromClipboard(), "fm-paste.png"));
+                    if (HasUndo())
+                        menu.Items.Add(MakeMenuItem("Undo (Ctrl+Z)", (_, _) => UndoLastAction(), "fm-restore.png"));
 
                     menu.Items.Add(new Separator());
-                    menu.Items.Add(MakeMenuItem("Select All (Ctrl+A)", (_, _) => SelectAllItems()));
-                    menu.Items.Add(MakeMenuItem("Invert Selection", (_, _) => InvertSelection()));
-                    menu.Items.Add(MakeMenuItem("Copy Folder Path (Ctrl+Shift+C)", (_, _) => CopyAsPath(true)));
+                    menu.Items.Add(MakeMenuItem("Select All (Ctrl+A)", (_, _) => SelectAllItems(), "fm-grid.png"));
+                    menu.Items.Add(MakeMenuItem("Invert Selection", (_, _) => InvertSelection(), "fm-sync.png"));
+                    menu.Items.Add(MakeMenuItem("Copy Folder Path (Ctrl+Shift+C)", (_, _) => CopyAsPath(true), "fm-copy.png"));
                     bool isPinned = ConfigService.Current.FileManagerBookmarks.Any(b => string.Equals(b, CurrentTab.CurrentPath, StringComparison.OrdinalIgnoreCase));
-                    menu.Items.Add(MakeMenuItem(isPinned ? "Unpin Folder from Quick Access" : "Pin Folder to Quick Access", (_, _) => TogglePinFolder(CurrentTab.CurrentPath)));
+                    menu.Items.Add(MakeMenuItem(isPinned ? "Unpin Folder from Quick Access" : "Pin Folder to Quick Access", (_, _) => TogglePinFolder(CurrentTab.CurrentPath), "fm-pin.png"));
 
                     menu.Items.Add(new Separator());
-                    menu.Items.Add(MakeMenuItem("Open in Terminal", BtnTerminal_Click));
+                    menu.Items.Add(MakeMenuItem("Open in Terminal", BtnTerminal_Click, "fm-terminal.png"));
                     if (ConfigService.Current.EnableWslDesktopIntegration)
                     {
                         menu.Items.Add(MakeMenuItem("Open in WSL Terminal", (_, _) =>
-                            WslService.LaunchWslTerminalInFolder(CurrentTab.CurrentPath)));
+                            WslService.LaunchWslTerminalInFolder(CurrentTab.CurrentPath), "fm-wsl.png"));
                     }
                     menu.Items.Add(MakeMenuItem("Open in Windows Explorer", (_, _) =>
-                        Win32ShellService.Launch("explorer.exe", $"\"{CurrentTab.CurrentPath}\"")));
-                    menu.Items.Add(MakeMenuItem("Empty Recycle Bin", (_, _) => EmptyRecycleBin()));
+                        Win32ShellService.Launch("explorer.exe", $"\"{CurrentTab.CurrentPath}\""), "fm-folder.png"));
+                    menu.Items.Add(MakeMenuItem("Empty Recycle Bin", (_, _) => EmptyRecycleBin(), "fm-trash.png"));
                     menu.Items.Add(new Separator());
                     if (Directory.Exists(CurrentTab.CurrentPath))
                     {
@@ -4102,9 +4690,9 @@ namespace GrouvyaDesktop.Views
                                 if (NativeShellContextMenuService.ShowForFolderBackground(this, curFolder))
                                     RefreshCurrentFolder(keepSelection: true);
                             });
-                        }));
+                        }, "fm-windows.png"));
                     }
-                    menu.Items.Add(MakeMenuItem("Properties (Alt+Enter)", (_, _) => Win32ShellService.ShowFileProperties(CurrentTab.CurrentPath)));
+                    menu.Items.Add(MakeMenuItem("Properties (Alt+Enter)", (_, _) => Win32ShellService.ShowFileProperties(CurrentTab.CurrentPath), "fm-props.png"));
                 }
             }
 
@@ -4171,7 +4759,7 @@ namespace GrouvyaDesktop.Views
             else if (alt && key == Key.Up) { BtnUp_Click(sender, e); e.Handled = true; }
         }
 
-        public void RunSelfTest()
+        public async Task RunSelfTestAsync()
         {
             string tempRoot = Path.Combine(Path.GetTempPath(), $"smartde_fm_test_{Environment.ProcessId}");
             try
@@ -4212,7 +4800,7 @@ namespace GrouvyaDesktop.Views
                     throw new InvalidOperationException("UndoLastAction (Rename) failed.");
 
                 SelectItemByPath(f2);
-                DuplicateSelected();
+                await DuplicateSelectedAsync();
                 if (_allEntries.Count != 4)
                     throw new InvalidOperationException("DuplicateSelected failed.");
                 UndoLastAction();
@@ -4220,7 +4808,7 @@ namespace GrouvyaDesktop.Views
                     throw new InvalidOperationException("UndoLastAction (Duplicate) failed.");
 
                 SelectItemByPath(f2);
-                ZipOrExtractSelected();
+                await ZipOrExtractSelectedAsync();
                 string zipFile = Path.Combine(tempRoot, "item2.zip");
                 if (!File.Exists(zipFile))
                     throw new InvalidOperationException("ZipOrExtractSelected (Zip) failed.");
@@ -4303,10 +4891,10 @@ namespace GrouvyaDesktop.Views
 
                 // Split & Merge test
                 string splitSrc = Path.Combine(tempRoot, "split_src.bin");
-                byte[] payload = new byte[1200];
+                byte[] payload = new byte[2500];
                 Random.Shared.NextBytes(payload);
                 File.WriteAllBytes(splitSrc, payload);
-                int parts = SplitFileCore(splitSrc, 500);
+                int parts = SplitFileCore(splitSrc, splitSrc, 1024);
                 if (parts != 3 || !File.Exists(splitSrc + ".part001"))
                     throw new InvalidOperationException("SplitFileCore failed.");
                 File.Delete(splitSrc);
@@ -4452,76 +5040,165 @@ namespace GrouvyaDesktop.Views
             catch { }
 
             var tcp = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Any, 0);
-            tcp.Start();
+            try
+            {
+                tcp.Start();
+            }
+            catch (Exception ex)
+            {
+                NotificationService.AddToast("Wi-Fi QR Share", "Share Failed", ex.Message);
+                return;
+            }
             int port = ((System.Net.IPEndPoint)tcp.LocalEndpoint).Port;
             string fileName = Path.GetFileName(filePath);
+            string safeHeaderFileName = new string(fileName.Where(c => c >= 32 && c != '"' && c != '\r' && c != '\n').ToArray());
+            if (string.IsNullOrWhiteSpace(safeHeaderFileName)) safeHeaderFileName = "download.bin";
             string url = $"http://{ip}:{port}/{Uri.EscapeDataString(fileName)}";
 
             var cts = new CancellationTokenSource();
-            var dlg = CreateThemedToolWindow($"Wi-Fi QR Share — {fileName}", 360, 410, out var bodyPanel);
-            var qrImg = new Image { Source = QrCodeHelper.GenerateQr(url, 220), Width = 220, Height = 220, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 6, 0, 10) };
-            var txtUrl = new TextBox { Text = url, IsReadOnly = true, Background = ThemeEngine.SurfaceBrush, Foreground = ThemeEngine.TextBrush, BorderBrush = ThemeEngine.BorderBrush, Padding = new Thickness(6, 4, 6, 4), FontSize = 11.5 };
-            var txtHits = new TextBlock { Text = "Scan with your phone on the same Wi-Fi to download.\nDownloads: 0", Foreground = ThemeEngine.TextSecondaryBrush, FontSize = 11.5, TextAlignment = TextAlignment.Center, Margin = new Thickness(0, 8, 0, 0) };
-            bodyPanel.Children.Add(qrImg);
+            var token = cts.Token;
+            var dlg = CreateThemedToolWindow($"Wi-Fi QR Share — {fileName}", 390, 490, out var bodyPanel);
+            string sizeLabel = "";
+            try { sizeLabel = $"{FormatSize(new FileInfo(filePath).Length)}  /  {Path.GetExtension(filePath).TrimStart('.').ToUpperInvariant()} file"; } catch { }
+            bodyPanel.Children.Add(new TextBlock { Text = fileName, FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextBrush, HorizontalAlignment = HorizontalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
+            if (!string.IsNullOrEmpty(sizeLabel))
+                bodyPanel.Children.Add(new TextBlock { Text = sizeLabel, FontSize = 11.5, Foreground = ThemeEngine.TextSecondaryBrush, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 2, 0, 8) });
+            var qrFrame = new Border { Background = Brushes.White, CornerRadius = new CornerRadius(9), Padding = new Thickness(10), HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 10), Child = new Image { Source = QrCodeHelper.GenerateQr(url, 200), Width = 200, Height = 200 } };
+            var txtUrl = new TextBox { Text = url, IsReadOnly = true, Background = ThemeEngine.InputBrush, Foreground = ThemeEngine.TextBrush, BorderBrush = ThemeEngine.BorderBrush, Padding = new Thickness(8, 6, 8, 6), FontSize = 11.5 };
+            var txtHits = new TextBlock { Text = "Scan with your phone on the same Wi-Fi to download.\nDownloads: 0", Foreground = ThemeEngine.TextSecondaryBrush, FontSize = 11.5, TextAlignment = TextAlignment.Center, Margin = new Thickness(0, 8, 0, 10) };
+            var stopBtn = new Button { Content = EmptyStateCard.MakeIconText("Stop sharing", "fm-stop.png", 12, 6), Style = (Style)FindResource("FmBtn"), Padding = new Thickness(16, 7, 16, 7), HorizontalAlignment = HorizontalAlignment.Center };
+            stopBtn.Click += (_, _) => dlg.Close();
+            bodyPanel.Children.Add(qrFrame);
             bodyPanel.Children.Add(txtUrl);
             bodyPanel.Children.Add(txtHits);
+            bodyPanel.Children.Add(stopBtn);
 
             int hits = 0;
             _ = Task.Run(async () =>
             {
-                while (!cts.IsCancellationRequested)
+                try
                 {
-                    try
+                    while (!token.IsCancellationRequested)
                     {
-                        using var client = await tcp.AcceptTcpClientAsync(cts.Token);
-                        using var stream = client.GetStream();
-                        byte[] reqBuf = new byte[2048];
-                        _ = await stream.ReadAtLeastAsync(reqBuf, 1, throwOnEndOfStream: false, cts.Token);
+                        try
+                        {
+                            using var client = await tcp.AcceptTcpClientAsync(token);
+                            using var stream = client.GetStream();
+                            byte[] reqBuf = new byte[2048];
+                            _ = await stream.ReadAtLeastAsync(reqBuf, 1, throwOnEndOfStream: false, token);
 
-                        using var fs = File.OpenRead(filePath);
-                        string hdr = $"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"{fileName}\"\r\nContent-Length: {fs.Length}\r\nConnection: close\r\n\r\n";
-                        byte[] hdrBytes = Encoding.UTF8.GetBytes(hdr);
-                        await stream.WriteAsync(hdrBytes, cts.Token);
-                        await fs.CopyToAsync(stream, cts.Token);
-                        await stream.FlushAsync(cts.Token);
-                        hits++;
-                        _ = Dispatcher.BeginInvoke(() => txtHits.Text = $"Scan with your phone on the same Wi-Fi to download.\nDownloads: {hits}");
+                            using var fs = File.OpenRead(filePath);
+                            string hdr = $"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"{safeHeaderFileName}\"\r\nContent-Length: {fs.Length}\r\nConnection: close\r\n\r\n";
+                            byte[] hdrBytes = Encoding.UTF8.GetBytes(hdr);
+                            await stream.WriteAsync(hdrBytes, token);
+                            await fs.CopyToAsync(stream, token);
+                            await stream.FlushAsync(token);
+                            hits++;
+                            _ = Dispatcher.BeginInvoke(() => txtHits.Text = $"Scan with your phone on the same Wi-Fi to download.\nDownloads: {hits}");
+                        }
+                        catch { if (token.IsCancellationRequested) break; }
                     }
-                    catch { if (cts.IsCancellationRequested) break; }
+                }
+                finally
+                {
+                    try { tcp.Stop(); } catch { }
+                    try { cts.Dispose(); } catch { }
                 }
             });
 
-            dlg.Closed += (_, _) => { cts.Cancel(); try { tcp.Stop(); } catch { } };
+            dlg.Closed += (_, _) => { try { cts.Cancel(); } catch { } try { tcp.Stop(); } catch { } };
             dlg.ShowDialog();
         }
 
         private async Task VerifyFileChecksumAsync(string filePath)
         {
             if (!File.Exists(filePath)) return;
-            var dlg = CreateThemedToolWindow($"SHA-256 Verifier — {Path.GetFileName(filePath)}", 520, 260, out var bodyPanel);
-            var txtActual = new TextBox { Text = "Computing SHA-256...", IsReadOnly = true, Background = ThemeEngine.SurfaceBrush, Foreground = ThemeEngine.TextBrush, BorderBrush = ThemeEngine.BorderBrush, Padding = new Thickness(6, 4, 6, 4), FontFamily = new FontFamily("Consolas"), FontSize = 11.5 };
-            var txtExpected = new TextBox { Background = ThemeEngine.SurfaceBrush, Foreground = ThemeEngine.TextBrush, CaretBrush = ThemeEngine.TextBrush, BorderBrush = ThemeEngine.BorderBrush, Padding = new Thickness(6, 4, 6, 4), FontFamily = new FontFamily("Consolas"), FontSize = 11.5 };
-            var txtVerdict = new TextBlock { Text = "Paste expected SHA-256 hash above to verify.", FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextSecondaryBrush, Margin = new Thickness(0, 8, 0, 0) };
+            var dlg = CreateThemedToolWindow($"SHA-256 Verifier — {Path.GetFileName(filePath)}", 700, 360, out var bodyPanel);
+            bodyPanel.Children.Add(new TextBlock
+            {
+                Text = Path.GetFileName(filePath),
+                Foreground = ThemeEngine.TextBrush,
+                FontSize = 15,
+                FontWeight = FontWeights.SemiBold,
+                Margin = new Thickness(0, 0, 0, 12)
+            });
 
-            bodyPanel.Children.Add(new TextBlock { Text = "Actual SHA-256:", Foreground = ThemeEngine.TextSecondaryBrush, FontSize = 11.5, Margin = new Thickness(0, 2, 0, 3) });
+            var mono = new FontFamily("IBM Plex Mono, Cascadia Mono, Consolas");
+            var txtActual = new TextBox
+            {
+                Text = "Computing SHA-256…",
+                IsReadOnly = true,
+                Background = ThemeEngine.SurfaceBrush,
+                Foreground = ThemeEngine.TextBrush,
+                BorderBrush = ThemeEngine.BorderBrush,
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(12, 10, 12, 10),
+                FontFamily = mono,
+                FontSize = 12.5
+            };
+            var txtExpected = new TextBox
+            {
+                Background = ThemeEngine.InputBrush,
+                Foreground = ThemeEngine.TextBrush,
+                CaretBrush = ThemeEngine.TextBrush,
+                BorderBrush = ThemeEngine.BorderBrush,
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(12, 10, 12, 10),
+                FontFamily = mono,
+                FontSize = 12.5
+            };
+
+            var txtVerdict = new TextBlock
+            {
+                Text = "Waiting for the file checksum…",
+                FontSize = 13.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ThemeEngine.TextSecondaryBrush,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            var statusCard = new Border
+            {
+                Background = ThemeEngine.SurfaceBrush,
+                BorderBrush = ThemeEngine.BorderBrush,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(9),
+                Padding = new Thickness(14, 12, 14, 12),
+                Margin = new Thickness(0, 16, 0, 0),
+                Child = txtVerdict
+            };
+
+            bodyPanel.Children.Add(new TextBlock { Text = "Actual SHA-256", Foreground = ThemeEngine.TextSecondaryBrush, FontSize = 12, Margin = new Thickness(2, 0, 0, 5) });
             bodyPanel.Children.Add(txtActual);
-            bodyPanel.Children.Add(new TextBlock { Text = "Expected SHA-256:", Foreground = ThemeEngine.TextSecondaryBrush, FontSize = 11.5, Margin = new Thickness(0, 10, 0, 3) });
+            bodyPanel.Children.Add(new TextBlock { Text = "Expected SHA-256", Foreground = ThemeEngine.TextSecondaryBrush, FontSize = 12, Margin = new Thickness(2, 14, 0, 5) });
             bodyPanel.Children.Add(txtExpected);
-            bodyPanel.Children.Add(txtVerdict);
+            bodyPanel.Children.Add(statusCard);
 
             string actualHash = "";
+            bool readFailed = false;
             void UpdateMatch()
             {
+                if (readFailed)
+                {
+                    txtVerdict.Text = "Verification unavailable. Check file access.";
+                    txtVerdict.Foreground = ThemeEngine.DangerBrush;
+                    return;
+                }
                 string exp = (txtExpected.Text ?? "").Trim();
-                if (string.IsNullOrEmpty(exp) || string.IsNullOrEmpty(actualHash))
+                if (string.IsNullOrEmpty(actualHash))
+                {
+                    txtVerdict.Text = "Waiting for the file checksum…";
+                    txtVerdict.Foreground = ThemeEngine.TextSecondaryBrush;
+                    return;
+                }
+                if (string.IsNullOrEmpty(exp))
                 {
                     txtVerdict.Text = "Paste expected SHA-256 hash above to verify.";
                     txtVerdict.Foreground = ThemeEngine.TextSecondaryBrush;
                     return;
                 }
                 bool match = string.Equals(actualHash, exp, StringComparison.OrdinalIgnoreCase);
-                txtVerdict.Text = match ? "✓ MATCH — File checksum verified!" : "✕ MISMATCH — Checksum does NOT match!";
-                txtVerdict.Foreground = new SolidColorBrush(match ? Color.FromRgb(16, 185, 129) : Color.FromRgb(239, 68, 68));
+                txtVerdict.Text = match ? "✓   Match — file checksum verified" : "×   Mismatch — checksums differ";
+                txtVerdict.Foreground = match ? ThemeEngine.SuccessBrush : ThemeEngine.DangerBrush;
             }
             txtExpected.TextChanged += (_, _) => UpdateMatch();
 
@@ -4531,11 +5208,12 @@ namespace GrouvyaDesktop.Views
                 {
                     using var fs = File.OpenRead(filePath);
                     actualHash = Convert.ToHexString(SHA256.HashData(fs)).ToLowerInvariant();
-                    Dispatcher.BeginInvoke(() => { txtActual.Text = actualHash; UpdateMatch(); });
+                    Dispatcher.BeginInvoke(() => { txtActual.Text = actualHash; txtActual.Foreground = ThemeEngine.TextBrush; UpdateMatch(); });
                 }
                 catch (Exception ex)
                 {
-                    Dispatcher.BeginInvoke(() => txtActual.Text = $"Error: {ex.Message}");
+                    readFailed = true;
+                    Dispatcher.BeginInvoke(() => { txtActual.Text = $"Error: {ex.Message}"; txtActual.Foreground = ThemeEngine.DangerBrush; UpdateMatch(); });
                 }
             });
 
@@ -4678,15 +5356,28 @@ namespace GrouvyaDesktop.Views
                 else
                 {
                     string outFolder = GetUniqueDestinationPath(hostDir, item.Name);
-                    Directory.CreateDirectory(outFolder);
+                    string root = Path.GetFullPath(outFolder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                    string rootPrefix = root + Path.DirectorySeparatorChar;
+                    var filesToExtract = new List<(ZipArchiveEntry Entry, string Destination)>();
+                    var destinations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                     foreach (var e in archive.Entries)
                     {
                         string norm = e.FullName.Replace('\\', '/');
                         if (!norm.StartsWith(item.OriginalPath, StringComparison.OrdinalIgnoreCase) || norm.EndsWith("/")) continue;
                         string rel = norm.Substring(item.OriginalPath.Length);
-                        string destFile = Path.Combine(outFolder, rel.Replace('/', Path.DirectorySeparatorChar));
+                        string destFile = Path.GetFullPath(Path.Combine(outFolder, rel.Replace('/', Path.DirectorySeparatorChar)));
+                        if (!destFile.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
+                            throw new InvalidDataException($"Archive entry escapes the output folder: {e.FullName}");
+                        if (!destinations.Add(destFile))
+                            throw new InvalidDataException($"Archive contains duplicate output paths: {e.FullName}");
+                        filesToExtract.Add((e, destFile));
+                    }
+
+                    Directory.CreateDirectory(outFolder);
+                    foreach (var (entry, destFile) in filesToExtract)
+                    {
                         Directory.CreateDirectory(Path.GetDirectoryName(destFile) ?? outFolder);
-                        e.ExtractToFile(destFile, overwrite: true);
+                        entry.ExtractToFile(destFile, overwrite: false);
                     }
                     NotificationService.AddToast("Archive Browser", "Extracted Folder", Path.GetFileName(outFolder));
                 }
@@ -4772,7 +5463,12 @@ namespace GrouvyaDesktop.Views
                     var sp = new StackPanel();
                     var top = new DockPanel();
                     top.Children.Add(new TextBlock { Text = $"{FormatSize(r.Bytes)} ({pct:0.0}%)", FontSize = 11.5, Foreground = ThemeEngine.TextSecondaryBrush }.ApplyDockRight());
-                    top.Children.Add(new TextBlock { Text = (r.IsDir ? "📁 " : "📄 ") + r.Name, FontSize = 12, Foreground = ThemeEngine.TextBrush, TextTrimming = TextTrimming.CharacterEllipsis });
+                    var nameRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                    var nameIcon = EmptyStateCard.MakeIcon(r.IsDir ? "fm-folder.png" : "fm-file.png", 14);
+                    nameIcon.Margin = new Thickness(0, 0, 6, 0);
+                    nameRow.Children.Add(nameIcon);
+                    nameRow.Children.Add(new TextBlock { Text = r.Name, FontSize = 12, Foreground = ThemeEngine.TextBrush, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
+                    top.Children.Add(nameRow);
                     sp.Children.Add(top);
                     sp.Children.Add(new ProgressBar { Value = pct, Maximum = 100, Height = 5, Margin = new Thickness(0, 4, 0, 0), Foreground = ThemeEngine.AccentBrush, Background = ThemeEngine.BlendedBgBrush, BorderThickness = new Thickness(0) });
                     rowBtn.Content = sp;
@@ -4804,8 +5500,10 @@ namespace GrouvyaDesktop.Views
             try
             {
                 TxtStatusLeft.Text = "Scanning for duplicate files...";
-                var groups = await Task.Run(() =>
+                var (groups, scanWasLimited) = await Task.Run(() =>
                 {
+                    const int maxFilesToInspect = 25000;
+                    const long maxBytesToHash = 512L * 1024 * 1024;
                     var opts = new EnumerationOptions
                     {
                         IgnoreInaccessible = true,
@@ -4813,48 +5511,74 @@ namespace GrouvyaDesktop.Views
                         AttributesToSkip = FileAttributes.ReparsePoint | FileAttributes.System
                     };
                     var bySize = new Dictionary<long, List<FileInfo>>();
+                    bool limited = false;
+                    int inspected = 0;
                     try
                     {
                         foreach (var f in new DirectoryInfo(dir).EnumerateFiles("*", opts))
                         {
+                            if (inspected >= maxFilesToInspect)
+                            {
+                                limited = true;
+                                break;
+                            }
+                            inspected++;
                             try
                             {
                                 if (f.Length == 0) continue;
                                 if (!bySize.TryGetValue(f.Length, out var list)) bySize[f.Length] = list = new();
                                 list.Add(f);
-                                if (bySize.Count > 4000) break;
                             }
-                            catch { }
+                            catch { limited = true; }
                         }
                     }
-                    catch { }
+                    catch { limited = true; }
 
                     var byHash = new Dictionary<string, List<string>>();
+                    long bytesHashed = 0;
                     foreach (var kv in bySize.Where(x => x.Value.Count > 1))
                     {
                         foreach (var f in kv.Value)
                         {
                             try
                             {
+                                long fileLength = f.Length;
+                                if (fileLength > maxBytesToHash - bytesHashed)
+                                {
+                                    limited = true;
+                                    continue;
+                                }
                                 using var fs = f.OpenRead();
                                 string h = Convert.ToHexString(SHA256.HashData(fs));
+                                bytesHashed += fileLength;
                                 if (!byHash.TryGetValue(h, out var paths)) byHash[h] = paths = new();
                                 paths.Add(f.FullName);
                             }
-                            catch { }
+                            catch { limited = true; }
                         }
                     }
-                    return byHash.Values.Where(v => v.Count > 1).Take(25).ToList();
+                    var found = byHash.Values.Where(v => v.Count > 1).Take(25).ToList();
+                    if (byHash.Values.Count(v => v.Count > 1) > found.Count) limited = true;
+                    return (found, limited);
                 });
 
                 if (groups.Count == 0)
                 {
-                    TxtStatusLeft.Text = "No duplicate files found";
-                    NotificationService.AddToast("Duplicate Finder", "Clean", "No duplicate files found in this folder.");
+                    TxtStatusLeft.Text = scanWasLimited ? "No duplicates found within the scan limits" : "No duplicate files found";
+                    NotificationService.AddToast("Duplicate Finder", scanWasLimited ? "Partial scan" : "Clean",
+                        scanWasLimited ? "No duplicates found in the files scanned. The scan limit was reached, so the whole folder may not have been checked." : "No duplicate files found in this folder.");
                     return;
                 }
 
                 var dlg = CreateThemedToolWindow($"Duplicate Files ({groups.Count} groups)", 560, 440, out var bodyPanel);
+                if (scanWasLimited)
+                    bodyPanel.Children.Add(new TextBlock
+                    {
+                        Text = "Partial scan: the file-count, data-size, or results limit was reached.",
+                        Foreground = ThemeEngine.WarningBrush,
+                        TextWrapping = TextWrapping.Wrap,
+                        Margin = new Thickness(0, 0, 0, 8)
+                    });
                 var checks = new List<(CheckBox Cb, string Path)>();
                 var scroll = new ScrollViewer { MaxHeight = 315, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
                 var stack = new StackPanel();
@@ -4878,7 +5602,7 @@ namespace GrouvyaDesktop.Views
                 scroll.Content = stack;
                 bodyPanel.Children.Add(scroll);
 
-                var btnDel = new Button { Content = "Move Checked to Recycle Bin", Style = (Style)FindResource("FmAccentBtn"), Padding = new Thickness(12, 6, 12, 6), HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 10, 0, 0) };
+                var btnDel = new Button { Content = EmptyStateCard.MakeIconText("Move Checked to Recycle Bin", "fm-trash.png", 12, 6), Style = (Style)FindResource("FmAccentBtn"), Padding = new Thickness(12, 6, 12, 6), HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 10, 0, 0) };
                 btnDel.Click += (_, _) =>
                 {
                     int count = 0;
@@ -4901,49 +5625,64 @@ namespace GrouvyaDesktop.Views
 
         private void BtnCompareSplit_Click(object sender, RoutedEventArgs e)
         {
-            string leftDir = CurrentTab.CurrentPath;
-            string rightDir = _secondaryPath;
-            if (!Directory.Exists(leftDir) || !Directory.Exists(rightDir))
+            try
             {
-                NotificationService.AddToast("Folder Compare", "Invalid Folders", "Both panes must point to real folders.");
-                return;
-            }
+                string leftDir = CurrentTab.CurrentPath;
+                string rightDir = _secondaryPath;
+                if (!Directory.Exists(leftDir) || !Directory.Exists(rightDir))
+                {
+                    NotificationService.AddToast("Folder Compare", "Invalid Folders", "Both panes must point to real folders.");
+                    return;
+                }
 
-            var leftFiles = new DirectoryInfo(leftDir).EnumerateFiles().ToDictionary(f => f.Name, StringComparer.OrdinalIgnoreCase);
-            var rightFiles = new DirectoryInfo(rightDir).EnumerateFiles().ToDictionary(f => f.Name, StringComparer.OrdinalIgnoreCase);
-            var diffs = new List<(string Name, string Status, string Src)>();
+                var leftFiles = new DirectoryInfo(leftDir).EnumerateFiles().ToDictionary(f => f.Name, StringComparer.OrdinalIgnoreCase);
+                var rightFiles = new DirectoryInfo(rightDir).EnumerateFiles().ToDictionary(f => f.Name, StringComparer.OrdinalIgnoreCase);
+                var diffs = new List<(string Name, string Status, string Src)>();
 
-            foreach (var kv in leftFiles)
-            {
-                if (!rightFiles.TryGetValue(kv.Key, out var rf))
-                    diffs.Add((kv.Key, "Missing in Right", kv.Value.FullName));
-                else if (kv.Value.LastWriteTimeUtc > rf.LastWriteTimeUtc.AddSeconds(2) || kv.Value.Length != rf.Length)
-                    diffs.Add((kv.Key, "Newer / Different in Left", kv.Value.FullName));
-            }
+                foreach (var kv in leftFiles)
+                {
+                    if (!rightFiles.TryGetValue(kv.Key, out var rf))
+                        diffs.Add((kv.Key, "Missing in Right", kv.Value.FullName));
+                    else if (kv.Value.LastWriteTimeUtc > rf.LastWriteTimeUtc.AddSeconds(2) || kv.Value.Length != rf.Length)
+                        diffs.Add((kv.Key, "Newer / Different in Left", kv.Value.FullName));
+                }
 
-            var dlg = CreateThemedToolWindow($"Compare: {Path.GetFileName(leftDir)} ↔ {Path.GetFileName(rightDir)}", 540, 420, out var bodyPanel);
-            if (diffs.Count == 0)
-            {
-                bodyPanel.Children.Add(new TextBlock { Text = "All top-level files match between Left and Right panes!", Foreground = ThemeEngine.TextBrush, FontSize = 13, Margin = new Thickness(0, 12, 0, 12) });
+                var dlg = CreateThemedToolWindow($"Compare: {Path.GetFileName(leftDir)} ↔ {Path.GetFileName(rightDir)}", 540, 420, out var bodyPanel);
+                if (diffs.Count == 0)
+                {
+                    bodyPanel.Children.Add(EmptyStateCard.Create(
+                        "Nothing to sync",
+                        $"All top-level files match. Subfolders and files only in {Path.GetFileName(rightDir)} were excluded.",
+                        "✓",
+                        new Thickness(0, 8, 0, 14)));
+                    var closeCmp = new Button { Content = EmptyStateCard.MakeIconText("Close", "fm-exit.png", 12, 5), Style = (Style)FindResource("FmAccentBtn"), Padding = new Thickness(16, 6, 16, 6), HorizontalAlignment = HorizontalAlignment.Right };
+                    closeCmp.Click += (_, _) => dlg.Close();
+                    bodyPanel.Children.Add(closeCmp);
+                    dlg.ShowDialog();
+                    return;
+                }
+
+                var scroll = new ScrollViewer { MaxHeight = 300, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+                var stack = new StackPanel();
+                foreach (var d in diffs)
+                    stack.Children.Add(new TextBlock { Text = $"• {d.Name}  —  {d.Status}", Foreground = ThemeEngine.TextBrush, FontSize = 12, Margin = new Thickness(0, 2, 0, 2) });
+                scroll.Content = stack;
+                bodyPanel.Children.Add(scroll);
+
+                var syncBtn = new Button { Content = $"Sync {diffs.Count} File(s) Left → Right", Style = (Style)FindResource("FmAccentBtn"), Padding = new Thickness(12, 6, 12, 6), HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 10, 0, 0) };
+                syncBtn.Click += (_, _) =>
+                {
+                    dlg.Close();
+                    _ = TransferToFolderAsync(diffs.Select(d => d.Src).ToList(), rightDir, isMove: false);
+                };
+                bodyPanel.Children.Add(syncBtn);
                 dlg.ShowDialog();
-                return;
             }
-
-            var scroll = new ScrollViewer { MaxHeight = 300, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-            var stack = new StackPanel();
-            foreach (var d in diffs)
-                stack.Children.Add(new TextBlock { Text = $"• {d.Name}  —  {d.Status}", Foreground = ThemeEngine.TextBrush, FontSize = 12, Margin = new Thickness(0, 2, 0, 2) });
-            scroll.Content = stack;
-            bodyPanel.Children.Add(scroll);
-
-            var syncBtn = new Button { Content = $"Sync {diffs.Count} File(s) Left → Right", Style = (Style)FindResource("FmAccentBtn"), Padding = new Thickness(12, 6, 12, 6), HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 10, 0, 0) };
-            syncBtn.Click += (_, _) =>
+            catch (Exception ex)
             {
-                dlg.Close();
-                _ = TransferToFolderAsync(diffs.Select(d => d.Src).ToList(), rightDir, isMove: false);
-            };
-            bodyPanel.Children.Add(syncBtn);
-            dlg.ShowDialog();
+                TxtStatusLeft.Text = $"Folder comparison failed: {ex.Message}";
+                NotificationService.AddToast("Folder Compare", "Could not compare folders", ex.Message);
+            }
         }
 
         private async Task TransformImageAsync(string filePath, string op)
@@ -5018,7 +5757,7 @@ namespace GrouvyaDesktop.Views
             };
             bodyPanel = new StackPanel();
             var hdr = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
-            var closeBtn = new Button { Content = "✕", Style = (Style)FindResource("FmBtn"), Padding = new Thickness(8, 2, 8, 2) };
+            var closeBtn = new Button { Content = EmptyStateCard.MakeIcon("fm-close.png", 11), Style = (Style)FindResource("FmBtn"), Padding = new Thickness(7, 4, 7, 4), ToolTip = "Close" };
             closeBtn.Click += (_, _) => dlg.Close();
             DockPanel.SetDock(closeBtn, Dock.Right);
             hdr.Children.Add(closeBtn);
@@ -5041,7 +5780,7 @@ namespace GrouvyaDesktop.Views
                 ConfigService.Current.FileManagerTabWorkspaces[name.Trim()] = _tabs.Select(t => t.CurrentPath).ToList();
                 ConfigService.Save();
                 NotificationService.AddToast("Tab Presets", "Saved", $"Saved {_tabs.Count} tab(s) as \"{name.Trim()}\".");
-            }));
+            }, "fm-bookmark.png"));
 
             var presets = ConfigService.Current.FileManagerTabWorkspaces;
             if (presets.Count > 0)
@@ -5059,10 +5798,10 @@ namespace GrouvyaDesktop.Views
                         _activeTabIndex = 0;
                         LoadDirectory(CurrentTab.CurrentPath);
                         RenderTabs();
-                    }));
+                    }, "fm-tab.png"));
                 }
 
-                var delMenu = new MenuItem { Header = "Delete Preset" };
+                var delMenu = new MenuItem { Header = "Delete Preset", Icon = EmptyStateCard.MakeIcon("fm-trash.png") };
                 foreach (var key in presets.Keys.ToList())
                 {
                     string k = key;
@@ -5070,7 +5809,7 @@ namespace GrouvyaDesktop.Views
                     {
                         ConfigService.Current.FileManagerTabWorkspaces.Remove(k);
                         ConfigService.Save();
-                    }));
+                    }, "fm-trash.png"));
                 }
                 menu.Items.Add(new Separator());
                 menu.Items.Add(delMenu);
@@ -5120,7 +5859,7 @@ namespace GrouvyaDesktop.Views
                 return;
             }
 
-            var (branch, statusMap) = await Task.Run(() =>
+            var (branch, statusMap) = await Task.Run(async () =>
             {
                 string? br = ReadGitBranch(path);
                 if (br == null) return ((string?)null, (Dictionary<string, string>?)null);
@@ -5132,14 +5871,32 @@ namespace GrouvyaDesktop.Views
                     {
                         WorkingDirectory = path,
                         RedirectStandardOutput = true,
+                        RedirectStandardError = true,
                         UseShellExecute = false,
                         CreateNoWindow = true
                     };
                     using var proc = Process.Start(psi);
                     if (proc != null)
                     {
-                        string output = proc.StandardOutput.ReadToEnd();
-                        proc.WaitForExit(1500);
+                        using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(1500));
+                        var outputTask = proc.StandardOutput.ReadToEndAsync();
+                        var errorTask = proc.StandardError.ReadToEndAsync();
+                        try
+                        {
+                            await proc.WaitForExitAsync(timeout.Token);
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            try { proc.Kill(entireProcessTree: true); } catch { }
+                            try { await proc.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(1)); } catch { }
+                            try { await Task.WhenAll(outputTask, errorTask).WaitAsync(TimeSpan.FromSeconds(1)); } catch { }
+                            return (br, map);
+                        }
+
+                        string output = await outputTask;
+                        _ = await errorTask;
+                        string? root = FindGitRoot(path);
+                        if (root == null) return (br, map);
                         foreach (var line in output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
                         {
                             if (line.Length < 4) continue;
@@ -5148,12 +5905,8 @@ namespace GrouvyaDesktop.Views
                             int arrowIdx = rel.IndexOf(" -> ", StringComparison.Ordinal);
                             if (arrowIdx >= 0) rel = rel.Substring(arrowIdx + 4).Trim();
                             rel = rel.Trim('"').Replace('/', Path.DirectorySeparatorChar);
-                            string? root = FindGitRoot(path);
-                            if (root != null)
-                            {
-                                string full = Path.GetFullPath(Path.Combine(root, rel));
-                                map[full] = code == "??" ? "?" : code;
-                            }
+                            string full = Path.GetFullPath(Path.Combine(root, rel));
+                            map[full] = code == "??" ? "?" : code;
                         }
                     }
                 }
@@ -5168,7 +5921,7 @@ namespace GrouvyaDesktop.Views
                 return;
             }
 
-            TxtGitBranch.Text = $"🌿 {branch}";
+            TxtGitBranch.Text = branch;
             GitBranchBadge.Visibility = Visibility.Visible;
 
             if (statusMap != null && statusMap.Count > 0)
@@ -5179,10 +5932,10 @@ namespace GrouvyaDesktop.Views
                     {
                         entry.GitStatusText = st;
                         entry.GitStatusBrush = st == "?"
-                            ? new SolidColorBrush(Color.FromRgb(16, 185, 129))
+                            ? new SolidColorBrush(Color.FromRgb(15, 118, 82))
                             : st.Contains('A')
-                                ? new SolidColorBrush(Color.FromRgb(59, 130, 246))
-                                : new SolidColorBrush(Color.FromRgb(245, 158, 11));
+                                ? new SolidColorBrush(Color.FromRgb(29, 78, 216))
+                                : new SolidColorBrush(Color.FromRgb(161, 98, 7));
                     }
                 }
             }
@@ -5249,7 +6002,7 @@ namespace GrouvyaDesktop.Views
             if (CurrentTab.CurrentPath is ThisPcPath or RecycleBinPath ||
                 CurrentTab.CurrentPath.StartsWith(ZipPrefix) || CurrentTab.CurrentPath.StartsWith(TagPrefix)) return;
 
-            string defTarget = Clipboard.ContainsText() ? (Clipboard.GetText() ?? "").Trim().Trim('"') : "";
+            string defTarget = SafeClipboardGetText().Trim().Trim('"');
             string? target = PromptText("Create Symlink / Junction", "Target folder or file path:", defTarget);
             if (string.IsNullOrWhiteSpace(target) || (!Directory.Exists(target) && !File.Exists(target)))
             {
@@ -5259,32 +6012,58 @@ namespace GrouvyaDesktop.Views
             }
             string linkName = Path.GetFileName(target.TrimEnd('\\'));
             if (string.IsNullOrEmpty(linkName)) linkName = "Link";
-            string linkPath = GetUniqueDestinationPath(CurrentTab.CurrentPath, linkName);
+            string destinationFolder = CurrentTab.CurrentPath;
 
-            try
+            _ = Task.Run(() =>
             {
-                if (Directory.Exists(target))
+                string linkPath = "";
+                try
                 {
-                    using var p = Process.Start(new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{linkPath}\" \"{target}\"")
+                    linkPath = GetUniqueDestinationPath(destinationFolder, linkName);
+                    if (Directory.Exists(target))
                     {
-                        CreateNoWindow = true,
-                        UseShellExecute = false
+                        var junctionStart = new ProcessStartInfo("powershell.exe")
+                        {
+                            CreateNoWindow = true,
+                            UseShellExecute = false
+                        };
+                        junctionStart.ArgumentList.Add("-NoProfile");
+                        junctionStart.ArgumentList.Add("-NonInteractive");
+                        junctionStart.ArgumentList.Add("-Command");
+                        junctionStart.ArgumentList.Add("New-Item -ItemType Junction -Path $env:SMARTDE_JUNCTION_PATH -Target $env:SMARTDE_JUNCTION_TARGET -ErrorAction Stop | Out-Null");
+                        junctionStart.Environment["SMARTDE_JUNCTION_PATH"] = linkPath;
+                        junctionStart.Environment["SMARTDE_JUNCTION_TARGET"] = target;
+                        using var p = Process.Start(junctionStart);
+                        if (p == null || !p.WaitForExit(3000) || p.ExitCode != 0)
+                        {
+                            try { if (p is { HasExited: false }) p.Kill(entireProcessTree: true); } catch { }
+                            throw new IOException("Windows could not create the junction.");
+                        }
+                    }
+                    else
+                    {
+                        File.CreateSymbolicLink(linkPath, target);
+                    }
+
+                    if (!Directory.Exists(linkPath) && !File.Exists(linkPath))
+                        throw new IOException("Verify permissions or NTFS volume support.");
+
+                    Dispatcher.BeginInvoke(() =>
+                    {
+                        if (App.IsShuttingDown) return;
+                        RefreshCurrentFolder(false);
+                        SelectItemByPath(linkPath);
                     });
-                    p?.WaitForExit(3000);
                 }
-                else
+                catch (Exception ex)
                 {
-                    File.CreateSymbolicLink(linkPath, target);
+                    Dispatcher.BeginInvoke(() =>
+                    {
+                        if (!App.IsShuttingDown)
+                            NotificationService.AddToast("Symlink Failed", ex.GetType().Name, ex.Message);
+                    });
                 }
-                if (!Directory.Exists(linkPath) && !File.Exists(linkPath))
-                    NotificationService.AddToast("Symlink Failed", "Could Not Create Link", "Verify permissions or NTFS volume support.");
-                RefreshCurrentFolder(false);
-                SelectItemByPath(linkPath);
-            }
-            catch (Exception ex)
-            {
-                NotificationService.AddToast("Symlink Failed", ex.GetType().Name, ex.Message);
-            }
+            });
         }
 
         private static void ShredFileCore(string path)
@@ -5294,7 +6073,7 @@ namespace GrouvyaDesktop.Views
             if ((fi.Attributes & FileAttributes.ReadOnly) != 0)
                 fi.Attributes &= ~FileAttributes.ReadOnly;
             long len = fi.Length;
-            byte[] buf = new byte[Math.Min(65536, Math.Max(1, (int)len))];
+            byte[] buf = new byte[(int)Math.Min(65536L, Math.Max(1L, len))];
             using (var fs = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.None))
             {
                 for (int pass = 0; pass < 3; pass++)
@@ -5320,11 +6099,14 @@ namespace GrouvyaDesktop.Views
             var files = sel.Where(s => !s.IsDirectory && !s.IsDrive && !s.IsRecycleItem && !s.IsZipEntry).ToList();
             if (files.Count == 0) return;
 
-            var res = MessageBox.Show(
+            var res = EmberMessageDialog.Show(
+                this,
                 $"Securely shred {files.Count} file(s) with a 3-pass wipe? Data will be unrecoverable.",
                 "Secure File Shredder",
                 MessageBoxButton.YesNo,
-                MessageBoxImage.Warning);
+                MessageBoxImage.Warning,
+                origin: "Smart DE Files",
+                isDanger: true);
             if (res != MessageBoxResult.Yes) return;
 
             ProgressPanel.Visibility = Visibility.Visible;
@@ -5388,41 +6170,87 @@ namespace GrouvyaDesktop.Views
             catch (Exception ex) { NotificationService.AddToast("File Diff", "Failed", ex.Message); }
         }
 
-        private static int SplitFileCore(string filePath, long chunkBytes)
+        private static int SplitFileCore(string sourceFilePath, string outputBasePath, long chunkBytes)
         {
+            if (chunkBytes < 1024)
+                throw new ArgumentOutOfRangeException(nameof(chunkBytes), "Chunk size must be at least 1 KB.");
+
             int part = 0;
-            byte[] buf = new byte[Math.Min(65536, Math.Max(1024, (int)chunkBytes))];
-            using var src = File.OpenRead(filePath);
-            while (src.Position < src.Length)
+            byte[] buf = new byte[(int)Math.Min(65536L, Math.Max(1024L, chunkBytes))];
+            var createdParts = new List<string>();
+            try
             {
-                part++;
-                string outPath = $"{filePath}.part{part:D3}";
-                using var dst = File.Create(outPath);
-                long remaining = Math.Min(chunkBytes, src.Length - src.Position);
-                while (remaining > 0)
+                using var src = File.OpenRead(sourceFilePath);
+                while (src.Position < src.Length)
                 {
-                    int read = src.Read(buf, 0, (int)Math.Min(buf.Length, remaining));
-                    if (read <= 0) break;
-                    dst.Write(buf, 0, read);
-                    remaining -= read;
+                    part++;
+                    string outPath = $"{outputBasePath}.part{part:D3}";
+                    using var dst = new FileStream(outPath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                    createdParts.Add(outPath);
+                    long remaining = Math.Min(chunkBytes, src.Length - src.Position);
+                    while (remaining > 0)
+                    {
+                        int read = src.Read(buf, 0, (int)Math.Min(buf.Length, remaining));
+                        if (read <= 0) break;
+                        dst.Write(buf, 0, read);
+                        remaining -= read;
+                    }
                 }
+                return part;
             }
-            return part;
+            catch
+            {
+                foreach (string created in createdParts)
+                {
+                    try { File.Delete(created); } catch { }
+                }
+                throw;
+            }
+        }
+
+        private static string GetUniqueSplitBasePath(string filePath)
+        {
+            string directory = Path.GetDirectoryName(filePath) ?? "";
+            string name = Path.GetFileName(filePath);
+            bool HasParts(string candidate)
+            {
+                string prefix = Path.GetFileName(candidate) + ".part";
+                return Directory.EnumerateFiles(directory)
+                    .Any(path => Path.GetFileName(path).StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+            }
+
+            if (!HasParts(filePath)) return filePath;
+            string stem = Path.GetFileNameWithoutExtension(name);
+            string extension = Path.GetExtension(name);
+            for (int index = 1; ; index++)
+            {
+                string candidate = Path.Combine(directory, $"{stem} ({index}){extension}");
+                if (!HasParts(candidate)) return candidate;
+            }
         }
 
         private async Task SplitFileAsync(string filePath)
         {
-            string? mbStr = PromptText("Split File", "Chunk size in MB:", "10");
-            if (!double.TryParse(mbStr, out double mb) || mb <= 0) return;
-            long chunkBytes = (long)(mb * 1024 * 1024);
+            string? mbStr = PromptText("Split File", "Chunk size in MB (min 0.01 MB):", "10");
+            if (!double.TryParse(mbStr, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double mb) &&
+                !double.TryParse(mbStr, out mb))
+                return;
+            if (!double.IsFinite(mb) || mb <= 0) return;
+            long chunkBytes = (long)Math.Round(mb * 1024.0 * 1024.0);
+            if (chunkBytes < 1024)
+            {
+                NotificationService.AddToast("Split File", "Chunk Too Small", "Minimum chunk size is 0.001 MB (1 KB).");
+                return;
+            }
 
             ProgressPanel.Visibility = Visibility.Visible;
             TxtProgress.Text = "Splitting...";
             try
             {
-                int parts = await Task.Run(() => SplitFileCore(filePath, chunkBytes));
+                string splitBasePath = GetUniqueSplitBasePath(filePath);
+                int parts = await Task.Run(() => SplitFileCore(filePath, splitBasePath, chunkBytes));
                 RefreshCurrentFolder(false);
-                NotificationService.AddToast("Split File", "Complete", $"Created {parts} part(s).");
+                NotificationService.AddToast("Split File", "Complete", $"Created {parts} part(s) for {Path.GetFileName(splitBasePath)}.");
             }
             catch (Exception ex)
             {
@@ -5437,15 +6265,42 @@ namespace GrouvyaDesktop.Views
         private static void MergeSplitPartsCore(string firstPartPath, string outPath)
         {
             string stem = firstPartPath.Substring(0, firstPartPath.Length - ".part001".Length);
-            using var dst = File.Create(outPath);
-            int part = 1;
-            while (true)
+            bool createdOutput = false;
+            try
             {
-                string p = $"{stem}.part{part:D3}";
-                if (!File.Exists(p)) break;
-                using var src = File.OpenRead(p);
-                src.CopyTo(dst);
-                part++;
+                using (var dst = new FileStream(outPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    createdOutput = true;
+                    int part = 1;
+                    while (true)
+                    {
+                        string p = $"{stem}.part{part:D3}";
+                        if (!File.Exists(p)) break;
+                        using var src = File.OpenRead(p);
+                        src.CopyTo(dst);
+                        part++;
+                    }
+                    if (part == 1) throw new InvalidDataException("The first split part is missing.");
+
+                    string directory = Path.GetDirectoryName(stem) ?? "";
+                    string prefix = Path.GetFileName(stem) + ".part";
+                    bool laterPartExists = Directory.EnumerateFiles(directory).Any(path =>
+                    {
+                        string name = Path.GetFileName(path);
+                        return name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) &&
+                               int.TryParse(name.Substring(prefix.Length), out int number) && number >= part;
+                    });
+                    if (laterPartExists)
+                        throw new InvalidDataException($"Split part {part:D3} is missing; the output was not completed.");
+                }
+            }
+            catch
+            {
+                if (createdOutput)
+                {
+                    try { File.Delete(outPath); } catch { }
+                }
+                throw;
             }
         }
 
@@ -5478,16 +6333,40 @@ namespace GrouvyaDesktop.Views
             {
                 try
                 {
-                    string cmd = mount
-                        ? $"Mount-DiskImage -ImagePath '{isoPath.Replace("'", "''")}'"
-                        : $"Dismount-DiskImage -ImagePath '{isoPath.Replace("'", "''")}'";
-                    using (var p = Process.Start(new ProcessStartInfo("powershell.exe", $"-NoProfile -WindowStyle Hidden -Command \"{cmd}\"")
+                    var isoStart = new ProcessStartInfo("powershell.exe")
                     {
                         CreateNoWindow = true,
-                        UseShellExecute = false
-                    }))
+                        UseShellExecute = false,
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true
+                    };
+                    isoStart.ArgumentList.Add("-NoProfile");
+                    isoStart.ArgumentList.Add("-NonInteractive");
+                    isoStart.ArgumentList.Add("-WindowStyle");
+                    isoStart.ArgumentList.Add("Hidden");
+                    isoStart.ArgumentList.Add("-Command");
+                    isoStart.ArgumentList.Add("$ErrorActionPreference='Stop';$expected=$env:SMARTDE_ISO_MOUNT -eq '1';if($expected){Mount-DiskImage -ImagePath $env:SMARTDE_ISO_PATH -ErrorAction Stop | Out-Null}else{Dismount-DiskImage -ImagePath $env:SMARTDE_ISO_PATH -ErrorAction Stop};$attached=[bool](Get-DiskImage -ImagePath $env:SMARTDE_ISO_PATH -ErrorAction Stop).Attached;if($attached -ne $expected){throw 'The disk image did not reach the requested mount state.'}");
+                    isoStart.Environment["SMARTDE_ISO_PATH"] = isoPath;
+                    isoStart.Environment["SMARTDE_ISO_MOUNT"] = mount ? "1" : "0";
+                    using (var p = Process.Start(isoStart))
                     {
-                        p?.WaitForExit(5000);
+                        if (p == null) throw new IOException("Windows could not start the ISO helper.");
+                        var stdoutTask = p.StandardOutput.ReadToEndAsync();
+                        var stderrTask = p.StandardError.ReadToEndAsync();
+                        if (!p.WaitForExit(15000))
+                        {
+                            try { p.Kill(entireProcessTree: true); } catch { }
+                            throw new TimeoutException("The ISO operation timed out.");
+                        }
+                        string output = stdoutTask.GetAwaiter().GetResult().Trim();
+                        string error = stderrTask.GetAwaiter().GetResult().Trim();
+                        if (p.ExitCode != 0)
+                        {
+                            string details = string.IsNullOrWhiteSpace(error) ? output : error;
+                            throw new IOException(string.IsNullOrWhiteSpace(details)
+                                ? $"PowerShell failed with exit code {p.ExitCode}."
+                                : details);
+                        }
                     }
                     Dispatcher.BeginInvoke(() =>
                     {

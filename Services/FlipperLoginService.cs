@@ -81,9 +81,6 @@ namespace GrouvyaDesktop.Services
         [DllImport("hid.dll", SetLastError = true)]
         private static extern void HidD_GetHidGuid(out Guid HidGuid);
 
-        private static bool _wasConnected;
-        private static DateTime? _disconnectedSinceUtc;
-        private static bool _lockedForDisconnect;
 
         public static FlipperDeviceStatus DetectDevice()
         {
@@ -110,8 +107,11 @@ namespace GrouvyaDesktop.Services
                             pid = Convert.ToUInt16(m.Groups[2].Value, 16);
                         }
 
-                        bool isFlipperVid = vid == FlipperVid && (pid == FlipperCdcPid || pid == FlipperU2fPid || pid == FlipperDfuPid);
+                        bool isFlipperU2f = vid == FlipperVid && pid == FlipperU2fPid;
                         bool hasFlipperName = $"{mfg} {desc} {friendly}".Contains("Flipper", StringComparison.OrdinalIgnoreCase);
+                        // Generic STMicroelectronics CDC (0483:5740) and DFU (0483:DF11) PIDs are shared
+                        // across STM32 dev boards, 3D printers, etc., so require a Flipper device/manufacturer name.
+                        bool isFlipperVid = isFlipperU2f || (hasFlipperName && vid == FlipperVid && (pid == FlipperCdcPid || pid == FlipperDfuPid));
 
                         if (!isFlipperVid && !hasFlipperName) continue;
 
@@ -234,44 +234,10 @@ namespace GrouvyaDesktop.Services
         {
             string[] candidates =
             {
-                @"d:\Development\FlipperLogin\windows\dist\app\FlipperLogin.exe",
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "FlipperLogin", "FlipperLogin.exe"),
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "FlipperLogin", "FlipperLogin.exe")
             };
             return candidates.FirstOrDefault(File.Exists);
-        }
-
-        public static bool TickLockOnUnplug(bool enabled)
-        {
-            var status = DetectDevice();
-            if (!enabled)
-            {
-                _wasConnected = status.IsConnected;
-                _disconnectedSinceUtc = null;
-                _lockedForDisconnect = false;
-                return false;
-            }
-
-            if (status.IsConnected)
-            {
-                _wasConnected = true;
-                _disconnectedSinceUtc = null;
-                _lockedForDisconnect = false;
-                return false;
-            }
-
-            if (_wasConnected && !_lockedForDisconnect)
-            {
-                _disconnectedSinceUtc ??= DateTime.UtcNow;
-                if ((DateTime.UtcNow - _disconnectedSinceUtc.Value).TotalMilliseconds >= 2500)
-                {
-                    _lockedForDisconnect = true;
-                    _wasConnected = false;
-                    Win32ShellService.LockScreen();
-                    return true;
-                }
-            }
-            return false;
         }
 
         private static string GetProp(IntPtr devInfo, ref SP_DEVINFO_DATA data, uint prop)

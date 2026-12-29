@@ -238,7 +238,8 @@ namespace GrouvyaDesktop.Services
                         Ssid = ssid,
                         SignalBars = n.SignalBars,
                         SecurityEnabled = auth != NetworkAuthenticationType.Open80211 &&
-                                          auth != NetworkAuthenticationType.None,
+                                          auth != NetworkAuthenticationType.None &&
+                                          auth != NetworkAuthenticationType.Owe,
                         AuthLabel = AuthLabelFor(auth),
                         IsEnterprise = IsEnterpriseAuth(auth),
                         IsConnected = connected.Length > 0 &&
@@ -310,19 +311,13 @@ namespace GrouvyaDesktop.Services
         /// the profile name; a profile renamed by hand in Windows would
         /// not be found — the caller says so when this returns
         /// false.</summary>
-        public static bool ForgetViaNativeApi(string ssid)
+        public static bool ForgetViaNativeApi(string ssid, Guid? preferredIface = null)
         {
             try
             {
-                if (!WifiService.TryOpen(out IntPtr handle, out Guid iface)) return false;
-                try
-                {
-                    var info = new WifiNetworkInfo { Ssid = ssid, ProfileName = ssid };
-                    bool ok = WifiService.Forget(handle, iface, info);
-                    LogWifiRt($"ForgetViaNativeApi('{ssid}') -> {ok} (WlanDeleteProfile fallback — WinRT has no forget API).");
-                    return ok;
-                }
-                finally { WifiService.Close(handle); }
+                bool ok = WifiService.ForgetOnAnyInterface(ssid, preferredIface);
+                LogWifiRt($"ForgetViaNativeApi('{ssid}') -> {ok} (WlanDeleteProfile fallback — WinRT has no forget API).");
+                return ok;
             }
             catch (Exception ex)
             {

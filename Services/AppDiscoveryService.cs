@@ -11,6 +11,8 @@ namespace GrouvyaDesktop.Services
     public static class AppDiscoveryService
     {
         private static readonly object _cacheLock = new();
+        // Serialize catalog scans without blocking UI-thread readers of the cached snapshot.
+        private static readonly object _scanLock = new();
         private static List<AppEntry>? _cachedApps;
         private static bool _cacheIncludesStoreApps;
         private static bool _cacheIncludesWslApps;
@@ -53,6 +55,25 @@ namespace GrouvyaDesktop.Services
                 _wslPollTimer = new System.Threading.Timer(_ => PollRunningWslApps(), null,
                     TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(12));
             }
+        }
+
+        /// <summary>Refreshes the catalog after the asynchronous AppsFolder STA enumeration completes.</summary>
+        public static void RefreshAfterStoreAppsLoaded()
+        {
+            _ = System.Threading.Tasks.Task.Run(() =>
+            {
+                try
+                {
+                    var fresh = GetAllApps(forceRefresh: true);
+                    lock (_cacheLock)
+                        _knownAppNames = new HashSet<string>(fresh.Select(a => a.Name), StringComparer.OrdinalIgnoreCase);
+                    AppsUpdated?.Invoke(fresh, new List<AppEntry>());
+                }
+                catch (Exception ex)
+                {
+                    AppLog.Write($"AppDiscovery: catalog refresh after Store app scan failed: {ex.GetType().Name}: {ex.Message}");
+                }
+            });
         }
 
         public static void StopAutoDiscovery()
@@ -152,9 +173,15 @@ namespace GrouvyaDesktop.Services
             catch { }
         }
 
+        private static bool _refreshRequestedWhileBusy;
+
         private static void RunDebouncedRefresh()
         {
-            if (System.Threading.Interlocked.Exchange(ref _refreshInFlight, 1) != 0) return;
+            if (System.Threading.Interlocked.Exchange(ref _refreshInFlight, 1) != 0)
+            {
+                lock (_watchLock) _refreshRequestedWhileBusy = true;
+                return;
+            }
             try
             {
                 bool doStore;
@@ -165,6 +192,7 @@ namespace GrouvyaDesktop.Services
                     doWsl = _pendingWslRefresh;
                     _pendingStoreRefresh = false;
                     _pendingWslRefresh = false;
+                    _refreshRequestedWhileBusy = false;
                 }
 
                 if (doStore) StoreAppService.InvalidateCache();
@@ -201,6 +229,14 @@ namespace GrouvyaDesktop.Services
             finally
             {
                 System.Threading.Interlocked.Exchange(ref _refreshInFlight, 0);
+                lock (_watchLock)
+                {
+                    if (_refreshRequestedWhileBusy || _pendingStoreRefresh || _pendingWslRefresh)
+                    {
+                        _refreshRequestedWhileBusy = false;
+                        ArmDebounceTimerLocked(1000);
+                    }
+                }
             }
         }
 
@@ -230,20 +266,25 @@ namespace GrouvyaDesktop.Services
         {
             bool wantStoreApps = ConfigService.Current.ShowStoreApps;
             bool wantWslApps = ConfigService.Current.EnableWslDesktopIntegration;
-            var snap = _cachedApps;
-            if (snap != null && _cacheIncludesStoreApps == wantStoreApps && _cacheIncludesWslApps == wantWslApps)
-                return new List<AppEntry>(snap);
+            lock (_cacheLock)
+            {
+                if (_cachedApps != null && _cacheIncludesStoreApps == wantStoreApps && _cacheIncludesWslApps == wantWslApps)
+                    return new List<AppEntry>(_cachedApps);
+            }
             return null;
         }
 
         public static List<AppEntry> GetAllApps(bool forceRefresh = false)
         {
-            lock (_cacheLock)
+            lock (_scanLock)
             {
                 bool wantStoreApps = ConfigService.Current.ShowStoreApps;
                 bool wantWslApps = ConfigService.Current.EnableWslDesktopIntegration;
-                if (_cachedApps != null && !forceRefresh && _cacheIncludesStoreApps == wantStoreApps && _cacheIncludesWslApps == wantWslApps)
-                    return new List<AppEntry>(_cachedApps);
+                lock (_cacheLock)
+                {
+                    if (_cachedApps != null && !forceRefresh && _cacheIncludesStoreApps == wantStoreApps && _cacheIncludesWslApps == wantWslApps)
+                        return new List<AppEntry>(_cachedApps);
+                }
 
                 var apps = new List<AppEntry>();
                 var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -396,15 +437,18 @@ namespace GrouvyaDesktop.Services
                 catch { }
             }
 
-                _cacheIncludesStoreApps = wantStoreApps;
-                _cacheIncludesWslApps = wantWslApps;
-                _cachedApps = apps
+                var sortedApps = apps
                     .OrderByDescending(a => a.IsSystemItem)
                     .ThenBy(a => a.Name, StringComparer.OrdinalIgnoreCase)
                     .ToList();
-                _knownAppNames ??= new HashSet<string>(_cachedApps.Select(a => a.Name), StringComparer.OrdinalIgnoreCase);
-
-                return new List<AppEntry>(_cachedApps);
+                lock (_cacheLock)
+                {
+                    _cacheIncludesStoreApps = wantStoreApps;
+                    _cacheIncludesWslApps = wantWslApps;
+                    _cachedApps = sortedApps;
+                    _knownAppNames ??= new HashSet<string>(sortedApps.Select(a => a.Name), StringComparer.OrdinalIgnoreCase);
+                    return new List<AppEntry>(sortedApps);
+                }
             }
         }
 

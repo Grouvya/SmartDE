@@ -22,12 +22,21 @@ namespace GrouvyaDesktop.Views
         };
 
         private string _currentPath = "";
+        private readonly bool _isSingleton;
+        private readonly Action _themeChangedHandler;
+        private int _previewGeneration;
 
-        public QuickLookWindow()
+        public QuickLookWindow(bool isSingleton = true)
         {
+            _isSingleton = isSingleton;
             InitializeComponent();
-            ContentAwareWindowHelper.Attach(this, preferredWidth: 760, preferredHeight: 560);
-            Closing += (_, e) => { if (!App.IsShuttingDown) { e.Cancel = true; Hide(); } };
+            ContentAwareWindowHelper.Attach(this, preferredWidth: 1012, preferredHeight: 610);
+            Closing += (_, e) =>
+            {
+                try { MediaPreview.Stop(); MediaPreview.Source = null; _mediaPlaying = false; } catch { }
+                if (_isSingleton && !App.IsShuttingDown) { e.Cancel = true; Hide(); }
+            };
+            Closed += (_, _) => ThemeEngine.ThemeChanged -= _themeChangedHandler;
             SourceInitialized += (_, _) => { Win32ShellService.PinToAllWorkspaces(this); ThemeEngine.ApplyGlassBackdrop(this, rounded: true); };
             MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed) try { DragMove(); } catch { } };
             KeyDown += (_, e) =>
@@ -46,7 +55,7 @@ namespace GrouvyaDesktop.Views
                         Owner = this,
                         Topmost = true
                     };
-                    var card = new Border { Background = ThemeEngine.BlendedBgBrush, BorderBrush = ThemeEngine.AccentBrush, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12), Padding = new Thickness(12) };
+                    var card = new Border { Background = ThemeEngine.BlendedBgBrush, BorderBrush = ThemeEngine.AccentBrush, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(ThemeEngine.IsClassicRetroMode ? 0 : 12), Padding = new Thickness(12) };
                     var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
                     var tb = new TextBox { Width = 200, Padding = new Thickness(7, 4, 7, 4), Background = ThemeEngine.SurfaceBrush, Foreground = ThemeEngine.TextBrush, CaretBrush = ThemeEngine.TextBrush, BorderBrush = ThemeEngine.BorderBrush, Margin = new Thickness(0, 0, 6, 0) };
                     var findBtn = new Button { Content = "Find Next", Padding = new Thickness(10, 4, 10, 4), Background = ThemeEngine.AccentBrush, Foreground = ThemeEngine.ContrastOnAccentBrush, BorderThickness = new Thickness(0) };
@@ -71,7 +80,7 @@ namespace GrouvyaDesktop.Views
                     row.Children.Add(findBtn);
                     card.Child = row;
                     dlg.Content = card;
-                    tb.Focus();
+                    dlg.Loaded += (_, _) => tb.Focus();
                     dlg.Show();
                     e.Handled = true;
                 }
@@ -79,12 +88,13 @@ namespace GrouvyaDesktop.Views
                 {
                     if (e.Key == Key.Space && TxtPreview.IsFocused) return;
                     try { MediaPreview.Stop(); MediaPreview.Source = null; } catch { }
-                    Hide();
+                    if (_isSingleton) Hide(); else Close();
                     e.Handled = true;
                 }
             };
             ApplyTheme();
-            ThemeEngine.ThemeChanged += () => Dispatcher.BeginInvoke(ApplyTheme);
+            _themeChangedHandler = () => Dispatcher.BeginInvoke(ApplyTheme);
+            ThemeEngine.ThemeChanged += _themeChangedHandler;
         }
 
         public void ApplyTheme()
@@ -93,12 +103,14 @@ namespace GrouvyaDesktop.Views
             RootBorder.Background = ThemeEngine.BlendedBgBrush;
             RootBorder.BorderBrush = ThemeEngine.BorderBrush;
             RootBorder.BorderThickness = new Thickness(classic ? 2 : 1);
-            RootBorder.CornerRadius = new CornerRadius(classic ? 10 : 16);
+            RootBorder.CornerRadius = new CornerRadius(classic ? 0 : 16);
             RootBorder.Effect = classic
                 ? ThemeEngine.CreateClassicShadowEffect()
                 : new System.Windows.Media.Effects.DropShadowEffect { Color = System.Windows.Media.Colors.Black, BlurRadius = 24, ShadowDepth = 6, Opacity = 0.5 };
             ContentCard.Background = ThemeEngine.SurfaceBrush;
             ContentCard.BorderBrush = ThemeEngine.BorderBrush;
+            ActionPanel.Background = ThemeEngine.SurfaceBrush;
+            ActionPanel.BorderBrush = ThemeEngine.BorderBrush;
 
             var fg = ThemeEngine.TextBrush;
             TxtFileName.Foreground = fg;
@@ -114,6 +126,15 @@ namespace GrouvyaDesktop.Views
                 b.Foreground = fg;
                 b.BorderBrush = ThemeEngine.BorderBrush;
             }
+            BtnOpenFile.Background = ThemeEngine.AccentBrush;
+            BtnOpenFile.Foreground = ThemeEngine.ContrastOnAccentBrush;
+            BtnOpenFile.BorderBrush = ThemeEngine.AccentBrush;
+            IconQuickLock.Source = EmptyStateCard.GetIcon("fm-lock.png");
+            IconQuickOpen.Source = EmptyStateCard.GetIcon("fm-folder.png");
+            IconQuickCopyImage.Source = EmptyStateCard.GetIcon("fm-pictures.png");
+            IconQuickCopyPath.Source = EmptyStateCard.GetIcon("fm-copy.png");
+            IconQuickQr.Source = EmptyStateCard.GetIcon("fm-qr.png");
+            IconQuickHash.Source = EmptyStateCard.GetIcon("fm-hash.png");
         }
 
         private void BtnCopyPath_Click(object sender, RoutedEventArgs e)
@@ -148,7 +169,7 @@ namespace GrouvyaDesktop.Views
                 WindowStartupLocation = WindowStartupLocation.CenterScreen,
                 Topmost = true
             };
-            var card = new Border { Background = ThemeEngine.BlendedBgBrush, BorderBrush = ThemeEngine.BorderBrush, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(14), Padding = new Thickness(16) };
+            var card = new Border { Background = ThemeEngine.BlendedBgBrush, BorderBrush = ThemeEngine.BorderBrush, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(ThemeEngine.IsClassicRetroMode ? 0 : 14), Padding = new Thickness(16) };
             var sp = new StackPanel();
             sp.Children.Add(new TextBlock { Text = isEncrypted ? "Enter Passphrase to Decrypt:" : "Set Passphrase to Encrypt:", FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextBrush, Margin = new Thickness(0, 0, 0, 8) });
             var pb = new PasswordBox { Padding = new Thickness(8, 5, 8, 5), Background = ThemeEngine.SurfaceBrush, Foreground = ThemeEngine.TextBrush, BorderBrush = ThemeEngine.BorderBrush, Margin = new Thickness(0, 0, 0, 10) };
@@ -157,28 +178,37 @@ namespace GrouvyaDesktop.Views
             var cancelBtn = new Button { Content = "Cancel", Padding = new Thickness(12, 5, 12, 5), Margin = new Thickness(0, 0, 6, 0), Background = ThemeEngine.SurfaceBrush, Foreground = ThemeEngine.TextBrush, BorderBrush = ThemeEngine.BorderBrush };
             cancelBtn.Click += (_, _) => dlg.Close();
             var okBtn = new Button { Content = isEncrypted ? "Decrypt" : "Encrypt", Padding = new Thickness(14, 5, 14, 5), Background = ThemeEngine.AccentBrush, Foreground = ThemeEngine.ContrastOnAccentBrush, BorderThickness = new Thickness(0) };
-            okBtn.Click += (_, _) =>
+            async void SubmitCrypto()
             {
                 string pass = pb.Password;
                 if (string.IsNullOrEmpty(pass)) return;
+                okBtn.IsEnabled = false;
+                cancelBtn.IsEnabled = false;
+                string srcPath = _currentPath;
                 try
                 {
-                    string outPath = isEncrypted ? FileCryptoService.DecryptFile(_currentPath, pass) : FileCryptoService.EncryptFile(_currentPath, pass);
+                    string outPath = await System.Threading.Tasks.Task.Run(() =>
+                        isEncrypted ? FileCryptoService.DecryptFile(srcPath, pass) : FileCryptoService.EncryptFile(srcPath, pass));
                     dlg.Close();
                     NotificationService.AddToast("File Crypto", isEncrypted ? "Decrypted" : "Encrypted", Path.GetFileName(outPath));
                     PreviewPath(outPath);
                 }
                 catch
                 {
+                    okBtn.IsEnabled = true;
+                    cancelBtn.IsEnabled = true;
                     NotificationService.AddToast("File Crypto", "Failed", "Wrong passphrase or unreadable file.");
                 }
-            };
+            }
+            okBtn.Click += (_, _) => SubmitCrypto();
+            pb.KeyDown += (_, ke) => { if (ke.Key == Key.Enter) SubmitCrypto(); else if (ke.Key == Key.Escape) dlg.Close(); };
+            dlg.KeyDown += (_, ke) => { if (ke.Key == Key.Escape) dlg.Close(); };
             btns.Children.Add(cancelBtn);
             btns.Children.Add(okBtn);
             sp.Children.Add(btns);
             card.Child = sp;
             dlg.Content = card;
-            pb.Focus();
+            dlg.Loaded += (_, _) => pb.Focus();
             dlg.ShowDialog();
         }
 
@@ -192,9 +222,21 @@ namespace GrouvyaDesktop.Views
 
             string filePath = _currentPath;
             string fileName = Path.GetFileName(filePath);
+            string safeHeaderFileName = new string(fileName.Where(c => c >= 32 && c != '"' && c != '\r' && c != '\n').ToArray());
+            if (string.IsNullOrWhiteSpace(safeHeaderFileName)) safeHeaderFileName = "download.bin";
+
             var cts = new System.Threading.CancellationTokenSource();
             var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Any, 0);
-            listener.Start();
+            try
+            {
+                listener.Start();
+            }
+            catch (Exception ex)
+            {
+                cts.Dispose();
+                NotificationService.AddToast("QR Share", "Share Failed", ex.Message);
+                return;
+            }
             int port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
 
             string localIp = "127.0.0.1";
@@ -208,14 +250,15 @@ namespace GrouvyaDesktop.Views
 
             string url = $"http://{localIp}:{port}/{Uri.EscapeDataString(fileName)}";
             var qrImg = QrCodeHelper.GenerateQr(url, 220);
+            var token = cts.Token;
 
             _ = System.Threading.Tasks.Task.Run(async () =>
             {
                 try
                 {
-                    while (!cts.Token.IsCancellationRequested)
+                    while (!token.IsCancellationRequested)
                     {
-                        var client = await listener.AcceptTcpClientAsync(cts.Token);
+                        var client = await listener.AcceptTcpClientAsync(token);
                         _ = System.Threading.Tasks.Task.Run(async () =>
                         {
                             try
@@ -224,20 +267,25 @@ namespace GrouvyaDesktop.Views
                                 using (var stream = client.GetStream())
                                 {
                                     byte[] buf = new byte[2048];
-                                    _ = await stream.ReadAsync(buf, 0, buf.Length, cts.Token);
+                                    _ = await stream.ReadAsync(buf, 0, buf.Length, token);
                                     var fi = new FileInfo(filePath);
-                                    string header = $"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {fi.Length}\r\nContent-Disposition: attachment; filename=\"{fileName.Replace("\"", "")}\"\r\nConnection: close\r\n\r\n";
+                                    string header = $"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {fi.Length}\r\nContent-Disposition: attachment; filename=\"{safeHeaderFileName}\"\r\nConnection: close\r\n\r\n";
                                     byte[] hBytes = System.Text.Encoding.UTF8.GetBytes(header);
-                                    await stream.WriteAsync(hBytes, 0, hBytes.Length, cts.Token);
+                                    await stream.WriteAsync(hBytes, 0, hBytes.Length, token);
                                     using var fs = File.OpenRead(filePath);
-                                    await fs.CopyToAsync(stream, cts.Token);
+                                    await fs.CopyToAsync(stream, token);
                                 }
                             }
                             catch { }
-                        }, cts.Token);
+                        }, token);
                     }
                 }
                 catch { }
+                finally
+                {
+                    try { listener.Stop(); } catch { }
+                    try { cts.Dispose(); } catch { }
+                }
             });
 
             var shareWin = new Window
@@ -256,7 +304,7 @@ namespace GrouvyaDesktop.Views
                 Background = ThemeEngine.BlendedBgBrush,
                 BorderBrush = ThemeEngine.BorderBrush,
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(14),
+                CornerRadius = new CornerRadius(ThemeEngine.IsClassicRetroMode ? 0 : 14),
                 Padding = new Thickness(16)
             };
             var sp = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
@@ -266,7 +314,7 @@ namespace GrouvyaDesktop.Views
                 sp.Children.Add(new Border
                 {
                     Background = System.Windows.Media.Brushes.White,
-                    CornerRadius = new CornerRadius(10),
+                    CornerRadius = new CornerRadius(ThemeEngine.IsClassicRetroMode ? 0 : 10),
                     Padding = new Thickness(8),
                     HorizontalAlignment = HorizontalAlignment.Center,
                     Child = new Image { Source = qrImg, Width = 200, Height = 200 }
@@ -287,7 +335,8 @@ namespace GrouvyaDesktop.Views
             sp.Children.Add(closeBtn);
             card.Child = sp;
             shareWin.Content = card;
-            shareWin.Closed += (_, _) => { try { cts.Cancel(); listener.Stop(); } catch { } };
+            shareWin.KeyDown += (_, ke) => { if (ke.Key == Key.Escape) shareWin.Close(); };
+            shareWin.Closed += (_, _) => { try { cts.Cancel(); } catch { } try { listener.Stop(); } catch { } };
             shareWin.Show();
         }
 
@@ -295,7 +344,7 @@ namespace GrouvyaDesktop.Views
         {
             if (string.IsNullOrWhiteSpace(_currentPath) || !File.Exists(_currentPath)) return;
             BtnCopyHash.IsEnabled = false;
-            BtnCopyHash.Content = "Hashing...";
+            TxtQuickHash.Text = "Hashing...";
             try
             {
                 string path = _currentPath;
@@ -311,7 +360,7 @@ namespace GrouvyaDesktop.Views
             catch { }
             finally
             {
-                BtnCopyHash.Content = "SHA-256";
+                TxtQuickHash.Text = "SHA-256";
                 BtnCopyHash.IsEnabled = true;
             }
         }
@@ -363,12 +412,15 @@ namespace GrouvyaDesktop.Views
             }
             else if (File.Exists(path))
             {
-                BtnCrypto.Content = path.EndsWith(".sde", StringComparison.OrdinalIgnoreCase) ? "Decrypt" : "Encrypt";
+                int previewGen = System.Threading.Interlocked.Increment(ref _previewGeneration);
+                TxtQuickLock.Text = path.EndsWith(".sde", StringComparison.OrdinalIgnoreCase) ? "Decrypt" : "Encrypt";
                 BtnCrypto.Visibility = Visibility.Visible;
                 var fi = new FileInfo(path);
                 string ext = fi.Extension.ToLowerInvariant();
                 string sizeStr = FormatSize(fi.Length);
-                string sha = ComputeShortSha256(fi);
+                string shaPlaceholder = fi.Length > 25 * 1024 * 1024 ? "(>25 MB skipped)" : "computing…";
+                string footerBase = "";
+                bool updateBinaryInfo = false;
 
                 if (ImageExts.Contains(ext))
                 {
@@ -382,7 +434,8 @@ namespace GrouvyaDesktop.Views
                         ImgPreview.Source = bi;
                         ImgPreview.Visibility = Visibility.Visible;
                         BtnCopyImage.Visibility = Visibility.Visible;
-                        TxtMetaFooter.Text = $"{bi.PixelWidth}×{bi.PixelHeight}  •  {sizeStr}  •  Modified {fi.LastWriteTime:yyyy-MM-dd HH:mm}  •  SHA256: {sha}";
+                        footerBase = $"{bi.PixelWidth}×{bi.PixelHeight}  •  {sizeStr}  •  Modified {fi.LastWriteTime:yyyy-MM-dd HH:mm}";
+                        TxtMetaFooter.Text = $"{footerBase}  •  SHA256: {shaPlaceholder}";
                     }
                     catch
                     {
@@ -400,9 +453,12 @@ namespace GrouvyaDesktop.Views
                         MediaPreviewPanel.Visibility = Visibility.Visible;
                         MediaPreview.Play();
                         _mediaPlaying = true;
-                        BtnMediaToggle.Content = "⏸ Pause";
-                        BtnMediaMute.Content = "🔊 Mute";
-                        TxtMetaFooter.Text = $"Media ({ext})  •  {sizeStr}  •  SHA256: {sha}";
+                        IconMediaToggle.Source = EmptyStateCard.GetIcon("fm-pause.png");
+                        TxtMediaToggle.Text = "Pause";
+                        IconMediaMute.Source = new BitmapImage(new Uri("pack://application:,,,/Assets/FileManager/fm-volume.png"));
+                        TxtMediaMute.Text = "Mute";
+                        footerBase = $"Media ({ext})  •  {sizeStr}";
+                        TxtMetaFooter.Text = $"{footerBase}  •  SHA256: {shaPlaceholder}";
                     }
                     catch
                     {
@@ -428,15 +484,33 @@ namespace GrouvyaDesktop.Views
                         TxtBinaryInfo.Text = $"Binary / unreadable file ({ext})\n{sizeStr}";
                         TxtBinaryInfo.Visibility = Visibility.Visible;
                     }
-                    TxtMetaFooter.Text = lineCount > 0
-                        ? $"{lineCount} lines  •  {sizeStr}  •  Modified {fi.LastWriteTime:yyyy-MM-dd HH:mm}  •  SHA256: {sha}"
-                        : $"{sizeStr}  •  Modified {fi.LastWriteTime:yyyy-MM-dd HH:mm}  •  SHA256: {sha}";
+                    footerBase = lineCount > 0
+                        ? $"{lineCount} lines  •  {sizeStr}  •  Modified {fi.LastWriteTime:yyyy-MM-dd HH:mm}"
+                        : $"{sizeStr}  •  Modified {fi.LastWriteTime:yyyy-MM-dd HH:mm}";
+                    TxtMetaFooter.Text = $"{footerBase}  •  SHA256: {shaPlaceholder}";
                 }
                 else
                 {
-                    TxtBinaryInfo.Text = $"{fi.Name}\nType: {ext}  •  Size: {sizeStr}\nModified: {fi.LastWriteTime:yyyy-MM-dd HH:mm:ss}\nSHA-256: {sha}";
+                    updateBinaryInfo = true;
+                    TxtBinaryInfo.Text = $"{fi.Name}\nType: {ext}  •  Size: {sizeStr}\nModified: {fi.LastWriteTime:yyyy-MM-dd HH:mm:ss}\nSHA-256: {shaPlaceholder}";
                     TxtBinaryInfo.Visibility = Visibility.Visible;
                     TxtMetaFooter.Text = $"{sizeStr}  •  {path}";
+                }
+
+                if (fi.Length <= 25 * 1024 * 1024 && (!string.IsNullOrEmpty(footerBase) || updateBinaryInfo))
+                {
+                    _ = System.Threading.Tasks.Task.Run(() =>
+                    {
+                        string sha = ComputeShortSha256(fi);
+                        Dispatcher.BeginInvoke(() =>
+                        {
+                            if (previewGen != System.Threading.Volatile.Read(ref _previewGeneration)) return;
+                            if (!string.IsNullOrEmpty(footerBase))
+                                TxtMetaFooter.Text = $"{footerBase}  •  SHA256: {sha}";
+                            if (updateBinaryInfo)
+                                TxtBinaryInfo.Text = $"{fi.Name}\nType: {ext}  •  Size: {sizeStr}\nModified: {fi.LastWriteTime:yyyy-MM-dd HH:mm:ss}\nSHA-256: {sha}";
+                        });
+                    });
                 }
             }
             else
@@ -475,6 +549,7 @@ namespace GrouvyaDesktop.Views
         {
             if (!string.IsNullOrEmpty(_currentPath))
             {
+                try { MediaPreview.Stop(); MediaPreview.Source = null; _mediaPlaying = false; } catch { }
                 Win32ShellService.Launch(_currentPath);
                 Hide();
             }
@@ -482,14 +557,15 @@ namespace GrouvyaDesktop.Views
 
         private void BtnMediaToggle_Click(object sender, RoutedEventArgs e)
         {
-            if (_mediaPlaying) { MediaPreview.Pause(); _mediaPlaying = false; BtnMediaToggle.Content = "▶ Play"; }
-            else { MediaPreview.Play(); _mediaPlaying = true; BtnMediaToggle.Content = "⏸ Pause"; }
+            if (_mediaPlaying) { MediaPreview.Pause(); _mediaPlaying = false; IconMediaToggle.Source = EmptyStateCard.GetIcon("fm-play.png"); TxtMediaToggle.Text = "Play"; }
+            else { MediaPreview.Play(); _mediaPlaying = true; IconMediaToggle.Source = EmptyStateCard.GetIcon("fm-pause.png"); TxtMediaToggle.Text = "Pause"; }
         }
 
         private void BtnMediaMute_Click(object sender, RoutedEventArgs e)
         {
             MediaPreview.IsMuted = !MediaPreview.IsMuted;
-            BtnMediaMute.Content = MediaPreview.IsMuted ? "🔇 Unmute" : "🔊 Mute";
+            IconMediaMute.Source = new BitmapImage(new Uri(MediaPreview.IsMuted ? "pack://application:,,,/Assets/FileManager/fm-mute.png" : "pack://application:,,,/Assets/FileManager/fm-volume.png"));
+            TxtMediaMute.Text = MediaPreview.IsMuted ? "Unmute" : "Mute";
         }
 
         private void BtnClose_Click(object sender, RoutedEventArgs e)

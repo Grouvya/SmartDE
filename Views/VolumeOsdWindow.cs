@@ -10,7 +10,9 @@ namespace GrouvyaDesktop.Views
     public class VolumeOsdWindow : Window
     {
         private readonly Border _root;
-        private readonly TextBlock _lbl;
+        private readonly TextBlock _deviceLbl;
+        private readonly TextBlock _pctLbl;
+        private readonly Border _barBg;
         private readonly Border _barFill;
         private readonly DispatcherTimer _hideTimer;
 
@@ -25,35 +27,40 @@ namespace GrouvyaDesktop.Views
             IsHitTestVisible = true;
             Cursor = System.Windows.Input.Cursors.Hand;
             ResizeMode = ResizeMode.NoResize;
-            Width = 224;
-            Height = 48;
+            Width = 428;
+            Height = 97;
 
-            _lbl = new TextBlock { FontSize = 12, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
+            _deviceLbl = new TextBlock { Text = "Speakers", FontSize = 14, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+            _pctLbl = new TextBlock { FontSize = 15, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+            var topRow = new Grid { Margin = new Thickness(0, 0, 0, 14) };
+            topRow.Children.Add(_deviceLbl);
+            topRow.Children.Add(_pctLbl);
+
             _barFill = new Border { Height = 6, CornerRadius = new CornerRadius(3), HorizontalAlignment = HorizontalAlignment.Left };
-            var barBg = new Border { Height = 6, Width = 110, CornerRadius = new CornerRadius(3), Background = new SolidColorBrush(Color.FromArgb(60, 148, 163, 184)), VerticalAlignment = VerticalAlignment.Center, Child = _barFill };
+            _barBg = new Border { Height = 6, CornerRadius = new CornerRadius(3), Child = _barFill };
 
-            var sp = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-            sp.Children.Add(_lbl);
-            sp.Children.Add(barBg);
+            var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            sp.Children.Add(topRow);
+            sp.Children.Add(_barBg);
 
             _root = new Border
             {
-                CornerRadius = new CornerRadius(22),
+                CornerRadius = new CornerRadius(ThemeEngine.IsClassicRetroMode ? 0 : 14),
                 BorderThickness = new Thickness(1),
-                Padding = new Thickness(14, 6, 14, 6),
-                Margin = new Thickness(6),
+                Padding = new Thickness(22, 16, 22, 18),
+                Margin = new Thickness(8),
                 Child = sp,
                 Effect = new System.Windows.Media.Effects.DropShadowEffect
                 {
                     Color = Colors.Black,
-                    BlurRadius = 16,
-                    ShadowDepth = 3,
-                    Opacity = 0.42
+                    BlurRadius = 22,
+                    ShadowDepth = 6,
+                    Opacity = 0.40
                 }
             };
             Content = _root;
 
-            _hideTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1100) };
+            _hideTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1400) };
             _hideTimer.Tick += (_, _) => { _hideTimer.Stop(); Hide(); };
             MouseLeftButtonUp += (_, _) =>
             {
@@ -69,22 +76,34 @@ namespace GrouvyaDesktop.Views
                 ShowVolume(next, m);
             };
             SourceInitialized += (_, _) => Win32ShellService.PinToAllWorkspaces(this);
+            Closing += (_, e) => { if (!App.IsShuttingDown) { e.Cancel = true; _hideTimer.Stop(); Hide(); } };
         }
 
         public void ShowVolume(int percent, bool muted)
         {
-            var bounds = System.Windows.Forms.Screen.PrimaryScreen?.Bounds ?? new System.Drawing.Rectangle(0, 0, 1920, 1080);
-            var src = PresentationSource.FromVisual(Application.Current.MainWindow);
+            var wa = System.Windows.Forms.Screen.PrimaryScreen?.WorkingArea ?? new System.Drawing.Rectangle(0, 0, 1920, 1080);
+            var src = PresentationSource.FromVisual(this)
+                ?? (Application.Current?.MainWindow != null ? PresentationSource.FromVisual(Application.Current.MainWindow) : null);
             double sx = src?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
-            Left = ((bounds.Width / sx) - Width) / 2.0;
-            Top = 52;
+            double sy = src?.CompositionTarget?.TransformToDevice.M22 ?? 1.0;
+            Left = (wa.Left / sx) + ((wa.Width / sx) - Width) / 2.0;
+            Top = (wa.Bottom / sy) - Height - 108;
 
-            _root.Background = ThemeEngine.BlendedBgBrush;
-            _root.BorderBrush = ThemeEngine.AccentBrush;
-            _lbl.Foreground = ThemeEngine.TextBrush;
-            _lbl.Text = muted ? "🔇 Mute" : $"🔊 {percent}%";
+            bool classic = ThemeEngine.IsClassicRetroMode;
+            _root.Background = ThemeEngine.PanelBgBrush;
+            _root.BorderBrush = classic ? ThemeEngine.TextBrush : ThemeEngine.BorderBrush;
+            _root.BorderThickness = new Thickness(classic ? 2 : 1);
+            _root.CornerRadius = new CornerRadius(classic ? 0 : 14);
+            _root.Effect = classic
+                ? ThemeEngine.CreateClassicShadowEffect()
+                : new System.Windows.Media.Effects.DropShadowEffect { Color = Colors.Black, BlurRadius = 22, ShadowDepth = 6, Opacity = 0.40 };
+            _barBg.Background = ThemeEngine.BorderBrush;
+            _deviceLbl.Foreground = ThemeEngine.TextBrush;
+            _deviceLbl.Text = muted ? "Audio muted" : "Speakers";
+            _pctLbl.Foreground = muted ? ThemeEngine.DangerBrush : ThemeEngine.SuccessBrush;
+            _pctLbl.Text = muted ? "Muted" : $"{percent}%";
             _barFill.Background = muted ? ThemeEngine.DangerBrush : ThemeEngine.AccentBrush;
-            _barFill.Width = muted ? 0 : Math.Clamp(percent, 0, 100) * 1.1;
+            _barFill.Width = muted ? 0 : Math.Clamp(percent, 0, 100) * 3.68;
 
             if (!IsVisible) Show();
             _hideTimer.Stop();

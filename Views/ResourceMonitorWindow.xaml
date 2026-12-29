@@ -7,14 +7,14 @@
         Topmost="True"
         ShowInTaskbar="False"
         ResizeMode="CanResizeWithGrip"
-        MinWidth="440"
-        MinHeight="400"
-        Width="640"
-        Height="590">
+        MinWidth="760"
+        MinHeight="520"
+        Width="980"
+        Height="680">
     <WindowChrome.WindowChrome>
         <WindowChrome CaptionHeight="0" ResizeBorderThickness="6" GlassFrameThickness="0" UseAeroCaptionButtons="False"/>
     </WindowChrome.WindowChrome>
-    <Border x:Name="RootBorder" CornerRadius="16" BorderThickness="1" Padding="18" Margin="8">
+    <Border x:Name="RootBorder" CornerRadius="{DynamicResource CardCornerRadius}" BorderThickness="1" Padding="18" Margin="8">
         <Border.Effect>
             <DropShadowEffect Color="Black" BlurRadius="22" ShadowDepth="5" Opacity="0.45"/>
         </Border.Effect>
@@ -25,7 +25,7 @@
                 <RowDefinition Height="*"/>
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
-            <Border Grid.Row="0" Height="1" VerticalAlignment="Top" Margin="14,-17,14,0" Background="#22FFFFFF" IsHitTestVisible="False"/>
+            <Border Grid.Row="0" Height="1" VerticalAlignment="Top" Margin="14,-17,14,0" Background="{DynamicResource ThemeBorderBrush}" Opacity="0.65" IsHitTestVisible="False"/>
 
             <!-- Header -->
             <Grid Grid.Row="0" Margin="0,0,0,10">
@@ -33,82 +33,131 @@
                     <Image x:Name="ImgResTitleIcon" Width="20" Height="20" VerticalAlignment="Center" Margin="0,0,8,0"/>
                     <TextBlock x:Name="TxtTitle" Text="System Resource Statistics" FontSize="16" FontWeight="Bold" VerticalAlignment="Center"/>
                 </StackPanel>
-                <Button x:Name="BtnClose" Click="BtnClose_Click" Content="&#xE8BB;" FontFamily="{StaticResource IconFont}"
-                        HorizontalAlignment="Right" Padding="8,5" BorderThickness="1" Cursor="Hand"/>
+                <Button x:Name="BtnClose" Click="BtnClose_Click"
+                        HorizontalAlignment="Right" Padding="8,5" BorderThickness="1" Cursor="Hand" ToolTip="Close">
+                    <Image Source="pack://application:,,,/Assets/FileManager/fm-close.png" Width="12" Height="12" RenderOptions.BitmapScalingMode="HighQuality"/>
+                </Button>
             </Grid>
 
-            <!-- Tabs -->
-            <Border x:Name="TabPillBar" Grid.Row="1" CornerRadius="10" BorderThickness="1" Padding="4" Margin="0,0,0,10" HorizontalAlignment="Left">
-                <WrapPanel Orientation="Horizontal">
-                    <Button x:Name="BtnTabStats" Click="BtnTabStats_Click" Content="Live Stats" Padding="11,5" Margin="0,0,4,2" BorderThickness="1" Cursor="Hand"/>
-                    <Button x:Name="BtnTabPorts" Click="BtnTabPorts_Click" Content="Listening Ports" Padding="11,5" Margin="0,0,4,2" BorderThickness="1" Cursor="Hand"/>
-                    <Button x:Name="BtnTabStartup" Click="BtnTabStartup_Click" Content="Startup Apps" Padding="11,5" Margin="0,0,4,2" BorderThickness="1" Cursor="Hand"/>
-                    <Button x:Name="BtnTabCleanup" Click="BtnTabCleanup_Click" Content="Storage Cleanup" Padding="11,5" Margin="0,0,0,2" BorderThickness="1" Cursor="Hand"/>
-                </WrapPanel>
-            </Border>
+            <!-- Left Rail + Content Grid (Ember #15 Resources layout) -->
+            <Grid Grid.Row="1" Grid.RowSpan="2">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="210"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
 
-            <!-- Stats Cards -->
-            <ScrollViewer x:Name="PanelStats" Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                <Border x:Name="TabPillBar" Grid.Column="0" CornerRadius="{DynamicResource SectionCardCornerRadius}" BorderThickness="1" Padding="10" Margin="0,0,12,0" VerticalAlignment="Stretch">
+                    <StackPanel Orientation="Vertical">
+                        <Button x:Name="BtnTabStats" Click="BtnTabStats_Click" HorizontalContentAlignment="Left" Padding="12,9" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand">
+                            <StackPanel Orientation="Horizontal">
+                                <Image x:Name="IconResStats" Width="15" Height="15" Margin="0,0,8,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                <TextBlock Text="Live statistics" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="BtnTabPorts" Click="BtnTabPorts_Click" HorizontalContentAlignment="Left" Padding="12,9" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand">
+                            <StackPanel Orientation="Horizontal">
+                                <Image x:Name="IconResPorts" Width="15" Height="15" Margin="0,0,8,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                <TextBlock Text="Listening ports" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="BtnTabStartup" Click="BtnTabStartup_Click" HorizontalContentAlignment="Left" Padding="12,9" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand">
+                            <StackPanel Orientation="Horizontal">
+                                <Image x:Name="IconResStartup" Width="15" Height="15" Margin="0,0,8,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                <TextBlock Text="Startup apps" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="BtnTabCleanup" Click="BtnTabCleanup_Click" HorizontalContentAlignment="Left" Padding="12,9" BorderThickness="1" Cursor="Hand">
+                            <StackPanel Orientation="Horizontal">
+                                <Image x:Name="IconResCleanup" Width="15" Height="15" Margin="0,0,8,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                <TextBlock Text="Storage cleanup" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                </Border>
+
+                <Grid Grid.Column="1">
+                    <!-- Stats Cards -->
+                    <ScrollViewer x:Name="PanelStats" VerticalScrollBarVisibility="Auto">
                 <StackPanel>
-                    <!-- CPU & GPU Row -->
-                    <UniformGrid Columns="2" Margin="0,0,0,8">
-                        <Border x:Name="CardCpu" CornerRadius="12" BorderThickness="1" Padding="12" Margin="0,0,5,0">
+                    <!-- Four equal cards follow the Ember Resources dashboard layout. -->
+                    <UniformGrid Columns="4" Margin="0,0,0,8">
+                        <Border x:Name="CardCpu" CornerRadius="{DynamicResource SectionCardCornerRadius}" BorderThickness="1" Padding="12" Margin="0,0,5,0">
                             <StackPanel>
-                                <TextBlock x:Name="LblCpu" Text="CPU" FontSize="12" FontWeight="SemiBold"/>
+                                <StackPanel Orientation="Horizontal">
+                                    <Image Source="pack://application:,,,/Assets/FileManager/fm-cpu.png" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                    <TextBlock x:Name="LblCpu" Text="CPU" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                </StackPanel>
                                 <TextBlock x:Name="TxtCpuVal" Text="0%" FontSize="24" FontWeight="Bold" Margin="0,2,0,2"/>
                                 <TextBlock x:Name="TxtCpuName" Text="Processor" FontSize="10.5" TextTrimming="CharacterEllipsis" Margin="0,0,0,6"/>
                                 <ProgressBar x:Name="ProgCpu" Minimum="0" Maximum="100" Height="4" Margin="0,0,0,6"/>
-                                <Canvas x:Name="CanvasCpu" Height="44" ClipToBounds="True"/>
+                                <Canvas x:Name="CanvasCpu" Height="52" ClipToBounds="True"/>
                             </StackPanel>
                         </Border>
 
-                        <Border x:Name="CardGpu" CornerRadius="12" BorderThickness="1" Padding="12" Margin="5,0,0,0">
+                        <Border x:Name="CardGpu" CornerRadius="{DynamicResource SectionCardCornerRadius}" BorderThickness="1" Padding="12" Margin="4,0,4,0">
                             <StackPanel>
-                                <TextBlock x:Name="LblGpu" Text="GPU" FontSize="12" FontWeight="SemiBold"/>
+                                <StackPanel Orientation="Horizontal">
+                                    <Image x:Name="IconResGpu" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                    <TextBlock x:Name="LblGpu" Text="GPU" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                </StackPanel>
                                 <TextBlock x:Name="TxtGpuVal" Text="0%" FontSize="24" FontWeight="Bold" Margin="0,2,0,2"/>
                                 <TextBlock x:Name="TxtGpuName" Text="Graphics" FontSize="10.5" TextTrimming="CharacterEllipsis" Margin="0,0,0,6"/>
                                 <ProgressBar x:Name="ProgGpu" Minimum="0" Maximum="100" Height="4" Margin="0,0,0,6"/>
-                                <Canvas x:Name="CanvasGpu" Height="44" ClipToBounds="True"/>
+                                <Canvas x:Name="CanvasGpu" Height="52" ClipToBounds="True"/>
                             </StackPanel>
                         </Border>
-                    </UniformGrid>
-
-                    <!-- RAM & Network Row -->
-                    <UniformGrid Columns="2" Margin="0,0,0,8">
-                        <Border x:Name="CardRam" CornerRadius="12" BorderThickness="1" Padding="12" Margin="0,0,5,0">
+                        <Border x:Name="CardRam" CornerRadius="{DynamicResource SectionCardCornerRadius}" BorderThickness="1" Padding="12" Margin="4,0,4,0">
                             <StackPanel>
-                                <TextBlock x:Name="LblRam" Text="Memory (RAM)" FontSize="12" FontWeight="SemiBold"/>
+                                <StackPanel Orientation="Horizontal">
+                                    <Image x:Name="IconResRam" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                    <TextBlock x:Name="LblRam" Text="Memory (RAM)" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                </StackPanel>
                                 <TextBlock x:Name="TxtRamVal" Text="0%" FontSize="24" FontWeight="Bold" Margin="0,2,0,2"/>
                                 <TextBlock x:Name="TxtRamDetail" Text="0 / 0 GB" FontSize="10.5" Margin="0,0,0,6"/>
                                 <ProgressBar x:Name="ProgRam" Minimum="0" Maximum="100" Height="4" Margin="0,0,0,6"/>
-                                <Canvas x:Name="CanvasRam" Height="44" ClipToBounds="True"/>
+                                <Canvas x:Name="CanvasRam" Height="52" ClipToBounds="True"/>
                             </StackPanel>
                         </Border>
 
-                        <Border x:Name="CardNet" CornerRadius="12" BorderThickness="1" Padding="12" Margin="5,0,0,0">
+                        <Border x:Name="CardNet" CornerRadius="{DynamicResource SectionCardCornerRadius}" BorderThickness="1" Padding="12" Margin="4,0,0,0">
                             <StackPanel>
-                                <TextBlock x:Name="LblNet" Text="Network" FontSize="12" FontWeight="SemiBold"/>
+                                <StackPanel Orientation="Horizontal">
+                                    <Image x:Name="IconResNet" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                    <TextBlock x:Name="LblNet" Text="Network" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                </StackPanel>
                                 <TextBlock x:Name="TxtNetDown" Text="↓ 0.00 Mbps" FontSize="15" FontWeight="Bold" Margin="0,4,0,2"/>
                                 <TextBlock x:Name="TxtNetUp" Text="↑ 0.00 Mbps" FontSize="15" FontWeight="Bold" Margin="0,0,0,4"/>
                                 <TextBlock x:Name="TxtNetAdapter" Text="Adapter" FontSize="10.5" TextTrimming="CharacterEllipsis"/>
+                                <Canvas x:Name="CanvasNet" Height="52" ClipToBounds="True" Margin="0,2,0,0"/>
                             </StackPanel>
                         </Border>
                     </UniformGrid>
 
                     <!-- Disks -->
-                    <Border x:Name="CardDisks" CornerRadius="12" BorderThickness="1" Padding="12" Margin="0,0,0,8">
+                    <Border x:Name="CardDisks" CornerRadius="{DynamicResource SectionCardCornerRadius}" BorderThickness="1" Padding="12" Margin="0,0,0,8">
                         <StackPanel>
-                            <TextBlock x:Name="LblDisks" Text="Disks &amp; Storage" FontSize="12.5" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                <Image x:Name="IconResDisks" Width="14" Height="14" Margin="0,0,6,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                <TextBlock x:Name="LblDisks" Text="Disks &amp; Storage" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            </StackPanel>
                             <StackPanel x:Name="DisksPanel"/>
                         </StackPanel>
                     </Border>
 
                     <!-- Top Processes -->
-                    <Border x:Name="CardProcesses" CornerRadius="12" BorderThickness="1" Padding="12">
+                    <Border x:Name="CardProcesses" CornerRadius="{DynamicResource SectionCardCornerRadius}" BorderThickness="1" Padding="12">
                         <StackPanel>
                             <Grid Margin="0,0,0,6">
-                                <TextBlock x:Name="LblTopProcs" Text="Top Memory Consumers" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                                <Button x:Name="BtnCopyProcs" Click="BtnCopyProcs_Click" Content="Copy" FontSize="10" Padding="7,2" BorderThickness="1" Cursor="Hand" HorizontalAlignment="Right" ToolTip="Copy Top 5 Memory Consumers"/>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Image x:Name="IconResTopProcs" Width="14" Height="14" Margin="0,0,6,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                    <TextBlock x:Name="LblTopProcs" Text="Top Memory Consumers" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                </StackPanel>
+                                <Button x:Name="BtnCopyProcs" Click="BtnCopyProcs_Click" FontSize="10" Padding="7,2" BorderThickness="1" Cursor="Hand" HorizontalAlignment="Right" ToolTip="Copy Top 5 Memory Consumers">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Image x:Name="IconResCopyProcs" Width="11" Height="11" Margin="0,0,4,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                        <TextBlock Text="Copy" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Button>
                             </Grid>
                             <StackPanel x:Name="TopProcsPanel"/>
                         </StackPanel>
@@ -117,15 +166,21 @@
             </ScrollViewer>
 
             <!-- Listening Ports Tab -->
-            <Grid x:Name="PanelPorts" Grid.Row="2" Visibility="Collapsed">
+            <Grid x:Name="PanelPorts" Visibility="Collapsed">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
                 </Grid.RowDefinitions>
                 <Grid Grid.Row="0" Margin="0,0,0,8">
-                    <TextBox x:Name="TxtPortFilter" TextChanged="TxtPortFilter_TextChanged" Padding="8,5" Margin="0,0,84,0" ToolTip="Filter by port or process name"/>
-                    <TextBlock x:Name="TxtPortFilterPlaceholder" Text="Filter port or process..." Margin="10,0,90,0" VerticalAlignment="Center" IsHitTestVisible="False" Opacity="0.55" FontSize="11.5"/>
-                    <Button x:Name="BtnRefreshPorts" Click="BtnRefreshPorts_Click" Content="Refresh" HorizontalAlignment="Right" Padding="10,5" BorderThickness="1" Cursor="Hand"/>
+                    <TextBox x:Name="TxtPortFilter" TextChanged="TxtPortFilter_TextChanged" Padding="28,5,8,5" Margin="0,0,84,0" ToolTip="Filter by port or process name"/>
+                    <Image Source="pack://application:,,,/Assets/FileManager/fm-port-filter.png" Width="13" Height="13" Margin="9,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center" IsHitTestVisible="False" RenderOptions.BitmapScalingMode="HighQuality"/>
+                    <TextBlock x:Name="TxtPortFilterPlaceholder" Text="Filter port or process..." Margin="29,0,90,0" VerticalAlignment="Center" IsHitTestVisible="False" Opacity="0.78" FontSize="11.5"/>
+                    <Button x:Name="BtnRefreshPorts" Click="BtnRefreshPorts_Click" HorizontalAlignment="Right" Padding="10,5" BorderThickness="1" Cursor="Hand">
+                        <StackPanel Orientation="Horizontal">
+                            <Image x:Name="IconResRefreshPorts" Width="12" Height="12" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <TextBlock Text="Refresh" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
                 </Grid>
                 <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
                     <StackPanel x:Name="PortsListPanel"/>
@@ -133,7 +188,7 @@
             </Grid>
 
             <!-- Startup Apps Tab -->
-            <Grid x:Name="PanelStartup" Grid.Row="2" Visibility="Collapsed">
+            <Grid x:Name="PanelStartup" Visibility="Collapsed">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
@@ -144,10 +199,21 @@
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
-                    <TextBox x:Name="TxtStartupFilter" Grid.Column="0" TextChanged="TxtStartupFilter_TextChanged" Padding="8,5" Margin="0,0,6,0" ToolTip="Filter startup apps"/>
-                    <TextBlock x:Name="TxtStartupFilterPlaceholder" Grid.Column="0" Text="Filter startup apps..." Margin="10,0,12,0" VerticalAlignment="Center" IsHitTestVisible="False" Opacity="0.55" FontSize="11.5"/>
-                    <Button x:Name="BtnRefreshStartup" Grid.Column="1" Click="BtnRefreshStartup_Click" Content="Refresh Startup Items" Padding="10,5" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand"/>
-                    <Button x:Name="BtnOpenStartupFolder" Grid.Column="2" Click="BtnOpenStartupFolder_Click" Content="Open Startup Folder" Padding="10,5" BorderThickness="1" Cursor="Hand"/>
+                    <TextBox x:Name="TxtStartupFilter" Grid.Column="0" TextChanged="TxtStartupFilter_TextChanged" Padding="28,5,8,5" Margin="0,0,6,0" ToolTip="Filter startup apps"/>
+                    <Image Grid.Column="0" Source="pack://application:,,,/Assets/FileManager/fm-startup-filter.png" Width="13" Height="13" Margin="9,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center" IsHitTestVisible="False" RenderOptions.BitmapScalingMode="HighQuality"/>
+                    <TextBlock x:Name="TxtStartupFilterPlaceholder" Grid.Column="0" Text="Filter startup apps..." Margin="29,0,12,0" VerticalAlignment="Center" IsHitTestVisible="False" Opacity="0.78" FontSize="11.5"/>
+                    <Button x:Name="BtnRefreshStartup" Grid.Column="1" Click="BtnRefreshStartup_Click" Padding="10,5" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand">
+                        <StackPanel Orientation="Horizontal">
+                            <Image x:Name="IconResRefreshStartup" Width="12" Height="12" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <TextBlock Text="Refresh Startup Items" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="BtnOpenStartupFolder" Grid.Column="2" Click="BtnOpenStartupFolder_Click" Padding="10,5" BorderThickness="1" Cursor="Hand">
+                        <StackPanel Orientation="Horizontal">
+                            <Image Source="pack://application:,,,/Assets/FileManager/fm-folder.png" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <TextBlock Text="Open Startup Folder" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
                 </Grid>
                 <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
                     <StackPanel x:Name="StartupListPanel"/>
@@ -155,22 +221,54 @@
             </Grid>
 
             <!-- Storage Cleanup Tab -->
-            <Grid x:Name="PanelCleanup" Grid.Row="2" Visibility="Collapsed">
+            <Grid x:Name="PanelCleanup" Visibility="Collapsed">
                 <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
                 </Grid.RowDefinitions>
-                <WrapPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,8">
-                    <Button x:Name="BtnScanStorage" Click="BtnScanStorage_Click" Content="Scan User Folders" Padding="10,5" Margin="0,0,6,4" BorderThickness="1" Cursor="Hand"/>
-                    <Button x:Name="BtnScanLargeFiles" Click="BtnScanLargeFiles_Click" Content="Large Files (&gt;100MB)" Padding="10,5" Margin="0,0,6,4" BorderThickness="1" Cursor="Hand"/>
-                    <Button x:Name="BtnCleanTemp" Click="BtnCleanTemp_Click" Content="Clean Temp Files" Padding="10,5" Margin="0,0,6,4" BorderThickness="1" Cursor="Hand"/>
-                    <Button x:Name="BtnEmptyRecycle" Click="BtnEmptyRecycle_Click" Content="Empty Recycle Bin" Padding="10,5" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand"/>
+                <Border x:Name="StorageSummaryCard" Grid.Row="0" CornerRadius="{DynamicResource SectionCardCornerRadius}" BorderThickness="1" Padding="12" Margin="0,0,0,8">
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                            <Image Source="pack://application:,,,/Assets/FileManager/fm-chart.png" Width="14" Height="14" Margin="0,0,6,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <TextBlock Text="Drive space" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <WrapPanel x:Name="StorageDriveCards"/>
+                    </StackPanel>
+                </Border>
+                <WrapPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,8">
+                    <Button x:Name="BtnScanStorage" Click="BtnScanStorage_Click" Padding="10,5" Margin="0,0,6,4" BorderThickness="1" Cursor="Hand">
+                        <StackPanel Orientation="Horizontal">
+                            <Image Source="pack://application:,,,/Assets/FileManager/fm-search.png" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <TextBlock Text="Scan User Folders" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="BtnScanLargeFiles" Click="BtnScanLargeFiles_Click" Padding="10,5" Margin="0,0,6,4" BorderThickness="1" Cursor="Hand">
+                        <StackPanel Orientation="Horizontal">
+                            <Image x:Name="IconResLargeFiles" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <TextBlock Text="Large Files (&gt;100MB)" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="BtnCleanTemp" Click="BtnCleanTemp_Click" Padding="10,5" Margin="0,0,6,4" BorderThickness="1" Cursor="Hand">
+                        <StackPanel Orientation="Horizontal">
+                            <Image x:Name="IconResCleanTemp" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <TextBlock Text="Clean Temp Files" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="BtnEmptyRecycle" Click="BtnEmptyRecycle_Click" Padding="10,5" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand">
+                        <StackPanel Orientation="Horizontal">
+                            <Image Source="pack://application:,,,/Assets/FileManager/fm-trash.png" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <TextBlock Text="Empty Recycle Bin" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
                 </WrapPanel>
-                <TextBlock x:Name="TxtCleanupStatus" Grid.Row="1" Text="Click 'Scan User Folders' to analyze storage." FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,8"/>
-                <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                <TextBlock x:Name="TxtCleanupStatus" Grid.Row="2" Text="Click 'Scan User Folders' to analyze storage." FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto">
                     <StackPanel x:Name="CleanupListPanel"/>
                 </ScrollViewer>
+            </Grid>
+                </Grid>
             </Grid>
 
             <!-- Footer -->
@@ -181,9 +279,24 @@
                 </Grid.ColumnDefinitions>
                 <TextBlock x:Name="TxtSysUptime" Grid.Column="0" Text="Uptime: 0h 0m" FontSize="11" VerticalAlignment="Center" Margin="0,0,10,0"/>
                 <WrapPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
-                    <Button x:Name="BtnCopySpecs" Click="BtnCopySpecs_Click" Content="Copy Specs" Padding="10,6" Margin="0,0,8,4" BorderThickness="1" Cursor="Hand"/>
-                    <Button x:Name="BtnTaskMgr" Click="BtnTaskMgr_Click" Content="Open Task Manager" Padding="12,6" Margin="0,0,8,4" BorderThickness="1" Cursor="Hand"/>
-                    <Button x:Name="BtnResMon" Click="BtnResMon_Click" Content="Windows Resource Monitor" Padding="12,6" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand"/>
+                    <Button x:Name="BtnCopySpecs" Click="BtnCopySpecs_Click" Padding="10,6" Margin="0,0,8,4" BorderThickness="1" Cursor="Hand">
+                        <StackPanel Orientation="Horizontal">
+                            <Image x:Name="IconResCopySpecs" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <TextBlock Text="Copy Specs" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="BtnTaskMgr" Click="BtnTaskMgr_Click" Padding="12,6" Margin="0,0,8,4" BorderThickness="1" Cursor="Hand">
+                        <StackPanel Orientation="Horizontal">
+                            <Image x:Name="IconResTaskMgr" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <TextBlock Text="Open Task Manager" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="BtnResMon" Click="BtnResMon_Click" Padding="12,6" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand">
+                        <StackPanel Orientation="Horizontal">
+                            <Image x:Name="IconResMonitor" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <TextBlock Text="Windows Resource Monitor" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
                 </WrapPanel>
             </Grid>
         </Grid>

@@ -11,22 +11,73 @@ namespace GrouvyaDesktop.Services
 {
     public static class TrayIconService
     {
+        private sealed record RunningTrayProcess(int ProcessId, IntPtr Hwnd, string ProcessName, string ExecutablePath, long StartTimeUtcTicks);
+
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
         private static extern int SHGetKnownFolderPath(ref Guid rfid, uint dwFlags, IntPtr hToken, out IntPtr pszPath);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, int dwProcessId);
+
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern bool QueryFullProcessImageName(IntPtr hProcess, uint dwFlags, System.Text.StringBuilder lpExeName, ref uint lpdwSize);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetProcessTimes(IntPtr hProcess, out long lpCreationTime, out long lpExitTime, out long lpKernelTime, out long lpUserTime);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool CloseHandle(IntPtr hObject);
+
+        private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+
+        private static (string? ExePath, long StartUtcTicks) QueryProcessPathAndStartTime(Process p)
+        {
+            string? path = null;
+            long startTicks = 0;
+            try { path = p.MainModule?.FileName; } catch { }
+            try { startTicks = p.StartTime.ToUniversalTime().Ticks; } catch { }
+
+            if (!string.IsNullOrWhiteSpace(path) && startTicks > 0)
+                return (path, startTicks);
+
+            // Fallback for elevated processes when Smart DE runs unelevated
+            IntPtr hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, p.Id);
+            if (hProc != IntPtr.Zero)
+            {
+                try
+                {
+                    if (string.IsNullOrWhiteSpace(path))
+                    {
+                        var sb = new System.Text.StringBuilder(1024);
+                        uint size = (uint)sb.Capacity;
+                        if (QueryFullProcessImageName(hProc, 0, sb, ref size) && size > 0)
+                            path = sb.ToString();
+                    }
+                    if (startTicks <= 0 && GetProcessTimes(hProc, out long creationFileTime, out _, out _, out _))
+                    {
+                        try { startTicks = DateTime.FromFileTimeUtc(creationFileTime).Ticks; } catch { }
+                    }
+                }
+                finally
+                {
+                    CloseHandle(hProc);
+                }
+            }
+            return (path, startTicks);
+        }
 
         private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> KnownFolderCache = new(StringComparer.OrdinalIgnoreCase);
 
         public static List<TrayAppItem> GetActiveTrayIcons()
         {
             var result = new List<TrayAppItem>();
-            var candidates = new List<(string ExePath, string FileNameNoExt, string Tooltip, bool IsPromoted, byte[]? Snapshot)>();
+            var candidates = new List<(string RegistryId, string ExePath, string FileNameNoExt, string Tooltip, bool IsPromoted, byte[]? Snapshot)>();
 
             try
             {
                 using var root = Registry.CurrentUser.OpenSubKey(@"Control Panel\NotifyIconSettings");
                 if (root == null) return result;
 
-                var seenExe = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var subName in root.GetSubKeyNames())
                 {
                     try
@@ -37,7 +88,7 @@ namespace GrouvyaDesktop.Services
                         string? rawExe = sub.GetValue("ExecutablePath")?.ToString();
                         if (string.IsNullOrWhiteSpace(rawExe)) continue;
 
-                        string exePath = ResolveKnownFolderPath(rawExe);
+                        string exePath = Environment.ExpandEnvironmentVariables(ResolveKnownFolderPath(rawExe).Trim().Trim('"'));
                         string fileNameNoExt = Path.GetFileNameWithoutExtension(exePath);
                         if (string.IsNullOrWhiteSpace(fileNameNoExt)) continue;
 
@@ -45,25 +96,27 @@ namespace GrouvyaDesktop.Services
                             fileNameNoExt.Equals("GrouvyaDesktop", StringComparison.OrdinalIgnoreCase))
                             continue;
 
-                        if (!seenExe.Add(exePath)) continue;
-
                         string tooltip = sub.GetValue("InitialTooltip")?.ToString()?.Trim() ?? "";
                         if (string.IsNullOrWhiteSpace(tooltip)) tooltip = fileNameNoExt;
+                        if (candidates.Any(c => c.ExePath.Equals(exePath, StringComparison.OrdinalIgnoreCase) &&
+                                                c.Tooltip.Equals(tooltip, StringComparison.OrdinalIgnoreCase))) continue;
                         bool promoted = sub.GetValue("IsPromoted") is int iv && iv == 1;
                         byte[]? snapshot = sub.GetValue("IconSnapshot") as byte[];
 
-                        candidates.Add((exePath, fileNameNoExt, tooltip, promoted, snapshot));
+                        candidates.Add((subName, exePath, fileNameNoExt, tooltip, promoted, snapshot));
                     }
-                    catch { }
+                    catch (Exception ex) { LogDiscoveryFailure("registry entry", ex); }
                 }
             }
-            catch { return result; }
+            catch (Exception ex) { LogDiscoveryFailure("registry read", ex); return result; }
 
             if (candidates.Count == 0) return result;
 
             var candidateNames = new HashSet<string>(candidates.Select(c => c.FileNameNoExt), StringComparer.OrdinalIgnoreCase);
-            var runningByName = new Dictionary<string, (int Pid, IntPtr Hwnd, string ProcessName)>(StringComparer.OrdinalIgnoreCase);
-            var allProcs = Process.GetProcesses();
+            var runningProcesses = new List<RunningTrayProcess>();
+            Process[] allProcs;
+            try { allProcs = Process.GetProcesses(); }
+            catch (Exception ex) { LogDiscoveryFailure("process enumeration", ex); return result; }
             try
             {
                 foreach (var p in allProcs)
@@ -72,12 +125,17 @@ namespace GrouvyaDesktop.Services
                     {
                         if (!candidateNames.Contains(p.ProcessName)) continue;
                         IntPtr mh = IntPtr.Zero;
-                        try { mh = p.MainWindowHandle; } catch { }
-                        if (!runningByName.TryGetValue(p.ProcessName, out var existing) ||
-                            (existing.Hwnd == IntPtr.Zero && mh != IntPtr.Zero))
+                        try
                         {
-                            runningByName[p.ProcessName] = (p.Id, mh, p.ProcessName);
+                            mh = p.MainWindowHandle;
+                            if (!Win32ShellService.IsUserFacingWindow(mh, (uint)p.Id)) mh = IntPtr.Zero;
                         }
+                        catch { }
+                        var (actualPath, startTicks) = QueryProcessPathAndStartTime(p);
+                        if (string.IsNullOrWhiteSpace(actualPath)) continue;
+                        if (startTicks <= 0) startTicks = 1;
+                        runningProcesses.Add(new RunningTrayProcess(
+                            p.Id, mh, p.ProcessName, Path.GetFullPath(actualPath), startTicks));
                     }
                     catch { }
                 }
@@ -86,21 +144,34 @@ namespace GrouvyaDesktop.Services
                 {
                     try
                     {
-                        if (!runningByName.TryGetValue(c.FileNameNoExt, out var matched)) continue;
+                        if (string.IsNullOrWhiteSpace(c.ExePath) || c.ExePath.StartsWith("{", StringComparison.Ordinal))
+                            continue;
+                        string expectedPath = Path.GetFullPath(c.ExePath);
+                        // Prefer processes with a visible/minimized app window, then earliest-started
+                        // (the parent/main process of Electron/Chrome/Discord/Steam rather than a renderer/GPU child).
+                        var matched = runningProcesses
+                            .Where(p => p.ProcessName.Equals(c.FileNameNoExt, StringComparison.OrdinalIgnoreCase) &&
+                                        p.ExecutablePath.Equals(expectedPath, StringComparison.OrdinalIgnoreCase))
+                            .OrderByDescending(p => p.Hwnd != IntPtr.Zero)
+                            .ThenBy(p => p.StartTimeUtcTicks)
+                            .FirstOrDefault();
+                        if (matched == null) continue;
                         var icon = IconHelper.GetIconForPath(c.ExePath) ?? DecodeSnapshotIcon(c.Snapshot);
                         result.Add(new TrayAppItem
                         {
+                            RegistryId = c.RegistryId,
                             Name = c.FileNameNoExt,
                             Tooltip = c.Tooltip,
                             ProcessName = matched.ProcessName,
                             ExecutablePath = c.ExePath,
                             IsPromoted = c.IsPromoted,
-                            ProcessId = matched.Pid,
+                            ProcessId = matched.ProcessId,
+                            ProcessStartTimeUtcTicks = matched.StartTimeUtcTicks,
                             Hwnd = matched.Hwnd,
                             Icon = icon
                         });
                     }
-                    catch { }
+                    catch (Exception ex) { LogDiscoveryFailure("process match", ex); }
                 }
             }
             finally
@@ -114,7 +185,17 @@ namespace GrouvyaDesktop.Services
             return result
                 .OrderByDescending(t => t.IsPromoted)
                 .ThenBy(t => t.Name, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(t => t.Tooltip, StringComparer.OrdinalIgnoreCase)
                 .ToList();
+        }
+
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> LastDiscoveryLogUtc = new();
+        private static void LogDiscoveryFailure(string stage, Exception ex)
+        {
+            DateTime now = DateTime.UtcNow;
+            DateTime last = LastDiscoveryLogUtc.GetOrAdd(stage, DateTime.MinValue);
+            if (now - last < TimeSpan.FromSeconds(30) || !LastDiscoveryLogUtc.TryUpdate(stage, now, last)) return;
+            AppLog.Write($"Tray discovery {stage} failed: {ex.GetType().Name}: {ex.Message}");
         }
 
         private static System.Windows.Media.ImageSource? DecodeSnapshotIcon(byte[]? pngBytes)

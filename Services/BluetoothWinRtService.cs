@@ -65,15 +65,7 @@ namespace GrouvyaDesktop.Services
     {
         private static void LogBt(string message)
         {
-            try
-            {
-                string dir = System.IO.Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GrouvyaDesktop");
-                System.IO.Directory.CreateDirectory(dir);
-                System.IO.File.AppendAllText(System.IO.Path.Combine(dir, "app.log"),
-                    $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] Bluetooth: {message}{Environment.NewLine}");
-            }
-            catch { }
+            AppLog.Write($"Bluetooth: {message}");
         }
 
         // ---------------------------------------------------------------
@@ -127,7 +119,10 @@ namespace GrouvyaDesktop.Services
         /// is asked (on the caller's UI thread context — the ceremony
         /// handler marshals) when the device demands a PIN; returning null
         /// cancels. Result text is user-readable.</summary>
-        public static async Task<string> PairAsync(BtDevice device, Func<Task<string?>>? pinProvider)
+        public static Task<string> PairAsync(BtDevice device, Func<Task<string?>>? pinProvider)
+            => PairAsync(device, pinProvider, null);
+
+        public static async Task<string> PairAsync(BtDevice device, Func<Task<string?>>? pinProvider, Func<string, Task<bool>>? confirmPinProvider)
         {
             if (device.Info == null)
                 return "This listing has no device object yet — keep the device in pairing mode and tap Rescan so it can be resolved, then pair.";
@@ -143,8 +138,33 @@ namespace GrouvyaDesktop.Services
                     switch (args.PairingKind)
                     {
                         case DevicePairingKinds.ConfirmOnly:
-                        case DevicePairingKinds.ConfirmPinMatch:
                             args.Accept();
+                            break;
+                        case DevicePairingKinds.ConfirmPinMatch:
+                            bool confirmed = false;
+                            if (confirmPinProvider != null)
+                            {
+                                confirmed = await confirmPinProvider(args.Pin ?? "");
+                            }
+                            else if (System.Windows.Application.Current?.Dispatcher != null)
+                            {
+                                confirmed = await System.Windows.Application.Current.Dispatcher.InvokeAsync(() =>
+                                    GrouvyaDesktop.Views.EmberMessageDialog.Show(
+                                        $"Does '{device.Name}' display the pairing PIN:\n\n{args.Pin}\n\nOnly click Yes if the codes match.",
+                                        "Confirm Bluetooth Pairing PIN",
+                                        System.Windows.MessageBoxButton.YesNo,
+                                        System.Windows.MessageBoxImage.Question,
+                                        origin: "Bluetooth") == System.Windows.MessageBoxResult.Yes);
+                            }
+                            if (confirmed)
+                            {
+                                LogBt($"Pair {device.Name}: ConfirmPinMatch confirmed by user.");
+                                args.Accept();
+                            }
+                            else
+                            {
+                                LogBt($"Pair {device.Name}: ConfirmPinMatch declined.");
+                            }
                             break;
                         case DevicePairingKinds.DisplayPin:
                             LogBt($"Pair {device.Name}: DisplayPin '{args.Pin}' — accepting.");
@@ -228,7 +248,19 @@ namespace GrouvyaDesktop.Services
             }
         }
 
-        private static readonly Dictionary<string, GattSession> _activeLeSessions = new(StringComparer.OrdinalIgnoreCase);
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, GattSession> _activeLeSessions = new(StringComparer.OrdinalIgnoreCase);
+
+        public static void Shutdown()
+        {
+            foreach (var key in _activeLeSessions.Keys)
+            {
+                if (_activeLeSessions.TryRemove(key, out var sess))
+                {
+                    try { sess.MaintainConnection = false; } catch { }
+                    try { sess.Dispose(); } catch { }
+                }
+            }
+        }
 
         public static async Task RefreshConnectionStateAsync(BtDevice device)
         {
@@ -261,9 +293,8 @@ namespace GrouvyaDesktop.Services
         {
             try
             {
-                if (_activeLeSessions.TryGetValue(device.Id, out var sess))
+                if (_activeLeSessions.TryRemove(device.Id, out var sess))
                 {
-                    _activeLeSessions.Remove(device.Id);
                     try { sess.MaintainConnection = false; sess.Dispose(); } catch { }
                 }
 
@@ -327,24 +358,55 @@ namespace GrouvyaDesktop.Services
                     if (le == null) return "The device did not answer. Make sure it is on and nearby.";
                     using (le)
                     {
+                        GattSession? gattSession = null;
                         try
                         {
-                            var gattSession = await GattSession.FromDeviceIdAsync(le.BluetoothDeviceId);
+                            gattSession = await GattSession.FromDeviceIdAsync(le.BluetoothDeviceId);
                             if (gattSession != null)
-                            {
                                 gattSession.MaintainConnection = true;
-                                if (_activeLeSessions.TryGetValue(device.Id, out var prev)) { try { prev.Dispose(); } catch { } }
-                                _activeLeSessions[device.Id] = gattSession;
+                        }
+                        catch
+                        {
+                            try { gattSession?.Dispose(); } catch { }
+                            gattSession = null;
+                        }
+
+                        var gatt = await le.GetGattServicesAsync(BluetoothCacheMode.Uncached);
+                        int svcCount = gatt.Services?.Count ?? 0;
+                        if (gatt.Services != null)
+                        {
+                            foreach (var svc in gatt.Services)
+                            {
+                                try { svc.Dispose(); } catch { }
                             }
                         }
-                        catch { }
-                        var gatt = await le.GetGattServicesAsync(BluetoothCacheMode.Uncached);
-                        LogBt($"Connect LE {device.Name}: GATT status {gatt.Status}, services {gatt.Services?.Count ?? 0}.");
+
+                        LogBt($"Connect LE {device.Name}: GATT status {gatt.Status}, services {svcCount}.");
                         if (gatt.Status == GattCommunicationStatus.Success)
                         {
+                            if (gattSession != null)
+                            {
+                                _activeLeSessions.AddOrUpdate(device.Id, gattSession, (_, prev) =>
+                                {
+                                    if (!ReferenceEquals(prev, gattSession))
+                                        try { prev.MaintainConnection = false; prev.Dispose(); } catch { }
+                                    return gattSession;
+                                });
+                            }
                             device.IsConnected = true;
                             return "ok";
                         }
+
+                        // Failed to connect — never leave a zombie GattSession marked active.
+                        if (gattSession != null)
+                        {
+                            try { gattSession.MaintainConnection = false; gattSession.Dispose(); } catch { }
+                        }
+                        if (_activeLeSessions.TryRemove(device.Id, out var staleSess))
+                        {
+                            try { staleSess.MaintainConnection = false; staleSess.Dispose(); } catch { }
+                        }
+                        device.IsConnected = false;
                         return "The device did not open a session. Make sure it is on and nearby.";
                     }
                 }
@@ -378,43 +440,78 @@ namespace GrouvyaDesktop.Services
                                 }
                             }
                         }
-                        // 19.8.6: make a REAL connection attempt, not just
-                        // an enumeration. Enumerate the RFCOMM services,
-                        // resolve the first one to a service object via
-                        // its device selector + FromIdAsync, and open a
-                        // StreamSocket channel to it — the device
-                        // accepting the channel is the strongest
-                        // "connect" a classic device exposes to apps.
+
                         var services = await classic.GetRfcommServicesAsync(BluetoothCacheMode.Uncached);
                         LogBt($"Connect classic {device.Name}: RFCOMM services error {services.Error}, count {services.Services?.Count ?? 0}; status now {classic.ConnectionStatus}.");
-                        if (classic.ConnectionStatus == BluetoothConnectionStatus.Connected) return "ok";
-                        if (services.Services != null && services.Services.Count > 0)
+                        try
                         {
-                            var first = services.Services[0];
-                            RfcommDeviceService? target = first;
-                            try
+                            if (classic.ConnectionStatus == BluetoothConnectionStatus.Connected)
                             {
-                                string selector = RfcommDeviceService.GetDeviceSelector(first.ServiceId);
-                                var infos = await DeviceInformation.FindAllAsync(selector);
-                                LogBt($"Connect classic {device.Name}: service selector matched {infos?.Count ?? 0} device(s).");
-                                if (infos != null && infos.Count > 0)
+                                device.IsConnected = true;
+                                return "ok";
+                            }
+                            if (services.Services != null && services.Services.Count > 0)
+                            {
+                                var first = services.Services[0];
+                                RfcommDeviceService target = first;
+                                RfcommDeviceService? resolvedOwned = null;
+                                try
                                 {
-                                    var resolved = await RfcommDeviceService.FromIdAsync(infos[0].Id);
-                                    if (resolved != null) target = resolved;
+                                    // Filter selector matches strictly to THIS device's Bluetooth address
+                                    // so we never accidentally connect to a different paired device (infos[0]).
+                                    string addrHex = device.Address != 0 ? device.Address.ToString("x12") : "";
+                                    string selector = RfcommDeviceService.GetDeviceSelector(first.ServiceId);
+                                    var infos = await DeviceInformation.FindAllAsync(selector);
+                                    LogBt($"Connect classic {device.Name}: service selector matched {infos?.Count ?? 0} device(s).");
+                                    if (infos != null && !string.IsNullOrEmpty(addrHex))
+                                    {
+                                        foreach (var info in infos)
+                                        {
+                                            if (info.Id.Contains(addrHex, StringComparison.OrdinalIgnoreCase))
+                                            {
+                                                var resolved = await RfcommDeviceService.FromIdAsync(info.Id);
+                                                if (resolved != null)
+                                                {
+                                                    resolvedOwned = resolved;
+                                                    target = resolved;
+                                                }
+                                                break;
+                                            }
+                                        }
+                                    }
+                                }
+                                catch (Exception ex) { LogBt($"Connect classic {device.Name}: FromIdAsync resolution failed ({ex.Message}) — using the enumerated service directly."); }
+
+                                try
+                                {
+                                    using var socket = new StreamSocket();
+                                    await socket.ConnectAsync(target.ConnectionHostName, target.ConnectionServiceName.ToString());
+                                    LogBt($"Connect classic {device.Name}: RFCOMM channel to service {target.ConnectionServiceName} OPENED (host {target.ConnectionHostName}) — status now {classic.ConnectionStatus}.");
+                                    if (classic.ConnectionStatus == BluetoothConnectionStatus.Connected)
+                                    {
+                                        device.IsConnected = true;
+                                        return "ok";
+                                    }
+                                    return "The device answered and accepted a data connection, but Windows does not show it as connected. Windows connects audio devices (headphones, speakers) itself when they are switched on — apps cannot force that connection.";
+                                }
+                                catch (Exception ex)
+                                {
+                                    LogBt($"Connect classic {device.Name}: RFCOMM channel open failed: {ex.Message} (HRESULT 0x{ex.HResult:X8}).");
+                                }
+                                finally
+                                {
+                                    try { resolvedOwned?.Dispose(); } catch { }
                                 }
                             }
-                            catch (Exception ex) { LogBt($"Connect classic {device.Name}: FromIdAsync resolution failed ({ex.Message}) — using the enumerated service directly."); }
-                            try
+                        }
+                        finally
+                        {
+                            if (services.Services != null)
                             {
-                                using var socket = new StreamSocket();
-                                await socket.ConnectAsync(target.ConnectionHostName, target.ConnectionServiceName.ToString());
-                                LogBt($"Connect classic {device.Name}: RFCOMM channel to service {target.ConnectionServiceName} OPENED (host {target.ConnectionHostName}) — the device accepted a data connection; status now {classic.ConnectionStatus}.");
-                                if (classic.ConnectionStatus == BluetoothConnectionStatus.Connected) return "ok";
-                                return "The device answered and accepted a data connection, but Windows does not show it as connected. Windows connects audio devices (headphones, speakers) itself when they are switched on — apps cannot force that connection.";
-                            }
-                            catch (Exception ex)
-                            {
-                                LogBt($"Connect classic {device.Name}: RFCOMM channel open failed: {ex.Message} (HRESULT 0x{ex.HResult:X8}).");
+                                foreach (var svc in services.Services)
+                                {
+                                    try { svc.Dispose(); } catch { }
+                                }
                             }
                         }
                         return "The device is paired but not connected. Windows connects audio devices (headphones, speakers) itself when they are switched on — apps cannot force that connection.";
@@ -560,14 +657,19 @@ namespace GrouvyaDesktop.Services
         {
             private const int E_ACCESSDENIED = unchecked((int)0x80070005);
 
-            private readonly List<DeviceWatcher> _watchers = new();
+            private readonly object _sync = new();
+            private readonly List<(DeviceWatcher Watcher, Action Detach)> _watchers = new();
             private BluetoothLEAdvertisementWatcher? _advWatcher;
-            private bool _disposed;
+            private Action? _detachAdv;
+            private volatile bool _disposed;
 
             /// <summary>How many DeviceWatchers the session runs (the
             /// advertisement watcher has no enumeration-complete concept
             /// and is not counted).</summary>
-            public int WatcherCount => _watchers.Count;
+            public int WatcherCount
+            {
+                get { lock (_sync) return _watchers.Count; }
+            }
 
             public event Action<BtDevice>? DeviceSeen;
             public event Action<string>? DeviceGone;
@@ -577,26 +679,42 @@ namespace GrouvyaDesktop.Services
 
             public void Start()
             {
-                AddWatcher(BluetoothDevice.GetDeviceSelectorFromPairingState(true), "Classic", "Paired list");
-                AddWatcher(BluetoothDevice.GetDeviceSelectorFromPairingState(false), "Classic", "Discovery");
-                AddWatcher(BluetoothLEDevice.GetDeviceSelectorFromPairingState(true), "LE", "Paired list");
-                AddWatcher(BluetoothLEDevice.GetDeviceSelectorFromPairingState(false), "LE", "Discovery");
-                StartAdvWatcher();
+                lock (_sync)
+                {
+                    if (_disposed) return;
+                    StopLocked();
+                    AddWatcherLocked(BluetoothDevice.GetDeviceSelectorFromPairingState(true), "Classic", "Paired list");
+                    AddWatcherLocked(BluetoothDevice.GetDeviceSelectorFromPairingState(false), "Classic", "Discovery");
+                    AddWatcherLocked(BluetoothLEDevice.GetDeviceSelectorFromPairingState(true), "LE", "Paired list");
+                    AddWatcherLocked(BluetoothLEDevice.GetDeviceSelectorFromPairingState(false), "LE", "Discovery");
+                    StartAdvWatcherLocked();
+                }
             }
 
             public void Restart()
             {
-                Stop();
-                if (!_disposed) Start();
+                lock (_sync)
+                {
+                    StopLocked();
+                    if (!_disposed)
+                    {
+                        AddWatcherLocked(BluetoothDevice.GetDeviceSelectorFromPairingState(true), "Classic", "Paired list");
+                        AddWatcherLocked(BluetoothDevice.GetDeviceSelectorFromPairingState(false), "Classic", "Discovery");
+                        AddWatcherLocked(BluetoothLEDevice.GetDeviceSelectorFromPairingState(true), "LE", "Paired list");
+                        AddWatcherLocked(BluetoothLEDevice.GetDeviceSelectorFromPairingState(false), "LE", "Discovery");
+                        StartAdvWatcherLocked();
+                    }
+                }
             }
 
-            private void AddWatcher(string selector, string kind, string source)
+            private void AddWatcherLocked(string selector, string kind, string source)
             {
                 try
                 {
                     var watcher = DeviceInformation.CreateWatcher(selector);
                     int seenCount = 0;
-                    watcher.Added += (s, info) =>
+
+                    TypedEventHandler<DeviceWatcher, DeviceInformation> onAdded = (s, info) =>
                     {
                         if (_disposed) return;
                         try
@@ -615,24 +733,47 @@ namespace GrouvyaDesktop.Services
                         }
                         catch (Exception ex) { LogBt($"Watcher Added ({kind}/{source}) failed: {ex.Message}"); }
                     };
-                    watcher.Updated += (s, update) =>
+                    TypedEventHandler<DeviceWatcher, DeviceInformationUpdate> onUpdated = (s, update) =>
                     {
                         if (_disposed) return;
                         _ = RefreshOneAsync(update.Id, kind, source);
                     };
-                    watcher.Removed += (s, update) => { if (!_disposed) DeviceGone?.Invoke(update.Id); };
-                    watcher.EnumerationCompleted += (s, e) =>
+                    TypedEventHandler<DeviceWatcher, DeviceInformationUpdate> onRemoved = (s, update) =>
+                    {
+                        if (!_disposed) DeviceGone?.Invoke(update.Id);
+                    };
+                    TypedEventHandler<DeviceWatcher, object> onEnumCompleted = (s, e) =>
                     {
                         LogBt($"Watcher {kind}/{source}: enumeration completed, Status={s.Status}, {seenCount} device(s) seen.");
                         if (!_disposed) EnumerationDone?.Invoke();
                     };
-                    watcher.Stopped += (s, e) =>
+                    TypedEventHandler<DeviceWatcher, object> onStopped = (s, e) =>
                     {
                         LogBt($"Watcher {kind}/{source}: stopped, Status={s.Status}.");
                         if (!_disposed && s.Status == DeviceWatcherStatus.Aborted)
                             AccessIssue?.Invoke($"The {kind} device watcher stopped abnormally (Status=Aborted).");
                     };
-                    _watchers.Add(watcher);
+
+                    watcher.Added += onAdded;
+                    watcher.Updated += onUpdated;
+                    watcher.Removed += onRemoved;
+                    watcher.EnumerationCompleted += onEnumCompleted;
+                    watcher.Stopped += onStopped;
+
+                    void Detach()
+                    {
+                        try
+                        {
+                            watcher.Added -= onAdded;
+                            watcher.Updated -= onUpdated;
+                            watcher.Removed -= onRemoved;
+                            watcher.EnumerationCompleted -= onEnumCompleted;
+                            watcher.Stopped -= onStopped;
+                        }
+                        catch { }
+                    }
+
+                    _watchers.Add((watcher, Detach));
                     watcher.Start();
                     LogBt($"Watcher {kind}/{source}: started.");
                 }
@@ -644,12 +785,12 @@ namespace GrouvyaDesktop.Services
                 }
             }
 
-            private void StartAdvWatcher()
+            private void StartAdvWatcherLocked()
             {
                 try
                 {
                     var adv = new BluetoothLEAdvertisementWatcher { ScanningMode = BluetoothLEScanningMode.Active };
-                    adv.Received += (s, args) =>
+                    TypedEventHandler<BluetoothLEAdvertisementWatcher, BluetoothLEAdvertisementReceivedEventArgs> onReceived = (s, args) =>
                     {
                         if (_disposed) return;
                         try
@@ -660,13 +801,24 @@ namespace GrouvyaDesktop.Services
                         }
                         catch (Exception ex) { LogBt($"AdvWatcher Received failed: {ex.Message}"); }
                     };
-                    adv.Stopped += (s, args) =>
+                    TypedEventHandler<BluetoothLEAdvertisementWatcher, BluetoothLEAdvertisementWatcherStoppedEventArgs> onStopped = (s, args) =>
                     {
                         LogBt($"LE advertisement watcher stopped: error {args?.Error}.");
                         if (!_disposed && args?.Error is BluetoothError.DisabledByPolicy or BluetoothError.DisabledByUser)
                             AccessIssue?.Invoke($"The LE advertisement watcher was stopped ({args.Error}).");
                     };
+                    adv.Received += onReceived;
+                    adv.Stopped += onStopped;
                     _advWatcher = adv;
+                    _detachAdv = () =>
+                    {
+                        try
+                        {
+                            adv.Received -= onReceived;
+                            adv.Stopped -= onStopped;
+                        }
+                        catch { }
+                    };
                     adv.Start();
                     LogBt("LE advertisement watcher started (active scanning).");
                 }
@@ -699,12 +851,24 @@ namespace GrouvyaDesktop.Services
 
             public void Stop()
             {
-                foreach (var watcher in _watchers)
+                lock (_sync)
                 {
+                    StopLocked();
+                }
+            }
+
+            private void StopLocked()
+            {
+                foreach (var (watcher, detach) in _watchers)
+                {
+                    detach();
                     try { if (watcher.Status is DeviceWatcherStatus.Started or DeviceWatcherStatus.EnumerationCompleted) watcher.Stop(); }
                     catch { }
                 }
                 _watchers.Clear();
+
+                _detachAdv?.Invoke();
+                _detachAdv = null;
                 try { _advWatcher?.Stop(); } catch { }
                 _advWatcher = null;
             }

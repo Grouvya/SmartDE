@@ -85,6 +85,7 @@ namespace GrouvyaDesktop.Views
             _originalStyle = GetWindowLong(targetHwnd, GWL_STYLE);
 
             InitializeComponent();
+            ContentAwareWindowHelper.Attach(this);
             ApplyTheme();
             ThemeEngine.ThemeChanged += OnThemeChanged;
 
@@ -94,23 +95,20 @@ namespace GrouvyaDesktop.Views
             SetWindowPos(targetHwnd, IntPtr.Zero, 0, 0, 0, 0,
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
 
-            // Size & position host around target's initial bounds
-            if (GetWindowRect(targetHwnd, out RECT r))
-            {
-                var dpi = GetDpiScale();
-                double w = Math.Max(420, (r.Right - r.Left) / dpi.X + 4);
-                double h = Math.Max(300, (r.Bottom - r.Top) / dpi.Y + 42);
-                Width = w;
-                Height = h;
-                Left = Math.Max(0, r.Left / dpi.X - 2);
-                Top = Math.Max(38, r.Top / dpi.Y - 38);
-            }
-
             UpdateTitleFromTarget();
 
             SourceInitialized += (_, _) =>
             {
                 _hostHwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+                // Size & position host AFTER SourceInitialized so monitor DPI is accurate and secondary monitors work.
+                if (GetWindowRect(targetHwnd, out RECT r))
+                {
+                    var dpi = GetDpiScale();
+                    Width = Math.Max(420, (r.Right - r.Left) / dpi.X + 4);
+                    Height = Math.Max(300, (r.Bottom - r.Top) / dpi.Y + 42);
+                    Left = r.Left / dpi.X - 2;
+                    Top = r.Top / dpi.Y - 38;
+                }
                 SyncTargetBounds();
             };
             LocationChanged += (_, _) => SyncTargetBounds();
@@ -147,9 +145,10 @@ namespace GrouvyaDesktop.Views
             OuterBorder.CornerRadius = new CornerRadius(classic ? 2 : 12);
             OuterBorder.BorderThickness = new Thickness(classic ? 2 : 1.5);
             OuterBorder.BorderBrush = ThemeEngine.BorderBrush;
+            OuterBorder.Background = ThemeEngine.BgBrush;
 
             TitleBarBorder.CornerRadius = new CornerRadius(classic ? 0 : 11, classic ? 0 : 11, 0, 0);
-            TitleBarBorder.Background = ThemeEngine.SurfaceBrush;
+            TitleBarBorder.Background = ThemeEngine.BlendedBgBrush;
 
             BadgeBorder.Background = ThemeEngine.AccentBrush;
             TxtBadge.Foreground = ThemeEngine.ContrastOnAccentBrush;
@@ -275,6 +274,11 @@ namespace GrouvyaDesktop.Views
                 return;
             }
 
+            // Closing the Smart DE host must restore the RAIL window before
+            // asking the Linux app to close. Otherwise a target that ignores
+            // WM_CLOSE (or takes time to process it) is left borderless and
+            // clipped after its host has already disappeared.
+            RestoreAndDetach(closeWindow: false);
             if (IsWindow(TargetHwnd))
                 PostMessage(TargetHwnd, WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
         }

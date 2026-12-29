@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Concurrent;
 using System.Drawing;
+using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -12,7 +14,59 @@ namespace GrouvyaDesktop.Services
 {
     public static class IconHelper
     {
-        private static readonly ConcurrentDictionary<string, ImageSource?> Cache = new(StringComparer.OrdinalIgnoreCase);
+        private sealed class CachedIcon
+        {
+            public CachedIcon(ImageSource? icon, long accessOrder)
+            {
+                Icon = icon;
+                AccessOrder = accessOrder;
+                StoredUtcTicks = DateTime.UtcNow.Ticks;
+            }
+
+            public ImageSource? Icon { get; }
+            public long AccessOrder;
+            public long StoredUtcTicks { get; }
+        }
+
+        private const int MaximumCachedIcons = 512;
+        private const int MaximumWindowCachedIcons = 128;
+        private static long _cacheAccessOrder;
+        private static readonly ConcurrentDictionary<string, CachedIcon> Cache = new(StringComparer.OrdinalIgnoreCase);
+        private static readonly ConcurrentDictionary<string, CachedIcon> WindowIconCache = new(StringComparer.OrdinalIgnoreCase);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsWindow(IntPtr hWnd);
+
+        private static bool TryGetCachedIcon(string key, out ImageSource? icon)
+        {
+            if (Cache.TryGetValue(key, out var entry))
+            {
+                if (entry.Icon == null && DateTime.UtcNow.Ticks - entry.StoredUtcTicks > TimeSpan.FromSeconds(15).Ticks)
+                {
+                    Cache.TryRemove(key, out _);
+                    icon = null;
+                    return false;
+                }
+                Interlocked.Exchange(ref entry.AccessOrder, Interlocked.Increment(ref _cacheAccessOrder));
+                icon = entry.Icon;
+                return true;
+            }
+            icon = null;
+            return false;
+        }
+
+        private static void StoreCachedIcon(string key, ImageSource? icon)
+        {
+            Cache[key] = new CachedIcon(icon, Interlocked.Increment(ref _cacheAccessOrder));
+            int excess = Cache.Count - MaximumCachedIcons;
+            if (excess <= 0) return;
+
+            // Keep the hot working set and evict only the least recently used
+            // entries. The previous all-or-nothing clear made every icon cold
+            // as soon as a large app catalog crossed its threshold.
+            foreach (var stale in Cache.OrderBy(pair => Volatile.Read(ref pair.Value.AccessOrder)).Take(excess))
+                Cache.TryRemove(stale.Key, out _);
+        }
 
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
         private struct SHFILEINFO
@@ -32,19 +86,23 @@ namespace GrouvyaDesktop.Services
         [DllImport("shell32.dll", EntryPoint = "#727")]
         private static extern int SHGetImageList(int iImageList, ref Guid riid, out IImageList ppv);
 
+        [DllImport("shell32.dll", EntryPoint = "SHDefExtractIconW", CharSet = CharSet.Unicode)]
+        private static extern int SHDefExtractIcon(string pszIconFile, int iIndex, uint uFlags,
+            out IntPtr phiconLarge, out IntPtr phiconSmall, uint nIconSize);
+
         [ComImport]
         [Guid("46EB5926-582E-4017-9FDF-E8998DAA0950")]
         [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         private interface IImageList
         {
-            int Add(IntPtr hbmImage, IntPtr hbmMask, ref int pi);
-            int ReplaceIcon(int i, IntPtr hicon, ref int pi);
-            int SetOverlayImage(int iImage, int iOverlay);
-            int Replace(int i, IntPtr hbmImage, IntPtr hbmMask);
-            int AddMasked(IntPtr hbmImage, int crMask, ref int pi);
-            int Draw(IntPtr pimldp);
-            int Remove(int i);
-            int GetIcon(int i, int flags, out IntPtr picon);
+            [PreserveSig] int Add(IntPtr hbmImage, IntPtr hbmMask, ref int pi);
+            [PreserveSig] int ReplaceIcon(int i, IntPtr hicon, ref int pi);
+            [PreserveSig] int SetOverlayImage(int iImage, int iOverlay);
+            [PreserveSig] int Replace(int i, IntPtr hbmImage, IntPtr hbmMask);
+            [PreserveSig] int AddMasked(IntPtr hbmImage, int crMask, ref int pi);
+            [PreserveSig] int Draw(IntPtr pimldp);
+            [PreserveSig] int Remove(int i);
+            [PreserveSig] int GetIcon(int i, int flags, out IntPtr picon);
         }
 
         private const uint SHGFI_ICON = 0x100;
@@ -74,12 +132,40 @@ namespace GrouvyaDesktop.Services
         public static ImageSource? GetIconForPath(string path, bool isDirectory = false)
         {
             if (string.IsNullOrWhiteSpace(path)) return null;
+            if (path.StartsWith("smartde://", StringComparison.OrdinalIgnoreCase))
+            {
+                if (path.Equals("smartde://emoji-folder-icon", StringComparison.OrdinalIgnoreCase))
+                    return ColorfulIconHelper.GetEmojiFolderLogo();
+                if (path.Equals("smartde://flipper-login", StringComparison.OrdinalIgnoreCase))
+                    return ColorfulIconHelper.GetFlipperLogo();
+                if (path.Equals("smartde://anivia-light", StringComparison.OrdinalIgnoreCase))
+                    return ColorfulIconHelper.GetAniviaLightLogo();
+                if (path.Equals("smartde://hardware-info", StringComparison.OrdinalIgnoreCase))
+                    return ColorfulIconHelper.GetHardwareInfoLogo();
+                if (path.Equals("smartde://batch-rename", StringComparison.OrdinalIgnoreCase))
+                    return ColorfulIconHelper.GetIcon("batchrename");
+                if (path.Equals("smartde://command-palette", StringComparison.OrdinalIgnoreCase))
+                    return ColorfulIconHelper.GetIcon("commandpalette");
+                if (path.Equals("smartde://run-dialog", StringComparison.OrdinalIgnoreCase))
+                    return ColorfulIconHelper.GetIcon("terminal");
+                return ColorfulIconHelper.GetAppLogo();
+            }
+            string? customFolderIconPath = null;
+            int customFolderIconIndex = 0;
             string cacheKey = (isDirectory ? "DIR:" : "FILE:") + path;
-            if (Cache.TryGetValue(cacheKey, out var cached)) return cached;
+            if (isDirectory)
+            {
+                string descriptor = ResolveDesktopIniIcon(path, out customFolderIconPath, out customFolderIconIndex);
+                cacheKey += ":desktop.ini:" + descriptor;
+            }
+            if (TryGetCachedIcon(cacheKey, out var cached)) return cached;
 
             ImageSource? result = null;
             try
             {
+                if (isDirectory && !string.IsNullOrWhiteSpace(customFolderIconPath))
+                    result = ExtractIconResource(customFolderIconPath, customFolderIconIndex);
+
                 if (path.Equals("ms-settings:", StringComparison.OrdinalIgnoreCase))
                 {
                     path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "System32", "SystemSettingsAdminFlows.exe");
@@ -98,62 +184,205 @@ namespace GrouvyaDesktop.Services
                     else if (File.Exists(win)) path = win;
                 }
 
-                var shinfo = new SHFILEINFO();
-                uint attrs = 0;
-                uint attrFlag = 0;
-                if (!File.Exists(path) && !Directory.Exists(path))
+                if (result == null)
                 {
-                    attrFlag = SHGFI_USEFILEATTRIBUTES;
-                    attrs = isDirectory ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_NORMAL;
-                }
-
-                // Try high-resolution 48x48 / 256x256 system image list first
-                IntPtr hSys = SHGetFileInfo(path, attrs, ref shinfo, (uint)Marshal.SizeOf(shinfo), SHGFI_SYSICONINDEX | attrFlag);
-                if (hSys != IntPtr.Zero)
-                {
-                    Guid iid = new("46EB5926-582E-4017-9FDF-E8998DAA0950");
-                    foreach (int shil in new[] { SHIL_EXTRALARGE, SHIL_JUMBO })
+                    var shinfo = new SHFILEINFO();
+                    uint attrs = 0;
+                    uint attrFlag = 0;
+                    if (!File.Exists(path) && !Directory.Exists(path))
                     {
-                        if (SHGetImageList(shil, ref iid, out var imgList) == 0 && imgList != null)
+                        attrFlag = SHGFI_USEFILEATTRIBUTES;
+                        attrs = isDirectory ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_NORMAL;
+                    }
+
+                    // Try high-resolution 48x48 / 256x256 system image list first
+                    IntPtr hSys = SHGetFileInfo(path, attrs, ref shinfo, (uint)Marshal.SizeOf(shinfo), SHGFI_SYSICONINDEX | attrFlag);
+                    if (hSys != IntPtr.Zero)
+                    {
+                        Guid iid = new("46EB5926-582E-4017-9FDF-E8998DAA0950");
+                        foreach (int shil in new[] { SHIL_EXTRALARGE, SHIL_JUMBO })
                         {
-                            try
+                            if (SHGetImageList(shil, ref iid, out var imgList) == 0 && imgList != null)
                             {
-                                if (imgList.GetIcon(shinfo.iIcon, 0x0001 /* ILD_TRANSPARENT */, out IntPtr hHighIcon) == 0 && hHighIcon != IntPtr.Zero)
+                                try
                                 {
-                                    result = FromHIcon(hHighIcon);
-                                    DestroyIcon(hHighIcon);
-                                    if (result != null) break;
+                                    if (imgList.GetIcon(shinfo.iIcon, 0x0001 /* ILD_TRANSPARENT */, out IntPtr hHighIcon) == 0 && hHighIcon != IntPtr.Zero)
+                                    {
+                                        result = FromHIcon(hHighIcon);
+                                        DestroyIcon(hHighIcon);
+                                        if (result != null) break;
+                                    }
                                 }
-                            }
-                            finally
-                            {
-                                try { Marshal.ReleaseComObject(imgList); } catch { }
+                                finally
+                                {
+                                    try { Marshal.ReleaseComObject(imgList); } catch { }
+                                }
                             }
                         }
                     }
-                }
 
-                if (result == null)
-                {
-                    IntPtr hImg = SHGetFileInfo(path, attrs, ref shinfo, (uint)Marshal.SizeOf(shinfo), SHGFI_ICON | SHGFI_LARGEICON | attrFlag);
-                    if (hImg != IntPtr.Zero && shinfo.hIcon != IntPtr.Zero)
+                    if (result == null)
                     {
-                        result = FromHIcon(shinfo.hIcon);
-                        DestroyIcon(shinfo.hIcon);
+                        IntPtr hImg = SHGetFileInfo(path, attrs, ref shinfo, (uint)Marshal.SizeOf(shinfo), SHGFI_ICON | SHGFI_LARGEICON | attrFlag);
+                        if (hImg != IntPtr.Zero && shinfo.hIcon != IntPtr.Zero)
+                        {
+                            result = FromHIcon(shinfo.hIcon);
+                            DestroyIcon(shinfo.hIcon);
+                        }
                     }
                 }
             }
             catch { }
 
-            Cache[cacheKey] = result;
+            if (IsFullyTransparent(result)) result = null;
+            StoreCachedIcon(cacheKey, result);
             return result;
+        }
+
+        /// <summary>Returns an icon explicitly assigned to a folder in its desktop.ini file.</summary>
+        public static ImageSource? GetDesktopIniFolderIcon(string folderPath)
+        {
+            if (string.IsNullOrWhiteSpace(folderPath)) return null;
+            string descriptor = ResolveDesktopIniIcon(folderPath, out string? iconPath, out int iconIndex);
+            if (string.IsNullOrWhiteSpace(iconPath)) return null;
+
+            string cacheKey = $"DESKTOPINI:{folderPath}:{descriptor}";
+            if (TryGetCachedIcon(cacheKey, out var cached)) return cached;
+            var icon = ExtractIconResource(iconPath, iconIndex);
+            StoreCachedIcon(cacheKey, icon);
+            return icon;
+        }
+
+        private static string ResolveDesktopIniIcon(string folderPath, out string? iconPath, out int iconIndex)
+        {
+            iconPath = null;
+            iconIndex = 0;
+            try
+            {
+                string folder = Path.GetFullPath(folderPath);
+                string iniPath = Path.Combine(folder, "desktop.ini");
+                if (!File.Exists(iniPath)) return "missing";
+                var iniInfo = new FileInfo(iniPath);
+                if (iniInfo.Length > 1024 * 1024) return $"oversized:{iniInfo.LastWriteTimeUtc.Ticks}:{iniInfo.Length}";
+                string iniText = DecodeDesktopIni(File.ReadAllBytes(iniPath));
+
+                var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                bool inShellClassInfo = false;
+                foreach (string rawLine in iniText.Split(new[] { "\r\n", "\n", "\r" }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    string line = rawLine.Trim();
+                    if (line.Length == 0 || line[0] is ';' or '#') continue;
+                    if (line[0] == '[' && line[^1] == ']')
+                    {
+                        inShellClassInfo = line[1..^1].Trim().Equals(".ShellClassInfo", StringComparison.OrdinalIgnoreCase);
+                        continue;
+                    }
+                    if (!inShellClassInfo) continue;
+                    int equals = line.IndexOf('=');
+                    if (equals <= 0) continue;
+                    values[line[..equals].Trim()] = line[(equals + 1)..].Trim();
+                }
+
+                string location = values.TryGetValue("IconResource", out string? resource) ? resource : "";
+                if (!string.IsNullOrWhiteSpace(location))
+                {
+                    location = location.Trim().Trim('"');
+                    int comma = location.LastIndexOf(',');
+                    if (comma > 0 && int.TryParse(location[(comma + 1)..].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed))
+                    {
+                        iconIndex = parsed;
+                        location = location[..comma].Trim().Trim('"');
+                    }
+                }
+                else if (values.TryGetValue("IconFile", out string? iconFile))
+                {
+                    location = iconFile.Trim().Trim('"');
+                    if (values.TryGetValue("IconIndex", out string? indexText))
+                        int.TryParse(indexText.Trim().Trim('"'), NumberStyles.Integer, CultureInfo.InvariantCulture, out iconIndex);
+                }
+
+                if (string.IsNullOrWhiteSpace(location))
+                    return $"{iniInfo.LastWriteTimeUtc.Ticks}:none";
+
+                if (location.StartsWith('@')) location = location[1..];
+                location = Environment.ExpandEnvironmentVariables(location);
+                if (!Path.IsPathRooted(location)) location = Path.Combine(folder, location);
+                location = Path.GetFullPath(location);
+                iconPath = location;
+
+                string fileStamp = File.Exists(location)
+                    ? $"{new FileInfo(location).LastWriteTimeUtc.Ticks}:{new FileInfo(location).Length}"
+                    : "missing-icon-file";
+                return $"{iniInfo.LastWriteTimeUtc.Ticks}:{location}:{iconIndex}:{fileStamp}";
+            }
+            catch
+            {
+                return "unreadable";
+            }
+        }
+
+        private static string DecodeDesktopIni(byte[] bytes)
+        {
+            if (bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE)
+                return Encoding.Unicode.GetString(bytes, 2, bytes.Length - 2);
+            if (bytes.Length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF)
+                return Encoding.BigEndianUnicode.GetString(bytes, 2, bytes.Length - 2);
+            if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
+                return Encoding.UTF8.GetString(bytes, 3, bytes.Length - 3);
+
+            int nulOdd = 0;
+            int sample = Math.Min(bytes.Length, 64);
+            for (int i = 1; i < sample; i += 2)
+                if (bytes[i] == 0) nulOdd++;
+            if (sample >= 8 && nulOdd >= sample / 4)
+                return Encoding.Unicode.GetString(bytes);
+
+            try { return new UTF8Encoding(false, true).GetString(bytes); }
+            catch (DecoderFallbackException)
+            {
+                Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+                return Encoding.GetEncoding(CultureInfo.CurrentCulture.TextInfo.ANSICodePage).GetString(bytes);
+            }
+        }
+
+        private static ImageSource? ExtractIconResource(string iconPath, int iconIndex)
+        {
+            IntPtr large = IntPtr.Zero;
+            IntPtr small = IntPtr.Zero;
+            try
+            {
+                SHDefExtractIcon(iconPath, iconIndex, 0, out large, out small, (uint)(96 | (32 << 16)));
+                ImageSource? icon = large != IntPtr.Zero ? FromHIcon(large) : null;
+                return IsFullyTransparent(icon) ? null : icon;
+            }
+            catch
+            {
+                return null;
+            }
+            finally
+            {
+                if (large != IntPtr.Zero) DestroyIcon(large);
+                if (small != IntPtr.Zero) DestroyIcon(small);
+            }
         }
 
         public static ImageSource? GetWindowIcon(IntPtr hwnd, string? fallbackExePath = null)
         {
-            string cacheKey = $"HWND:{hwnd}";
-            if (Cache.TryGetValue(cacheKey, out var cached) && cached != null)
-                return cached;
+            if (hwnd == IntPtr.Zero || !IsWindow(hwnd))
+                return !string.IsNullOrWhiteSpace(fallbackExePath) ? GetIconForPath(fallbackExePath) : null;
+
+            string cacheKey = $"HWND:{hwnd}:{fallbackExePath ?? ""}";
+            if (WindowIconCache.TryGetValue(cacheKey, out var entry))
+            {
+                long ageTicks = DateTime.UtcNow.Ticks - entry.StoredUtcTicks;
+                long ttlTicks = entry.Icon == null ? TimeSpan.FromSeconds(15).Ticks : TimeSpan.FromMinutes(2).Ticks;
+                if (ageTicks <= ttlTicks)
+                {
+                    Interlocked.Exchange(ref entry.AccessOrder, Interlocked.Increment(ref _cacheAccessOrder));
+                    return entry.Icon;
+                }
+                WindowIconCache.TryRemove(cacheKey, out _);
+            }
 
             ImageSource? icon = null;
             try
@@ -172,7 +401,11 @@ namespace GrouvyaDesktop.Services
                         hIcon = IntPtr.Size == 8 ? GetClassLongPtr64(hwnd, -14 /* GCLP_HICON */) : (IntPtr)GetClassLong32(hwnd, -14);
 
                     if (hIcon != IntPtr.Zero)
-                        icon = FromHIcon(hIcon);
+                    {
+                        var extracted = FromHIcon(hIcon);
+                        if (!IsFullyTransparent(extracted))
+                            icon = extracted;
+                    }
                 }
             }
             catch { }
@@ -180,12 +413,31 @@ namespace GrouvyaDesktop.Services
             if (icon == null && !string.IsNullOrWhiteSpace(fallbackExePath))
                 icon = GetIconForPath(fallbackExePath);
 
-            if (icon != null)
-            {
-                if (Cache.Count > 300) Cache.Clear();
-                Cache[cacheKey] = icon;
-            }
+            StoreWindowCachedIcon(cacheKey, icon);
             return icon;
+        }
+
+        private static void StoreWindowCachedIcon(string key, ImageSource? icon)
+        {
+            WindowIconCache[key] = new CachedIcon(icon, Interlocked.Increment(ref _cacheAccessOrder));
+            if (WindowIconCache.Count <= MaximumWindowCachedIcons) return;
+
+            // Prune closed windows first before LRU eviction.
+            foreach (var pair in WindowIconCache)
+            {
+                int sep1 = pair.Key.IndexOf(':');
+                int sep2 = sep1 >= 0 ? pair.Key.IndexOf(':', sep1 + 1) : -1;
+                if (sep2 > sep1 + 1 && long.TryParse(pair.Key.AsSpan(sep1 + 1, sep2 - sep1 - 1), out long rawHwnd))
+                {
+                    if (!IsWindow(new IntPtr(rawHwnd)))
+                        WindowIconCache.TryRemove(pair.Key, out _);
+                }
+            }
+
+            int excess = WindowIconCache.Count - MaximumWindowCachedIcons;
+            if (excess <= 0) return;
+            foreach (var stale in WindowIconCache.OrderBy(pair => Volatile.Read(ref pair.Value.AccessOrder)).Take(excess))
+                WindowIconCache.TryRemove(stale.Key, out _);
         }
 
         private static ImageSource? FromHIcon(IntPtr hIcon)
@@ -205,8 +457,34 @@ namespace GrouvyaDesktop.Services
             }
         }
 
+        private static bool IsFullyTransparent(ImageSource? source)
+        {
+            if (source is not BitmapSource bitmap || bitmap.PixelWidth <= 0 || bitmap.PixelHeight <= 0 ||
+                bitmap.PixelWidth > 1024 || bitmap.PixelHeight > 1024)
+                return false;
+
+            try
+            {
+                BitmapSource bgra = bitmap.Format == PixelFormats.Bgra32
+                    ? bitmap
+                    : new FormatConvertedBitmap(bitmap, PixelFormats.Bgra32, null, 0);
+                int stride = checked(bgra.PixelWidth * 4);
+                var pixels = new byte[checked(stride * bgra.PixelHeight)];
+                bgra.CopyPixels(pixels, stride, 0);
+                for (int i = 3; i < pixels.Length; i += 4)
+                    if (pixels[i] != 0) return false;
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         public static (string TargetPath, string Arguments) ResolveShortcut(string lnkPath)
         {
+            object? shell = null;
+            object? shortcut = null;
             try
             {
                 if (!lnkPath.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
@@ -214,23 +492,63 @@ namespace GrouvyaDesktop.Services
 
                 Type? shellType = Type.GetTypeFromProgID("WScript.Shell");
                 if (shellType == null) return (lnkPath, "");
-                dynamic? shell = Activator.CreateInstance(shellType);
+                shell = Activator.CreateInstance(shellType);
                 if (shell == null) return (lnkPath, "");
-                dynamic shortcut = shell.CreateShortcut(lnkPath);
-                string target = shortcut.TargetPath ?? lnkPath;
-                string args = shortcut.Arguments ?? "";
-                Marshal.FinalReleaseComObject(shortcut);
-                Marshal.FinalReleaseComObject(shell);
+                dynamic dynShell = shell;
+                dynamic dynShortcut = dynShell.CreateShortcut(lnkPath);
+                shortcut = dynShortcut;
+                string target = dynShortcut.TargetPath ?? lnkPath;
+                string args = dynShortcut.Arguments ?? "";
                 return (string.IsNullOrWhiteSpace(target) ? lnkPath : target, args);
             }
             catch
             {
                 return (lnkPath, "");
             }
+            finally
+            {
+                if (shortcut != null) try { Marshal.FinalReleaseComObject(shortcut); } catch { }
+                if (shell != null) try { Marshal.FinalReleaseComObject(shell); } catch { }
+            }
+        }
+
+        private static string QuoteWindowsCmdArg(string value)
+        {
+            var sb = new System.Text.StringBuilder(value.Length + 4);
+            sb.Append('"');
+            int backslashes = 0;
+            foreach (char c in value)
+            {
+                if (c is '\r' or '\n' or '\0') continue;
+                if (c == '\\')
+                {
+                    backslashes++;
+                }
+                else if (c == '"')
+                {
+                    sb.Append('\\', backslashes * 2 + 1);
+                    sb.Append('"');
+                    backslashes = 0;
+                }
+                else
+                {
+                    if (backslashes > 0)
+                    {
+                        sb.Append('\\', backslashes);
+                        backslashes = 0;
+                    }
+                    sb.Append(c);
+                }
+            }
+            if (backslashes > 0) sb.Append('\\', backslashes * 2);
+            sb.Append('"');
+            return sb.ToString();
         }
 
         public static bool CreateDesktopShortcut(string name, string targetPath, string arguments = "")
         {
+            object? shell = null;
+            object? shortcut = null;
             try
             {
                 string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
@@ -246,38 +564,54 @@ namespace GrouvyaDesktop.Services
 
                 Type? shellType = Type.GetTypeFromProgID("WScript.Shell");
                 if (shellType == null) return false;
-                dynamic? shell = Activator.CreateInstance(shellType);
+                shell = Activator.CreateInstance(shellType);
                 if (shell == null) return false;
-                dynamic shortcut = shell.CreateShortcut(lnkFile);
+                dynamic dynShell = shell;
+                dynamic dynShortcut = dynShell.CreateShortcut(lnkFile);
+                shortcut = dynShortcut;
                 if (targetPath.StartsWith("wsl-app://", StringComparison.OrdinalIgnoreCase) ||
                     targetPath.StartsWith("wsl-term://", StringComparison.OrdinalIgnoreCase))
                 {
                     bool isTerm = targetPath.StartsWith("wsl-term://", StringComparison.OrdinalIgnoreCase);
                     string rest = targetPath.Substring(isTerm ? "wsl-term://".Length : "wsl-app://".Length);
                     int slash = rest.IndexOf('/');
-                    string distro = slash > 0 ? rest.Substring(0, slash) : rest;
-                    string exec = slash > 0 ? rest.Substring(slash + 1) : "bash";
-                    shortcut.TargetPath = WslService.GetWslExePath();
-                    shortcut.Arguments = isTerm
-                        ? $"-d {distro} --cd ~ -- bash -lc \"{exec}; exec bash\""
-                        : $"-d {distro} --cd ~ -- bash -lc \"if command -v smartde-wsl-connector >/dev/null 2>&1; then exec smartde-wsl-connector launch {exec}; else exec {exec}; fi\"";
+                    string distro = (slash > 0 ? rest.Substring(0, slash) : rest).Trim();
+                    string exec = (slash > 0 ? rest.Substring(slash + 1) : "bash").Trim();
+                    if (string.IsNullOrWhiteSpace(distro) || distro.StartsWith('-') ||
+                        !System.Text.RegularExpressions.Regex.IsMatch(distro, @"^[a-zA-Z0-9._-]+$"))
+                        return false;
+                    // Strip control characters and forbid shell command chaining / substitution inside desktop Exec values.
+                    exec = new string(exec.Where(c => !char.IsControl(c)).ToArray()).Trim();
+                    if (string.IsNullOrWhiteSpace(exec) ||
+                        exec.IndexOfAny(new[] { ';', '|', '&', '`', '$' }) >= 0)
+                        return false;
+
+                    string bashScript = isTerm
+                        ? $"{exec}; exec bash"
+                        : $"if command -v smartde-wsl-connector >/dev/null 2>&1; then exec smartde-wsl-connector launch {exec}; else exec {exec}; fi";
+
+                    dynShortcut.TargetPath = WslService.GetWslExePath();
+                    dynShortcut.Arguments = $"-d {QuoteWindowsCmdArg(distro)} --cd ~ -- bash -lc {QuoteWindowsCmdArg(bashScript)}";
                 }
                 else
                 {
-                    shortcut.TargetPath = targetPath;
+                    dynShortcut.TargetPath = targetPath;
                     if (!string.IsNullOrWhiteSpace(arguments))
-                        shortcut.Arguments = arguments;
+                        dynShortcut.Arguments = arguments;
                     if (File.Exists(targetPath))
-                        shortcut.WorkingDirectory = Path.GetDirectoryName(targetPath) ?? "";
+                        dynShortcut.WorkingDirectory = Path.GetDirectoryName(targetPath) ?? "";
                 }
-                shortcut.Save();
-                Marshal.FinalReleaseComObject(shortcut);
-                Marshal.FinalReleaseComObject(shell);
+                dynShortcut.Save();
                 return true;
             }
             catch
             {
                 return false;
+            }
+            finally
+            {
+                if (shortcut != null) try { Marshal.FinalReleaseComObject(shortcut); } catch { }
+                if (shell != null) try { Marshal.FinalReleaseComObject(shell); } catch { }
             }
         }
     }

@@ -23,6 +23,10 @@ namespace GrouvyaDesktop.Services
         public static bool IsKeepAwakeActive { get; private set; }
         private static string _prevPlanGuid = "";
         private static bool _prevDnd;
+        private static readonly object _plansLock = new();
+        private static List<PowerPlanInfo> _cachedPlans = new();
+        private static DateTime _plansCachedUtc = DateTime.MinValue;
+        private static int _plansRefreshInFlight;
 
         [System.Runtime.InteropServices.DllImport("kernel32.dll")]
         private static extern uint SetThreadExecutionState(uint esFlags);
@@ -41,44 +45,91 @@ namespace GrouvyaDesktop.Services
 
         public static List<PowerPlanInfo> GetPowerPlans()
         {
-            var list = new List<PowerPlanInfo>();
+            List<PowerPlanInfo> snapshot;
+            bool stale;
+            lock (_plansLock)
+            {
+                snapshot = _cachedPlans.Select(p => new PowerPlanInfo
+                {
+                    Guid = p.Guid,
+                    Name = p.Name,
+                    IsActive = p.IsActive
+                }).ToList();
+                stale = (DateTime.UtcNow - _plansCachedUtc) > TimeSpan.FromMinutes(1);
+            }
+
+            // powercfg can stall while Windows is waking or enumerating policy
+            // managed power schemes. UI callers get the last snapshot instantly;
+            // a worker refreshes it when stale.
+            if (stale && System.Threading.Interlocked.CompareExchange(ref _plansRefreshInFlight, 1, 0) == 0)
+                _ = System.Threading.Tasks.Task.Run(RefreshPowerPlansCore);
+            return snapshot;
+        }
+
+        public static void RefreshPowerPlans()
+        {
+            if (System.Threading.Interlocked.CompareExchange(ref _plansRefreshInFlight, 1, 0) == 0)
+                _ = System.Threading.Tasks.Task.Run(RefreshPowerPlansCore);
+        }
+
+        private static void RefreshPowerPlansCore()
+        {
             try
             {
                 var psi = new ProcessStartInfo("powercfg.exe", "/list")
                 {
                     RedirectStandardOutput = true,
+                    RedirectStandardError = true,
                     UseShellExecute = false,
                     CreateNoWindow = true
                 };
                 using var p = Process.Start(psi);
-                if (p == null) return list;
-                string output = p.StandardOutput.ReadToEnd();
-                p.WaitForExit(1500);
-
-                foreach (Match m in PlanRegex.Matches(output))
+                if (p == null) return;
+                // Drain stdout/stderr asynchronously BEFORE WaitForExit to prevent pipe-buffer deadlocks.
+                var outTask = p.StandardOutput.ReadToEndAsync();
+                _ = p.StandardError.ReadToEndAsync();
+                if (!p.WaitForExit(1500))
                 {
-                    list.Add(new PowerPlanInfo
-                    {
-                        Guid = m.Groups[1].Value,
-                        Name = m.Groups[2].Value.Trim(),
-                        IsActive = m.Groups[3].Value == "*"
-                    });
+                    try { p.Kill(entireProcessTree: true); } catch { }
+                    return;
+                }
+
+                string output = outTask.Wait(500) ? outTask.Result : "";
+                var list = PlanRegex.Matches(output).Cast<Match>().Select(m => new PowerPlanInfo
+                {
+                    Guid = m.Groups[1].Value,
+                    Name = m.Groups[2].Value.Trim(),
+                    IsActive = m.Groups[3].Value == "*"
+                }).ToList();
+                lock (_plansLock)
+                {
+                    _cachedPlans = list;
+                    _plansCachedUtc = DateTime.UtcNow;
                 }
             }
             catch { }
-            return list;
+            finally
+            {
+                System.Threading.Interlocked.Exchange(ref _plansRefreshInFlight, 0);
+            }
         }
 
         public static void SetActivePlan(string guid)
         {
-            if (string.IsNullOrWhiteSpace(guid)) return;
+            if (string.IsNullOrWhiteSpace(guid) || !System.Guid.TryParse(guid, out var parsed)) return;
+            string safeGuid = parsed.ToString("D");
             try
             {
-                using var _ = Process.Start(new ProcessStartInfo("powercfg.exe", $"/setactive {guid}")
+                using var p = Process.Start(new ProcessStartInfo("powercfg.exe", $"/setactive {safeGuid}")
                 {
                     UseShellExecute = false,
                     CreateNoWindow = true
                 });
+                lock (_plansLock)
+                {
+                    foreach (var plan in _cachedPlans)
+                        plan.IsActive = plan.Guid.Equals(safeGuid, StringComparison.OrdinalIgnoreCase);
+                }
             }
             catch { }
         }
@@ -87,6 +138,13 @@ namespace GrouvyaDesktop.Services
         {
             IsGameModeActive = !IsGameModeActive;
             var plans = GetPowerPlans();
+            if (plans.Count == 0)
+            {
+                // Populate power plans synchronously on first toggle so Game Mode actually
+                // switches plans and captures _prevPlanGuid instead of no-oping.
+                RefreshPowerPlansCore();
+                plans = GetPowerPlans();
+            }
             if (IsGameModeActive)
             {
                 _prevPlanGuid = plans.FirstOrDefault(p => p.IsActive)?.Guid ?? "";

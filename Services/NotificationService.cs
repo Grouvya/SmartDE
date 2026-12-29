@@ -20,6 +20,7 @@ namespace GrouvyaDesktop.Services
         private static readonly List<NotificationItem> _notifications = new();
         private static readonly HashSet<string> _seenSignatures = new();
         private static bool _listenerStarted = false;
+        private static AutomationEventHandler? _uiaWindowOpenedHandler;
         private static System.Windows.Threading.DispatcherTimer? _wslBridgeTimer;
 
         public static void StartWslNotificationBridge()
@@ -33,6 +34,95 @@ namespace GrouvyaDesktop.Services
             _wslBridgeTimer.Start();
         }
 
+        public static void Stop()
+        {
+            try { _wslBridgeTimer?.Stop(); } catch { }
+            _wslBridgeTimer = null;
+            if (_uiaWindowOpenedHandler != null)
+            {
+                try
+                {
+                    Automation.RemoveAutomationEventHandler(
+                        WindowPattern.WindowOpenedEvent,
+                        AutomationElement.RootElement,
+                        _uiaWindowOpenedHandler);
+                }
+                catch { }
+                _uiaWindowOpenedHandler = null;
+                _listenerStarted = false;
+            }
+        }
+
+        private static readonly HashSet<string> BlockedWslOpenExtensions = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ".exe", ".com", ".bat", ".cmd", ".ps1", ".psm1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh",
+            ".msi", ".msp", ".msu", ".scr", ".pif", ".hta", ".cpl", ".msc", ".reg", ".lnk", ".url",
+            ".jar", ".dll", ".ocx", ".sys", ".drv", ".inf", ".appref-ms", ".application", ".gadget", ".chm"
+        };
+
+        private static bool IsSafeWslOpenTarget(string target)
+        {
+            if (string.IsNullOrWhiteSpace(target)) return false;
+            string trimmed = target.Trim();
+
+            if (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri))
+            {
+                if (uri.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase) ||
+                    uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase) ||
+                    uri.Scheme.Equals("mailto", StringComparison.OrdinalIgnoreCase))
+                    return true;
+
+                if (uri.IsFile && !uri.IsUnc)
+                {
+                    trimmed = uri.LocalPath;
+                }
+                else
+                {
+                    return false;
+                }
+            }
+
+            // Reject UNC paths (\\server\share) and non-rooted relative command strings
+            if (trimmed.StartsWith(@"\\", StringComparison.Ordinal) || !Path.IsPathRooted(trimmed))
+                return false;
+
+            if (Directory.Exists(trimmed)) return true;
+            if (!File.Exists(trimmed)) return false;
+
+            string ext = Path.GetExtension(trimmed);
+            if (string.IsNullOrEmpty(ext)) return true;
+            return !BlockedWslOpenExtensions.Contains(ext);
+        }
+
+        private static bool TryConsumeJsonFile(string file, out string json)
+        {
+            json = "";
+            try
+            {
+                json = File.ReadAllText(file);
+                if (string.IsNullOrWhiteSpace(json))
+                {
+                    // Drop empty stale files older than 5s; otherwise retry next tick in case WSL is mid-write
+                    if ((DateTime.UtcNow - File.GetLastWriteTimeUtc(file)).TotalSeconds > 5)
+                        try { File.Delete(file); } catch { }
+                    return false;
+                }
+                using (System.Text.Json.JsonDocument.Parse(json)) { }
+                File.Delete(file);
+                return true;
+            }
+            catch (System.Text.Json.JsonException)
+            {
+                if ((DateTime.UtcNow - File.GetLastWriteTimeUtc(file)).TotalSeconds > 5)
+                    try { File.Delete(file); } catch { }
+                return false;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         private static void PollWslNotifications()
         {
             try
@@ -40,22 +130,22 @@ namespace GrouvyaDesktop.Services
                 string dir = Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
                     "GrouvyaDesktop", "wsl_notifications");
-                if (!Directory.Exists(dir)) return;
-
-                foreach (var file in Directory.EnumerateFiles(dir, "*.json"))
+                if (Directory.Exists(dir))
                 {
-                    try
+                    foreach (var file in Directory.EnumerateFiles(dir, "*.json"))
                     {
-                        string json = File.ReadAllText(file);
-                        File.Delete(file);
-                        using var doc = System.Text.Json.JsonDocument.Parse(json);
-                        var root = doc.RootElement;
-                        string app = root.TryGetProperty("app", out var a) ? a.GetString() ?? "WSL Linux" : "WSL Linux";
-                        string title = root.TryGetProperty("title", out var t) ? t.GetString() ?? "Notification" : "Notification";
-                        string body = root.TryGetProperty("body", out var b) ? b.GetString() ?? "" : "";
-                        AddToast(app, title, body);
+                        if (!TryConsumeJsonFile(file, out string json)) continue;
+                        try
+                        {
+                            using var doc = System.Text.Json.JsonDocument.Parse(json);
+                            var root = doc.RootElement;
+                            string app = root.TryGetProperty("app", out var a) ? a.GetString() ?? "WSL Linux" : "WSL Linux";
+                            string title = root.TryGetProperty("title", out var t) ? t.GetString() ?? "Notification" : "Notification";
+                            string body = root.TryGetProperty("body", out var b) ? b.GetString() ?? "" : "";
+                            AddToast(app, title, body);
+                        }
+                        catch { }
                     }
-                    catch { }
                 }
 
                 string openDir = Path.Combine(
@@ -65,16 +155,17 @@ namespace GrouvyaDesktop.Services
                 {
                     foreach (var file in Directory.EnumerateFiles(openDir, "*.json"))
                     {
+                        if (!TryConsumeJsonFile(file, out string json)) continue;
                         try
                         {
-                            string json = File.ReadAllText(file);
-                            File.Delete(file);
                             using var doc = System.Text.Json.JsonDocument.Parse(json);
                             if (doc.RootElement.TryGetProperty("target", out var t))
                             {
                                 string? target = t.GetString();
-                                if (!string.IsNullOrWhiteSpace(target))
+                                if (!string.IsNullOrWhiteSpace(target) && IsSafeWslOpenTarget(target))
                                     Win32ShellService.Launch(target);
+                                else if (!string.IsNullOrWhiteSpace(target))
+                                    AppLog.Write($"NotificationService: blocked unsafe wsl_open target '{target}'.");
                             }
                         }
                         catch { }
@@ -164,15 +255,21 @@ namespace GrouvyaDesktop.Services
 
                 if (!File.Exists(dbPath)) return;
 
-                string tmp = Path.Combine(Path.GetTempPath(), $"grouvya_wpn_{Environment.ProcessId}.db");
-                using (var src = new FileStream(dbPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
-                using (var dst = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
+                string tmp = Path.Combine(Path.GetTempPath(), $"grouvya_wpn_{Environment.ProcessId}_{Guid.NewGuid():N}.db");
+                byte[] bytes;
+                try
                 {
-                    src.CopyTo(dst);
+                    using (var src = new FileStream(dbPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                    using (var dst = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
+                    {
+                        src.CopyTo(dst);
+                    }
+                    bytes = File.ReadAllBytes(tmp);
                 }
-
-                byte[] bytes = File.ReadAllBytes(tmp);
-                try { File.Delete(tmp); } catch { }
+                finally
+                {
+                    try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+                }
 
                 string rawText = Encoding.UTF8.GetString(bytes);
                 var matches = Regex.Matches(rawText, @"<toast\b[\s\S]{10,4000}?</toast>");
@@ -191,16 +288,22 @@ namespace GrouvyaDesktop.Services
                         string title = texts[0];
                         string body = texts.Count > 1 ? string.Join(" — ", texts.Skip(1)) : "";
                         string sig = $"{title}|{body}";
-                        if (_seenSignatures.Add(sig))
+                        lock (_notifLock)
                         {
-                            _notifications.Add(new NotificationItem
+                            if (_seenSignatures.Count > 1000) _seenSignatures.Clear();
+                            if (_seenSignatures.Add(sig))
                             {
-                                AppName = "Windows Notification",
-                                Title = title,
-                                Body = body,
-                                Timestamp = DateTime.Now
-                            });
-                            added++;
+                                _notifications.Insert(0, new NotificationItem
+                                {
+                                    AppName = "Windows History",
+                                    Title = title,
+                                    Body = body,
+                                    Timestamp = File.GetLastWriteTime(dbPath)
+                                });
+                                if (_notifications.Count > 200)
+                                    _notifications.RemoveRange(200, _notifications.Count - 200);
+                                added++;
+                            }
                         }
                     }
                     catch { }
@@ -208,7 +311,7 @@ namespace GrouvyaDesktop.Services
 
                 if (added > 0)
                 {
-                    UnreadCount = Math.Min(99, _notifications.Count);
+                    // Historical Windows DB items should populate history without inflating unread badge count
                     NotificationsChanged?.Invoke();
                 }
             }
@@ -218,38 +321,37 @@ namespace GrouvyaDesktop.Services
         private static void StartLiveToastListener()
         {
             if (_listenerStarted) return;
-            _listenerStarted = true;
             try
             {
-                Automation.AddAutomationEventHandler(
-                    WindowPattern.WindowOpenedEvent,
-                    AutomationElement.RootElement,
-                    TreeScope.Children,
-                    (sender, _) =>
+                _uiaWindowOpenedHandler = (sender, _) =>
+                {
+                    try
                     {
-                        try
+                        if (sender is not AutomationElement el) return;
+                        string cls = el.Current.ClassName ?? "";
+                        string name = el.Current.Name ?? "";
+                        if (cls == "Windows.UI.Core.CoreWindow" &&
+                            (name.Contains("notification", StringComparison.OrdinalIgnoreCase) ||
+                             name.Contains("toast", StringComparison.OrdinalIgnoreCase)))
                         {
-                            if (sender is not AutomationElement el) return;
-                            string cls = el.Current.ClassName ?? "";
-                            string name = el.Current.Name ?? "";
-                            if (cls == "Windows.UI.Core.CoreWindow" &&
-                                (name.Contains("notification", StringComparison.OrdinalIgnoreCase) ||
-                                 name.Contains("toast", StringComparison.OrdinalIgnoreCase)))
+                            var textEls = el.FindAll(TreeScope.Descendants,
+                                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text));
+                            var lines = new List<string>();
+                            foreach (AutomationElement te in textEls)
                             {
-                                var textEls = el.FindAll(TreeScope.Descendants,
-                                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text));
-                                var lines = new List<string>();
-                                foreach (AutomationElement te in textEls)
-                                {
-                                    string t = te.Current.Name?.Trim() ?? "";
-                                    if (!string.IsNullOrWhiteSpace(t)) lines.Add(t);
-                                }
+                                string t = te.Current.Name?.Trim() ?? "";
+                                if (!string.IsNullOrWhiteSpace(t)) lines.Add(t);
+                            }
 
-                                if (lines.Count > 0)
+                            if (lines.Count > 0)
+                            {
+                                string title = lines[0];
+                                string body = lines.Count > 1 ? string.Join(" — ", lines.Skip(1)) : "";
+                                string sig = $"{title}|{body}|{DateTime.Now:HHmm}";
+                                bool inserted = false;
+                                lock (_notifLock)
                                 {
-                                    string title = lines[0];
-                                    string body = lines.Count > 1 ? string.Join(" — ", lines.Skip(1)) : "";
-                                    string sig = $"{title}|{body}|{DateTime.Now:HHmm}";
+                                    if (_seenSignatures.Count > 1000) _seenSignatures.Clear();
                                     if (_seenSignatures.Add(sig))
                                     {
                                         _notifications.Insert(0, new NotificationItem
@@ -259,16 +361,30 @@ namespace GrouvyaDesktop.Services
                                             Body = body,
                                             Timestamp = DateTime.Now
                                         });
+                                        if (_notifications.Count > 200)
+                                            _notifications.RemoveRange(200, _notifications.Count - 200);
                                         if (!IsFocusMode) UnreadCount++;
-                                        NotificationsChanged?.Invoke();
+                                        inserted = true;
                                     }
                                 }
+                                if (inserted) NotificationsChanged?.Invoke();
                             }
                         }
-                        catch { }
-                    });
+                    }
+                    catch { }
+                };
+                Automation.AddAutomationEventHandler(
+                    WindowPattern.WindowOpenedEvent,
+                    AutomationElement.RootElement,
+                    TreeScope.Children,
+                    _uiaWindowOpenedHandler);
+                _listenerStarted = true;
             }
-            catch { }
+            catch
+            {
+                _uiaWindowOpenedHandler = null;
+                _listenerStarted = false;
+            }
         }
     }
 }

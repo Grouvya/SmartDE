@@ -28,6 +28,7 @@ namespace GrouvyaDesktop.Views
         private readonly CheckBox _chkAdmin;
         private readonly Button _btnOk;
         private readonly Button _btnCancel;
+        private bool _suppressDeactivateHide;
 
         public RunDialogWindow()
         {
@@ -43,7 +44,7 @@ namespace GrouvyaDesktop.Views
 
             _root = new Border
             {
-                CornerRadius = new CornerRadius(16),
+                CornerRadius = new CornerRadius(ThemeEngine.IsClassicRetroMode ? 0 : 16),
                 BorderThickness = new Thickness(1),
                 Padding = new Thickness(16),
                 Margin = new Thickness(8),
@@ -57,10 +58,22 @@ namespace GrouvyaDesktop.Views
             };
 
             var panel = new StackPanel();
-            panel.Children.Add(new Border { Height = 1, Margin = new Thickness(14, -15, 14, 14), Background = new SolidColorBrush(Color.FromArgb(34, 255, 255, 255)), IsHitTestVisible = false });
+            panel.Children.Add(new Border { Height = 1, Margin = new Thickness(14, -15, 14, 14), Background = ThemeEngine.BorderBrush, Opacity = 0.4, IsHitTestVisible = false });
 
-            _lblTitle = new TextBlock { Text = "Run", FontSize = 15, FontWeight = FontWeights.SemiBold };
-            panel.Children.Add(_lblTitle);
+            var titleRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var runIcon = new Image
+            {
+                Source = new System.Windows.Media.Imaging.BitmapImage(new Uri("pack://application:,,,/Assets/FileManager/fm-run.png")),
+                Width = 24,
+                Height = 24,
+                Margin = new Thickness(0, 0, 9, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            RenderOptions.SetBitmapScalingMode(runIcon, BitmapScalingMode.HighQuality);
+            titleRow.Children.Add(runIcon);
+            _lblTitle = new TextBlock { Text = "Run", FontSize = 15, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+            titleRow.Children.Add(_lblTitle);
+            panel.Children.Add(titleRow);
 
             _lblHint = new TextBlock
             {
@@ -90,7 +103,7 @@ namespace GrouvyaDesktop.Views
 
             _btnBrowse = new Button
             {
-                Content = "Browse...",
+                Content = EmptyStateCard.MakeIconText("Browse...", "fm-folder.png"),
                 Padding = new Thickness(10, 4, 10, 4),
                 Margin = new Thickness(8, 0, 0, 0),
                 BorderThickness = new Thickness(1),
@@ -112,7 +125,7 @@ namespace GrouvyaDesktop.Views
             var footerGrid = new Grid { Margin = new Thickness(0, 12, 0, 0) };
             _btnClearHist = new Button
             {
-                Content = "Clear History",
+                Content = EmptyStateCard.MakeIconText("Clear History", "fm-trash.png"),
                 Padding = new Thickness(10, 5, 10, 5),
                 HorizontalAlignment = HorizontalAlignment.Left,
                 BorderThickness = new Thickness(1),
@@ -133,7 +146,7 @@ namespace GrouvyaDesktop.Views
             };
             _btnCancel = new Button
             {
-                Content = "Cancel",
+                Content = EmptyStateCard.MakeIconText("Cancel", "fm-exit.png"),
                 Padding = new Thickness(14, 5, 14, 5),
                 Margin = new Thickness(0, 0, 8, 0),
                 BorderThickness = new Thickness(1),
@@ -144,7 +157,7 @@ namespace GrouvyaDesktop.Views
 
             _btnOk = new Button
             {
-                Content = "OK",
+                Content = EmptyStateCard.MakeIconText("OK", "fm-run.png"),
                 Padding = new Thickness(18, 5, 18, 5),
                 BorderThickness = new Thickness(1),
                 Cursor = Cursors.Hand,
@@ -158,14 +171,17 @@ namespace GrouvyaDesktop.Views
             _root.Child = panel;
             Content = _root;
 
+            ContentAwareWindowHelper.Attach(this, preferredWidth: 470, preferredHeight: 262);
             SourceInitialized += (_, _) =>
             {
                 Win32ShellService.PinToAllWorkspaces(this);
-                ThemeEngine.ApplyGlassBackdrop(this, rounded: true);
+                ThemeEngine.ApplyGlassBackdrop(this, rounded: !ThemeEngine.IsClassicRetroMode);
             };
-            Deactivated += (_, _) => { if (IsVisible) Hide(); };
+            Deactivated += (_, _) => { if (IsVisible && !_suppressDeactivateHide) Hide(); };
             Closing += (_, e) => { if (!App.IsShuttingDown) { e.Cancel = true; Hide(); } };
-            ThemeEngine.ThemeChanged += () => Dispatcher.BeginInvoke(ApplyTheme);
+            Action themeHandler = () => Dispatcher.BeginInvoke(ApplyTheme);
+            ThemeEngine.ThemeChanged += themeHandler;
+            Closed += (_, _) => ThemeEngine.ThemeChanged -= themeHandler;
             ApplyTheme();
         }
 
@@ -189,8 +205,14 @@ namespace GrouvyaDesktop.Views
 
         private void ApplyTheme()
         {
+            bool classic = ThemeEngine.IsClassicRetroMode;
             _root.Background = ThemeEngine.BlendedBgBrush;
             _root.BorderBrush = ThemeEngine.BorderBrush;
+            _root.BorderThickness = new Thickness(classic ? 2 : 1);
+            _root.CornerRadius = new CornerRadius(classic ? 0 : 16);
+            _root.Effect = classic
+                ? ThemeEngine.CreateClassicShadowEffect()
+                : new System.Windows.Media.Effects.DropShadowEffect { Color = Colors.Black, BlurRadius = 24, ShadowDepth = 6, Opacity = 0.48 };
             _lblTitle.Foreground = ThemeEngine.TextBrush;
             _lblHint.Foreground = ThemeEngine.TextSecondaryBrush;
             _lblOpen.Foreground = ThemeEngine.TextBrush;
@@ -233,11 +255,16 @@ namespace GrouvyaDesktop.Views
                 Title = "Browse",
                 Filter = "Programs (*.exe;*.com;*.bat;*.cmd)|*.exe;*.com;*.bat;*.cmd|All Files (*.*)|*.*"
             };
-            if (dlg.ShowDialog() == true)
+            bool? picked;
+            _suppressDeactivateHide = true;
+            try { picked = dlg.ShowDialog(this); }
+            finally { _suppressDeactivateHide = false; }
+            if (picked == true)
             {
                 _combo.Text = dlg.FileName.Contains(' ') ? $"\"{dlg.FileName}\"" : dlg.FileName;
-                _combo.Focus();
             }
+            Activate();
+            _combo.Focus();
         }
 
         private void Execute()
@@ -247,6 +274,7 @@ namespace GrouvyaDesktop.Views
 
             string file;
             string args;
+            string expandedInput = Environment.ExpandEnvironmentVariables(input);
             if (input.StartsWith("\""))
             {
                 int close = input.IndexOf('"', 1);
@@ -260,6 +288,12 @@ namespace GrouvyaDesktop.Views
                     file = input.Trim('"');
                     args = "";
                 }
+            }
+            else if (System.IO.File.Exists(expandedInput) || System.IO.Directory.Exists(expandedInput))
+            {
+                // Preserve unquoted file/folder paths containing spaces intact.
+                file = expandedInput;
+                args = "";
             }
             else
             {

@@ -68,6 +68,28 @@ namespace GrouvyaDesktop.Services
         /// <summary>Breadcrumb for by-design exits and milestones.</summary>
         public static void WriteEvent(string message) => Append("EVENT", message);
 
+        public static string GetLatestCrashSummary()
+        {
+            try
+            {
+                string path = Path.Combine(Path.GetTempPath(), "GrouvyaDesktop-startup-crash.txt");
+                if (!File.Exists(path)) return "No startup exception logged.";
+                using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                int tailLength = (int)Math.Min(file.Length, 64 * 1024);
+                file.Seek(-tailLength, SeekOrigin.End);
+                byte[] tail = new byte[tailLength];
+                int read = file.Read(tail, 0, tail.Length);
+                string text = System.Text.Encoding.UTF8.GetString(tail, 0, read);
+                int crashAt = text.LastIndexOf("[CRASH]", StringComparison.OrdinalIgnoreCase);
+                if (crashAt < 0) return "No startup exception logged.";
+                string detail = text[crashAt..].Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries)
+                    .Skip(1).FirstOrDefault()?.Trim() ?? "Exception details were not recorded.";
+                detail = string.Join(" ", detail.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+                return detail.Length > 130 ? detail[..127] + "…" : detail;
+            }
+            catch (Exception ex) { return $"Startup log unavailable: {ex.Message}"; }
+        }
+
         /// <summary>Full exception dump: type, message, stack trace and
         /// inner exceptions (Exception.ToString() includes all of them).</summary>
         public static void WriteCrash(string source, object? exceptionObject)

@@ -16,22 +16,26 @@ namespace GrouvyaDesktop.Views
         private readonly List<double> _cpuHist = new();
         private readonly List<double> _gpuHist = new();
         private readonly List<double> _ramHist = new();
+        private readonly List<double> _netHist = new();
         private List<PortEntry> _cachedPorts = new();
         private List<StartupEntry> _cachedStartup = new();
         private bool _portsLoading;
         private bool _startupLoading;
         private bool _topProcsInFlight;
+        private bool _statsInFlight;
         private const int MaxPoints = 30;
 
         public ResourceMonitorWindow()
         {
             InitializeComponent();
-            ContentAwareWindowHelper.Attach(this, preferredWidth: 640, preferredHeight: 590);
+            ContentAwareWindowHelper.Attach(this, preferredWidth: 980, preferredHeight: 680);
             SourceInitialized += (_, _) => { Win32ShellService.PinToAllWorkspaces(this); ThemeEngine.ApplyGlassBackdrop(this, rounded: true); };
             Closing += (_, e) => { if (!App.IsShuttingDown) { e.Cancel = true; Hide(); } };
             MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed) try { DragMove(); } catch { } };
             ApplyTheme();
-            ThemeEngine.ThemeChanged += () => Dispatcher.BeginInvoke(ApplyTheme);
+            Action themeHandler = () => Dispatcher.BeginInvoke(ApplyTheme);
+            ThemeEngine.ThemeChanged += themeHandler;
+            Closed += (_, _) => ThemeEngine.ThemeChanged -= themeHandler;
 
             _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
             _timer.Tick += (_, _) => RefreshStats();
@@ -75,7 +79,24 @@ namespace GrouvyaDesktop.Views
             var border = ThemeEngine.BorderBrush;
 
             TxtTitle.Foreground = fg;
-            ImgResTitleIcon.Source = ColorfulIconHelper.GetIcon("taskmgr");
+            ImgResTitleIcon.Source = EmptyStateCard.GetIcon("fm-chart.png");
+            IconResStats.Source = EmptyStateCard.GetIcon("fm-chart.png");
+            IconResPorts.Source = EmptyStateCard.GetIcon("fm-ports.png");
+            IconResStartup.Source = EmptyStateCard.GetIcon("fm-rocket.png");
+            IconResCleanup.Source = EmptyStateCard.GetIcon("fm-broom.png");
+            IconResGpu.Source = EmptyStateCard.GetIcon("fm-gpu.png");
+            IconResRam.Source = EmptyStateCard.GetIcon("fm-ram.png");
+            IconResNet.Source = EmptyStateCard.GetIcon("fm-network.png");
+            IconResDisks.Source = EmptyStateCard.GetIcon("fm-storage-bar.png");
+            IconResTopProcs.Source = EmptyStateCard.GetIcon("fm-process.png");
+            IconResCopyProcs.Source = EmptyStateCard.GetIcon("fm-copy.png");
+            IconResRefreshPorts.Source = EmptyStateCard.GetIcon("fm-sync.png");
+            IconResRefreshStartup.Source = EmptyStateCard.GetIcon("fm-sync.png");
+            IconResLargeFiles.Source = EmptyStateCard.GetIcon("fm-search.png");
+            IconResCleanTemp.Source = EmptyStateCard.GetIcon("fm-broom.png");
+            IconResCopySpecs.Source = EmptyStateCard.GetIcon("fm-copy.png");
+            IconResTaskMgr.Source = EmptyStateCard.GetIcon("fm-process.png");
+            IconResMonitor.Source = EmptyStateCard.GetIcon("fm-chart.png");
             LblCpu.Foreground = fgSec;
             LblGpu.Foreground = fgSec;
             LblRam.Foreground = fgSec;
@@ -94,7 +115,7 @@ namespace GrouvyaDesktop.Views
 
             bool classic = ThemeEngine.IsClassicRetroMode;
             RootBorder.BorderThickness = new Thickness(classic ? 2 : 1);
-            RootBorder.CornerRadius = new CornerRadius(classic ? 10 : 16);
+            RootBorder.CornerRadius = new CornerRadius(classic ? 0 : 16);
             RootBorder.Effect = classic
                 ? ThemeEngine.CreateClassicShadowEffect()
                 : new System.Windows.Media.Effects.DropShadowEffect { Color = Colors.Black, BlurRadius = 22, ShadowDepth = 5, Opacity = 0.45 };
@@ -104,6 +125,18 @@ namespace GrouvyaDesktop.Views
                 card.BorderBrush = border;
                 card.BorderThickness = new Thickness(classic ? 1.5 : 1);
                 card.CornerRadius = new CornerRadius(classic ? 8 : 12);
+            }
+            StorageSummaryCard.Background = surf;
+            StorageSummaryCard.BorderBrush = border;
+            foreach (var driveCard in StorageDriveCards.Children.OfType<Border>())
+            {
+                driveCard.Background = ThemeEngine.InputBrush;
+                driveCard.BorderBrush = border;
+                if (driveCard.Child is StackPanel driveStack)
+                {
+                    foreach (var text in driveStack.Children.OfType<TextBlock>()) text.Foreground = fg;
+                    foreach (var bar in driveStack.Children.OfType<ProgressBar>()) bar.Foreground = ThemeEngine.AccentBrush;
+                }
             }
             ProgCpu.Background = ThemeEngine.BgBrush;
             ProgCpu.Foreground = ThemeEngine.AccentBrush;
@@ -182,7 +215,77 @@ namespace GrouvyaDesktop.Views
             PanelStartup.Visibility = Visibility.Collapsed;
             PanelCleanup.Visibility = Visibility.Visible;
             UpdateTabButtons(3);
+            _ = RefreshStorageDriveSummaryAsync();
             ScanStorageAsync();
+        }
+
+        private async System.Threading.Tasks.Task RefreshStorageDriveSummaryAsync()
+        {
+            try
+            {
+                var disks = await System.Threading.Tasks.Task.Run(() => SystemMonitorService.Capture().Disks.ToList());
+                StorageDriveCards.Children.Clear();
+                if (disks.Count == 0)
+                {
+                    StorageDriveCards.Children.Add(new TextBlock
+                    {
+                        Text = "No ready fixed or removable drives were found.",
+                        Foreground = ThemeEngine.TextSecondaryBrush,
+                        Margin = new Thickness(2)
+                    });
+                    return;
+                }
+
+                foreach (var disk in disks)
+                {
+                    var cardStack = new StackPanel();
+                    cardStack.Children.Add(new TextBlock
+                    {
+                        Text = $"{disk.Name}  ·  {disk.Label}",
+                        FontSize = 11.5,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = ThemeEngine.TextBrush,
+                        TextTrimming = TextTrimming.CharacterEllipsis
+                    });
+                    cardStack.Children.Add(new TextBlock
+                    {
+                        Text = $"{disk.UsedGb:F1} GB used of {disk.TotalGb:F1} GB",
+                        FontSize = 10.5,
+                        Foreground = ThemeEngine.TextSecondaryBrush,
+                        Margin = new Thickness(0, 3, 0, 5)
+                    });
+                    cardStack.Children.Add(new ProgressBar
+                    {
+                        Minimum = 0,
+                        Maximum = 100,
+                        Value = Math.Clamp(disk.UsedPercent, 0, 100),
+                        Height = 6,
+                        Foreground = ThemeEngine.AccentBrush,
+                        Background = ThemeEngine.SurfaceBrush
+                    });
+                    StorageDriveCards.Children.Add(new Border
+                    {
+                        Width = 215,
+                        Background = ThemeEngine.InputBrush,
+                        BorderBrush = ThemeEngine.BorderBrush,
+                        BorderThickness = new Thickness(1),
+                        CornerRadius = new CornerRadius(9),
+                        Padding = new Thickness(9),
+                        Margin = new Thickness(0, 0, 8, 4),
+                        Child = cardStack
+                    });
+                }
+            }
+            catch (Exception ex)
+            {
+                StorageDriveCards.Children.Clear();
+                StorageDriveCards.Children.Add(new TextBlock
+                {
+                    Text = $"Drive usage could not be read: {ex.Message}",
+                    Foreground = ThemeEngine.TextSecondaryBrush,
+                    TextWrapping = TextWrapping.Wrap
+                });
+            }
         }
 
         private void BtnScanStorage_Click(object sender, RoutedEventArgs e) => ScanStorageAsync();
@@ -205,6 +308,91 @@ namespace GrouvyaDesktop.Views
 
             TxtCleanupStatus.Text = $"Temp files: {StorageCleanupService.FormatBytes(tempBytes)}  •  Top user folders:";
             long maxSz = Math.Max(1, folders.FirstOrDefault()?.SizeBytes ?? 1);
+            long totalScanned = Math.Max(1, folders.Sum(f => f.SizeBytes) + tempBytes);
+
+            // Ember Storage Analyzer stacked segment bar + legend (#35)
+            string[] segColors = { "#FFAD75", "#88DDC1", "#9EC8E1", "#CAB7F4", "#373B3F" };
+            var segGrid = new Grid { Height = 22, Margin = new Thickness(0, 0, 0, 8) };
+            var legendWrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 12) };
+            var top4 = folders.Take(4).ToList();
+            for (int si = 0; si < top4.Count; si++)
+            {
+                var tf = top4[si];
+                var colBrush = ThemeEngine.BrushFromHex(segColors[si % segColors.Length]);
+                segGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(1, tf.SizeBytes), GridUnitType.Star) });
+                var seg = new Border { Background = colBrush, CornerRadius = new CornerRadius(4), Margin = new Thickness(si == 0 ? 0 : 2, 0, 0, 0), ToolTip = $"{tf.Name}: {StorageCleanupService.FormatBytes(tf.SizeBytes)}" };
+                Grid.SetColumn(seg, si);
+                segGrid.Children.Add(seg);
+                legendWrap.Children.Add(new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Margin = new Thickness(0, 0, 14, 4),
+                    Children =
+                    {
+                        new Border { Width = 10, Height = 10, CornerRadius = new CornerRadius(2), Background = colBrush, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center },
+                        new TextBlock { Text = $"{tf.Name} ({StorageCleanupService.FormatBytes(tf.SizeBytes)})", FontSize = 11, Foreground = ThemeEngine.TextSecondaryBrush }
+                    }
+                });
+            }
+            if (tempBytes > 0)
+            {
+                var tmpBrush = ThemeEngine.BrushFromHex(segColors[4]);
+                segGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(1, tempBytes), GridUnitType.Star) });
+                var tSeg = new Border { Background = tmpBrush, CornerRadius = new CornerRadius(4), Margin = new Thickness(top4.Count > 0 ? 2 : 0, 0, 0, 0), ToolTip = $"Temp: {StorageCleanupService.FormatBytes(tempBytes)}" };
+                Grid.SetColumn(tSeg, top4.Count);
+                segGrid.Children.Add(tSeg);
+            }
+            // Add live Available free disk space segment from system drive (#35)
+            long availBytes = 0;
+            try
+            {
+                string sysRoot = System.IO.Path.GetPathRoot(Environment.SystemDirectory) ?? "C:\\";
+                var sysDrive = new System.IO.DriveInfo(sysRoot);
+                if (sysDrive.IsReady) availBytes = sysDrive.AvailableFreeSpace;
+            }
+            catch { }
+            if (availBytes > 0)
+            {
+                var avBrush = ThemeEngine.BorderBrush;
+                int avCol = segGrid.ColumnDefinitions.Count;
+                segGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(1, availBytes), GridUnitType.Star) });
+                var avSeg = new Border { Background = avBrush, CornerRadius = new CornerRadius(4), Margin = new Thickness(avCol > 0 ? 2 : 0, 0, 0, 0), ToolTip = $"Available: {StorageCleanupService.FormatBytes(availBytes)}" };
+                Grid.SetColumn(avSeg, avCol);
+                segGrid.Children.Add(avSeg);
+                legendWrap.Children.Add(new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Margin = new Thickness(0, 0, 14, 4),
+                    Children =
+                    {
+                        new Border { Width = 10, Height = 10, CornerRadius = new CornerRadius(2), Background = avBrush, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center },
+                        new TextBlock { Text = $"Available ({StorageCleanupService.FormatBytes(availBytes)})", FontSize = 11, Foreground = ThemeEngine.TextSecondaryBrush }
+                    }
+                });
+            }
+            if (folders.Count > 0 || tempBytes > 0 || availBytes > 0)
+            {
+                CleanupListPanel.Children.Add(segGrid);
+                CleanupListPanel.Children.Add(legendWrap);
+                var findDupBtn = new Button
+                {
+                    Content = "Find duplicates",
+                    Padding = new Thickness(12, 6, 12, 6),
+                    Margin = new Thickness(0, 0, 0, 10),
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    Background = ThemeEngine.SurfaceBrush,
+                    Foreground = ThemeEngine.AccentBrush,
+                    BorderBrush = ThemeEngine.BorderBrush,
+                    BorderThickness = new Thickness(1),
+                    Cursor = System.Windows.Input.Cursors.Hand
+                };
+                findDupBtn.Click += (_, _) =>
+                {
+                    string topPath = folders.FirstOrDefault()?.FullPath ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                    (Application.Current as App)?.OpenFileManager(topPath);
+                };
+                CleanupListPanel.Children.Add(findDupBtn);
+            }
 
             foreach (var f in folders)
             {
@@ -266,7 +454,7 @@ namespace GrouvyaDesktop.Views
                 g.Children.Add(new TextBlock { Text = f.Name, Foreground = ThemeEngine.TextBrush, FontSize = 11.5, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, ToolTip = pathCopy });
                 var sz = new TextBlock { Text = StorageCleanupService.FormatBytes(f.SizeBytes), Foreground = ThemeEngine.AccentBrush, FontSize = 11.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 8, 0) };
                 Grid.SetColumn(sz, 1);
-                var openBtn = new Button { Content = "Reveal", Padding = new Thickness(8, 3, 8, 3), Background = ThemeEngine.BgBrush, Foreground = ThemeEngine.TextBrush, BorderBrush = ThemeEngine.BorderBrush, BorderThickness = new Thickness(1), Cursor = Cursors.Hand };
+                var openBtn = new Button { Content = EmptyStateCard.MakeIconText("Reveal", "fm-folder.png", 11, 4), Padding = new Thickness(8, 3, 8, 3), Background = ThemeEngine.BgBrush, Foreground = ThemeEngine.TextBrush, BorderBrush = ThemeEngine.BorderBrush, BorderThickness = new Thickness(1), Cursor = Cursors.Hand };
                 openBtn.Click += (_, _) => Win32ShellService.Launch("explorer.exe", $"/select,\"{pathCopy}\"");
                 Grid.SetColumn(openBtn, 2);
                 g.Children.Add(sz);
@@ -275,7 +463,7 @@ namespace GrouvyaDesktop.Views
                 CleanupListPanel.Children.Add(card);
             }
             if (files.Count == 0)
-                CleanupListPanel.Children.Add(new TextBlock { Text = "No files >100 MB found in Downloads/Videos/Desktop/Documents.", Foreground = ThemeEngine.TextSecondaryBrush, Margin = new Thickness(4) });
+                CleanupListPanel.Children.Add(EmptyStateCard.Create("No large files", "No files over 100 MB were found in Downloads, Videos, Desktop, or Documents.", "💾", new Thickness(0, 6, 0, 4)));
         }
 
         private async void BtnCleanTemp_Click(object sender, RoutedEventArgs e)
@@ -292,10 +480,32 @@ namespace GrouvyaDesktop.Views
             NotificationService.AddToast("Storage Cleanup", "Temp Files Cleaned", $"Freed {StorageCleanupService.FormatBytes(freed)} across {count} items.");
         }
 
-        private void BtnEmptyRecycle_Click(object sender, RoutedEventArgs e)
+        private async void BtnEmptyRecycle_Click(object sender, RoutedEventArgs e)
         {
-            bool ok = StorageCleanupService.EmptyRecycleBin();
-            TxtCleanupStatus.Text = ok ? "Recycle Bin emptied." : "Recycle Bin already empty or permission denied.";
+            var answer = EmberMessageDialog.Show(
+                this,
+                "Permanently remove every item in the Windows Recycle Bin? This cannot be undone.",
+                "Empty Recycle Bin",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning,
+                origin: "Resources",
+                isDanger: true);
+            if (answer != MessageBoxResult.Yes) return;
+
+            TxtCleanupStatus.Text = "Emptying Recycle Bin...";
+            try
+            {
+                bool ok = await System.Threading.Tasks.Task.Run(() => StorageCleanupService.EmptyRecycleBin());
+                TxtCleanupStatus.Text = ok ? "Recycle Bin emptied." : "Recycle Bin already empty or permission denied.";
+                NotificationService.AddToast(
+                    "Recycle Bin",
+                    ok ? "Emptied" : "Could Not Empty",
+                    ok ? "All items were removed." : "Windows did not empty the Recycle Bin. It may already be empty or access may have been denied.");
+            }
+            catch (Exception ex)
+            {
+                TxtCleanupStatus.Text = $"Empty Recycle Bin failed: {ex.Message}";
+            }
         }
 
         private void BtnRefreshPorts_Click(object sender, RoutedEventArgs e) => RefreshPortsList(reload: true);
@@ -542,9 +752,27 @@ namespace GrouvyaDesktop.Views
             }
         }
 
-        private void RefreshStats()
+        private async void RefreshStats()
         {
-            var s = SystemMonitorService.Capture();
+            if (_statsInFlight || !IsVisible) return;
+            _statsInFlight = true;
+            try
+            {
+                var snapshot = await System.Threading.Tasks.Task.Run(() => SystemMonitorService.Capture());
+                if (IsVisible) RenderStats(snapshot);
+            }
+            catch (Exception ex)
+            {
+                AppLog.Write($"Resource monitor sample failed: {ex.GetType().Name}: {ex.Message}");
+            }
+            finally
+            {
+                _statsInFlight = false;
+            }
+        }
+
+        private void RenderStats(GrouvyaDesktop.Models.SystemStatsSnapshot s)
+        {
 
             TxtCpuVal.Text = $"{s.CpuPercent:F1}%";
             TxtCpuName.Text = s.CpuName;
@@ -568,12 +796,21 @@ namespace GrouvyaDesktop.Views
             PushPoint(_cpuHist, s.CpuPercent);
             PushPoint(_gpuHist, s.GpuPercent);
             PushPoint(_ramHist, s.RamPercent);
+            PushPoint(_netHist, s.NetworkDownMbps + s.NetworkUpMbps);
 
             DrawSparkline(CanvasCpu, _cpuHist, ThemeEngine.AccentBrush);
             DrawSparkline(CanvasGpu, _gpuHist, ThemeEngine.SuccessBrush);
             DrawSparkline(CanvasRam, _ramHist, ThemeEngine.WarningBrush);
+            DrawSparkline(CanvasNet, _netHist, ThemeEngine.SuccessBrush, autoScale: true);
 
             DisksPanel.Children.Clear();
+            if (s.Disks.Count == 0)
+            {
+                DisksPanel.Children.Add(EmptyStateCard.Create(
+                    "No ready drives",
+                    "No fixed or removable drives are currently available.",
+                    "💾"));
+            }
             foreach (var d in s.Disks)
             {
                 bool isCritical = d.UsedPercent >= 90;
@@ -593,13 +830,19 @@ namespace GrouvyaDesktop.Views
 
                 var row = new StackPanel();
                 var top = new Grid();
-                top.Children.Add(new TextBlock
+                var driveLabelRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                var drvIcon = EmptyStateCard.MakeIcon(isCritical ? "fm-warning.png" : "fm-drive.png", 13);
+                drvIcon.Margin = new Thickness(0, 0, 6, 0);
+                driveLabelRow.Children.Add(drvIcon);
+                driveLabelRow.Children.Add(new TextBlock
                 {
                     Text = $"{d.Name} ({d.Label})",
                     Foreground = isCritical ? ThemeEngine.DangerBrush : ThemeEngine.TextBrush,
                     FontWeight = FontWeights.SemiBold,
-                    FontSize = 12
+                    FontSize = 12,
+                    VerticalAlignment = VerticalAlignment.Center
                 });
+                top.Children.Add(driveLabelRow);
                 top.Children.Add(new TextBlock
                 {
                     Text = $"{d.UsedGb:F0} / {d.TotalGb:F0} GB ({d.UsedPercent:F0}%)",
@@ -759,12 +1002,13 @@ namespace GrouvyaDesktop.Views
             if (list.Count > MaxPoints) list.RemoveAt(0);
         }
 
-        private static void DrawSparkline(Canvas canvas, List<double> data, Brush stroke)
+        private static void DrawSparkline(Canvas canvas, List<double> data, Brush stroke, bool autoScale = false)
         {
             canvas.Children.Clear();
             if (data.Count < 2) return;
             double w = canvas.ActualWidth > 10 ? canvas.ActualWidth : 210;
             double h = canvas.ActualHeight > 10 ? canvas.ActualHeight : 48;
+            double maxVal = autoScale ? Math.Max(1.0, data.Max()) : 100.0;
 
             var poly = new Polyline
             {
@@ -775,7 +1019,7 @@ namespace GrouvyaDesktop.Views
             for (int i = 0; i < data.Count; i++)
             {
                 double x = i * step;
-                double y = h - (Math.Clamp(data[i], 0, 100) / 100.0 * (h - 4)) - 2;
+                double y = h - (Math.Clamp(data[i], 0, maxVal) / maxVal * (h - 4)) - 2;
                 poly.Points.Add(new Point(x, y));
             }
             canvas.Children.Add(poly);

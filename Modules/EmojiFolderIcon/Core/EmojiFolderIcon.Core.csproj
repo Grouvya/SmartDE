@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <UseWPF>true</UseWPF>
+    <AssemblyName>EmojiFolderIcon.Core</AssemblyName>
+    <RootNamespace>EmojiFolderIcon.Core</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Data\annotations-en.xml" LogicalName="EmojiFolderIcon.Annotations" />
+    <EmbeddedResource Include="Data\annotations-derived-en.xml" LogicalName="EmojiFolderIcon.DerivedAnnotations" />
+    <EmbeddedResource Include="Data\UNICODE-LICENSE.txt" LogicalName="EmojiFolderIcon.UnicodeLicense" />
+    <Content Include="Data\UNICODE-LICENSE.txt" Link="UNICODE-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <PackageReference Include="SkiaSharp" Version="2.88.8" />
+    <PackageReference Include="SkiaSharp.HarfBuzz" Version="2.88.8" />
+    <PackageReference Include="Svg.Skia" Version="1.0.0.18" />
+    <PackageReference Include="System.Drawing.Common" Version="8.0.0" />
+    <PackageReference Include="Vortice.Direct2D1" Version="3.9.0" />
+  </ItemGroup>
+</Project>

@@ -57,6 +57,8 @@ namespace GrouvyaDesktop.Services
     /// </summary>
     public static class WinKeyBlockService
     {
+        public static event Action? SoloWindowsKeyPressed;
+
         private const int WH_KEYBOARD_LL = 13;
         private const int WM_KEYDOWN = 0x0100;
         private const int WM_KEYUP = 0x0101;
@@ -66,6 +68,9 @@ namespace GrouvyaDesktop.Services
         private const uint LLKHF_INJECTED = 0x10;
         private const int VK_LWIN = 0x5B;
         private const int VK_RWIN = 0x5C;
+        private const int VK_CONTROL = 0x11;
+        private const int VK_SHIFT = 0x10;
+        private const int VK_ESCAPE = 0x1B;
 
         private static void Log(string message)
         {
@@ -168,6 +173,9 @@ namespace GrouvyaDesktop.Services
         private static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
 
         [DllImport("user32.dll")]
+        private static extern short GetAsyncKeyState(int vKey);
+
+        [DllImport("user32.dll")]
         private static extern int GetMessage(out MSG lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax);
 
         [DllImport("user32.dll")]
@@ -202,10 +210,12 @@ namespace GrouvyaDesktop.Services
         private static bool _lWinHeld;
         private static bool _rWinHeld;
         private static bool _comboMode;
+        private static bool _ctrlEscHeld;
 
         /// <summary>Applies the saved setting at startup (called once
         /// from App.OnStartup).</summary>
-        public static void ApplyFromConfig() => SetEnabled(ConfigService.Current.BlockWinKeyMenu);
+        public static void ApplyFromConfig() => SetEnabled(
+            ConfigService.Current.BlockWinKeyMenu || ConfigService.Current.UseWindowsShellIntegration);
 
         /// <summary>Installs or removes the hook immediately — the
         /// Settings toggle calls this, no restart needed.</summary>
@@ -228,7 +238,9 @@ namespace GrouvyaDesktop.Services
                 };
                 _hookThread.Start();
             }
-            Log("Windows-key Start-menu block ON (solo Win presses are swallowed; Win+key combos pass through).");
+            Log(ConfigService.Current.UseWindowsShellIntegration
+                ? "Smart DE Start-menu replacement ON (solo Win opens Smart DE Start; Win+key combos pass through)."
+                : "Windows-key Start-menu block ON (solo Win presses are swallowed; Win+key combos pass through).");
         }
 
         public static void Stop()
@@ -255,10 +267,16 @@ namespace GrouvyaDesktop.Services
             Log("Windows-key Start-menu block OFF.");
         }
 
+        [DllImport("user32.dll")]
+        private static extern bool PeekMessage(out MSG lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax, uint wRemoveMsg);
+
         private static void HookThreadMain()
         {
             try
             {
+                // Force creation of the thread's Win32 message queue BEFORE publishing _hookThreadId
+                // so Stop()'s PostThreadMessage(WM_QUIT) can never fail with ERROR_INVALID_THREAD_ID.
+                PeekMessage(out _, IntPtr.Zero, 0, 0, 0);
                 Volatile.Write(ref _hookThreadId, GetCurrentThreadId());
                 _hookHandle = SetWindowsHookEx(WH_KEYBOARD_LL, _proc, GetModuleHandle(null), 0);
                 if (_hookHandle == IntPtr.Zero)
@@ -286,7 +304,7 @@ namespace GrouvyaDesktop.Services
                     try { UnhookWindowsHookEx(_hookHandle); } catch { }
                     _hookHandle = IntPtr.Zero;
                 }
-                _lWinHeld = _rWinHeld = _comboMode = false;
+                _lWinHeld = _rWinHeld = _comboMode = _ctrlEscHeld = false;
                 // If the hook could not be installed (or the loop ended
                 // on its own), free the slot so a later Start() can try
                 // again instead of no-oping on a dead thread reference.
@@ -321,24 +339,40 @@ namespace GrouvyaDesktop.Services
 
                 if (isDown)
                 {
+                    if (ConfigService.Current.UseWindowsShellIntegration && vk == VK_ESCAPE &&
+                        (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0 &&
+                        (GetAsyncKeyState(VK_SHIFT) & 0x8000) == 0)
+                    {
+                        if (!_ctrlEscHeld)
+                        {
+                            _ctrlEscHeld = true;
+                            SoloWindowsKeyPressed?.Invoke();
+                        }
+                        return (IntPtr)1;
+                    }
+
                     if (isWin)
                     {
                         if (_comboMode)
-                            return CallNextHookEx(_hookHandle, nCode, wParam, lParam);
-                        // Hold the press: swallow it until a later event
-                        // tells us whether it was solo (block) or the
-                        // start of a combo (re-inject + pass through).
+                        {
+                            // Reconcile if the other Win key's release was lost on the Secure Desktop (Win+L / UAC)
+                            if ((GetAsyncKeyState(VK_LWIN) & 0x8000) == 0) _lWinHeld = false;
+                            if ((GetAsyncKeyState(VK_RWIN) & 0x8000) == 0) _rWinHeld = false;
+                            if (!_lWinHeld && !_rWinHeld) _comboMode = false;
+                            else return CallNextHookEx(_hookHandle, nCode, wParam, lParam);
+                        }
                         if (vk == VK_LWIN) _lWinHeld = true; else _rWinHeld = true;
                         return (IntPtr)1;
                     }
 
+                    // Reconcile stale Win-held flags if Win+L or UAC switched to Secure Desktop
+                    // and swallowed the Win WM_KEYUP before we saw it.
+                    if (_lWinHeld && (GetAsyncKeyState(VK_LWIN) & 0x8000) == 0) _lWinHeld = false;
+                    if (_rWinHeld && (GetAsyncKeyState(VK_RWIN) & 0x8000) == 0) _rWinHeld = false;
+                    if (!_lWinHeld && !_rWinHeld) _comboMode = false;
+
                     if ((_lWinHeld || _rWinHeld) && !_comboMode)
                     {
-                        // A combo starts: re-inject the held Win
-                        // keydown(s) so the shell and the RegisterHotKey
-                        // machinery see a normal Win+key sequence, then
-                        // pass this key (and everything after it, until
-                        // the Win keyup) straight through.
                         _comboMode = true;
                         if (_lWinHeld) InjectKey(VK_LWIN, keyUp: false);
                         if (_rWinHeld) InjectKey(VK_RWIN, keyUp: false);
@@ -367,6 +401,8 @@ namespace GrouvyaDesktop.Services
                     {
                         // SOLO Win press: swallow the release — the
                         // key-up is the event the Start menu opens on.
+                        if (ConfigService.Current.UseWindowsShellIntegration)
+                            SoloWindowsKeyPressed?.Invoke();
                         return (IntPtr)1;
                     }
 
@@ -374,6 +410,12 @@ namespace GrouvyaDesktop.Services
                     // mid-press): pass it through so no modifier can
                     // ever appear stuck.
                     return CallNextHookEx(_hookHandle, nCode, wParam, lParam);
+                }
+
+                if (isUp && vk == VK_ESCAPE && _ctrlEscHeld)
+                {
+                    _ctrlEscHeld = false;
+                    return (IntPtr)1;
                 }
             }
             catch

@@ -17,7 +17,7 @@
              raise it for a given tooltip, the label still shows, simply
              without the spring (it starts at 0.94 scale, near-invisible
              difference). -->
-        <Style TargetType="ToolTip">
+        <Style TargetType="ToolTip" BasedOn="{StaticResource {x:Type ToolTip}}">
             <Setter Property="Opacity" Value="0"/>
             <Setter Property="RenderTransformOrigin" Value="0.5,1"/>
             <Setter Property="RenderTransform">
@@ -63,7 +63,7 @@
         <Border x:Name="DockPill"
                 HorizontalAlignment="Center"
                 VerticalAlignment="Bottom"
-                CornerRadius="18"
+                CornerRadius="{DynamicResource CardCornerRadius}"
                 BorderThickness="1"
                 Margin="0,0,0,8"
                 Padding="12,7"
@@ -77,21 +77,23 @@
                 <TranslateTransform x:Name="DockSlideTransform" Y="0"/>
             </Border.RenderTransform>
             <Grid>
-                <Border Height="1" VerticalAlignment="Top" Margin="14,-5,14,0" Background="#24FFFFFF" IsHitTestVisible="False"/>
+                <Border Height="1" VerticalAlignment="Top" Margin="14,-5,14,0" Background="{DynamicResource ThemeBorderBrush}" Opacity="0.65" IsHitTestVisible="False"/>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <!-- Pinned & Running App Icons -->
-                    <StackPanel x:Name="AppIconsPanel" Orientation="Horizontal" VerticalAlignment="Center"/>
+                    <!-- Pinned & Running App Icons (scrolls cleanly on narrow 200%-scaled viewports) -->
+                    <ScrollViewer HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled" MaxWidth="760">
+                        <StackPanel x:Name="AppIconsPanel" Orientation="Horizontal" VerticalAlignment="Center"/>
+                    </ScrollViewer>
 
-                    <Border x:Name="SepRight" Width="1" Height="26" CornerRadius="1" Opacity="0.4" Margin="6,0,4,0"/>
+                    <Border x:Name="SepRight" Width="1" Height="26" CornerRadius="1" Opacity="0.65" Margin="6,0,4,0"/>
 
                     <!-- Recycle Bin & Show Desktop -->
                     <Button x:Name="BtnTrash" Click="BtnTrash_Click" ToolTip="Recycle Bin"
                             Width="42" Height="44" Margin="2,0" BorderThickness="0" Cursor="Hand">
-                        <TextBlock Text="&#xE74D;" FontFamily="{StaticResource IconFont}" FontSize="17"/>
+                        <Image x:Name="ImgTrash" Source="pack://application:,,,/Assets/FileManager/fm-trash.png" Width="22" Height="22" RenderOptions.BitmapScalingMode="HighQuality"/>
                     </Button>
                     <Button x:Name="BtnShowDesktop" Click="BtnShowDesktop_Click" ToolTip="Show Desktop (Minimize All)"
                             Width="26" Height="44" Margin="4,0,0,0" BorderThickness="1" Cursor="Hand">
-                        <TextBlock Text="&#xE73E;" FontFamily="{StaticResource IconFont}" FontSize="11"/>
+                        <Image Source="pack://application:,,,/Assets/FileManager/fm-desktop.png" Width="18" Height="18" RenderOptions.BitmapScalingMode="HighQuality"/>
                     </Button>
                 </StackPanel>
             </Grid>

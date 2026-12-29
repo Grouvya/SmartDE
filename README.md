@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-19.9.131-6366F1?style=flat-square" alt="Version 19.9.131" />
+  <img src="https://img.shields.io/badge/Version-19.9.187-6366F1?style=flat-square" alt="Version 19.9.187" />
   <img src="https://img.shields.io/badge/Status-Alpha-EF4444?style=flat-square" alt="Alpha Release" />
   <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0EA5E9?style=flat-square" alt="Windows x64" />
   <img src="https://img.shields.io/badge/.NET-11.0%20WPF-6366F1?style=flat-square" alt=".NET 11 WPF" />
@@ -18,7 +18,7 @@
 </p>
 
 > [!WARNING]
-> **Alpha Software (`v19.9.131`)**: Smart DE is currently in **Alpha**. Features are actively evolving and may change between builds. The installer requests administrator approval for installation. Smart DE itself runs with your normal account privileges and requests elevation for actions that need it, such as installing the watchdog service or launching an app as administrator.
+> **Alpha Software (`v19.9.187`)**: Smart DE is currently in **Alpha**. Features are actively evolving and may change between builds. The installer requests administrator approval for installation. Smart DE itself runs with your normal account privileges and requests elevation for actions that need it, such as installing the watchdog service or launching an app as administrator. Setup also offers an optional clean-start task that removes Smart DE settings and saved customizations for the current user.
 
 ---
 
@@ -29,6 +29,16 @@
 
 ### Top Bar Detail (Workspaces, Tray Icons, System Capsule & User Profile)
 ![Smart DE Top Bar](docs/screenshots/topbar.png)
+
+### Ember Theme Collection (v19.9.187 — WCAG Verified Across All 20 Themes)
+![Smart DE Ember Themes](docs/screenshots/ember-themes.png)
+
+### High-Contrast Terminal ANSI Schemes (Auto 4.2:1 Contrast Guard & 256-Colour Support)
+![Smart DE Terminal Schemes](docs/screenshots/terminal-schemes.png)
+
+### Built-In Concept Wallpapers (16:9, 4K, 16:10, 21:9 & 4:3)
+![Smart DE 16:9 Concept Wallpaper](docs/screenshots/concept-wallpaper-16x9.png)
+![Smart DE 21:9 Ultrawide Concept Wallpaper](docs/screenshots/concept-wallpaper-21x9.png)
 
 ---
 
@@ -55,24 +65,29 @@
 
 ### 3. Multi-Tab Dropdown Terminal (`Ctrl+` `)
 - **PowerShell**, **CMD**, and **WSL** (`Auto`, `bash`, `zsh`, `fish`, `tmux` presets) with `python3` PTY allocation across Ubuntu and Fedora Remix.
-- **`Tab` Autocomplete** for commands, Windows/WSL paths, and history.
+- **`Tab` Autocomplete** for commands, common subcommands and parameters, Windows/WSL paths, and full command lines from history.
+- Pressing **Enter** runs the typed command, the selected autocomplete completion, or the selected command-history result.
+- **AI command drafts**: describe a task in plain language and have a local Ollama model draft a PowerShell, CMD, or WSL command. Review and edit the draft before sending; it is never run automatically. Default model: `qwen2.5-coder:3b`.
+- **Setup**: install Ollama, run `ollama pull qwen2.5-coder:3b`, and keep Ollama running to use Ask AI. The model runs locally; no hosted AI key is needed.
 - **Persistent History** (`terminal_history.json`) with **`Ctrl+R`** / **History** search popup, masked **`PasswordBox`** input for `sudo`/password prompts, split pane, and **`Ctrl+Shift+V`** / drag-and-drop Windows-to-WSL path translation.
 
 ### 4. Modern Top Bar, Animated Dock & Start Menu
-- **2-Row Top Bar**: Workspaces (`WS 1–3`) with snapshots, auto-tiling, CPU/RAM/Net Speed monitor, Weather, Media HUD, Timer, Ambient Focus Sound Generator, **Native Windows System Tray forwarding** (left-click & right-click open the real app's native Windows tray menu right below the Top Bar without unhiding the Windows taskbar; `Shift+Right-Click` / middle-click opens Smart DE tray controls), Bluetooth, Wi-Fi, Volume/Mixer, Quick Tools (Screenshot, Color Picker, Clipboard History with OCR & QR, File Drop Shelf, Scratchpad, Flipper Login), Quick Settings, Focus/DND, and Notification Center.
+- **2-Row Top Bar**: Workspaces (`WS 1–3`) with snapshots, auto-tiling, CPU/RAM/Net Speed monitor, Weather, Media HUD, Timer, Ambient Focus Sound Generator, **Native Windows System Tray forwarding** (left-click opens the app and right-click opens only its native Windows tray menu; middle-click opens Smart DE tray controls), Bluetooth, Wi-Fi, Volume/Mixer, Quick Tools (Screenshot, Color Picker, Clipboard History with OCR & QR, File Drop Shelf, Scratchpad, Flipper Login), Quick Settings, Focus/DND, and Notification Center.
 - **Animated Dock**: Hover magnification, live DWM window thumbnails, launch bounce, Jump Lists, Always-on-Top & Opacity toggles, and drag-and-drop pinning.
-- **Start Menu & Spotlight Search**: Categorized apps + Recent Apps + live auto-discovery for newly installed Windows & WSL apps, unit/currency/math/base64/hash/QR/port/process quick actions, plus `wsl:`, `apt:`, `dnf:`, and `wslfind:` Linux commands.
+- **Start Menu & Spotlight Search**: Categorized, keyboard-accessible, virtualized app catalog with Recent Apps + live auto-discovery for newly installed Windows & WSL apps, unit/currency/math/base64/hash/QR/port/process quick actions, plus `wsl:`, `apt:`, `dnf:`, and `wslfind:` Linux commands.
 
 ### 5. GPU Acceleration, Content-Aware UI, Themes & Desktop Fences
 - **Direct3D / DXGI GPU Acceleration (`Settings → Windows & Tiling`)**: Full Direct3D Tier 2 hardware rendering, DXGI 1.1 64-bit VRAM adapter detection, DPI-aware transient GPU texture caching (`BitmapCache`) for smooth animations & wallpapers, native monitor refresh rate matching (`60–240 Hz`), Windows per-app GPU adapter routing (`Auto` / `High Performance dGPU` / `Power Saving iGPU`), and WSLg D3D12 GPU acceleration.
 - **Content-Aware GUI**: Automatic monitor work-area clamping, wrapping `CheckBox` / `WrapPanel` layouts, and scroll-safe panels across Smart DE windows so controls never stretch or clip off-screen.
-- **Desktop & Themes**: Unified native Windows Desktop + Smart DE right-click menu (`Display settings`, `Personalise`, `New`, `Git`, `Fences`, `Live Wallpapers`), multiple curated palettes + custom colors, **Modern** and **Classic Retro** (Light & Dark) layouts, **Desktop Fences**, **Emoji Folder Icon**, **AES-256 File Vault**, and **Live Canvas / HTML / Video Wallpapers**.
+- **Desktop, Ember Themes & AI Abstract Backgrounds**: Unified native Windows Desktop + Smart DE right-click menu (`Display settings`, `Personalise`, `New`, `Git`, `Fences`, `Live Wallpapers`), **20 WCAG-verified palettes** (including **Ember**, **Ember Light**, **Ember Hearth**, **Ember Mint**, **Ember Dusk**, **Ember Frost**, and **Ember Obsidian**), **AI Abstract Animated UI Background** (11 styles, dual-layer overlay + mix slider, anti-banding film grain, lens bokeh, twinkling constellations with wrapped seams, theme sync, time-of-day tint, custom 3-color palette, global mouse parallax, favorite swatches, auto-cycle, FPS cap, CPU-reactive speed, fullscreen/battery pause), **5 built-in concept wallpapers** (`16:9`, `4K`, `16:10`, `21:9`, `4:3`) with thumbnail gallery, **Modern** and **Classic Retro** layouts, **Desktop Fences**, **Emoji Folder Icon**, **AES-256 File Vault**, and **Live Canvas / HTML / Video Wallpapers**.
+- **Native Transparent Ember Icons**: Custom 32-bit RGBA transparent icons across the shell, File Manager, Settings, Resource Monitor, Hot Corners, Top Bar flyouts, and embedded modules (`EmojiFolderIcon`, `FlipperLogin`, `AniviaKM180Light`, `HardwareInfo`).
+- **Ember Installer**: Styled Inno Setup wizard with custom icons, automatic previous-version stop/delete verification before installing, and silent automatic launch via the watchdog service.
 
 ---
 
 ## Installation (Alpha)
 
-1. Download **`SmartDE-v19.9.131-Setup.exe`** from the [Releases](../../releases) page.
+1. Download the latest published **Smart DE Setup** from the [Releases](../../releases) page.
 2. Run the installer (runs elevated as Administrator) and optionally check **Install Smart DE WSL Connector (.deb / .rpm) into WSL distros**.
 3. Launch **Smart DE**. It runs with your normal account privileges and requests elevation only for actions that need it.
 
@@ -80,7 +95,7 @@
 
 ```powershell
 dotnet restore -r win-x64
-dotnet publish GrouvyaDesktop.csproj -c Release -r win-x64 --self-contained true --no-restore -p:PublishSingleFile=true -p:IncludeAllContentForSelfExtract=true -o publish/win-x64-v19.9.131
+dotnet publish GrouvyaDesktop.csproj -c Release -r win-x64 --self-contained true --no-restore -p:PublishSingleFile=true -p:IncludeAllContentForSelfExtract=true -o publish/win-x64-v19.9.187
 ```
 
 To compile the Inno Setup installer:
@@ -96,5 +111,13 @@ iscc installer.iss
 Created by **Grouvya!** (Lucerne, Switzerland)  
 - Website, apps & music: https://grouvya.site  
 - Donate: https://www.revolut.me/grouvya
+
+
+
+
+
+
+
+
 
 

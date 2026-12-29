@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Threading;
 
 namespace GrouvyaDesktop.Services
@@ -12,8 +14,10 @@ namespace GrouvyaDesktop.Services
         private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
 
         private static readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(2) };
+        private static EventHandler? _tickHandler;
         private static string _lastSignature = "";
         private static bool _started = false;
+        private static int _tileInFlight = 0;
 
         public static event Action<bool>? TilingStateChanged;
 
@@ -34,9 +38,21 @@ namespace GrouvyaDesktop.Services
         {
             if (_started) return;
             _started = true;
-            _timer.Tick += (_, _) => { if (IsEnabled) TileIfChanged(); };
+            _tickHandler = (_, _) => { if (IsEnabled) TileIfChangedAsync(); };
+            _timer.Tick += _tickHandler;
             _timer.Start();
             if (IsEnabled) TileNow();
+        }
+
+        public static void Stop()
+        {
+            _started = false;
+            try { _timer.Stop(); } catch { }
+            if (_tickHandler != null)
+            {
+                _timer.Tick -= _tickHandler;
+                _tickHandler = null;
+            }
         }
 
         public static void Toggle()
@@ -57,38 +73,69 @@ namespace GrouvyaDesktop.Services
             TilingStateChanged?.Invoke(tileActive);
         }
 
-        private static void TileIfChanged()
+        private static void TileIfChangedAsync()
         {
-            var wins = GetTileableWindows();
-            string sig = string.Join("|", wins.Select(w => w.Hwnd.ToInt64()));
-            if (sig == _lastSignature) return;
-            _lastSignature = sig;
-            ApplyMasterStack(wins);
+            if (Interlocked.Exchange(ref _tileInFlight, 1) == 1) return;
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    var wins = GetTileableWindows();
+                    string sig = string.Join("|", wins.Select(w => w.Hwnd.ToInt64()));
+                    if (sig == _lastSignature) return;
+                    _lastSignature = sig;
+                    ApplyLayoutPerMonitor(wins);
+                }
+                catch { }
+                finally { Interlocked.Exchange(ref _tileInFlight, 0); }
+            });
         }
 
         public static void TileNow()
         {
-            var wins = GetTileableWindows();
-            _lastSignature = string.Join("|", wins.Select(w => w.Hwnd.ToInt64()));
-            ApplyMasterStack(wins);
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    var wins = GetTileableWindows();
+                    _lastSignature = string.Join("|", wins.Select(w => w.Hwnd.ToInt64()));
+                    ApplyLayoutPerMonitor(wins);
+                }
+                catch { }
+            });
         }
 
         private static List<Models.RunningWindowInfo> GetTileableWindows()
         {
-            return Win32ShellService.GetOpenWindows()
+            return Win32ShellService.GetOpenWindows(includeIcons: false)
                 .Where(w => !w.IsMinimized && !w.IsMaximized && !string.IsNullOrWhiteSpace(w.Title) && !Win32ShellService.IsWindowHung(w.Hwnd))
                 .ToList();
         }
 
-        private static void ApplyMasterStack(List<Models.RunningWindowInfo> wins)
+        private static void ApplyLayoutPerMonitor(List<Models.RunningWindowInfo> allWins)
+        {
+            if (allWins.Count == 0) return;
+
+            var primaryBounds = System.Windows.Forms.Screen.PrimaryScreen?.Bounds ?? new System.Drawing.Rectangle(0, 0, 1920, 1080);
+
+            foreach (var group in allWins.GroupBy(w =>
+            {
+                try { return System.Windows.Forms.Screen.FromHandle(w.Hwnd).WorkingArea; }
+                catch { return System.Windows.Forms.Screen.PrimaryScreen?.WorkingArea ?? new System.Drawing.Rectangle(0, 44, 1920, 1000); }
+            }))
+            {
+                var wa = group.Key;
+                bool isPrimary = wa.IntersectsWith(primaryBounds);
+                ApplyMasterStack(group.ToList(), wa, isPrimary);
+            }
+        }
+
+        private static void ApplyMasterStack(List<Models.RunningWindowInfo> wins, System.Drawing.Rectangle wa, bool isPrimary)
         {
             if (wins.Count == 0) return;
 
-            var wa = System.Windows.Forms.Screen.PrimaryScreen?.WorkingArea
-                ?? new System.Drawing.Rectangle(0, 44, 1920, 1000);
-
             int gap = Math.Clamp(ConfigService.Current.AutoTileGapPx, 0, 32);
-            int topOffset = Math.Max(wa.Top, 44);
+            int topOffset = isPrimary ? Math.Max(wa.Top, 44) : wa.Top;
             int areaX = wa.Left + gap;
             int areaY = topOffset + gap;
             int areaW = Math.Max(300, wa.Width - gap * 2);
@@ -100,14 +147,15 @@ namespace GrouvyaDesktop.Services
 
             if (style.Equals("2-Column Split", StringComparison.OrdinalIgnoreCase) && wins.Count >= 2)
             {
-                int cols = wins.Count;
-                int colW = Math.Max(260, (areaW - gap * (cols - 1)) / cols);
-                for (int i = 0; i < cols; i++)
-                {
-                    int x = areaX + i * (colW + gap);
-                    int w = (i == cols - 1) ? (areaX + areaW - x) : colW;
-                    SetWindowPos(wins[i].Hwnd, IntPtr.Zero, x, areaY, w, areaH, SWP_NOZORDER | SWP_NOACTIVATE);
-                }
+                // True 2-column split: split evenly between left and right columns so widths never go negative
+                int leftCount = (wins.Count + 1) / 2;
+                int rightCount = wins.Count - leftCount;
+                int leftW = Math.Max(160, (areaW - gap) / 2);
+                int rightX = areaX + leftW + gap;
+                int rightW = Math.Max(160, areaX + areaW - rightX);
+
+                TileVerticalColumn(wins.Take(leftCount).ToList(), areaX, areaY, leftW, areaH, gap, SWP_NOZORDER | SWP_NOACTIVATE);
+                TileVerticalColumn(wins.Skip(leftCount).ToList(), rightX, areaY, rightW, areaH, gap, SWP_NOZORDER | SWP_NOACTIVATE);
                 return;
             }
 
@@ -115,26 +163,32 @@ namespace GrouvyaDesktop.Services
             {
                 int cols = (int)Math.Ceiling(Math.Sqrt(wins.Count));
                 int rows = (int)Math.Ceiling((double)wins.Count / cols);
-                int cellW = Math.Max(240, (areaW - gap * (cols - 1)) / cols);
-                int cellH = Math.Max(180, (areaH - gap * (rows - 1)) / rows);
+                int cellW = Math.Max(80, (areaW - gap * (cols - 1)) / cols);
+                int cellH = Math.Max(80, (areaH - gap * (rows - 1)) / rows);
                 for (int i = 0; i < wins.Count; i++)
                 {
                     int r = i / cols, c = i % cols;
-                    SetWindowPos(wins[i].Hwnd, IntPtr.Zero, areaX + c * (cellW + gap), areaY + r * (cellH + gap), cellW, cellH, SWP_NOZORDER | SWP_NOACTIVATE);
+                    int x = areaX + c * (cellW + gap);
+                    int y = areaY + r * (cellH + gap);
+                    int w = (c == cols - 1) ? Math.Max(80, areaX + areaW - x) : cellW;
+                    int h = (r == rows - 1) ? Math.Max(80, areaY + areaH - y) : cellH;
+                    SetWindowPos(wins[i].Hwnd, IntPtr.Zero, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
                 }
                 return;
             }
 
             if (style.Equals("Centered Cascade", StringComparison.OrdinalIgnoreCase))
             {
-                int winW = (int)(areaW * 0.72);
-                int winH = (int)(areaH * 0.78);
+                int winW = Math.Max(200, (int)(areaW * 0.72));
+                int winH = Math.Max(160, (int)(areaH * 0.78));
                 int baseX = areaX + (areaW - winW) / 2 - Math.Min(wins.Count - 1, 5) * 16;
                 int baseY = areaY + (areaH - winH) / 2 - Math.Min(wins.Count - 1, 5) * 12;
                 for (int i = 0; i < wins.Count; i++)
                 {
                     int off = (i % 6);
-                    SetWindowPos(wins[i].Hwnd, IntPtr.Zero, Math.Max(areaX, baseX + off * 28), Math.Max(areaY, baseY + off * 24), winW, winH, SWP_NOZORDER | SWP_NOACTIVATE);
+                    int x = Math.Clamp(baseX + off * 28, areaX, Math.Max(areaX, areaX + areaW - winW));
+                    int y = Math.Clamp(baseY + off * 24, areaY, Math.Max(areaY, areaY + areaH - winH));
+                    SetWindowPos(wins[i].Hwnd, IntPtr.Zero, x, y, winW, winH, SWP_NOZORDER | SWP_NOACTIVATE);
                 }
                 return;
             }
@@ -145,21 +199,29 @@ namespace GrouvyaDesktop.Services
                 return;
             }
 
-            int masterW = (int)(areaW * 0.56) - gap / 2;
+            int masterW = Math.Max(160, (int)(areaW * 0.56) - gap / 2);
             int stackX = areaX + masterW + gap;
-            int stackW = areaW - masterW - gap;
+            int stackW = Math.Max(160, areaX + areaW - stackX);
 
             SetWindowPos(wins[0].Hwnd, IntPtr.Zero, areaX, areaY, masterW, areaH, SWP_NOZORDER | SWP_NOACTIVATE);
+            TileVerticalColumn(wins.Skip(1).ToList(), stackX, areaY, stackW, areaH, gap, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
 
-            int count = wins.Count - 1;
-            int totalStackGaps = gap * Math.Max(0, count - 1);
-            int itemH = Math.Max(160, (areaH - totalStackGaps) / count);
+        private static void TileVerticalColumn(List<Models.RunningWindowInfo> colWins, int x, int areaY, int width, int areaH, int gap, uint flags)
+        {
+            int count = colWins.Count;
+            if (count == 0) return;
+            int effectiveGap = count > 1 && gap * (count - 1) > areaH / 3 ? 2 : gap;
+            int totalGaps = effectiveGap * Math.Max(0, count - 1);
+            int itemH = Math.Max(60, (areaH - totalGaps) / count);
 
             for (int i = 0; i < count; i++)
             {
-                int y = areaY + i * (itemH + gap);
-                int h = (i == count - 1) ? (areaY + areaH - y) : itemH;
-                SetWindowPos(wins[i + 1].Hwnd, IntPtr.Zero, stackX, y, stackW, h, SWP_NOZORDER | SWP_NOACTIVATE);
+                int y = areaY + i * (itemH + effectiveGap);
+                int h = (i == count - 1) ? Math.Max(60, areaY + areaH - y) : itemH;
+                if (y + h > areaY + areaH)
+                    y = Math.Max(areaY, areaY + areaH - h);
+                SetWindowPos(colWins[i].Hwnd, IntPtr.Zero, x, y, width, h, flags);
             }
         }
     }

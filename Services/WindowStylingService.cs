@@ -29,6 +29,9 @@ namespace GrouvyaDesktop.Services
 
         private static readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(1500) };
         private static bool _started = false;
+        private static bool _stopped = false;
+        private static Action? _themeChangedHandler;
+        private static EventHandler? _timerTickHandler;
         private static readonly HashSet<IntPtr> _styledHandles = new();
         private static IntPtr _lastActiveHwnd = IntPtr.Zero;
 
@@ -36,15 +39,35 @@ namespace GrouvyaDesktop.Services
         {
             if (_started) return;
             _started = true;
-            ThemeEngine.ThemeChanged += () => System.Windows.Application.Current?.Dispatcher?.BeginInvoke(() => ApplyToAllWindows(force: true));
-            _timer.Tick += (_, _) =>
+            _stopped = false;
+            _themeChangedHandler = () => System.Windows.Application.Current?.Dispatcher?.BeginInvoke(() => { if (!_stopped) ApplyToAllWindows(force: true); });
+            ThemeEngine.ThemeChanged += _themeChangedHandler;
+            _timerTickHandler = (_, _) =>
             {
-                if (ConfigService.Current.StyleWindowsWithTheme)
+                if (!_stopped && ConfigService.Current.StyleWindowsWithTheme)
                     ApplyToAllWindows(force: false);
             };
+            _timer.Tick += _timerTickHandler;
             _timer.Start();
             if (ConfigService.Current.StyleWindowsWithTheme)
                 ApplyToAllWindows(force: true);
+        }
+
+        public static void Stop()
+        {
+            _stopped = true;
+            _started = false;
+            try { _timer.Stop(); } catch { }
+            if (_timerTickHandler != null)
+            {
+                _timer.Tick -= _timerTickHandler;
+                _timerTickHandler = null;
+            }
+            if (_themeChangedHandler != null)
+            {
+                ThemeEngine.ThemeChanged -= _themeChangedHandler;
+                _themeChangedHandler = null;
+            }
         }
 
         public static void SetEnabled(bool enabled)
@@ -61,10 +84,10 @@ namespace GrouvyaDesktop.Services
 
             try
             {
-                Color bgCol = ThemeEngine.BgBrush is SolidColorBrush sbBg ? sbBg.Color : Color.FromRgb(30, 30, 45);
-                Color textCol = ThemeEngine.TextBrush is SolidColorBrush sbTxt ? sbTxt.Color : Colors.White;
-                Color borderCol = ThemeEngine.BorderBrush is SolidColorBrush sbBdr ? sbBdr.Color : Color.FromRgb(61, 61, 61);
-                Color accentCol = ThemeEngine.AccentBrush is SolidColorBrush sbAcc ? sbAcc.Color : Color.FromRgb(98, 0, 234);
+                Color bgCol = ThemeEngine.BgBrush is SolidColorBrush sbBg ? sbBg.Color : Color.FromRgb(25, 27, 30);
+                Color textCol = ThemeEngine.TextBrush is SolidColorBrush sbTxt ? sbTxt.Color : Color.FromRgb(250, 247, 239);
+                Color borderCol = ThemeEngine.BorderBrush is SolidColorBrush sbBdr ? sbBdr.Color : Color.FromRgb(55, 59, 63);
+                Color accentCol = ThemeEngine.AccentBrush is SolidColorBrush sbAcc ? sbAcc.Color : Color.FromRgb(255, 173, 117);
 
                 // Blend UI Picture tint into window titlebar & border when Picture Blend is active
                 var picTint = ThemeEngine.GetPictureTintColor();
@@ -132,11 +155,21 @@ namespace GrouvyaDesktop.Services
                 int defColor = DWMWA_COLOR_DEFAULT;
                 int defCorner = DWMWCP_DEFAULT;
                 int defBackdrop = 0; // DWMSBT_AUTO
+                int systemDarkMode = 0;
+                try
+                {
+                    using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
+                        @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+                    if (key?.GetValue("AppsUseLightTheme") is int v)
+                        systemDarkMode = v == 0 ? 1 : 0;
+                }
+                catch { }
                 foreach (var win in Win32ShellService.GetOpenWindows())
                 {
                     if (win.Hwnd == IntPtr.Zero) continue;
                     if (Win32ShellService.IsWindowHung(win.Hwnd)) continue;
                     if (Win32ShellService.IsWslgWindow(win.Hwnd)) continue;
+                    DwmSetWindowAttribute(win.Hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref systemDarkMode, sizeof(int));
                     DwmSetWindowAttribute(win.Hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref defCorner, sizeof(int));
                     DwmSetWindowAttribute(win.Hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref defBackdrop, sizeof(int));
                     DwmSetWindowAttribute(win.Hwnd, DWMWA_CAPTION_COLOR, ref defColor, sizeof(int));

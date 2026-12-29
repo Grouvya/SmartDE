@@ -28,8 +28,8 @@ namespace GrouvyaDesktop.Views
 
             var root = new Border
             {
-                CornerRadius = new CornerRadius(16),
-                Background = ThemeEngine.PanelBgBrush,
+                CornerRadius = new CornerRadius(ThemeEngine.IsClassicRetroMode ? 0 : 16),
+                Background = ThemeEngine.BlendedBgBrush,
                 BorderBrush = ThemeEngine.BorderBrush,
                 BorderThickness = new Thickness(1),
                 Padding = new Thickness(18),
@@ -38,21 +38,35 @@ namespace GrouvyaDesktop.Views
             };
 
             var stack = new StackPanel();
-            stack.Children.Add(new Border { Height = 1, Margin = new Thickness(14, -17, 14, 16), Background = new SolidColorBrush(Color.FromArgb(34, 255, 255, 255)), IsHitTestVisible = false });
+            stack.Children.Add(new Border { Height = 1, Margin = new Thickness(14, -17, 14, 16), Background = ThemeEngine.BorderBrush, Opacity = 0.4, IsHitTestVisible = false });
             var header = new Grid { Margin = new Thickness(0, 0, 0, 12) };
-            header.Children.Add(new TextBlock
+            var titleRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var kbIcon = new Image
+            {
+                Source = new System.Windows.Media.Imaging.BitmapImage(new Uri("pack://application:,,,/Assets/FileManager/fm-keyboard.png")),
+                Width = 22,
+                Height = 22,
+                Margin = new Thickness(0, 0, 9, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            RenderOptions.SetBitmapScalingMode(kbIcon, BitmapScalingMode.HighQuality);
+            titleRow.Children.Add(kbIcon);
+            var hdrTitle = new TextBlock
             {
                 Text = "Keyboard Shortcuts & Gestures",
                 FontSize = 16,
                 FontWeight = FontWeights.Bold,
                 Foreground = ThemeEngine.TextBrush,
                 VerticalAlignment = VerticalAlignment.Center
-            });
+            };
+            titleRow.Children.Add(hdrTitle);
+            header.Children.Add(titleRow);
             var closeBtn = new Button
             {
-                Content = "✕",
-                Padding = new Thickness(8, 4, 8, 4),
+                Content = EmptyStateCard.MakeIcon("fm-close.png", 12),
+                Padding = new Thickness(8, 5, 8, 5),
                 HorizontalAlignment = HorizontalAlignment.Right,
+                ToolTip = "Close",
                 Background = ThemeEngine.SurfaceBrush,
                 Foreground = ThemeEngine.TextBrush,
                 BorderBrush = ThemeEngine.BorderBrush,
@@ -121,12 +135,30 @@ namespace GrouvyaDesktop.Views
                     : Array.FindAll(leftItems, i => i.Item1.Contains(q, StringComparison.OrdinalIgnoreCase) || i.Item2.Contains(q, StringComparison.OrdinalIgnoreCase));
                 var fRight = string.IsNullOrWhiteSpace(q) ? rightItems
                     : Array.FindAll(rightItems, i => i.Item1.Contains(q, StringComparison.OrdinalIgnoreCase) || i.Item2.Contains(q, StringComparison.OrdinalIgnoreCase));
-                if (fLeft.Length > 0) AddSection(left, "Global Hotkeys", fLeft);
-                if (fRight.Length > 0) AddSection(right, "Search Prefixes & Gestures", fRight);
+                if (fLeft.Length > 0) AddSection(left, "Global Hotkeys", "fm-keyboard.png", fLeft);
+                if (fRight.Length > 0) AddSection(right, "Search Prefixes & Gestures", "fm-sparkles.png", fRight);
+                if (fLeft.Length == 0 && fRight.Length == 0)
+                    left.Children.Add(EmptyStateCard.Create("No matching shortcuts", "Try a shorter search term.", "⌨", new Thickness(0, 8, 0, 8)));
             }
 
             RenderSections("");
             searchBox.TextChanged += (_, _) => RenderSections(searchBox.Text.Trim());
+            Action themeHandler = () => Dispatcher.BeginInvoke(() =>
+            {
+                root.Background = ThemeEngine.BlendedBgBrush;
+                root.BorderBrush = ThemeEngine.BorderBrush;
+                hdrTitle.Foreground = ThemeEngine.TextBrush;
+                closeBtn.Background = ThemeEngine.SurfaceBrush;
+                closeBtn.Foreground = ThemeEngine.TextBrush;
+                closeBtn.BorderBrush = ThemeEngine.BorderBrush;
+                searchBox.Background = ThemeEngine.SurfaceBrush;
+                searchBox.Foreground = ThemeEngine.TextBrush;
+                searchBox.CaretBrush = ThemeEngine.TextBrush;
+                searchBox.BorderBrush = ThemeEngine.BorderBrush;
+                RenderSections(searchBox.Text.Trim());
+            });
+            ThemeEngine.ThemeChanged += themeHandler;
+            Closed += (_, _) => ThemeEngine.ThemeChanged -= themeHandler;
             Loaded += (_, _) => searchBox.Focus();
             root.Child = stack;
             Content = root;
@@ -137,16 +169,21 @@ namespace GrouvyaDesktop.Views
             SourceInitialized += (_, _) => { Win32ShellService.PinToAllWorkspaces(this); ThemeEngine.ApplyGlassBackdrop(this, rounded: true); };
         }
 
-        private static void AddSection(StackPanel parent, string title, (string Key, string Desc)[] items)
+        private static void AddSection(StackPanel parent, string title, string iconFile, (string Key, string Desc)[] items)
         {
-            parent.Children.Add(new TextBlock
+            var hdrRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 6) };
+            var hdrIcon = EmptyStateCard.MakeIcon(iconFile, 13);
+            hdrIcon.Margin = new Thickness(0, 0, 6, 0);
+            hdrRow.Children.Add(hdrIcon);
+            hdrRow.Children.Add(new TextBlock
             {
                 Text = title,
                 FontSize = 12,
                 FontWeight = FontWeights.Bold,
                 Foreground = ThemeEngine.AccentBrush,
-                Margin = new Thickness(0, 0, 0, 6)
+                VerticalAlignment = VerticalAlignment.Center
             });
+            parent.Children.Add(hdrRow);
             foreach (var (k, d) in items)
             {
                 var row = new Grid { Margin = new Thickness(0, 2, 0, 2) };

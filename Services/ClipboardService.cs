@@ -11,6 +11,7 @@ namespace GrouvyaDesktop.Services
     {
         public string Text { get; set; } = "";
         public BitmapSource? Image { get; set; }
+        public string ImageHash { get; set; } = "";
         public bool IsImage => Image != null;
         public DateTime CopiedAt { get; set; } = DateTime.Now;
     }
@@ -24,8 +25,11 @@ namespace GrouvyaDesktop.Services
         private static extern bool RemoveClipboardFormatListener(IntPtr hwnd);
 
         private const int WM_CLIPBOARDUPDATE = 0x031D;
+        private const int MaxHistoryItems = 30;
+        private const int MaxImageHistoryItems = 8;
         private static readonly List<ClipboardEntry> _history = new();
         private static IntPtr _hwnd;
+        private static HwndSource? _hwndSource;
 
         public static event Action? HistoryChanged;
 
@@ -33,10 +37,12 @@ namespace GrouvyaDesktop.Services
         {
             try
             {
+                Detach();
                 _hwnd = new WindowInteropHelper(host).Handle;
                 if (_hwnd == IntPtr.Zero) return;
                 AddClipboardFormatListener(_hwnd);
-                HwndSource.FromHwnd(_hwnd)?.AddHook(WndProc);
+                _hwndSource = HwndSource.FromHwnd(_hwnd);
+                _hwndSource?.AddHook(WndProc);
                 CaptureCurrentClipboard();
             }
             catch { }
@@ -44,9 +50,15 @@ namespace GrouvyaDesktop.Services
 
         public static void Detach()
         {
+            if (_hwndSource != null)
+            {
+                try { _hwndSource.RemoveHook(WndProc); } catch { }
+                _hwndSource = null;
+            }
             if (_hwnd != IntPtr.Zero)
             {
                 try { RemoveClipboardFormatListener(_hwnd); } catch { }
+                _hwnd = IntPtr.Zero;
             }
         }
 
@@ -110,6 +122,31 @@ namespace GrouvyaDesktop.Services
             return IntPtr.Zero;
         }
 
+        private static string ComputeImageHash(BitmapSource img)
+        {
+            try
+            {
+                int w = img.PixelWidth;
+                int h = img.PixelHeight;
+                int stride = w * ((img.Format.BitsPerPixel + 7) / 8);
+                if (w <= 0 || h <= 0 || stride <= 0) return "";
+                // Sample up to 32 rows evenly across the image for fast deterministic deduplication
+                int sampleRows = Math.Min(h, 32);
+                byte[] rowBuf = new byte[stride];
+                using var sha = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+                sha.AppendData(BitConverter.GetBytes(w));
+                sha.AppendData(BitConverter.GetBytes(h));
+                for (int i = 0; i < sampleRows; i++)
+                {
+                    int y = (int)((long)i * (h - 1) / Math.Max(1, sampleRows - 1));
+                    img.CopyPixels(new Int32Rect(0, y, w, 1), rowBuf, stride, 0);
+                    sha.AppendData(rowBuf);
+                }
+                return Convert.ToHexString(sha.GetHashAndReset());
+            }
+            catch { return ""; }
+        }
+
         private static void CaptureCurrentClipboard()
         {
             try
@@ -121,13 +158,26 @@ namespace GrouvyaDesktop.Services
                     {
                         var frozen = img.Clone();
                         frozen.Freeze();
+                        string hash = ComputeImageHash(frozen);
+                        if (!string.IsNullOrEmpty(hash))
+                            _history.RemoveAll(h => h.IsImage && h.ImageHash == hash);
                         _history.Insert(0, new ClipboardEntry
                         {
                             Text = $"[Image {img.PixelWidth}×{img.PixelHeight}]",
                             Image = frozen,
+                            ImageHash = hash,
                             CopiedAt = DateTime.Now
                         });
-                        if (_history.Count > 30) _history.RemoveAt(_history.Count - 1);
+                        int imgCount = 0;
+                        for (int i = 0; i < _history.Count; i++)
+                        {
+                            if (_history[i].IsImage && ++imgCount > MaxImageHistoryItems)
+                            {
+                                _history.RemoveAt(i);
+                                i--;
+                            }
+                        }
+                        if (_history.Count > MaxHistoryItems) _history.RemoveAt(_history.Count - 1);
                         HistoryChanged?.Invoke();
                         return;
                     }
@@ -136,7 +186,11 @@ namespace GrouvyaDesktop.Services
                 if (!Clipboard.ContainsText()) return;
                 string txt = Clipboard.GetText();
                 if (string.IsNullOrWhiteSpace(txt)) return;
-                if (txt.Length > 4000) txt = txt.Substring(0, 4000);
+                if (txt.Length > 4000)
+                {
+                    int len = char.IsHighSurrogate(txt[3999]) ? 3999 : 4000;
+                    txt = txt.Substring(0, len);
+                }
 
                 _history.RemoveAll(h => h.Text == txt);
                 _history.Insert(0, new ClipboardEntry { Text = txt, CopiedAt = DateTime.Now });

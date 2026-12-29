@@ -1,4 +1,4 @@
-<Window x:Class="GrouvyaDesktop.Views.SettingsWindow"
+﻿<Window x:Class="GrouvyaDesktop.Views.SettingsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         WindowStyle="None"
@@ -7,10 +7,10 @@
         Topmost="True"
         ShowInTaskbar="False"
         ResizeMode="CanResizeWithGrip"
-        MinWidth="620"
-        MinHeight="460"
-        Width="880"
-        Height="680"
+        MinWidth="760"
+        MinHeight="520"
+        Width="1154"
+        Height="644"
         WindowStartupLocation="CenterScreen">
     <WindowChrome.WindowChrome>
         <WindowChrome CaptionHeight="0" ResizeBorderThickness="6" GlassFrameThickness="0" UseAeroCaptionButtons="False"/>
@@ -24,6 +24,10 @@
             <Setter Property="Padding" Value="16"/>
             <Setter Property="Margin" Value="0,0,0,10"/>
         </Style>
+        <Style x:Key="CompactSettingsSectionCard" TargetType="Border" BasedOn="{StaticResource SettingsSectionCard}">
+            <Setter Property="Padding" Value="12"/>
+            <Setter Property="Margin" Value="0,0,0,7"/>
+        </Style>
     </Window.Resources>
     <Border x:Name="RootBorder" CornerRadius="{StaticResource CardCornerRadius}" BorderThickness="1" Padding="{StaticResource SpacePad16}" Margin="8">
         <Border.Effect>
@@ -35,7 +39,7 @@
                 <RowDefinition Height="*"/>
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
-            <Border Grid.Row="0" Height="1" VerticalAlignment="Top" Margin="14,-15,14,0" Background="#22FFFFFF" IsHitTestVisible="False"/>
+            <Border Grid.Row="0" Height="1" VerticalAlignment="Top" Margin="14,-15,14,0" Background="{DynamicResource ThemeBorderBrush}" Opacity="0.65" IsHitTestVisible="False"/>
 
             <!-- Header -->
             <Border x:Name="HeaderStrip" Grid.Row="0" Margin="0,0,0,14">
@@ -49,8 +53,10 @@
                              sit here duplicated the sidebar's About Me nav
                              item (Tag 6) — same view, two buttons in one
                              window. The nav item is the one About entry. -->
-                        <Button x:Name="BtnClose" Click="BtnClose_Click" Content="&#xE8BB;" FontFamily="{StaticResource IconFont}"
-                                Padding="8,5" BorderThickness="1" Cursor="Hand"/>
+                        <Button x:Name="BtnClose" Click="BtnClose_Click"
+                                Padding="8,5" BorderThickness="1" Cursor="Hand" ToolTip="Close">
+                            <Image Source="pack://application:,,,/Assets/FileManager/fm-close.png" Width="12" Height="12" RenderOptions.BitmapScalingMode="HighQuality"/>
+                        </Button>
                     </StackPanel>
                 </Grid>
             </Border>
@@ -58,37 +64,110 @@
             <!-- Main 2-Column Body: Sidebar + Content -->
             <Grid Grid.Row="1">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="178"/>
+                    <ColumnDefinition Width="206"/>
                     <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
 
                 <!-- Left Navigation Rail -->
-                <Border x:Name="SidebarRail" Grid.Column="0" CornerRadius="14" BorderThickness="1" Padding="10" Margin="0,0,14,0">
+                <Border x:Name="SidebarRail" Grid.Column="0" CornerRadius="{DynamicResource CardCornerRadius}" BorderThickness="1" Padding="10" Margin="0,0,14,0">
                     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                         <StackPanel>
                             <Grid Margin="0,0,0,8">
-                                <TextBox x:Name="TxtSettingsSearch" Padding="8,5" FontSize="12"
-                                         TextChanged="TxtSettingsSearch_TextChanged" ToolTip="Search settings across all tabs"/>
+                                <TextBox x:Name="TxtSettingsSearch" Padding="26,5,8,5" FontSize="12"
+                                         TextChanged="TxtSettingsSearch_TextChanged" PreviewKeyDown="TxtSettingsSearch_PreviewKeyDown"
+                                         ToolTip="Search settings across all tabs"/>
+                                <Image Source="pack://application:,,,/Assets/FileManager/fm-search.png" Width="12" Height="12" Margin="9,0,0,0"
+                                       HorizontalAlignment="Left" VerticalAlignment="Center" IsHitTestVisible="False" RenderOptions.BitmapScalingMode="HighQuality"/>
                                 <TextBlock x:Name="TxtSettingsSearchPlaceholder" Text="Search settings..." FontSize="11.5"
-                                           Margin="10,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False" Opacity="0.55"/>
+                                           Margin="27,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False" Opacity="0.78"/>
                             </Grid>
-                            <Button x:Name="BtnNavThemes" Click="BtnNav_Click" Tag="0" Content="Themes &amp; Colors" HorizontalContentAlignment="Left" Padding="10,8" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand"/>
-                            <Button x:Name="BtnNavWallpaper" Click="BtnNav_Click" Tag="1" Content="Wallpaper &amp; AI" HorizontalContentAlignment="Left" Padding="10,8" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand"/>
-                            <Button x:Name="BtnNavDesktop" Click="BtnNav_Click" Tag="2" Content="Desktop &amp; Dock" HorizontalContentAlignment="Left" Padding="10,8" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand"/>
-                            <Button x:Name="BtnNavWindows" Click="BtnNav_Click" Tag="3" Content="Windows &amp; Tiling" HorizontalContentAlignment="Left" Padding="10,8" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand"/>
-                            <Button x:Name="BtnNavTray" Click="BtnNav_Click" Tag="4" Content="Tray &amp; Shell" HorizontalContentAlignment="Left" Padding="10,8" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand"/>
-                            <Button x:Name="BtnNavScripts" Click="BtnNav_Click" Tag="5" Content="Scripts &amp; Hotkeys" HorizontalContentAlignment="Left" Padding="10,8" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand"/>
-                            <Button x:Name="BtnNavEmojiFolder" Click="BtnNavEmojiFolder_Click" Content="📁 Emoji Folder Icon" HorizontalContentAlignment="Left" Padding="10,8" Margin="0,4,0,6" BorderThickness="1" Cursor="Hand" ToolTip="Open Emoji Folder Icon Customizer"/>
-                            <Button x:Name="BtnNavAbout" Click="BtnNav_Click" Tag="6" Content="About Me" HorizontalContentAlignment="Left" Padding="10,8" BorderThickness="1" Cursor="Hand"/>
+                            <Popup x:Name="SettingsSearchPopup" PlacementTarget="{Binding ElementName=TxtSettingsSearch}"
+                                   Placement="Bottom" StaysOpen="False" AllowsTransparency="True" VerticalOffset="4">
+                                <Border Background="{DynamicResource ThemeBgBrush}" BorderBrush="{DynamicResource ThemeBorderBrush}"
+                                        BorderThickness="1" CornerRadius="9" Padding="4" Width="360" MaxHeight="300">
+                                    <Grid>
+                                        <ListBox x:Name="LstSettingsSearchResults" BorderThickness="0" Background="Transparent"
+                                                 Foreground="{DynamicResource ThemeTextBrush}"
+                                                 PreviewKeyDown="LstSettingsSearchResults_PreviewKeyDown"
+                                                 MouseDoubleClick="LstSettingsSearchResults_MouseDoubleClick"/>
+                                        <Border x:Name="SettingsSearchEmptyCard" Visibility="Collapsed" Padding="12" CornerRadius="{DynamicResource PillCornerRadius}"
+                                                Background="{DynamicResource ThemeSurfaceBrush}" BorderBrush="{DynamicResource ThemeBorderBrush}" BorderThickness="1">
+                                            <StackPanel>
+                                                <TextBlock Text="No matching settings" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextBrush}"/>
+                                                <TextBlock Text="Try &quot;dock&quot;, &quot;desktop&quot;, or &quot;theme&quot;." FontSize="11.5" Margin="0,3,0,0" Foreground="{DynamicResource ThemeTextSecondaryBrush}"/>
+                                            </StackPanel>
+                                        </Border>
+                                    </Grid>
+                                </Border>
+                            </Popup>
+                            <Button x:Name="BtnNavThemes" Click="BtnNav_Click" Tag="0" HorizontalContentAlignment="Left" Padding="10,8" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand">
+                                <StackPanel Orientation="Horizontal">
+                                    <Image x:Name="IconNavThemes" Width="15" Height="15" Margin="0,0,8,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                    <TextBlock Text="Themes &amp; Colors" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="BtnNavWallpaper" Click="BtnNav_Click" Tag="1" HorizontalContentAlignment="Left" Padding="10,8" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand">
+                                <StackPanel Orientation="Horizontal">
+                                    <Image x:Name="IconNavWallpaper" Width="15" Height="15" Margin="0,0,8,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                    <TextBlock Text="Wallpaper &amp; AI" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="BtnNavDesktop" Click="BtnNav_Click" Tag="2" HorizontalContentAlignment="Left" Padding="10,8" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand">
+                                <StackPanel Orientation="Horizontal">
+                                    <Image x:Name="IconNavDesktop" Width="15" Height="15" Margin="0,0,8,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                    <TextBlock Text="Desktop &amp; Dock" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="BtnNavWindows" Click="BtnNav_Click" Tag="3" HorizontalContentAlignment="Left" Padding="10,8" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand">
+                                <StackPanel Orientation="Horizontal">
+                                    <Image x:Name="IconNavWindows" Width="15" Height="15" Margin="0,0,8,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                    <TextBlock Text="Windows &amp; Tiling" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="BtnNavTray" Click="BtnNav_Click" Tag="4" HorizontalContentAlignment="Left" Padding="10,8" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand">
+                                <StackPanel Orientation="Horizontal">
+                                    <Image x:Name="IconNavTray" Width="15" Height="15" Margin="0,0,8,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                    <TextBlock Text="Tray &amp; Shell" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="BtnNavScripts" Click="BtnNav_Click" Tag="5" HorizontalContentAlignment="Left" Padding="10,8" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand">
+                                <StackPanel Orientation="Horizontal">
+                                    <Image x:Name="IconNavScripts" Width="15" Height="15" Margin="0,0,8,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                    <TextBlock Text="Scripts &amp; Hotkeys" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="BtnNavAbout" Click="BtnNav_Click" Tag="6" HorizontalContentAlignment="Left" Padding="10,8" BorderThickness="1" Cursor="Hand">
+                                <StackPanel Orientation="Horizontal">
+                                    <Image x:Name="IconNavAbout" Width="15" Height="15" Margin="0,0,8,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                    <TextBlock Text="About Me" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
                         </StackPanel>
                     </ScrollViewer>
                 </Border>
 
                 <!-- Tab Content -->
                 <Grid Grid.Column="1">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+                    <Border Grid.Row="0" Margin="0,0,0,10" Padding="12,9" CornerRadius="{DynamicResource SectionCardCornerRadius}"
+                            Background="{DynamicResource ThemeSurfaceBrush}" BorderBrush="{DynamicResource ThemeBorderBrush}" BorderThickness="1">
+                        <Grid>
+                            <StackPanel Margin="0,0,125,0">
+                                <TextBlock x:Name="TxtSettingsPageTitle" Text="Themes &amp; Colors" FontSize="15" FontWeight="SemiBold"/>
+                                <TextBlock x:Name="TxtSettingsPageDescription" Text="Personalize colors, contrast, and the app's visual style."
+                                           FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondaryBrush}" TextWrapping="Wrap"/>
+                            </StackPanel>
+                            <CheckBox x:Name="ChkCompactSettingsLayout" Content="Compact spacing" ToolTip="Use tighter spacing to show more Settings controls at once"
+                                      AutomationProperties.Name="Compact Settings spacing" VerticalAlignment="Center" HorizontalAlignment="Right"
+                                      FontSize="11.5" Checked="ChkCompactSettingsLayout_Changed" Unchecked="ChkCompactSettingsLayout_Changed"/>
+                        </Grid>
+                    </Border>
                     <!-- About Me View -->
-                    <ScrollViewer x:Name="AboutOverlayPanel" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
-                        <Border x:Name="AboutCard" CornerRadius="14" BorderThickness="1" Padding="18">
+                    <ScrollViewer x:Name="AboutOverlayPanel" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                        <Border x:Name="AboutCard" CornerRadius="{DynamicResource CardCornerRadius}" BorderThickness="1" Padding="18">
                             <StackPanel>
                                 <Grid Margin="0,0,0,12">
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -116,27 +195,45 @@
                                                Text="Grouvya! is an indie app developer and AI app builder living in Lucerne, Switzerland. Working solo and building every product with AI tools, she has designed, built and published 12 apps for Windows and Linux — utilities, streaming tools, keyboard and login tools, and an AI mixing &amp; mastering plug-in — available on the Microsoft Store, the Snap Store and GitHub. Alongside the apps, Grouvya! produces electronic music, with a Beatport release and tracks signed to Natural Rhythm for 2027."/>
                                 </Grid>
                                 <Button x:Name="BtnAboutDonate" Click="BtnAboutDonate_Click" HorizontalContentAlignment="Left" Padding="12,9" Margin="0,0,0,8" BorderThickness="1" Cursor="Hand">
-                                    <TextBlock Text="donate: https://www.revolut.me/grouvya" FontSize="12.5" FontWeight="SemiBold"/>
+                                    <StackPanel Orientation="Horizontal">
+                                        <Image x:Name="IconAboutDonate" Width="15" Height="15" Margin="0,0,9,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                        <TextBlock Text="donate: https://www.revolut.me/grouvya" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                    </StackPanel>
                                 </Button>
                                 <Button x:Name="BtnAboutSite" Click="BtnAboutSite_Click" HorizontalContentAlignment="Left" Padding="12,9" Margin="0,0,0,8" BorderThickness="1" Cursor="Hand">
-                                    <TextBlock Text="See all apps, music and links: https://grouvya.site" FontSize="12.5" FontWeight="SemiBold"/>
+                                    <StackPanel Orientation="Horizontal">
+                                        <Image Source="pack://application:,,,/Assets/FileManager/fm-globe.png" Width="15" Height="15" Margin="0,0,9,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                        <TextBlock Text="See all apps, music and links: https://grouvya.site" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                    </StackPanel>
                                 </Button>
-                                <Button x:Name="BtnCheckUpdates" Click="BtnCheckUpdates_Click" HorizontalContentAlignment="Left" Padding="12,9" BorderThickness="1" Cursor="Hand">
-                                    <TextBlock x:Name="TxtUpdateStatus" Text="Check for Updates (GitHub: Grouvya/SmartDE)" FontSize="12.5" FontWeight="SemiBold"/>
+                                <Button x:Name="BtnCheckUpdates" Click="BtnCheckUpdates_Click" HorizontalContentAlignment="Left" Padding="12,9" Margin="0,0,0,8" BorderThickness="1" Cursor="Hand">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Image x:Name="IconAboutUpdates" Width="15" Height="15" Margin="0,0,9,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                        <TextBlock x:Name="TxtUpdateStatus" Text="Check for Updates (GitHub: Grouvya/SmartDE)" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Button>
+                                <Button x:Name="BtnAboutLogs" Click="BtnViewLog_Click" HorizontalContentAlignment="Left" Padding="12,9" BorderThickness="1" Cursor="Hand">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Image Source="pack://application:,,,/Assets/FileManager/fm-logs.png" Width="15" Height="15" Margin="0,0,9,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                        <TextBlock Text="App Log &amp; Diagnostics" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                    </StackPanel>
                                 </Button>
                             </StackPanel>
                         </Border>
                     </ScrollViewer>
 
-                    <ScrollViewer x:Name="SettingsMainScroll" VerticalScrollBarVisibility="Auto">
+                    <ScrollViewer x:Name="SettingsMainScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto">
                         <StackPanel>
                             <!-- TAB 0: Themes & Colors -->
                             <StackPanel x:Name="TabThemes">
                                 <!-- Live Theme & Icon Preview Card -->
-                                <Border x:Name="PreviewCard" CornerRadius="12" BorderThickness="1" Padding="12" Margin="0,0,0,12">
+                                <Border x:Name="PreviewCard" CornerRadius="{DynamicResource SectionCardCornerRadius}" BorderThickness="1" Padding="12" Margin="0,0,0,12">
                                     <StackPanel>
-                                        <TextBlock x:Name="LblPreviewTitle" Text="Live Theme &amp; Icon Preview" FontSize="11.5" FontWeight="SemiBold" Margin="0,0,0,8"/>
-                                        <Border x:Name="PreviewBar" CornerRadius="10" BorderThickness="1" Padding="10,7">
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                            <Image Source="pack://application:,,,/Assets/FileManager/fm-preview.png" Width="15" Height="15" Margin="0,0,7,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <TextBlock x:Name="LblPreviewTitle" Text="Live Theme &amp; Icon Preview" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        </StackPanel>
+                                        <Border x:Name="PreviewBar" CornerRadius="{DynamicResource PillCornerRadius}" BorderThickness="1" Padding="10,7">
                                             <Grid>
                                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                     <Image x:Name="PreviewIconMenu" Width="16" Height="16" Margin="0,0,6,0"/>
@@ -155,15 +252,39 @@
 
                                 <Border Style="{StaticResource SettingsSectionCard}">
                                     <StackPanel>
-                                        <TextBlock x:Name="LblThemes" Text="Billtracker Theme Palette" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                            <Image Source="pack://application:,,,/Assets/FileManager/fm-palette.png" Width="16" Height="16" Margin="0,0,7,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <TextBlock x:Name="LblThemes" Text="Theme Palette" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        </StackPanel>
                                         <WrapPanel x:Name="ThemesPanel" Margin="0,0,0,10"/>
-                                        <TextBlock x:Name="LblPresets" Text="Quick Profile Presets" FontSize="12.5" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                            <Image Source="pack://application:,,,/Assets/FileManager/fm-sparkles.png" Width="15" Height="15" Margin="0,0,7,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <TextBlock x:Name="LblPresets" Text="Quick Profile Presets" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        </StackPanel>
                                         <WrapPanel Orientation="Horizontal" Margin="0,0,0,10">
-                                            <Button x:Name="BtnPresetMinimal" Click="BtnPresetMinimal_Click" Content="Minimalist" Padding="10,5" Margin="0,0,6,4" BorderThickness="1" Cursor="Hand"/>
-                                            <Button x:Name="BtnPresetProd" Click="BtnPresetProd_Click" Content="Productivity" Padding="10,5" Margin="0,0,6,4" BorderThickness="1" Cursor="Hand"/>
-                                            <Button x:Name="BtnPresetGlass" Click="BtnPresetGlass_Click" Content="Glass Studio" Padding="10,5" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand"/>
+                                            <Button x:Name="BtnPresetMinimal" Click="BtnPresetMinimal_Click" Padding="10,5" Margin="0,0,6,4" BorderThickness="1" Cursor="Hand">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Image x:Name="IconPresetMinimal" Width="12" Height="12" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    <TextBlock Text="Minimalist" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Button>
+                                            <Button x:Name="BtnPresetProd" Click="BtnPresetProd_Click" Padding="10,5" Margin="0,0,6,4" BorderThickness="1" Cursor="Hand">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Image x:Name="IconPresetProd" Width="12" Height="12" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    <TextBlock Text="Productivity" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Button>
+                                            <Button x:Name="BtnPresetGlass" Click="BtnPresetGlass_Click" Padding="10,5" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Image Source="pack://application:,,,/Assets/FileManager/fm-ai.png" Width="12" Height="12" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    <TextBlock Text="Glass Studio" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Button>
                                         </WrapPanel>
-                                        <TextBlock x:Name="LblAccents" Text="Accent Color" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                            <Image Source="pack://application:,,,/Assets/FileManager/fm-swatches.png" Width="16" Height="16" Margin="0,0,7,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <TextBlock x:Name="LblAccents" Text="Accent Color" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        </StackPanel>
                                         <WrapPanel x:Name="AccentsPanel" Margin="0,0,0,8"/>
                                         <CheckBox x:Name="ChkMonochromeIcons" Content="Monochrome Icon Mode (Generate Monochrome Icons instead of Colourful)" FontSize="12.5"
                                                   Checked="ChkMonochromeIcons_Changed" Unchecked="ChkMonochromeIcons_Changed" Margin="0,4,0,0"/>
@@ -171,16 +292,27 @@
                                                   Checked="ChkClassicRetroMode_Changed" Unchecked="ChkClassicRetroMode_Changed" Margin="0,6,0,0"/>
                                         <CheckBox x:Name="ChkClassicRetroDark" Content="Classic Retro Dark Mode" FontSize="12.5"
                                                   Checked="ChkClassicRetroDark_Changed" Unchecked="ChkClassicRetroDark_Changed" Margin="20,4,0,0"/>
+                                        <CheckBox x:Name="ChkSyncWindowsBgWithTheme" Content="Change Windows Desktop Background &amp; Light/Dark Mode with Theme" FontSize="12.5"
+                                                  Checked="ChkSyncWindowsBgWithTheme_Changed" Unchecked="ChkSyncWindowsBgWithTheme_Changed" Margin="0,8,0,0"
+                                                  ToolTip="Generates and applies a matching themed Windows desktop wallpaper and syncs Windows Light/Dark mode whenever you switch Smart DE themes. Turning this off restores your previous wallpaper."/>
                                     </StackPanel>
                                 </Border>
 
                                 <!-- 19.9.0 (item D): icon tint — menus + desktop + fences, one setting -->
                                 <Border Style="{StaticResource SettingsSectionCard}">
                                     <StackPanel>
-                                        <TextBlock x:Name="LblIconTint" Text="Icon Tint (Menus &amp; Desktop)" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                            <Image Source="pack://application:,,,/Assets/FileManager/fm-wand.png" Width="16" Height="16" Margin="0,0,7,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <TextBlock x:Name="LblIconTint" Text="Icon Tint (Menus &amp; Desktop)" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        </StackPanel>
                                         <WrapPanel x:Name="IconTintSwatches" Margin="0,0,0,8"/>
                                         <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                                            <Button x:Name="BtnPickIconTint" Click="BtnPickIconTint_Click" Content="Custom Colour..." Padding="10,6" BorderThickness="1" Cursor="Hand"/>
+                                            <Button x:Name="BtnPickIconTint" Click="BtnPickIconTint_Click" Padding="10,6" BorderThickness="1" Cursor="Hand">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Image Source="pack://application:,,,/Assets/FileManager/fm-swatches.png" Width="13" Height="13" Margin="0,0,6,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    <TextBlock Text="Custom Colour..." VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Button>
                                             <TextBlock x:Name="LblIconTintStrength" Text="Strength: 0%" FontSize="12.5" VerticalAlignment="Center" Margin="12,0,0,0"/>
                                         </StackPanel>
                                         <Slider x:Name="SliderIconTintStrength" Minimum="0" Maximum="100" Value="0" TickFrequency="5" IsSnapToTickEnabled="True"
@@ -202,15 +334,28 @@
                                             <Button x:Name="BtnPickAccent" Click="BtnPickAccent_Click" Margin="0,0,0,6" Padding="10,6" BorderThickness="1" Cursor="Hand"/>
                                         </WrapPanel>
                                         <WrapPanel Orientation="Horizontal">
-                                            <Button x:Name="BtnExportTheme" Click="BtnExportTheme_Click" Content="Export Theme (.grouvyatheme)" Padding="10,6" Margin="0,0,6,4" BorderThickness="1" Cursor="Hand"/>
-                                            <Button x:Name="BtnImportTheme" Click="BtnImportTheme_Click" Content="Import Theme..." Padding="10,6" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand"/>
+                                            <Button x:Name="BtnExportTheme" Click="BtnExportTheme_Click" Padding="10,6" Margin="0,0,6,4" BorderThickness="1" Cursor="Hand">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Image x:Name="IconExportTheme" Width="13" Height="13" Margin="0,0,6,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    <TextBlock Text="Export Theme (.grouvyatheme)" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Button>
+                                            <Button x:Name="BtnImportTheme" Click="BtnImportTheme_Click" Padding="10,6" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Image x:Name="IconImportTheme" Width="13" Height="13" Margin="0,0,6,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    <TextBlock Text="Import Theme..." VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Button>
                                         </WrapPanel>
                                     </StackPanel>
                                 </Border>
 
                                 <Border Style="{StaticResource SettingsSectionCard}">
                                     <StackPanel>
-                                        <TextBlock x:Name="LblTransparency" Text="Transparency: 15% (85% Opacity)" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                            <Image Source="pack://application:,,,/Assets/FileManager/fm-droplet.png" Width="16" Height="16" Margin="0,0,7,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <TextBlock x:Name="LblTransparency" Text="Transparency: 15% (85% Opacity)" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        </StackPanel>
                                         <Slider x:Name="SliderTransparency" Minimum="0" Maximum="80" Value="15" TickFrequency="5" IsSnapToTickEnabled="True"
                                                 ValueChanged="SliderTransparency_ValueChanged"/>
                                         <CheckBox x:Name="ChkAutoThemeSchedule" Content="Auto Day / Night Theme Schedule (08:00 / 19:00)" FontSize="12.5"
@@ -231,44 +376,141 @@
                             <StackPanel x:Name="TabWallpaper" Visibility="Collapsed">
                                 <Border Style="{StaticResource SettingsSectionCard}">
                                     <StackPanel>
-                                        <TextBlock x:Name="LblPictureBlend" Text="UI Picture Blend" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,6"/>
-                                        <WrapPanel Orientation="Horizontal" Margin="0,0,0,6">
-                                            <Button x:Name="BtnBrowsePicture" Click="BtnBrowsePicture_Click" Content="Browse Picture..." Padding="10,6" Margin="0,0,6,4" BorderThickness="1" Cursor="Hand"/>
-                                            <Button x:Name="BtnUseWallpaper" Click="BtnUseWallpaper_Click" Content="Use Windows Wallpaper" Padding="10,6" Margin="0,0,6,4" BorderThickness="1" Cursor="Hand"/>
-                                            <Button x:Name="BtnAutoAccent" Click="BtnAutoAccent_Click" Content="Auto-Accent" Padding="10,6" Margin="0,0,6,4" BorderThickness="1" Cursor="Hand" ToolTip="Extract vibrant accent color from current picture"/>
-                                            <Button x:Name="BtnClearPicture" Click="BtnClearPicture_Click" Content="Clear" Padding="10,6" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand"/>
-                                        </WrapPanel>
-                                        <WrapPanel Orientation="Horizontal" Margin="0,0,0,8">
-                                            <CheckBox x:Name="ChkSlideshow" Content="Wallpaper Slideshow" FontSize="12.5"
-                                                      Checked="ChkSlideshow_Changed" Unchecked="ChkSlideshow_Changed" Margin="0,0,10,4"/>
-                                            <Button x:Name="BtnPickSlideshowFolder" Click="BtnPickSlideshowFolder_Click" Content="Folder..." Padding="8,4" Margin="0,0,6,4" BorderThickness="1" Cursor="Hand"/>
-                                            <Button x:Name="BtnNextWallpaper" Click="BtnNextWallpaper_Click" Content="Next Now" Padding="8,4" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand"/>
-                                        </WrapPanel>
-                                        <TextBlock x:Name="TxtPicturePath" Text="No picture selected" FontSize="11" TextTrimming="CharacterEllipsis" Margin="0,0,0,6"/>
-                                        <TextBlock x:Name="LblImageBlend" Text="Picture Blend: 35%" FontSize="12.5" FontWeight="SemiBold" Margin="0,0,0,4"/>
-                                        <Slider x:Name="SliderImageBlend" Minimum="0" Maximum="100" Value="35" TickFrequency="5" IsSnapToTickEnabled="True"
-                                                ValueChanged="SliderImageBlend_ValueChanged"/>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="1.35*"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                                                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                            <Image Source="pack://application:,,,/Assets/FileManager/fm-pictures.png" Width="16" Height="16" Margin="0,0,7,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <TextBlock x:Name="LblPictureBlend" Text="Wallpaper preview" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        </StackPanel>
+                                                <Border Height="188" CornerRadius="{DynamicResource SectionCardCornerRadius}" BorderThickness="1" BorderBrush="{DynamicResource ThemeBorderBrush}" ClipToBounds="True" Background="{DynamicResource ThemeBgBrush}">
+                                                    <Image x:Name="ImgWallpaperPreview" Stretch="UniformToFill"/>
+                                                </Border>
+                                                <TextBlock x:Name="TxtPicturePath" Text="Smart DE default wallpaper" FontSize="11" TextTrimming="CharacterEllipsis" Margin="0,8,0,0"/>
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="1">
+                                                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                            <Image Source="pack://application:,,,/Assets/FileManager/fm-folder.png" Width="16" Height="16" Margin="0,0,7,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <TextBlock Text="Source" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        </StackPanel>
+                                                <Button x:Name="BtnBrowsePicture" Click="BtnBrowsePicture_Click" Padding="10,7" Margin="0,0,0,6" BorderThickness="1" Cursor="Hand">
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <Image Source="pack://application:,,,/Assets/FileManager/fm-pictures.png" Width="13" Height="13" Margin="0,0,6,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                        <TextBlock Text="Browse picture" VerticalAlignment="Center"/>
+                                                    </StackPanel>
+                                                </Button>
+                                                <Button x:Name="BtnUseWallpaper" Click="BtnUseWallpaper_Click" Padding="10,7" Margin="0,0,0,6" BorderThickness="1" Cursor="Hand">
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <Image Source="pack://application:,,,/Assets/FileManager/fm-windows.png" Width="13" Height="13" Margin="0,0,6,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                        <TextBlock Text="Use Windows wallpaper" VerticalAlignment="Center"/>
+                                                    </StackPanel>
+                                                </Button>
+                                                <Button x:Name="BtnAutoAccent" Click="BtnAutoAccent_Click" Padding="10,7" Margin="0,0,0,6" BorderThickness="1" Cursor="Hand" ToolTip="Extract a vibrant accent color from the selected picture">
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <Image Source="pack://application:,,,/Assets/FileManager/fm-wand.png" Width="13" Height="13" Margin="0,0,6,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                        <TextBlock Text="Extract accent color" VerticalAlignment="Center"/>
+                                                    </StackPanel>
+                                                </Button>
+                                                <Button x:Name="BtnClearPicture" Click="BtnClearPicture_Click" Padding="10,7" Margin="0,0,0,8" BorderThickness="1" Cursor="Hand">
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <Image x:Name="IconClearPicture" Width="12" Height="12" Margin="0,0,6,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                        <TextBlock Text="Clear picture" VerticalAlignment="Center"/>
+                                                    </StackPanel>
+                                                </Button>
+                                                <CheckBox x:Name="ChkSlideshow" Content="Wallpaper slideshow" FontSize="12.5"
+                                                          Checked="ChkSlideshow_Changed" Unchecked="ChkSlideshow_Changed" Margin="0,0,0,6"/>
+                                                <WrapPanel>
+                                                    <Button x:Name="BtnPickSlideshowFolder" Click="BtnPickSlideshowFolder_Click" Padding="8,4" Margin="0,0,6,4" BorderThickness="1" Cursor="Hand">
+                                                        <StackPanel Orientation="Horizontal">
+                                                            <Image Source="pack://application:,,,/Assets/FileManager/fm-slideshow.png" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                            <TextBlock Text="Choose folder" VerticalAlignment="Center"/>
+                                                        </StackPanel>
+                                                    </Button>
+                                                    <Button x:Name="BtnNextWallpaper" Click="BtnNextWallpaper_Click" Padding="8,4" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand">
+                                                        <StackPanel Orientation="Horizontal">
+                                                            <Image x:Name="IconNextWallpaper" Width="12" Height="12" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                            <TextBlock Text="Next" VerticalAlignment="Center"/>
+                                                        </StackPanel>
+                                                    </Button>
+                                                </WrapPanel>
+                                            </StackPanel>
+                                        </Grid>
+                                        <StackPanel Margin="0,12,0,0">
+                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                            <Image Source="pack://application:,,,/Assets/FileManager/fm-droplet.png" Width="15" Height="15" Margin="0,0,7,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <TextBlock x:Name="LblImageBlend" Text="Picture Blend: 35%" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        </StackPanel>
+                                            <Slider x:Name="SliderImageBlend" Minimum="0" Maximum="100" Value="35" TickFrequency="5" IsSnapToTickEnabled="True"
+                                                    ValueChanged="SliderImageBlend_ValueChanged"/>
+                                        </StackPanel>
                                     </StackPanel>
                                 </Border>
 
                                 <Border Style="{StaticResource SettingsSectionCard}">
                                     <StackPanel>
-                                        <TextBlock x:Name="LblDesktopWallpaper" Text="Desktop Wallpaper Background (Picture / Video / Webpage)" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,6"/>
+                                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                            <Image Source="pack://application:,,,/Assets/FileManager/fm-desktop.png" Width="16" Height="16" Margin="0,1,7,0" VerticalAlignment="Top" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <TextBlock Grid.Column="1" x:Name="LblDesktopWallpaper" Text="Desktop Wallpaper Background (Picture / Video / Webpage)" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                        </Grid>
                                         <WrapPanel Orientation="Horizontal" Margin="0,0,0,6">
-                                            <Button x:Name="BtnDesktopPic" Click="BtnDesktopPic_Click" Content="Picture..." Padding="10,6" Margin="0,0,6,4" BorderThickness="1" Cursor="Hand"/>
-                                            <Button x:Name="BtnDesktopVideo" Click="BtnDesktopVideo_Click" Content="Video..." Padding="10,6" Margin="0,0,6,4" BorderThickness="1" Cursor="Hand"/>
+                                            <Button x:Name="BtnDesktopPic" Click="BtnDesktopPic_Click" Padding="10,6" Margin="0,0,6,4" BorderThickness="1" Cursor="Hand">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Image Source="pack://application:,,,/Assets/FileManager/fm-pictures.png" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    <TextBlock Text="Picture..." VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Button>
+                                            <Button x:Name="BtnDesktopVideo" Click="BtnDesktopVideo_Click" Padding="10,6" Margin="0,0,6,4" BorderThickness="1" Cursor="Hand">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Image Source="pack://application:,,,/Assets/FileManager/fm-video.png" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    <TextBlock Text="Video..." VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Button>
                                             <CheckBox x:Name="ChkWallpaperMute" Content="Mute Video" VerticalAlignment="Center" Margin="4,0,8,4"
                                                       Checked="ChkWallpaperMute_Changed" Unchecked="ChkWallpaperMute_Changed"/>
-                                            <Button x:Name="BtnReloadDesktopWallpaper" Click="BtnReloadDesktopWallpaper_Click" Content="Reload" Padding="10,6" Margin="0,0,6,4" BorderThickness="1" Cursor="Hand" ToolTip="Reload Desktop Wallpaper"/>
-                                            <Button x:Name="BtnClearDesktopWallpaper" Click="BtnClearDesktopWallpaper_Click" Content="Clear" Padding="10,6" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand"/>
+                                            <Button x:Name="BtnReloadDesktopWallpaper" Click="BtnReloadDesktopWallpaper_Click" Padding="10,6" Margin="0,0,6,4" BorderThickness="1" Cursor="Hand" ToolTip="Reload Desktop Wallpaper">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Image x:Name="IconReloadWallpaper" Width="12" Height="12" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    <TextBlock Text="Reload" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Button>
+                                            <Button x:Name="BtnClearDesktopWallpaper" Click="BtnClearDesktopWallpaper_Click" Padding="10,6" Margin="0,0,6,4" BorderThickness="1" Cursor="Hand">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Image x:Name="IconClearWallpaper" Width="12" Height="12" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    <TextBlock Text="Clear" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Button>
+                                            <Button x:Name="BtnRestoreSmartDEWallpaper" Click="BtnRestoreSmartDEWallpaper_Click" Padding="10,6" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand" ToolTip="Recover the built-in Smart DE wallpaper">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Image x:Name="IconRestoreWallpaper" Width="12" Height="12" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    <TextBlock Text="Restore Smart DE Default" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Button>
                                         </WrapPanel>
+                                        <!-- Built-in Smart DE Concept Wallpapers Gallery -->
+                                        <StackPanel Margin="0,4,0,6">
+                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                                <Image Source="pack://application:,,,/Assets/FileManager/fm-pictures.png" Width="12" Height="12" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                <TextBlock Text="Built-in Smart DE concept wallpapers (choose your screen size)" FontSize="11" Foreground="{DynamicResource ThemeTextSecondaryBrush}" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                            <WrapPanel x:Name="BuiltInWallpapersPanel" Orientation="Horizontal"/>
+                                        </StackPanel>
                                         <Grid Margin="0,0,0,4">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*"/>
-                                                <ColumnDefinition Width="Auto"/>
-                                            </Grid.ColumnDefinitions>
+
+                                                                                            <ColumnDefinition Width="Auto"/>
+</Grid.ColumnDefinitions>
                                             <TextBox x:Name="TxtWebWallpaperUrl" Grid.Column="0" Padding="7,5" Margin="0,0,6,0" ToolTip="Enter webpage URL (e.g. https://... or local .html)"/>
-                                            <Button x:Name="BtnApplyWebWallpaper" Grid.Column="1" Click="BtnApplyWebWallpaper_Click" Content="Set Webpage" Padding="10,5" BorderThickness="1" Cursor="Hand"/>
+                                            <Button x:Name="BtnApplyWebWallpaper" Grid.Column="1" Click="BtnApplyWebWallpaper_Click" Padding="10,5" BorderThickness="1" Cursor="Hand">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Image Source="pack://application:,,,/Assets/FileManager/fm-globe.png" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    <TextBlock Text="Set Webpage" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Button>
                                         </Grid>
                                         <StackPanel Orientation="Horizontal" Margin="0,4,0,4">
                                             <TextBlock Text="Target Display:" FontSize="11.5" VerticalAlignment="Center" Margin="0,0,8,0"/>
@@ -280,17 +522,172 @@
 
                                 <Border Style="{StaticResource SettingsSectionCard}">
                                     <StackPanel>
-                                        <TextBlock x:Name="LblAiAbstractBg" Text="AI Abstract UI Background Animation (Random Particles, Shapes &amp; Moving Objects)" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                            <Image Source="pack://application:,,,/Assets/FileManager/fm-sparkles.png" Width="16" Height="16" Margin="0,1,7,0" VerticalAlignment="Top" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <TextBlock Grid.Column="1" x:Name="LblAiAbstractBg" Text="AI Abstract UI Background Animation (Random Particles, Shapes &amp; Moving Objects)" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                        </Grid>
                                         <CheckBox x:Name="ChkAiAbstractBg" Content="Enable AI Abstract Animated UI Background" FontSize="12.5"
-                                                  Checked="ChkAiAbstractBg_Changed" Unchecked="ChkAiAbstractBg_Changed" Margin="0,0,0,6"/>
+                                                  Checked="ChkAiAbstractBg_Changed" Unchecked="ChkAiAbstractBg_Changed" Margin="0,0,0,8"/>
+                                        <!-- Live Preview Card -->
+                                        <Border x:Name="AiBgPreviewBorder" Height="82" CornerRadius="{DynamicResource SectionCardCornerRadius}"
+                                                BorderBrush="{DynamicResource ThemeBorderBrush}" BorderThickness="1"
+                                                Margin="0,0,0,8" ClipToBounds="True"
+                                                MouseMove="AiBgPreviewBorder_MouseMove" MouseLeave="AiBgPreviewBorder_MouseLeave">
+                                            <Border VerticalAlignment="Bottom" HorizontalAlignment="Left" Margin="8" Padding="7,2"
+                                                    CornerRadius="{DynamicResource ChipCornerRadius}" Background="#A6101214">
+                                                <TextBlock x:Name="TxtAiBgPreviewLabel" Text="Live preview · Ember Mesh" FontSize="10.5" Foreground="#FAF7EF"/>
+                                            </Border>
+                                        </Border>
+                                        <!-- Style Preset Chips -->
+                                        <TextBlock Text="Style preset" FontSize="11" Foreground="{DynamicResource ThemeTextSecondaryBrush}" Margin="0,0,0,4"/>
+                                        <WrapPanel x:Name="AiBgPresetChips" Orientation="Horizontal" Margin="0,0,0,8"/>
+                                        <!-- Sliders: Speed, Density, Intensity, Softness -->
+                                        <Grid Margin="0,0,0,8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="10"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto"/>
+                                                <RowDefinition Height="6"/>
+                                                <RowDefinition Height="Auto"/>
+                                            </Grid.RowDefinitions>
+                                            <StackPanel Grid.Row="0" Grid.Column="0">
+                                                <StackPanel Orientation="Horizontal" Margin="0,0,0,2">
+                                                    <Image Source="pack://application:,,,/Assets/FileManager/fm-speed.png" Width="12" Height="12" Margin="0,0,4,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    <TextBlock x:Name="LblAiBgSpeed" Text="Speed: 1.0x" FontSize="10.5" Foreground="{DynamicResource ThemeTextSecondaryBrush}" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                                <Slider x:Name="SldAiBgSpeed" Minimum="0.25" Maximum="2.0" Value="1.0" TickFrequency="0.25" IsSnapToTickEnabled="True" ValueChanged="AiBgSlider_Changed"/>
+                                            </StackPanel>
+                                            <StackPanel Grid.Row="0" Grid.Column="2">
+                                                <StackPanel Orientation="Horizontal" Margin="0,0,0,2">
+                                                    <Image Source="pack://application:,,,/Assets/FileManager/fm-density.png" Width="12" Height="12" Margin="0,0,4,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    <TextBlock x:Name="LblAiBgDensity" Text="Density: 1.0x" FontSize="10.5" Foreground="{DynamicResource ThemeTextSecondaryBrush}" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                                <Slider x:Name="SldAiBgDensity" Minimum="0.4" Maximum="1.8" Value="1.0" TickFrequency="0.2" IsSnapToTickEnabled="True" ValueChanged="AiBgSlider_Changed"/>
+                                            </StackPanel>
+                                            <StackPanel Grid.Row="2" Grid.Column="0">
+                                                <StackPanel Orientation="Horizontal" Margin="0,0,0,2">
+                                                    <Image Source="pack://application:,,,/Assets/FileManager/fm-intensity.png" Width="12" Height="12" Margin="0,0,4,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    <TextBlock x:Name="LblAiBgIntensity" Text="Intensity: 85%" FontSize="10.5" Foreground="{DynamicResource ThemeTextSecondaryBrush}" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                                <Slider x:Name="SldAiBgIntensity" Minimum="0.2" Maximum="1.0" Value="0.85" TickFrequency="0.05" IsSnapToTickEnabled="True" ValueChanged="AiBgSlider_Changed"/>
+                                            </StackPanel>
+                                            <StackPanel Grid.Row="2" Grid.Column="2">
+                                                <StackPanel Orientation="Horizontal" Margin="0,0,0,2">
+                                                    <Image Source="pack://application:,,,/Assets/FileManager/fm-softness.png" Width="12" Height="12" Margin="0,0,4,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    <TextBlock x:Name="LblAiBgSoftness" Text="Softness: 0%" FontSize="10.5" Foreground="{DynamicResource ThemeTextSecondaryBrush}" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                                <Slider x:Name="SldAiBgSoftness" Minimum="0.0" Maximum="1.0" Value="0.0" TickFrequency="0.1" IsSnapToTickEnabled="True" ValueChanged="AiBgSlider_Changed"/>
+                                            </StackPanel>
+                                        </Grid>
+                                        <!-- Enhancement Toggles -->
+                                        <WrapPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                            <CheckBox x:Name="ChkAiBgMatchTheme" Content="Match theme palette" FontSize="11.5" Margin="0,0,14,4"
+                                                      Checked="AiBgOption_Changed" Unchecked="AiBgOption_Changed"/>
+                                            <CheckBox x:Name="ChkAiBgGrain" Content="Anti-banding film grain" FontSize="11.5" Margin="0,0,14,4"
+                                                      Checked="AiBgOption_Changed" Unchecked="AiBgOption_Changed"/>
+                                            <CheckBox x:Name="ChkAiBgTimeOfDay" Content="Time-of-day tint" FontSize="11.5" Margin="0,0,14,4"
+                                                      Checked="AiBgOption_Changed" Unchecked="AiBgOption_Changed"/>
+                                            <CheckBox x:Name="ChkAiBgPauseFullscreen" Content="Pause on fullscreen" FontSize="11.5" Margin="0,0,14,4"
+                                                      Checked="AiBgOption_Changed" Unchecked="AiBgOption_Changed"/>
+                                            <CheckBox x:Name="ChkAiBgGlobalParallax" Content="Global mouse parallax" FontSize="11.5" Margin="0,0,14,4"
+                                                      Checked="AiBgOption_Changed" Unchecked="AiBgOption_Changed"/>
+                                            <CheckBox x:Name="ChkAiBgReactiveCpu" Content="CPU-reactive speed" FontSize="11.5" Margin="0,0,0,4"
+                                                      Checked="AiBgOption_Changed" Unchecked="AiBgOption_Changed"/>
+                                        </WrapPanel>
+                                        <!-- Dual-Layer Overlay, FPS Cap & Auto-Cycle -->
+                                        <Grid Margin="0,0,0,8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="1.2*"/>
+                                                <ColumnDefinition Width="8"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="8"/>
+                                                <ColumnDefinition Width="0.85*"/>
+                                                <ColumnDefinition Width="8"/>
+                                                <ColumnDefinition Width="0.85*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Grid.Column="0">
+                                                <StackPanel Orientation="Horizontal" Margin="0,0,0,2">
+                                                    <Image Source="pack://application:,,,/Assets/FileManager/fm-layers.png" Width="12" Height="12" Margin="0,0,4,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    <TextBlock Text="Overlay layer" FontSize="10.5" Foreground="{DynamicResource ThemeTextSecondaryBrush}" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                                <ComboBox x:Name="CmbAiBgOverlayStyle" SelectionChanged="AiBgCombo_Changed"/>
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                                                <StackPanel Orientation="Horizontal" Margin="0,0,0,2">
+                                                    <Image Source="pack://application:,,,/Assets/FileManager/fm-blend.png" Width="12" Height="12" Margin="0,0,4,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    <TextBlock x:Name="LblAiBgOverlayMix" Text="Mix: 35%" FontSize="10.5" Foreground="{DynamicResource ThemeTextSecondaryBrush}" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                                <Slider x:Name="SldAiBgOverlayMix" Minimum="0.1" Maximum="0.9" Value="0.35" TickFrequency="0.05" IsSnapToTickEnabled="True" ValueChanged="AiBgSlider_Changed"/>
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="4">
+                                                <StackPanel Orientation="Horizontal" Margin="0,0,0,2">
+                                                    <Image Source="pack://application:,,,/Assets/FileManager/fm-gauge.png" Width="12" Height="12" Margin="0,0,4,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    <TextBlock Text="FPS cap" FontSize="10.5" Foreground="{DynamicResource ThemeTextSecondaryBrush}" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                                <ComboBox x:Name="CmbAiBgFpsCap" SelectionChanged="AiBgCombo_Changed"/>
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="6">
+                                                <StackPanel Orientation="Horizontal" Margin="0,0,0,2">
+                                                    <Image Source="pack://application:,,,/Assets/FileManager/fm-cycle.png" Width="12" Height="12" Margin="0,0,4,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    <TextBlock Text="Auto-cycle" FontSize="10.5" Foreground="{DynamicResource ThemeTextSecondaryBrush}" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                                <ComboBox x:Name="CmbAiBgAutoCycle" SelectionChanged="AiBgCombo_Changed"/>
+                                            </StackPanel>
+                                        </Grid>
+                                        <!-- Custom 3-Color Palette Override -->
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,8" VerticalAlignment="Center">
+                                            <Image Source="pack://application:,,,/Assets/FileManager/fm-palette.png" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality" VerticalAlignment="Center"/>
+                                            <TextBlock Text="Custom palette:" FontSize="10.5" Foreground="{DynamicResource ThemeTextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                            <WrapPanel x:Name="AiBgCustomColorsPanel" Orientation="Horizontal" VerticalAlignment="Center"/>
+                                            <Button x:Name="BtnShuffleAiBgPalette" Click="BtnShuffleAiBgPalette_Click" FontSize="10.5" Padding="8,2" Margin="6,0,4,0" BorderThickness="1" Cursor="Hand">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Image Source="pack://application:,,,/Assets/FileManager/fm-shuffle.png" Width="12" Height="12" Margin="0,0,4,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    <TextBlock Text="Shuffle harmony" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Button>
+                                            <Button x:Name="BtnResetAiBgPalette" Click="BtnResetAiBgPalette_Click" FontSize="10.5" Padding="8,2" BorderThickness="1" Cursor="Hand" ToolTip="Clear custom palette and use prompt/theme colors">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Image Source="pack://application:,,,/Assets/FileManager/fm-sparkles.png" Width="11" Height="11" Margin="0,0,4,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    <TextBlock Text="Auto" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Button>
+                                        </StackPanel>
                                         <Grid>
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*"/>
                                                 <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="Auto"/>
                                             </Grid.ColumnDefinitions>
-                                            <TextBox x:Name="TxtAiBgPrompt" Grid.Column="0" Padding="6,4" Margin="0,0,6,0" ToolTip="Prompt for AI particles, shapes &amp; moving objects generator"/>
-                                            <Button x:Name="BtnGenerateAiBg" Grid.Column="1" Click="BtnGenerateAiBg_Click" Content="Generate" Padding="12,4" BorderThickness="1" Cursor="Hand"/>
+                                            <TextBox x:Name="TxtAiBgPrompt" Grid.Column="0" Padding="6,4" Margin="0,0,6,0" ToolTip="Prompt for mood &amp; palette (e.g. ember, aurora, ocean, sunset, cyberpunk, forest, mono)"/>
+                                            <Button x:Name="BtnSaveAiBgFavorite" Grid.Column="1" Click="BtnSaveAiBgFavorite_Click" Padding="9,4" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand" ToolTip="Save current style, prompt &amp; seed as a favorite swatch">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Image Source="pack://application:,,,/Assets/FileManager/fm-heart.png" Width="12" Height="12" Margin="0,0,4,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    <TextBlock Text="Save" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Button>
+                                            <Button x:Name="BtnRerollAiBg" Grid.Column="2" Click="BtnRerollAiBg_Click" Padding="10,4" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand" ToolTip="Try a new random seed while keeping your style &amp; prompt">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Image Source="pack://application:,,,/Assets/FileManager/fm-sync.png" Width="12" Height="12" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    <TextBlock Text="Reroll" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Button>
+                                            <Button x:Name="BtnGenerateAiBg" Grid.Column="3" Click="BtnGenerateAiBg_Click" Padding="12,4" BorderThickness="1" Cursor="Hand">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Image Source="pack://application:,,,/Assets/FileManager/fm-ai.png" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    <TextBlock Text="Generate" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Button>
                                         </Grid>
+                                        <!-- Saved Favorite Swatches -->
+                                        <StackPanel x:Name="AiBgFavoritesSection" Margin="0,8,0,0" Visibility="Collapsed">
+                                            <TextBlock Text="Saved favorites (click to load)" FontSize="10.5" Foreground="{DynamicResource ThemeTextSecondaryBrush}" Margin="0,0,0,4"/>
+                                            <WrapPanel x:Name="AiBgFavoritesPanel" Orientation="Horizontal"/>
+                                        </StackPanel>
                                     </StackPanel>
                                 </Border>
                             </StackPanel>
@@ -320,7 +717,10 @@
 
                                 <Border Style="{StaticResource SettingsSectionCard}">
                                     <StackPanel>
-                                        <TextBlock x:Name="LblDesktopDrives" Text="Desktop Right-Side Drives &amp; Shares" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                            <Image Source="pack://application:,,,/Assets/FileManager/fm-drive.png" Width="16" Height="16" Margin="0,0,7,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <TextBlock x:Name="LblDesktopDrives" Text="Desktop Right-Side Drives &amp; Shares" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        </StackPanel>
                                         <CheckBox x:Name="ChkDesktopConnectedDrives" Content="Show Connected Drives on Desktop (Right Side)" FontSize="12.5"
                                                   Checked="ChkDesktopDrives_Changed" Unchecked="ChkDesktopDrives_Changed" Margin="0,0,0,6"/>
                                         <CheckBox x:Name="ChkDesktopNetworkDrives" Content="Show Network Drives on Desktop (Right Side)" FontSize="12.5"
@@ -342,10 +742,26 @@
                                         <CheckBox x:Name="ChkHotCorners" Content="Enable Mouse Hot Corners" FontSize="13"
                                                   Checked="ChkHotCorners_Changed" Unchecked="ChkHotCorners_Changed" Margin="0,0,0,6"/>
                                         <UniformGrid Columns="2" Margin="0,0,0,8">
-                                            <ComboBox x:Name="CmbCornerTL" Margin="0,0,4,4" Padding="5,3" SelectionChanged="CmbHotCorner_Changed" ToolTip="Top-Left Corner"/>
-                                            <ComboBox x:Name="CmbCornerTR" Margin="4,0,0,4" Padding="5,3" SelectionChanged="CmbHotCorner_Changed" ToolTip="Top-Right Corner"/>
-                                            <ComboBox x:Name="CmbCornerBL" Margin="0,0,4,0" Padding="5,3" SelectionChanged="CmbHotCorner_Changed" ToolTip="Bottom-Left Corner"/>
-                                            <ComboBox x:Name="CmbCornerBR" Margin="4,0,0,0" Padding="5,3" SelectionChanged="CmbHotCorner_Changed" ToolTip="Bottom-Right Corner"/>
+                                            <Grid Margin="0,0,4,4">
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                                <Image Source="pack://application:,,,/Assets/FileManager/fm-corner-tl.png" Width="15" Height="15" Margin="0,0,6,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality" ToolTip="Top-Left Corner"/>
+                                                <ComboBox x:Name="CmbCornerTL" Grid.Column="1" Padding="5,3" SelectionChanged="CmbHotCorner_Changed" ToolTip="Top-Left Corner"/>
+                                            </Grid>
+                                            <Grid Margin="4,0,0,4">
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                                <Image Source="pack://application:,,,/Assets/FileManager/fm-corner-tr.png" Width="15" Height="15" Margin="0,0,6,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality" ToolTip="Top-Right Corner"/>
+                                                <ComboBox x:Name="CmbCornerTR" Grid.Column="1" Padding="5,3" SelectionChanged="CmbHotCorner_Changed" ToolTip="Top-Right Corner"/>
+                                            </Grid>
+                                            <Grid Margin="0,0,4,0">
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                                <Image Source="pack://application:,,,/Assets/FileManager/fm-corner-bl.png" Width="15" Height="15" Margin="0,0,6,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality" ToolTip="Bottom-Left Corner"/>
+                                                <ComboBox x:Name="CmbCornerBL" Grid.Column="1" Padding="5,3" SelectionChanged="CmbHotCorner_Changed" ToolTip="Bottom-Left Corner"/>
+                                            </Grid>
+                                            <Grid Margin="4,0,0,0">
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                                <Image Source="pack://application:,,,/Assets/FileManager/fm-corner-br.png" Width="15" Height="15" Margin="0,0,6,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality" ToolTip="Bottom-Right Corner"/>
+                                                <ComboBox x:Name="CmbCornerBR" Grid.Column="1" Padding="5,3" SelectionChanged="CmbHotCorner_Changed" ToolTip="Bottom-Right Corner"/>
+                                            </Grid>
                                         </UniformGrid>
                                         <CheckBox x:Name="ChkStyleWindows" Content="Apply Smart DE Layout &amp; Theme Style to All Windows (Explorer, Apps)" FontSize="13"
                                                   Checked="ChkStyleWindows_Changed" Unchecked="ChkStyleWindows_Changed" Margin="0,0,0,8"/>
@@ -357,11 +773,17 @@
                                                 <ColumnDefinition Width="*"/>
                                             </Grid.ColumnDefinitions>
                                             <StackPanel Grid.Column="0" Margin="0,0,6,0">
-                                                <TextBlock x:Name="LblWinLayoutStyle" Text="Window Layout Style" FontSize="11.5" Margin="0,0,0,3"/>
+                                                <StackPanel Orientation="Horizontal" Margin="0,0,0,3">
+                                                    <Image Source="pack://application:,,,/Assets/FileManager/fm-window-layout.png" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    <TextBlock x:Name="LblWinLayoutStyle" Text="Window Layout Style" FontSize="11.5" VerticalAlignment="Center"/>
+                                                </StackPanel>
                                                 <ComboBox x:Name="CmbWindowLayoutStyle" SelectionChanged="CmbWindowLayoutStyle_SelectionChanged" Padding="6,4"/>
                                             </StackPanel>
                                             <StackPanel Grid.Column="1">
-                                                <TextBlock x:Name="LblWinBackdropStyle" Text="Window Backdrop Style" FontSize="11.5" Margin="0,0,0,3"/>
+                                                <StackPanel Orientation="Horizontal" Margin="0,0,0,3">
+                                                    <Image Source="pack://application:,,,/Assets/FileManager/fm-backdrop.png" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    <TextBlock x:Name="LblWinBackdropStyle" Text="Window Backdrop Style" FontSize="11.5" VerticalAlignment="Center"/>
+                                                </StackPanel>
                                                 <ComboBox x:Name="CmbWindowBackdrop" SelectionChanged="CmbWindowBackdrop_SelectionChanged" Padding="6,4"/>
                                             </StackPanel>
                                         </Grid>
@@ -371,8 +793,11 @@
                                 <!-- GPU Acceleration & Graphics -->
                                 <Border Style="{StaticResource SettingsSectionCard}">
                                     <StackPanel>
-                                        <TextBlock x:Name="LblGpuAccel" Text="GPU Acceleration &amp; Graphics" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,8"/>
-                                        <Border x:Name="GpuStatusBanner" CornerRadius="10" BorderThickness="1" Padding="10,7" Margin="0,0,0,10">
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                            <Image Source="pack://application:,,,/Assets/FileManager/fm-cpu.png" Width="16" Height="16" Margin="0,0,7,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <TextBlock x:Name="LblGpuAccel" Text="GPU Acceleration &amp; Graphics" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        </StackPanel>
+                                        <Border x:Name="GpuStatusBanner" CornerRadius="{DynamicResource PillCornerRadius}" BorderThickness="1" Padding="10,7" Margin="0,0,0,10">
                                             <TextBlock x:Name="TxtGpuStatus" Text="Detecting GPU hardware..." FontSize="11.5" FontWeight="SemiBold" TextWrapping="Wrap"/>
                                         </Border>
                                         <CheckBox x:Name="ChkGpuAcceleration" Content="Enable GPU Hardware Acceleration for GUI Graphics (Direct3D)" FontSize="12.5"
@@ -385,10 +810,14 @@
                                                   Checked="ChkGpuSetting_Changed" Unchecked="ChkGpuSetting_Changed" Margin="0,0,0,10"/>
                                         <Grid Margin="0,0,0,6">
                                             <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="Auto"/>
+
                                                 <ColumnDefinition Width="*"/>
-                                            </Grid.ColumnDefinitions>
-                                            <TextBlock x:Name="LblGpuPreference" Grid.Column="0" Text="Preferred GPU Adapter:" FontSize="12" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                                                                            <ColumnDefinition Width="Auto"/>
+</Grid.ColumnDefinitions>
+                                            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0">
+                                                <Image Source="pack://application:,,,/Assets/FileManager/fm-gpu.png" Width="14" Height="14" Margin="0,0,6,0" RenderOptions.BitmapScalingMode="HighQuality" VerticalAlignment="Center"/>
+                                                <TextBlock x:Name="LblGpuPreference" Text="Preferred GPU Adapter:" FontSize="12" VerticalAlignment="Center"/>
+                                            </StackPanel>
                                             <ComboBox x:Name="CmbGpuPreference" Grid.Column="1" Padding="6,4" SelectionChanged="CmbGpuPreference_SelectionChanged"/>
                                         </Grid>
                                         <TextBlock x:Name="TxtGpuPrefHint" FontSize="11" Opacity="0.75" TextWrapping="Wrap"
@@ -398,16 +827,25 @@
 
                                 <Border Style="{StaticResource SettingsSectionCard}">
                                     <StackPanel>
-                                        <TextBlock x:Name="LblSnapRules" Text="Per-App Window Snap Rules" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                            <Image Source="pack://application:,,,/Assets/FileManager/fm-tile.png" Width="16" Height="16" Margin="0,0,7,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <TextBlock x:Name="LblSnapRules" Text="Per-App Window Snap Rules" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        </StackPanel>
                                         <Grid Margin="0,0,0,6">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*"/>
                                                 <ColumnDefinition Width="125"/>
-                                                <ColumnDefinition Width="Auto"/>
-                                            </Grid.ColumnDefinitions>
+
+                                                                                            <ColumnDefinition Width="Auto"/>
+</Grid.ColumnDefinitions>
                                             <TextBox x:Name="TxtSnapProc" Grid.Column="0" Padding="6,4" Margin="0,0,6,0" ToolTip="Process name (e.g. notepad, code, spotify)"/>
                                             <ComboBox x:Name="CmbSnapZone" Grid.Column="1" Padding="6,4" Margin="0,0,6,0"/>
-                                            <Button x:Name="BtnAddSnapRule" Grid.Column="2" Click="BtnAddSnapRule_Click" Content="Add Rule" Padding="10,4" BorderThickness="1" Cursor="Hand"/>
+                                            <Button x:Name="BtnAddSnapRule" Grid.Column="2" Click="BtnAddSnapRule_Click" Padding="10,4" BorderThickness="1" Cursor="Hand">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Image x:Name="IconAddSnapRule" Width="12" Height="12" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    <TextBlock Text="Add Rule" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Button>
                                         </Grid>
                                         <StackPanel x:Name="SnapRulesPanel"/>
                                     </StackPanel>
@@ -415,20 +853,30 @@
 
                                 <Border Style="{StaticResource SettingsSectionCard}">
                                     <StackPanel>
-                                        <TextBlock x:Name="LblWindowRules" Text="App Window Rules (Workspace, Pin Top, Opacity)" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                            <Image Source="pack://application:,,,/Assets/FileManager/fm-windows.png" Width="16" Height="16" Margin="0,0,7,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <TextBlock x:Name="LblWindowRules" Text="App Window Rules (Workspace, Pin Top, Opacity)" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        </StackPanel>
                                         <Grid Margin="0,0,0,6">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*"/>
                                                 <ColumnDefinition Width="52"/>
                                                 <ColumnDefinition Width="58"/>
+
+
+                                                                                            <ColumnDefinition Width="Auto"/>
                                                 <ColumnDefinition Width="Auto"/>
-                                                <ColumnDefinition Width="Auto"/>
-                                            </Grid.ColumnDefinitions>
+</Grid.ColumnDefinitions>
                                             <TextBox x:Name="TxtRuleProc" Grid.Column="0" Padding="6,4" Margin="0,0,4,0" ToolTip="Process name (e.g. Code, Discord, Spotify)"/>
                                             <TextBox x:Name="TxtRuleWs" Grid.Column="1" Text="0" Padding="6,4" Margin="0,0,4,0" ToolTip="Target Workspace (0 = keep current)"/>
                                             <TextBox x:Name="TxtRuleOpacity" Grid.Column="2" Text="100" Padding="6,4" Margin="0,0,4,0" ToolTip="Opacity % (25-100)"/>
                                             <CheckBox x:Name="ChkRuleTop" Grid.Column="3" Content="Top" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                                            <Button x:Name="BtnAddWindowRule" Grid.Column="4" Click="BtnAddWindowRule_Click" Content="Add" Padding="10,4" BorderThickness="1" Cursor="Hand"/>
+                                            <Button x:Name="BtnAddWindowRule" Grid.Column="4" Click="BtnAddWindowRule_Click" Padding="10,4" BorderThickness="1" Cursor="Hand">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Image x:Name="IconAddWindowRule" Width="12" Height="12" Margin="0,0,4,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    <TextBlock Text="Add" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Button>
                                         </Grid>
                                         <StackPanel x:Name="WindowRulesPanel"/>
                                     </StackPanel>
@@ -439,17 +887,17 @@
                             <StackPanel x:Name="TabTray" Visibility="Collapsed">
                                 <Border Style="{StaticResource SettingsSectionCard}">
                                     <StackPanel>
-                                        <CheckBox x:Name="ChkReplaceTaskbar" Content="Replace Standard Windows Taskbar &amp; Menu" FontSize="13"
-                                                  Checked="ChkReplaceTaskbar_Changed" Unchecked="ChkReplaceTaskbar_Changed" Margin="0,0,0,8"/>
+                                        <CheckBox x:Name="ChkWindowsShellIntegration" Content="Use Smart DE desktop, taskbar, and Start menu (keep Windows shell services)" FontSize="13"
+                                                  Checked="ChkWindowsShellIntegration_Changed" Unchecked="ChkWindowsShellIntegration_Changed" Margin="0,0,0,3"/>
+                                        <TextBlock Text="Replaces the Windows desktop icons, taskbar, and Start menu with Smart DE. Explorer, Windows apps, Settings, Win+E and other Win+key shortcuts stay available. Ctrl+Shift+Esc still opens Task Manager. Does not change the Winlogon shell." FontSize="11" TextWrapping="Wrap" Margin="22,0,0,8"/>
                                         <Grid Margin="0,0,0,8">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*"/>
-                                                <ColumnDefinition Width="Auto"/>
+
                                             </Grid.ColumnDefinitions>
                                             <CheckBox x:Name="ChkReplaceExplorer" Grid.Column="0" Content="Replace Windows Explorer with Built-in File Manager (Smart DE Files)" FontSize="13"
                                                       VerticalAlignment="Center"
                                                       Checked="ChkReplaceExplorer_Changed" Unchecked="ChkReplaceExplorer_Changed" Margin="0,0,10,0"/>
-                                            <Button x:Name="BtnOpenFileManager" Grid.Column="1" Click="BtnOpenFileManager_Click" Content="Open Files" Padding="9,4" FontSize="11.5" BorderThickness="1" Cursor="Hand" VerticalAlignment="Center"/>
                                         </Grid>
                                         <CheckBox x:Name="ChkWslSmartDeChrome" Content="Render WSL GUI Apps inside Smart DE Window Frame &amp; Style" FontSize="13"
                                                   Checked="ChkWslSmartDeChrome_Changed" Unchecked="ChkWslSmartDeChrome_Changed" Margin="0,0,0,8"/>
@@ -464,45 +912,86 @@
                                                     Content="Force Default DE" Padding="9,3" FontSize="11.5" BorderThickness="1" Cursor="Hand" Margin="0,0,8,4"/>
                                             <TextBlock x:Name="TxtWslConnectorStatus" Text="Checking..." FontSize="11.5" VerticalAlignment="Center" Margin="0,0,0,4"/>
                                         </WrapPanel>
-                                        <CheckBox x:Name="ChkStartWithWindows" Content="Start Smart DE with Windows" FontSize="13"
-                                                  Checked="ChkStartWithWindows_Changed" Unchecked="ChkStartWithWindows_Changed" Margin="0,0,0,8"/>
                                         <CheckBox x:Name="ChkBlockWinKey" Content="Block Windows key from opening the Windows Start menu" FontSize="13"
                                                   Checked="ChkBlockWinKey_Changed" Unchecked="ChkBlockWinKey_Changed" Margin="0,0,0,8"/>
-                                        <WrapPanel Orientation="Horizontal" Margin="0,8,0,0">
-                                            <CheckBox x:Name="ChkTopBarCpu" Content="TopBar CPU%" FontSize="12" Margin="0,0,14,6" Checked="ChkTopBarStats_Changed" Unchecked="ChkTopBarStats_Changed"/>
-                                            <CheckBox x:Name="ChkTopBarRam" Content="TopBar RAM%" FontSize="12" Margin="0,0,14,6" Checked="ChkTopBarStats_Changed" Unchecked="ChkTopBarStats_Changed"/>
-                                            <CheckBox x:Name="ChkTopBarNetSpeed" Content="Net Speed" FontSize="12" Margin="0,0,14,6" Checked="ChkTopBarStats_Changed" Unchecked="ChkTopBarStats_Changed"/>
+                                        <Border Height="1" Background="{DynamicResource ThemeBorderBrush}" Margin="0,6,0,10"/>
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                            <Image Source="pack://application:,,,/Assets/FileManager/fm-sliders.png" Width="16" Height="16" Margin="0,0,7,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <TextBlock Text="Top bar" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource ThemeAccentBrush}" VerticalAlignment="Center"/>
+                        </StackPanel>
+                                        <WrapPanel Orientation="Horizontal" Margin="0,2,0,0">
+                                            <CheckBox x:Name="ChkTopBarCpu" Content="Show CPU usage" FontSize="12" Margin="0,0,14,6" Checked="ChkTopBarStats_Changed" Unchecked="ChkTopBarStats_Changed"/>
+                                            <CheckBox x:Name="ChkTopBarRam" Content="Show memory usage" FontSize="12" Margin="0,0,14,6" Checked="ChkTopBarStats_Changed" Unchecked="ChkTopBarStats_Changed"/>
+                                            <CheckBox x:Name="ChkTopBarNetSpeed" Content="Show network speed" FontSize="12" Margin="0,0,14,6" Checked="ChkTopBarStats_Changed" Unchecked="ChkTopBarStats_Changed"/>
                                             <CheckBox x:Name="ChkAutoAudioDuck" Content="Duck Audio (Focus)" FontSize="12" Margin="0,0,0,6" Checked="ChkTopBarStats_Changed" Unchecked="ChkTopBarStats_Changed"/>
                                         </WrapPanel>
                                         <CheckBox x:Name="ChkMinimizeOthersOnFocus" Content="Minimize background windows when Focus Mode starts" FontSize="12" Margin="0,6,0,0"
                                                   Checked="ChkTopBarStats_Changed" Unchecked="ChkTopBarStats_Changed"/>
-                                        <CheckBox x:Name="ChkCompactTopBar" Content="Compact TopBar Mode (slimmer 34px bar for smaller screens)" FontSize="12" Margin="0,4,0,0"
+                                        <CheckBox x:Name="ChkCompactTopBar" Content="Compact mode (slimmer 34px bar for smaller screens)" FontSize="12" Margin="0,4,0,0"
                                                   Checked="ChkTopBarStats_Changed" Unchecked="ChkTopBarStats_Changed"/>
                                     </StackPanel>
                                 </Border>
 
                                 <Border Style="{StaticResource SettingsSectionCard}">
                                     <StackPanel>
-                                        <TextBlock x:Name="LblWinService" Text="Start with Windows (Service)" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                            <Image Source="pack://application:,,,/Assets/FileManager/fm-shield.png" Width="16" Height="16" Margin="0,0,7,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <TextBlock x:Name="LblWinService" Text="Startup &amp; Crash Recovery" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        </StackPanel>
+                                        <CheckBox x:Name="ChkStartWithWindows" Content="Start Smart DE with Windows and restart after crashes" FontSize="13"
+                                                  Checked="ChkStartWithWindows_Changed" Unchecked="ChkStartWithWindows_Changed" Margin="0,0,0,6"/>
                                         <TextBlock x:Name="TxtServiceStatus" Text="Service status: Not installed" FontSize="12" Margin="0,0,0,4"/>
-                                        <TextBlock x:Name="TxtServiceHint" FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,8"
-                                                   Text="The Smart DE service starts Smart DE automatically when you sign in (and restarts it if it crashes). It is only an autostart mechanism: Smart DE always runs alongside the Windows shell, never instead of it — shell replacement was removed in 19.8.4. Installing or removing the service needs administrator approval (UAC). The service is never installed automatically — only when you click Install, or answered Yes to the first-run question."/>
-                                        <WrapPanel>
-                                            <Button x:Name="BtnServiceInstall" Click="BtnServiceInstall_Click" Content="Install Service" Padding="10,5" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand"/>
-                                            <Button x:Name="BtnServiceUninstall" Click="BtnServiceUninstall_Click" Content="Uninstall" Padding="10,5" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand"/>
+                                        <TextBlock x:Name="TxtShellRecoveryStatus" Text="Windows shell is active" FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,5"/>
+                                        <TextBlock x:Name="TxtWatchdogDetail" Text="Recent watchdog recovery: none" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,6"/>
+                                        <TextBlock x:Name="TxtHealthSummary" Text="Health: loading..." FontSize="11" TextWrapping="Wrap" Margin="0,0,0,6"/>
+                                        <WrapPanel Margin="0,0,0,8">
+                                            <Button x:Name="BtnRestoreWindowsShell" Click="BtnRestoreWindowsShell_Click"
+                                                    Style="{StaticResource PrimaryButtonStyle}" Padding="10,5" Margin="0,0,6,4" IsEnabled="False">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Image x:Name="IconRestoreShell" Width="13" Height="13" Margin="0,0,6,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    <TextBlock Text="Restore Windows desktop and taskbar" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Button>
+                                            <Button x:Name="BtnCopyHealthSummary" Click="BtnCopyHealthSummary_Click"
+                                                    Style="{StaticResource SecondaryButtonStyle}" Padding="10,5" Margin="0,0,0,4">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Image x:Name="IconCopyHealth" Width="13" Height="13" Margin="0,0,6,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    <TextBlock Text="Copy health summary" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Button>
                                         </WrapPanel>
+                                        <TextBlock x:Name="TxtServiceHint" FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,8"
+                                                   Text="The service starts Smart DE when you sign in and restarts it after a crash. Its desktop mode keeps Windows shell services available and restores the Windows taskbar before crash recovery. Installing or removing the service asks for administrator approval."/>
                                     </StackPanel>
                                 </Border>
 
                                 <Border Style="{StaticResource SettingsSectionCard}">
                                     <StackPanel>
-                                        <TextBlock x:Name="LblTraySettings" Text="Top Bar Tray Icons (Show / Hide)" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                            <Image Source="pack://application:,,,/Assets/FileManager/fm-sliders.png" Width="16" Height="16" Margin="0,0,7,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <TextBlock x:Name="LblTraySettings" Text="Top Bar Tray Icons (Show / Hide)" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        </StackPanel>
                                         <WrapPanel Orientation="Horizontal" Margin="0,0,0,6">
-                                            <Button x:Name="BtnTrayShowAll" Click="BtnTrayShowAll_Click" Content="Show All" Padding="9,4" Margin="0,0,6,4" BorderThickness="1" Cursor="Hand"/>
-                                            <Button x:Name="BtnTrayHideAll" Click="BtnTrayHideAll_Click" Content="Hide All" Padding="9,4" Margin="0,0,6,4" BorderThickness="1" Cursor="Hand"/>
-                                            <Button x:Name="BtnTrayRefresh" Click="BtnTrayRefresh_Click" Content="Refresh" Padding="9,4" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand"/>
+                                            <Button x:Name="BtnTrayShowAll" Click="BtnTrayShowAll_Click" Padding="9,4" Margin="0,0,6,4" BorderThickness="1" Cursor="Hand">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Image x:Name="IconTrayShowAll" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    <TextBlock Text="Show All" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Button>
+                                            <Button x:Name="BtnTrayHideAll" Click="BtnTrayHideAll_Click" Padding="9,4" Margin="0,0,6,4" BorderThickness="1" Cursor="Hand">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Image x:Name="IconTrayHideAll" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    <TextBlock Text="Hide All" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Button>
+                                            <Button x:Name="BtnTrayRefresh" Click="BtnTrayRefresh_Click" Padding="9,4" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Image x:Name="IconTrayRefresh" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    <TextBlock Text="Refresh" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Button>
                                         </WrapPanel>
-                                        <Border x:Name="TraySettingsBox" CornerRadius="10" BorderThickness="1" Padding="8" MaxHeight="190">
+                                        <Border x:Name="TraySettingsBox" CornerRadius="{DynamicResource PillCornerRadius}" BorderThickness="1" Padding="8" MaxHeight="190">
                                             <ScrollViewer VerticalScrollBarVisibility="Auto">
                                                 <StackPanel x:Name="TraySettingsPanel"/>
                                             </ScrollViewer>
@@ -512,24 +1001,64 @@
 
                                 <Border Style="{StaticResource SettingsSectionCard}">
                                     <StackPanel>
-                                        <TextBlock x:Name="LblTools" Text="Windows System Tools" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                            <Image Source="pack://application:,,,/Assets/FileManager/fm-tools.png" Width="16" Height="16" Margin="0,0,7,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <TextBlock x:Name="LblTools" Text="Settings &amp; Maintenance" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        </StackPanel>
                                         <UniformGrid Columns="2">
-                                            <Button x:Name="BtnWinSettings" Click="BtnWinSettings_Click" Content="Windows Settings" Padding="10,8" Margin="3" BorderThickness="1" Cursor="Hand"/>
-                                            <Button x:Name="BtnControlPanel" Click="BtnControlPanel_Click" Content="Control Panel" Padding="10,8" Margin="3" BorderThickness="1" Cursor="Hand"/>
-                                            <Button x:Name="BtnGodMode" Click="BtnGodMode_Click" Content="God Mode" Padding="10,8" Margin="3" BorderThickness="1" Cursor="Hand"/>
-                                            <Button x:Name="BtnUserFolder" Click="BtnUserFolder_Click" Content="User Folder" Padding="10,8" Margin="3" BorderThickness="1" Cursor="Hand"/>
-                                            <Button x:Name="BtnExportProfile" Click="BtnExportProfile_Click" Content="Export Settings (.json)" Padding="10,8" Margin="3" BorderThickness="1" Cursor="Hand"/>
-                                            <Button x:Name="BtnImportProfile" Click="BtnImportProfile_Click" Content="Import Settings..." Padding="10,8" Margin="3" BorderThickness="1" Cursor="Hand"/>
-                                            <Button x:Name="BtnOpenConfigDir" Click="BtnOpenConfigDir_Click" Content="Open Config Folder" Padding="10,8" Margin="3" BorderThickness="1" Cursor="Hand"/>
-                                            <Button x:Name="BtnResetProfile" Click="BtnResetProfile_Click" Content="Reset All Settings" Padding="10,8" Margin="3" BorderThickness="1" Cursor="Hand"/>
-                                            <Button x:Name="BtnViewLog" Click="BtnViewLog_Click" Content="View App Log" Padding="10,8" Margin="3" BorderThickness="1" Cursor="Hand"/>
-                                            <Button x:Name="BtnResetDesktopLayout" Click="BtnResetDesktopLayout_Click" Content="Reset Desktop Positions" Padding="10,8" Margin="3" BorderThickness="1" Cursor="Hand"/>
+                                            <Button x:Name="BtnExportProfile" Click="BtnExportProfile_Click" Padding="10,8" Margin="3" BorderThickness="1" Cursor="Hand">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Image x:Name="IconExportProfile" Width="14" Height="14" Margin="0,0,7,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    <TextBlock Text="Export Settings (.json)" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Button>
+                                            <Button x:Name="BtnImportProfile" Click="BtnImportProfile_Click" Padding="10,8" Margin="3" BorderThickness="1" Cursor="Hand">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Image x:Name="IconImportProfile" Width="14" Height="14" Margin="0,0,7,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    <TextBlock Text="Import Settings..." VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Button>
+                                            <Button x:Name="BtnOpenConfigDir" Click="BtnOpenConfigDir_Click" Padding="10,8" Margin="3" BorderThickness="1" Cursor="Hand">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Image Source="pack://application:,,,/Assets/FileManager/fm-folder.png" Width="14" Height="14" Margin="0,0,7,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    <TextBlock Text="Open Config Folder" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Button>
+                                            <Button x:Name="BtnResetProfile" Click="BtnResetProfile_Click" Padding="10,8" Margin="3" BorderThickness="1" Cursor="Hand">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Image x:Name="IconResetProfile" Width="14" Height="14" Margin="0,0,7,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    <TextBlock Text="Reset All Settings" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Button>
+                                            <Button x:Name="BtnViewLog" Click="BtnViewLog_Click" Padding="10,8" Margin="3" BorderThickness="1" Cursor="Hand">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Image Source="pack://application:,,,/Assets/FileManager/fm-logs.png" Width="14" Height="14" Margin="0,0,7,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    <TextBlock Text="View App Log" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Button>
+                                            <Button x:Name="BtnExportDiagnostics" Click="BtnExportDiagnostics_Click" Padding="10,8" Margin="3" BorderThickness="1" Cursor="Hand">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Image Source="pack://application:,,,/Assets/FileManager/fm-zip.png" Width="14" Height="14" Margin="0,0,7,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    <TextBlock Text="Export Diagnostics (.zip)" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Button>
+                                            <Button x:Name="BtnResetDesktopLayout" Click="BtnResetDesktopLayout_Click" Padding="10,8" Margin="3" BorderThickness="1" Cursor="Hand">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Image Source="pack://application:,,,/Assets/FileManager/fm-windows.png" Width="14" Height="14" Margin="0,0,7,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    <TextBlock Text="Reset Desktop Positions" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Button>
                                             <!-- 19.9.1: the "Emoji Folder Icon..." tool
                                                  button that used to sit here duplicated
                                                  the sidebar's Emoji Folder Icon nav
                                                  button (same window, same action) —
                                                  the sidebar button is the one entry. -->
-                                            <Button x:Name="BtnRestartSmartDe" Click="BtnRestartSmartDe_Click" Content="Restart Smart DE" Padding="10,8" Margin="3" BorderThickness="1" Cursor="Hand"/>
+                                            <Button x:Name="BtnRestartSmartDe" Click="BtnRestartSmartDe_Click" Padding="10,8" Margin="3" BorderThickness="1" Cursor="Hand">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Image x:Name="IconRestartSmartDe" Width="14" Height="14" Margin="0,0,7,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    <TextBlock Text="Restart Smart DE" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Button>
                                         </UniformGrid>
                                     </StackPanel>
                                 </Border>
@@ -541,42 +1070,70 @@
                                     <StackPanel>
                                         <TextBlock x:Name="TxtHotkeysHint" Text="Global Hotkeys:  Alt+Space (Menu/Search)  •  Ctrl+` (Terminal)  •  Alt+Q (Quick Settings)"
                                                    FontSize="11" TextWrapping="Wrap" Margin="0,0,0,8"/>
-                                        <TextBlock x:Name="LblQuickScripts" Text="Custom Quick Scripts (Run via '&gt; name' in Search)" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                            <Image Source="pack://application:,,,/Assets/FileManager/fm-terminal.png" Width="16" Height="16" Margin="0,1,7,0" VerticalAlignment="Top" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <TextBlock Grid.Column="1" x:Name="LblQuickScripts" Text="Custom Quick Scripts (Run via '&gt; name' in Search)" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                        </Grid>
                                         <Grid Margin="0,0,0,6">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="105"/>
                                                 <ColumnDefinition Width="95"/>
                                                 <ColumnDefinition Width="*"/>
-                                                <ColumnDefinition Width="Auto"/>
-                                            </Grid.ColumnDefinitions>
+
+                                                                                            <ColumnDefinition Width="Auto"/>
+</Grid.ColumnDefinitions>
                                             <TextBox x:Name="TxtScriptName" Grid.Column="0" Padding="6,4" Margin="0,0,4,0" ToolTip="Short alias (e.g. flushdns)"/>
                                             <ComboBox x:Name="CmbScriptShell" Grid.Column="1" Padding="6,4" Margin="0,0,4,0"/>
                                             <TextBox x:Name="TxtScriptCmd" Grid.Column="2" Padding="6,4" Margin="0,0,4,0" ToolTip="Command to run"/>
-                                            <Button x:Name="BtnAddScript" Grid.Column="3" Click="BtnAddScript_Click" Content="Add" Padding="10,4" BorderThickness="1" Cursor="Hand"/>
+                                            <Button x:Name="BtnAddScript" Grid.Column="3" Click="BtnAddScript_Click" Padding="10,4" BorderThickness="1" Cursor="Hand">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Image x:Name="IconAddScript" Width="12" Height="12" Margin="0,0,4,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    <TextBlock Text="Add" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Button>
                                         </Grid>
                                         <StackPanel x:Name="QuickScriptsPanel"/>
-                                        <TextBlock Text="Daily Scheduled Tasks (HH:mm PowerShell/App)" FontSize="12.5" FontWeight="SemiBold" Margin="0,10,0,4"/>
+                                        <StackPanel Orientation="Horizontal" Margin="0,10,0,4">
+                            <Image Source="pack://application:,,,/Assets/FileManager/fm-clock.png" Width="15" Height="15" Margin="0,0,7,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <TextBlock Text="Daily Scheduled Tasks (HH:mm PowerShell/App)" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        </StackPanel>
                                         <Grid Margin="0,0,0,4">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="72"/>
                                                 <ColumnDefinition Width="*"/>
-                                                <ColumnDefinition Width="Auto"/>
-                                            </Grid.ColumnDefinitions>
+
+                                                                                            <ColumnDefinition Width="Auto"/>
+</Grid.ColumnDefinitions>
                                             <TextBox x:Name="TxtSchedTime" Grid.Column="0" Text="09:00" Padding="6,4" Margin="0,0,4,0" ToolTip="Time (HH:mm)"/>
                                             <TextBox x:Name="TxtSchedCmd" Grid.Column="1" Padding="6,4" Margin="0,0,4,0" ToolTip="PowerShell command or app path"/>
-                                            <Button x:Name="BtnAddSched" Grid.Column="2" Click="BtnAddSched_Click" Content="Schedule" Padding="10,4" BorderThickness="1" Cursor="Hand"/>
+                                            <Button x:Name="BtnAddSched" Grid.Column="2" Click="BtnAddSched_Click" Padding="10,4" BorderThickness="1" Cursor="Hand">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Image x:Name="IconAddSched" Width="12" Height="12" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    <TextBlock Text="Schedule" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Button>
                                         </Grid>
                                         <StackPanel x:Name="SchedListPanel"/>
-                                        <TextBlock Text="Text Snippets (Type ';alias' in Search to expand &amp; copy)" FontSize="12.5" FontWeight="SemiBold" Margin="0,10,0,4"/>
+                                        <StackPanel Orientation="Horizontal" Margin="0,10,0,4">
+                            <Image Source="pack://application:,,,/Assets/FileManager/fm-snippet.png" Width="15" Height="15" Margin="0,0,7,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <TextBlock Text="Text Snippets (Type ';alias' in Search to expand &amp; copy)" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        </StackPanel>
                                         <Grid Margin="0,0,0,4">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="95"/>
                                                 <ColumnDefinition Width="*"/>
-                                                <ColumnDefinition Width="Auto"/>
-                                            </Grid.ColumnDefinitions>
+
+                                                                                            <ColumnDefinition Width="Auto"/>
+</Grid.ColumnDefinitions>
                                             <TextBox x:Name="TxtSnipAlias" Grid.Column="0" Text=";email" Padding="6,4" Margin="0,0,4,0" ToolTip="Alias starting with ;"/>
                                             <TextBox x:Name="TxtSnipBody" Grid.Column="1" Padding="6,4" Margin="0,0,4,0" ToolTip="Expanded text (supports {date}, {time}, {uuid}, {user})"/>
-                                            <Button x:Name="BtnAddSnip" Grid.Column="2" Click="BtnAddSnip_Click" Content="Add" Padding="10,4" BorderThickness="1" Cursor="Hand"/>
+                                            <Button x:Name="BtnAddSnip" Grid.Column="2" Click="BtnAddSnip_Click" Padding="10,4" BorderThickness="1" Cursor="Hand">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Image x:Name="IconAddSnip" Width="12" Height="12" Margin="0,0,4,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    <TextBlock Text="Add" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Button>
                                         </Grid>
                                         <StackPanel x:Name="SnipListPanel"/>
                                     </StackPanel>
@@ -584,7 +1141,11 @@
 
                                 <Border Style="{StaticResource SettingsSectionCard}">
                                     <StackPanel>
-                                        <TextBlock x:Name="LblHotkeysConfig" Text="Global Hotkeys (Click a box &amp; press key combo to record)" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                            <Image Source="pack://application:,,,/Assets/FileManager/fm-keyboard.png" Width="16" Height="16" Margin="0,1,7,0" VerticalAlignment="Top" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <TextBlock Grid.Column="1" x:Name="LblHotkeysConfig" Text="Global Hotkeys (Click a box &amp; press key combo to record)" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                        </Grid>
                                         <UniformGrid Columns="2" Margin="0,0,0,6">
                                             <StackPanel Margin="0,0,6,4">
                                                 <TextBlock x:Name="LblHkSearch" Text="Menu / Search" FontSize="11"/>
@@ -620,8 +1181,18 @@
                                             </StackPanel>
                                         </UniformGrid>
                                         <WrapPanel Orientation="Horizontal">
-                                            <Button x:Name="BtnApplyHotkeys" Click="BtnApplyHotkeys_Click" Content="Apply Global Hotkeys" Padding="10,5" Margin="0,0,8,4" BorderThickness="1" Cursor="Hand"/>
-                                            <Button x:Name="BtnResetHotkeys" Click="BtnResetHotkeys_Click" Content="Reset Defaults" Padding="10,5" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand"/>
+                                            <Button x:Name="BtnApplyHotkeys" Click="BtnApplyHotkeys_Click" Padding="10,5" Margin="0,0,8,4" BorderThickness="1" Cursor="Hand">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Image x:Name="IconApplyHotkeys" Width="13" Height="13" Margin="0,0,6,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    <TextBlock Text="Apply Global Hotkeys" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Button>
+                                            <Button x:Name="BtnResetHotkeys" Click="BtnResetHotkeys_Click" Padding="10,5" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Image x:Name="IconResetHotkeys" Width="13" Height="13" Margin="0,0,6,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    <TextBlock Text="Reset Defaults" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Button>
                                         </WrapPanel>
                                     </StackPanel>
                                 </Border>
@@ -637,16 +1208,13 @@
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
-                <!-- 19.8.6: explains the greyed-out restore button while
-                     the service is installed (RefreshServiceStatusUi
-                     toggles Visibility). -->
-                <TextBlock x:Name="TxtRestoreExitNote" Grid.Column="0" FontSize="11" TextWrapping="Wrap"
-                           VerticalAlignment="Center" Margin="0,0,12,0" Visibility="Collapsed"
-                           Text="Disabled while the Smart DE service is installed. Uninstall the service to use this."/>
                 <WrapPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
-                    <Button x:Name="BtnRestoreExit" Click="BtnRestoreExit_Click" Content="Restore Windows Taskbar &amp; Exit"
-                            Padding="12,7" Margin="0,0,8,0" BorderThickness="1" Cursor="Hand"/>
-                    <Button x:Name="BtnDone" Click="BtnClose_Click" Content="Done" Padding="16,7" BorderThickness="0" Cursor="Hand"/>
+                    <Button x:Name="BtnDone" Click="BtnClose_Click" Padding="16,7" BorderThickness="0" Cursor="Hand">
+                        <StackPanel Orientation="Horizontal">
+                            <Image x:Name="IconSettingsDone" Width="13" Height="13" Margin="0,0,6,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <TextBlock Text="Done" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
                 </WrapPanel>
             </Grid>
         </Grid>

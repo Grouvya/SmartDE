@@ -40,43 +40,30 @@ namespace GrouvyaDesktop.Services
         private static extern bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX lpBuffer);
 
         private static ulong _prevIdle, _prevKernel, _prevUser;
+        private static DateTime _lastCpuSampleUtc = DateTime.MinValue;
+        private static double _lastCpuPercent;
+        private static readonly object _cpuSampleLock = new();
         private static long _prevRxBytes, _prevTxBytes;
         private static DateTime _prevNetTime = DateTime.UtcNow;
+        private static double _lastDownMbps, _lastUpMbps;
+        private static string _lastNetAdapter = "Disconnected";
+        private static readonly object _networkSampleLock = new();
+        private static readonly object _gpuSampleLock = new();
         private static string _cachedCpuName = "";
         private static string _cachedGpuName = "";
         private static PerformanceCounterCategory? _gpuCategory;
         private static List<PerformanceCounter>? _gpuCounters;
-        private static bool _gpuInitAttempted = false;
+        private static bool _gpuAvailable = true;
+        private static DateTime _lastGpuRefreshUtc = DateTime.MinValue;
+        private static double _lastGpuPercent;
+        private static DateTime _lastGpuSampleUtc = DateTime.MinValue;
 
         private static ulong ToUInt64(FILETIME ft) => ((ulong)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
 
         public static (double CpuPercent, double RamPercent) CaptureLite()
         {
-            double cpu = 0;
-            if (GetSystemTimes(out var idle, out var kernel, out var user))
-            {
-                ulong i = ToUInt64(idle);
-                ulong k = ToUInt64(kernel);
-                ulong u = ToUInt64(user);
-
-                if (_prevKernel > 0)
-                {
-                    ulong idleDiff = i - _prevIdle;
-                    ulong totalDiff = (k - _prevKernel) + (u - _prevUser);
-                    if (totalDiff > 0)
-                        cpu = Math.Clamp(100.0 * (1.0 - (double)idleDiff / totalDiff), 0, 100);
-                }
-                _prevIdle = i;
-                _prevKernel = k;
-                _prevUser = u;
-            }
-
-            double ram = 0;
-            var mem = new MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf<MEMORYSTATUSEX>() };
-            if (GlobalMemoryStatusEx(ref mem))
-                ram = mem.dwMemoryLoad;
-
-            return (cpu, ram);
+            double ram = GetMemoryLoadPercent();
+            return (SampleCpuPercent(), ram);
         }
 
         public static SystemStatsSnapshot Capture()
@@ -87,26 +74,8 @@ namespace GrouvyaDesktop.Services
                 GpuName = GetGpuName()
             };
 
-            // 1. CPU %
-            if (GetSystemTimes(out var idle, out var kernel, out var user))
-            {
-                ulong i = ToUInt64(idle);
-                ulong k = ToUInt64(kernel);
-                ulong u = ToUInt64(user);
-
-                if (_prevKernel > 0)
-                {
-                    ulong idleDiff = i - _prevIdle;
-                    ulong totalDiff = (k - _prevKernel) + (u - _prevUser);
-                    if (totalDiff > 0)
-                    {
-                        snap.CpuPercent = Math.Clamp(100.0 * (1.0 - (double)idleDiff / totalDiff), 0, 100);
-                    }
-                }
-                _prevIdle = i;
-                _prevKernel = k;
-                _prevUser = u;
-            }
+            // Sampling counters can be requested by multiple windows at once.
+            snap.CpuPercent = SampleCpuPercent();
 
             // 2. RAM
             var mem = new MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf<MEMORYSTATUSEX>() };
@@ -124,33 +93,42 @@ namespace GrouvyaDesktop.Services
             // 4. Network
             try
             {
-                long rx = 0, tx = 0;
-                string activeAdapter = "Disconnected";
-                foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
+                lock (_networkSampleLock)
                 {
-                    if (ni.OperationalStatus == OperationalStatus.Up &&
-                        ni.NetworkInterfaceType != NetworkInterfaceType.Loopback &&
-                        ni.NetworkInterfaceType != NetworkInterfaceType.Tunnel)
+                    long rx = 0, tx = 0;
+                    string activeAdapter = "Disconnected";
+                    foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
                     {
-                        var stats = ni.GetIPv4Statistics();
-                        rx += stats.BytesReceived;
-                        tx += stats.BytesSent;
-                        if (activeAdapter == "Disconnected")
-                            activeAdapter = ni.Name;
+                        if (ni.OperationalStatus == OperationalStatus.Up &&
+                            ni.NetworkInterfaceType != NetworkInterfaceType.Loopback &&
+                            ni.NetworkInterfaceType != NetworkInterfaceType.Tunnel)
+                        {
+                            var stats = ni.GetIPv4Statistics();
+                            rx += stats.BytesReceived;
+                            tx += stats.BytesSent;
+                            if (activeAdapter == "Disconnected")
+                                activeAdapter = ni.Name;
+                        }
                     }
-                }
 
-                var now = DateTime.UtcNow;
-                double secs = (now - _prevNetTime).TotalSeconds;
-                if (secs > 0.2 && _prevRxBytes > 0)
-                {
-                    snap.NetworkDownMbps = Math.Max(0, (rx - _prevRxBytes) * 8.0 / (secs * 1_000_000.0));
-                    snap.NetworkUpMbps = Math.Max(0, (tx - _prevTxBytes) * 8.0 / (secs * 1_000_000.0));
+                    var now = DateTime.UtcNow;
+                    double secs = (now - _prevNetTime).TotalSeconds;
+                    if (secs >= 0.35)
+                    {
+                        if (_prevRxBytes > 0)
+                        {
+                            _lastDownMbps = Math.Max(0, (rx - _prevRxBytes) * 8.0 / (secs * 1_000_000.0));
+                            _lastUpMbps = Math.Max(0, (tx - _prevTxBytes) * 8.0 / (secs * 1_000_000.0));
+                        }
+                        _prevRxBytes = rx;
+                        _prevTxBytes = tx;
+                        _prevNetTime = now;
+                        _lastNetAdapter = activeAdapter;
+                    }
+                    snap.NetworkDownMbps = _lastDownMbps;
+                    snap.NetworkUpMbps = _lastUpMbps;
+                    snap.NetworkAdapterName = _lastNetAdapter;
                 }
-                _prevRxBytes = rx;
-                _prevTxBytes = tx;
-                _prevNetTime = now;
-                snap.NetworkAdapterName = activeAdapter;
             }
             catch { }
 
@@ -159,25 +137,66 @@ namespace GrouvyaDesktop.Services
             {
                 foreach (var d in DriveInfo.GetDrives())
                 {
-                    if ((d.DriveType == DriveType.Fixed || d.DriveType == DriveType.Removable) && d.IsReady)
+                    try
                     {
-                        double total = d.TotalSize / (1024.0 * 1024 * 1024);
-                        double free = d.AvailableFreeSpace / (1024.0 * 1024 * 1024);
-                        double used = total - free;
-                        snap.Disks.Add(new DiskStatInfo
+                        if ((d.DriveType == DriveType.Fixed || d.DriveType == DriveType.Removable) && d.IsReady)
                         {
-                            Name = d.Name.TrimEnd('\\'),
-                            Label = string.IsNullOrWhiteSpace(d.VolumeLabel) ? "Local Disk" : d.VolumeLabel,
-                            TotalGb = total,
-                            UsedGb = used,
-                            UsedPercent = total > 0 ? (used / total) * 100.0 : 0
-                        });
+                            double total = d.TotalSize / (1024.0 * 1024 * 1024);
+                            double free = d.AvailableFreeSpace / (1024.0 * 1024 * 1024);
+                            double used = total - free;
+                            snap.Disks.Add(new DiskStatInfo
+                            {
+                                Name = d.Name.TrimEnd('\\'),
+                                Label = string.IsNullOrWhiteSpace(d.VolumeLabel) ? "Local Disk" : d.VolumeLabel,
+                                TotalGb = total,
+                                UsedGb = used,
+                                UsedPercent = total > 0 ? (used / total) * 100.0 : 0
+                            });
+                        }
                     }
+                    catch { }
                 }
             }
             catch { }
 
             return snap;
+        }
+
+        private static double SampleCpuPercent()
+        {
+            lock (_cpuSampleLock)
+            {
+                var now = DateTime.UtcNow;
+                // Reuse recent sample (<350ms) so concurrent Top Bar / Widgets / Monitor
+                // calls don't consume a near-zero tick delta and spike to 0% or 100%.
+                if (_prevKernel > 0 && (now - _lastCpuSampleUtc).TotalMilliseconds < 350)
+                    return _lastCpuPercent;
+
+                if (!GetSystemTimes(out var idle, out var kernel, out var user)) return _lastCpuPercent;
+                ulong i = ToUInt64(idle);
+                ulong k = ToUInt64(kernel);
+                ulong u = ToUInt64(user);
+                double cpu = _lastCpuPercent;
+                if (_prevKernel > 0 && i >= _prevIdle && k >= _prevKernel && u >= _prevUser)
+                {
+                    ulong idleDiff = i - _prevIdle;
+                    ulong totalDiff = (k - _prevKernel) + (u - _prevUser);
+                    if (totalDiff > 0)
+                        cpu = Math.Clamp(100.0 * (1.0 - (double)idleDiff / totalDiff), 0, 100);
+                }
+                _prevIdle = i;
+                _prevKernel = k;
+                _prevUser = u;
+                _lastCpuSampleUtc = now;
+                _lastCpuPercent = cpu;
+                return cpu;
+            }
+        }
+
+        private static double GetMemoryLoadPercent()
+        {
+            var mem = new MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf<MEMORYSTATUSEX>() };
+            return GlobalMemoryStatusEx(ref mem) ? mem.dwMemoryLoad : 0;
         }
 
         private static string GetCpuName()
@@ -216,36 +235,104 @@ namespace GrouvyaDesktop.Services
 
         private static double SampleGpuPercent()
         {
-            try
+            lock (_gpuSampleLock)
             {
-                if (!_gpuInitAttempted)
+                if (!_gpuAvailable) return 0;
+                var now = DateTime.UtcNow;
+                if ((now - _lastGpuSampleUtc).TotalMilliseconds < 350 && _gpuCounters != null)
+                    return _lastGpuPercent;
+
+                try
                 {
-                    _gpuInitAttempted = true;
-                    if (PerformanceCounterCategory.Exists("GPU Engine"))
+                    bool needRefresh = _gpuCounters == null || (now - _lastGpuRefreshUtc).TotalSeconds >= 10;
+                    if (needRefresh)
                     {
-                        _gpuCategory = new PerformanceCounterCategory("GPU Engine");
+                        _lastGpuRefreshUtc = now;
+                        if (_gpuCategory == null)
+                        {
+                            if (!PerformanceCounterCategory.Exists("GPU Engine"))
+                            {
+                                _gpuAvailable = false;
+                                return 0;
+                            }
+                            _gpuCategory = new PerformanceCounterCategory("GPU Engine");
+                        }
+
                         var instances = _gpuCategory.GetInstanceNames()
                             .Where(n => n.EndsWith("engtype_3D", StringComparison.OrdinalIgnoreCase))
-                            .Take(6)
                             .ToList();
-                        _gpuCounters = instances
-                            .Select(inst => new PerformanceCounter("GPU Engine", "Utilization Percentage", inst, true))
-                            .ToList();
-                    }
-                }
+                        var existing = new Dictionary<string, PerformanceCounter>(StringComparer.OrdinalIgnoreCase);
+                        if (_gpuCounters != null)
+                        {
+                            foreach (var c in _gpuCounters)
+                                existing[c.InstanceName] = c;
+                        }
 
-                if (_gpuCounters != null && _gpuCounters.Count > 0)
-                {
-                    double sum = 0;
-                    foreach (var c in _gpuCounters)
-                    {
-                        try { sum += c.NextValue(); } catch { }
+                        var nextCounters = new List<PerformanceCounter>(instances.Count);
+                        var wanted = new HashSet<string>(instances, StringComparer.OrdinalIgnoreCase);
+                        foreach (var kv in existing)
+                        {
+                            if (!wanted.Contains(kv.Key))
+                                try { kv.Value.Dispose(); } catch { }
+                        }
+
+                        foreach (var inst in instances)
+                        {
+                            if (existing.TryGetValue(inst, out var kept))
+                            {
+                                nextCounters.Add(kept);
+                                continue;
+                            }
+                            PerformanceCounter? pc = null;
+                            try
+                            {
+                                pc = new PerformanceCounter("GPU Engine", "Utilization Percentage", inst, true);
+                                // Prime counter so next read produces a valid delta.
+                                _ = pc.NextValue();
+                                nextCounters.Add(pc);
+                            }
+                            catch
+                            {
+                                try { pc?.Dispose(); } catch { }
+                            }
+                        }
+                        _gpuCounters = nextCounters;
                     }
-                    return Math.Clamp(sum, 0, 100);
+
+                    if (_gpuCounters != null && _gpuCounters.Count > 0)
+                    {
+                        double sum = 0;
+                        List<PerformanceCounter>? dead = null;
+                        foreach (var c in _gpuCounters)
+                        {
+                            try
+                            {
+                                sum += c.NextValue();
+                            }
+                            catch
+                            {
+                                dead ??= new List<PerformanceCounter>();
+                                dead.Add(c);
+                            }
+                        }
+                        if (dead != null)
+                        {
+                            foreach (var d in dead)
+                            {
+                                _gpuCounters.Remove(d);
+                                try { d.Dispose(); } catch { }
+                            }
+                            // Force re-enumeration soon when a tracked GPU process exits.
+                            _lastGpuRefreshUtc = DateTime.MinValue;
+                        }
+                        _lastGpuPercent = Math.Clamp(sum, 0, 100);
+                        _lastGpuSampleUtc = now;
+                        return _lastGpuPercent;
+                    }
                 }
+                catch { }
+                return _lastGpuPercent;
             }
-            catch { }
-            return 0;
         }
 
         public static (bool IsWifiConnected, string SsidOrAdapter, bool HasEthernet) GetNetworkSummary()

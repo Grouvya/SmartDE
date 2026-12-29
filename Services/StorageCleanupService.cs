@@ -93,13 +93,21 @@ namespace GrouvyaDesktop.Services
                     try
                     {
                         var fi = new FileInfo(f);
+                        if ((fi.Attributes & FileAttributes.ReparsePoint) != 0) continue;
                         if (fi.Length >= minBytes)
                             acc.Add(new FolderSizeInfo { Name = fi.Name, FullPath = f, SizeBytes = fi.Length });
                     }
                     catch { }
                 }
                 foreach (var d in Directory.EnumerateDirectories(dir))
-                    CollectLargeFiles(d, minBytes, acc, depth + 1, maxDepth);
+                {
+                    try
+                    {
+                        if ((File.GetAttributes(d) & FileAttributes.ReparsePoint) != 0) continue;
+                        CollectLargeFiles(d, minBytes, acc, depth + 1, maxDepth);
+                    }
+                    catch { }
+                }
             }
             catch { }
         }
@@ -118,6 +126,7 @@ namespace GrouvyaDesktop.Services
         {
             int count = 0;
             long freed = 0;
+            DateTime cutoffUtc = DateTime.UtcNow.AddDays(-1);
             foreach (var dir in new[] { Path.GetTempPath(), Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Temp") })
             {
                 if (!Directory.Exists(dir)) continue;
@@ -127,7 +136,9 @@ namespace GrouvyaDesktop.Services
                     {
                         try
                         {
-                            long len = new FileInfo(f).Length;
+                            var info = new FileInfo(f);
+                            if (info.LastWriteTimeUtc >= cutoffUtc || (info.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                            long len = info.Length;
                             File.Delete(f);
                             freed += len;
                             count++;
@@ -138,6 +149,7 @@ namespace GrouvyaDesktop.Services
                     {
                         try
                         {
+                            if (!IsOldTempTree(d, cutoffUtc)) continue;
                             long sz = MeasureDirSafe(d, maxDepth: 2);
                             Directory.Delete(d, true);
                             freed += sz;
@@ -149,6 +161,29 @@ namespace GrouvyaDesktop.Services
                 catch { }
             }
             return (count, freed);
+        }
+
+        private static bool IsOldTempTree(string directory, DateTime cutoffUtc)
+        {
+            try
+            {
+                var dirInfo = new DirectoryInfo(directory);
+                if (dirInfo.LastWriteTimeUtc >= cutoffUtc || (dirInfo.Attributes & FileAttributes.ReparsePoint) != 0)
+                    return false;
+
+                foreach (var filePath in Directory.EnumerateFiles(directory, "*", SearchOption.TopDirectoryOnly))
+                {
+                    var file = new FileInfo(filePath);
+                    if (file.LastWriteTimeUtc >= cutoffUtc || (file.Attributes & FileAttributes.ReparsePoint) != 0)
+                        return false;
+                }
+                foreach (var childPath in Directory.EnumerateDirectories(directory, "*", SearchOption.TopDirectoryOnly))
+                {
+                    if (!IsOldTempTree(childPath, cutoffUtc)) return false;
+                }
+                return true;
+            }
+            catch { return false; }
         }
 
         public static bool EmptyRecycleBin()

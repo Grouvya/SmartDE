@@ -9,6 +9,7 @@ namespace GrouvyaDesktop.Views
 {
     public class SecondaryBarWindow : Window
     {
+        public bool AllowHostClose { get; set; }
         private readonly Border _root;
         private readonly TextBlock _clockTxt;
         private readonly TextBlock _screenTxt;
@@ -21,49 +22,70 @@ namespace GrouvyaDesktop.Views
             Topmost = true;
             ShowInTaskbar = false;
             ResizeMode = ResizeMode.NoResize;
-            Height = 36;
+            Height = 48;
 
+            var leftRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            leftRow.Children.Add(new Image { Source = ColorfulIconHelper.GetAppLogo(), Width = 20, Height = 20, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center });
             _screenTxt = new TextBlock
             {
-                Text = $"Display {monitorNumber}",
-                FontSize = 11.5,
+                Text = $"Workspace {monitorNumber}",
+                FontSize = 13,
                 FontWeight = FontWeights.SemiBold,
                 VerticalAlignment = VerticalAlignment.Center
             };
+            leftRow.Children.Add(_screenTxt);
 
             _clockTxt = new TextBlock
             {
-                Text = DateTime.Now.ToString("HH:mm  ddd d"),
-                FontSize = 12,
+                Text = DateTime.Now.ToString("HH:mm"),
+                FontSize = 13,
                 FontWeight = FontWeights.SemiBold,
-                HorizontalAlignment = HorizontalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Center
             };
 
             var sysTxt = new TextBlock
             {
                 Text = "",
-                FontSize = 11,
-                HorizontalAlignment = HorizontalAlignment.Right,
+                FontSize = 11.5,
                 VerticalAlignment = VerticalAlignment.Center
             };
+            var batIcon = EmptyStateCard.MakeIcon("fm-battery.png", 13);
+            batIcon.Margin = new Thickness(8, 0, 4, 0);
+            batIcon.Visibility = Visibility.Collapsed;
+            var batTxt = new TextBlock
+            {
+                Text = "",
+                FontSize = 11.5,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            var sysRow = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 62, 0)
+            };
+            sysRow.Children.Add(sysTxt);
+            sysRow.Children.Add(batIcon);
+            sysRow.Children.Add(batTxt);
 
             var grid = new Grid();
-            grid.Children.Add(_screenTxt);
+            grid.Children.Add(leftRow);
+            grid.Children.Add(sysRow);
             grid.Children.Add(_clockTxt);
-            grid.Children.Add(sysTxt);
 
             _root = new Border
             {
-                CornerRadius = new CornerRadius(0, 0, 12, 12),
-                BorderThickness = new Thickness(1, 0, 1, 1),
-                Margin = new Thickness(8, 0, 8, 0),
-                Padding = new Thickness(12, 0, 12, 0),
+                CornerRadius = new CornerRadius(0),
+                BorderThickness = new Thickness(0, 0, 0, 1),
+                Margin = new Thickness(0),
+                Padding = new Thickness(14, 0, 14, 0),
                 Child = grid
             };
             Content = _root;
 
-            Closing += (_, e) => { if (!App.IsShuttingDown) e.Cancel = true; };
+            Closing += (_, e) => { if (!AllowHostClose && !App.IsShuttingDown) e.Cancel = true; };
             SourceInitialized += (_, _) =>
             {
                 Win32ShellService.PinToAllWorkspaces(this);
@@ -73,21 +95,37 @@ namespace GrouvyaDesktop.Views
             Loaded += (_, _) => PositionToScreen(screen);
 
             ApplyTheme();
-            Action themeHandler = () => Dispatcher.BeginInvoke(() => { ApplyTheme(); sysTxt.Foreground = ThemeEngine.TextSecondaryBrush; });
+            Action themeHandler = () => Dispatcher.BeginInvoke(() => { ApplyTheme(); sysTxt.Foreground = ThemeEngine.TextSecondaryBrush; batTxt.Foreground = ThemeEngine.TextSecondaryBrush; });
             ThemeEngine.ThemeChanged += themeHandler;
 
+            bool? lastCharging = null;
             void UpdateSys()
             {
                 _clockTxt.Text = DateTime.Now.ToString("HH:mm  ddd d");
                 try
                 {
                     var ps = System.Windows.Forms.SystemInformation.PowerStatus;
-                    int bat = (int)Math.Round(ps.BatteryLifePercent * 100);
-                    string batStr = ps.BatteryChargeStatus.HasFlag(System.Windows.Forms.BatteryChargeStatus.NoSystemBattery)
-                        ? ""
-                        : $"  •  {(ps.PowerLineStatus == System.Windows.Forms.PowerLineStatus.Online ? "⚡" : "🔋")}{bat}%";
                     sysTxt.Foreground = ThemeEngine.TextSecondaryBrush;
-                    sysTxt.Text = $"{ThemeEngine.CurrentTheme}{batStr}";
+                    sysTxt.Text = ThemeEngine.CurrentTheme;
+                    if (ps.BatteryChargeStatus.HasFlag(System.Windows.Forms.BatteryChargeStatus.NoSystemBattery))
+                    {
+                        batIcon.Visibility = Visibility.Collapsed;
+                        batTxt.Visibility = Visibility.Collapsed;
+                    }
+                    else
+                    {
+                        int bat = (int)Math.Round(ps.BatteryLifePercent * 100);
+                        bool charging = ps.PowerLineStatus == System.Windows.Forms.PowerLineStatus.Online;
+                        if (lastCharging != charging)
+                        {
+                            lastCharging = charging;
+                            batIcon.Source = EmptyStateCard.MakeIcon(charging ? "fm-bolt.png" : "fm-battery.png", 13).Source;
+                        }
+                        batIcon.Visibility = Visibility.Visible;
+                        batTxt.Visibility = Visibility.Visible;
+                        batTxt.Foreground = ThemeEngine.TextSecondaryBrush;
+                        batTxt.Text = $"{bat}%";
+                    }
                 }
                 catch { }
             }
@@ -100,6 +138,12 @@ namespace GrouvyaDesktop.Views
                 timer.Stop();
                 ThemeEngine.ThemeChanged -= themeHandler;
             };
+        }
+
+        public void CloseForDisplayChange()
+        {
+            AllowHostClose = true;
+            Close();
         }
 
         private void PositionToScreen(System.Windows.Forms.Screen screen)

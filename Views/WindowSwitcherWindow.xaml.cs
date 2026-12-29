@@ -27,17 +27,26 @@ namespace GrouvyaDesktop.Views
             };
             Closing += (_, e) => { if (!App.IsShuttingDown) { e.Cancel = true; HideSwitcher(); } };
             Deactivated += (_, _) => HideSwitcher();
-            ThemeEngine.ThemeChanged += () => Dispatcher.BeginInvoke(ApplyTheme);
+            Action themeHandler = () => Dispatcher.BeginInvoke(ApplyTheme);
+            ThemeEngine.ThemeChanged += themeHandler;
+            Closed += (_, _) => ThemeEngine.ThemeChanged -= themeHandler;
             ApplyTheme();
         }
 
         public void ApplyTheme()
         {
+            bool classic = ThemeEngine.IsClassicRetroMode;
             RootBorder.Background = ThemeEngine.BlendedBgBrush;
             RootBorder.BorderBrush = ThemeEngine.BorderBrush;
+            RootBorder.BorderThickness = new Thickness(classic ? 2 : 1);
+            RootBorder.CornerRadius = new CornerRadius(classic ? 0 : 16);
+            RootBorder.Effect = classic
+                ? ThemeEngine.CreateClassicShadowEffect()
+                : new System.Windows.Media.Effects.DropShadowEffect { Color = Colors.Black, BlurRadius = 24, ShadowDepth = 6, Opacity = 0.5 };
             TxtTitle.Foreground = ThemeEngine.TextBrush;
             TxtSwitchFilter.Background = ThemeEngine.SurfaceBrush;
             TxtSwitchFilter.Foreground = ThemeEngine.TextBrush;
+            TxtSwitchFilter.CaretBrush = ThemeEngine.TextBrush;
             TxtSwitchFilter.BorderBrush = ThemeEngine.BorderBrush;
             foreach (var b in new[] { BtnCascade, BtnTile, BtnClose })
             {
@@ -45,6 +54,8 @@ namespace GrouvyaDesktop.Views
                 b.Foreground = ThemeEngine.TextBrush;
                 b.BorderBrush = ThemeEngine.BorderBrush;
             }
+            IconSwitchCascade.Source = EmptyStateCard.GetIcon("fm-grid.png");
+            IconSwitchTile.Source = EmptyStateCard.GetIcon("fm-tile.png");
         }
 
         public void OpenSwitcher()
@@ -90,7 +101,7 @@ namespace GrouvyaDesktop.Views
                     Width = 240,
                     Margin = new Thickness(6),
                     Padding = new Thickness(8),
-                    CornerRadius = new CornerRadius(12),
+                    CornerRadius = new CornerRadius(ThemeEngine.IsClassicRetroMode ? 0 : 12),
                     Background = ThemeEngine.SurfaceBrush,
                     BorderBrush = i == _selectedIndex ? ThemeEngine.AccentBrush : ThemeEngine.BorderBrush,
                     BorderThickness = new Thickness(i == _selectedIndex ? 2 : 1),
@@ -126,8 +137,8 @@ namespace GrouvyaDesktop.Views
                 var cardActions = new StackPanel { Orientation = Orientation.Horizontal };
                 var minBtn = new Button
                 {
-                    Content = "—",
-                    Padding = new Thickness(6, 1, 6, 1),
+                    Content = EmptyStateCard.MakeIcon("fm-minimize.png", 10),
+                    Padding = new Thickness(6, 3, 6, 3),
                     Margin = new Thickness(4, 0, 0, 0),
                     Background = ThemeEngine.BgBrush,
                     Foreground = ThemeEngine.TextSecondaryBrush,
@@ -143,13 +154,14 @@ namespace GrouvyaDesktop.Views
                 };
                 var closeBtn = new Button
                 {
-                    Content = "✕",
-                    Padding = new Thickness(6, 1, 6, 1),
+                    Content = EmptyStateCard.MakeIcon("fm-close.png", 10),
+                    Padding = new Thickness(6, 3, 6, 3),
                     Margin = new Thickness(4, 0, 0, 0),
                     Background = ThemeEngine.BgBrush,
                     Foreground = ThemeEngine.DangerBrush,
                     BorderBrush = ThemeEngine.BorderBrush,
-                    Cursor = Cursors.Hand
+                    Cursor = Cursors.Hand,
+                    ToolTip = "Close Window"
                 };
                 closeBtn.Click += (_, e) =>
                 {
@@ -197,8 +209,11 @@ namespace GrouvyaDesktop.Views
                 });
             }
 
+            int renderGen = System.Threading.Interlocked.Increment(ref _thumbRenderGen);
             Dispatcher.BeginInvoke(() =>
             {
+                if (!IsVisible || renderGen != System.Threading.Volatile.Read(ref _thumbRenderGen))
+                    return;
                 foreach (var (slot, hwnd) in slots)
                 {
                     var tid = DwmThumbnailHelper.AttachThumbnail(this, hwnd, slot);
@@ -206,6 +221,8 @@ namespace GrouvyaDesktop.Views
                 }
             });
         }
+
+        private int _thumbRenderGen;
 
         private void HighlightSelected()
         {
@@ -237,6 +254,7 @@ namespace GrouvyaDesktop.Views
 
         public void HideSwitcher()
         {
+            System.Threading.Interlocked.Increment(ref _thumbRenderGen);
             DetachAll();
             if (IsVisible) Hide();
         }

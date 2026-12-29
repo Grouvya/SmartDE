@@ -34,27 +34,46 @@ function Await($op, $t) {{
   return $task.Result
 }}
 $file = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync('{escaped}')) ([Windows.Storage.StorageFile])
-$stream = Await ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
-$decoder = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
-$bmp = Await ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
-$engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
-if ($engine -ne $null) {{
-  $res = Await ($engine.RecognizeAsync($bmp)) ([Windows.Media.Ocr.OcrResult])
-  Write-Output $res.Text
+$stream = $null
+$bmp = $null
+try {{
+  $stream = Await ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
+  $decoder = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
+  $bmp = Await ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+  $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
+  if ($engine -ne $null) {{
+    $res = Await ($engine.RecognizeAsync($bmp)) ([Windows.Media.Ocr.OcrResult])
+    Write-Output $res.Text
+  }}
+}} finally {{
+  if ($bmp -ne $null) {{ try {{ $bmp.Dispose() }} catch {{}} }}
+  if ($stream -ne $null) {{ try {{ $stream.Dispose() }} catch {{}} }}
 }}";
 
                 var psi = new ProcessStartInfo("powershell.exe", $"-NoProfile -NonInteractive -EncodedCommand {Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(psScript))}")
                 {
                     RedirectStandardOutput = true,
+                    RedirectStandardError = true,
                     UseShellExecute = false,
                     CreateNoWindow = true
                 };
 
                 using var proc = Process.Start(psi);
                 if (proc == null) return "";
-                string text = await proc.StandardOutput.ReadToEndAsync();
-                await proc.WaitForExitAsync();
-                return text.Trim();
+                using var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(15));
+                var outTask = proc.StandardOutput.ReadToEndAsync(cts.Token);
+                _ = proc.StandardError.ReadToEndAsync(cts.Token);
+                try
+                {
+                    await proc.WaitForExitAsync(cts.Token);
+                    string text = await outTask;
+                    return text.Trim();
+                }
+                catch (OperationCanceledException)
+                {
+                    try { proc.Kill(entireProcessTree: true); } catch { }
+                    return "";
+                }
             }
             catch
             {

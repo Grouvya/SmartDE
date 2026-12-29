@@ -353,7 +353,10 @@ namespace GrouvyaDesktop.Services
                         removable = (caps & CM_DEVCAP_REMOVABLE) != 0;
                     }
 
-                    if (!seen.Add($"{name}|{cls}")) continue;
+                    string dedupeKey = !string.IsNullOrWhiteSpace(instanceId)
+                        ? instanceId
+                        : $"{name}|{cls}|{data.DevInst}";
+                    if (!seen.Add(dedupeKey)) continue;
 
                     list.Add(new PluggedDeviceInfo
                     {

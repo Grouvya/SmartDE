@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -22,6 +23,7 @@ namespace GrouvyaDesktop.Services
     {
         private static readonly object _cacheLock = new();
         private static List<AppEntry>? _cachedApps;
+        private static Task<List<AppEntry>>? _enumerationTask;
 
         public static void InvalidateCache()
         {
@@ -54,35 +56,47 @@ namespace GrouvyaDesktop.Services
 
         public static List<AppEntry> GetStoreApps(bool forceRefresh = false)
         {
+            var task = EnsureEnumeration(forceRefresh);
+            if (task.IsCompletedSuccessfully) return new List<AppEntry>(task.Result);
+            lock (_cacheLock)
+                return _cachedApps != null ? new List<AppEntry>(_cachedApps) : new List<AppEntry>();
+        }
+
+        public static Task<List<AppEntry>> GetStoreAppsAsync(bool forceRefresh = false)
+            => EnsureEnumeration(forceRefresh);
+
+        private static Task<List<AppEntry>> EnsureEnumeration(bool forceRefresh)
+        {
             lock (_cacheLock)
             {
-                if (_cachedApps != null && !forceRefresh) return new List<AppEntry>(_cachedApps);
-            }
+                if (_cachedApps != null && !forceRefresh)
+                    return Task.FromResult(new List<AppEntry>(_cachedApps));
+                if (_enumerationTask != null && !_enumerationTask.IsCompleted)
+                    return _enumerationTask;
 
-            // Shell.Application COM wants an STA thread; app discovery is also called
-            // from background (MTA) threads, so always enumerate on a dedicated STA thread.
-            List<AppEntry> result = new();
-            try
-            {
+                var completion = new TaskCompletionSource<List<AppEntry>>(TaskCreationOptions.RunContinuationsAsynchronously);
+                _enumerationTask = completion.Task;
                 var thread = new Thread(() =>
                 {
+                    List<AppEntry> result;
                     try { result = EnumerateAppsFolder(); }
-                    catch { }
+                    catch { result = new List<AppEntry>(); }
+                    lock (_cacheLock) _cachedApps = result;
+                    completion.TrySetResult(new List<AppEntry>(result));
+                    AppDiscoveryService.RefreshAfterStoreAppsLoaded();
                 });
-                thread.SetApartmentState(ApartmentState.STA);
-                thread.IsBackground = true;
-                thread.Start();
-                if (!thread.Join(TimeSpan.FromSeconds(30)))
+                try
                 {
-                    lock (_cacheLock) return _cachedApps != null ? new List<AppEntry>(_cachedApps) : new List<AppEntry>();
+                    thread.SetApartmentState(ApartmentState.STA);
+                    thread.IsBackground = true;
+                    thread.Start();
                 }
-            }
-            catch { }
-
-            lock (_cacheLock)
-            {
-                _cachedApps = result;
-                return new List<AppEntry>(_cachedApps);
+                catch
+                {
+                    _cachedApps ??= new List<AppEntry>();
+                    completion.TrySetResult(new List<AppEntry>(_cachedApps));
+                }
+                return _enumerationTask;
             }
         }
 
@@ -120,6 +134,9 @@ namespace GrouvyaDesktop.Services
         /// default) wins. Returns false when nothing matches.
         /// </summary>
         public static bool TryFindAumidForWindowsAppsPath(string exePath, out string aumid)
+            => TryFindAumidForWindowsAppsPath(exePath, GetStoreApps(), out aumid);
+
+        public static bool TryFindAumidForWindowsAppsPath(string exePath, IReadOnlyList<AppEntry> apps, out string aumid)
         {
             aumid = "";
             try
@@ -136,7 +153,7 @@ namespace GrouvyaDesktop.Services
                 string familyName = segments[0] + "_" + segments[^1];
 
                 string? fallback = null;
-                foreach (var app in GetStoreApps())
+                foreach (var app in apps)
                 {
                     string target = app.TargetPath ?? "";
                     if (!target.StartsWith("shell:AppsFolder\\", StringComparison.OrdinalIgnoreCase)) continue;

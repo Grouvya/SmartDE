@@ -23,16 +23,25 @@ namespace GrouvyaDesktop.Services
     public static class NativeTrayForwarderService
     {
         private const ushort VK_APPS = 0x5D;
+        private const uint INPUT_MOUSE = 0;
         private const uint INPUT_KEYBOARD = 1;
+        private const uint MOUSEEVENTF_RIGHTDOWN = 0x0008;
+        private const uint MOUSEEVENTF_RIGHTUP = 0x0010;
+        private const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
+        private const uint MOUSEEVENTF_LEFTUP = 0x0004;
         private const uint KEYEVENTF_KEYUP = 0x0002;
 
         private const uint WM_LBUTTONDOWN = 0x0201;
         private const uint WM_LBUTTONUP = 0x0202;
+        private const uint WM_MOUSEMOVE = 0x0200;
         private const uint WM_RBUTTONDOWN = 0x0204;
         private const uint WM_RBUTTONUP = 0x0205;
         private const uint WM_CONTEXTMENU = 0x007B;
+        private static readonly IntPtr MK_LBUTTON = new(0x0001);
+        private static readonly IntPtr MK_RBUTTON = new(0x0002);
         private const uint TB_BUTTONCOUNT = 0x0418;
         private const uint TB_GETBUTTON = 0x0417;
+        private const uint TB_GETBUTTONTEXTW = 0x044B;
 
         private const uint PROCESS_VM_OPERATION = 0x0008;
         private const uint PROCESS_VM_READ = 0x0010;
@@ -136,6 +145,12 @@ namespace GrouvyaDesktop.Services
         private static extern bool GetCursorPos(out POINT lpPoint);
 
         [DllImport("user32.dll")]
+        private static extern bool SetCursorPos(int x, int y);
+
+        [DllImport("user32.dll")]
+        private static extern bool ScreenToClient(IntPtr hWnd, ref POINT lpPoint);
+
+        [DllImport("user32.dll")]
         private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
 
         [DllImport("user32.dll")]
@@ -209,9 +224,14 @@ namespace GrouvyaDesktop.Services
                 try
                 {
                     if (item == null) return false;
+                    if (!TrayAppControlService.IsItemIdentityCurrent(item))
+                    {
+                        AppLog.Write($"NativeTrayForwarder: skipped stale tray identity for '{item.Name}' (PID {item.ProcessId}).");
+                        return false;
+                    }
 
                     // 1. Classic Windows 10 / ExplorerPatcher ToolbarWindow32 tray (if present)
-                    if (TryClassicToolbarClick(item, isRightClick: true, targetPt))
+                    if (TryClassicToolbarClick(item, isRightClick: true, targetPt, minTopPx))
                         return true;
 
                     // 2. Windows 11 XAML Taskbar / Overflow Island (DesktopWindowContentBridge via UIA)
@@ -234,12 +254,17 @@ namespace GrouvyaDesktop.Services
             try
             {
                 if (item == null) return false;
+                if (!TrayAppControlService.IsItemIdentityCurrent(item))
+                {
+                    AppLog.Write($"NativeTrayForwarder: skipped stale tray identity for '{item.Name}' (PID {item.ProcessId}).");
+                    return false;
+                }
 
                 GetCursorPos(out POINT pt);
                 if (TryClassicToolbarClick(item, isRightClick: false, pt))
                     return true;
 
-                var btn = FindWin11TrayButton(item);
+                var btn = FindWin11TrayButton(item, out IntPtr bridgeHwnd);
                 if (btn == null) return false;
 
                 if (item.ProcessId > 0) AllowSetForegroundWindow(item.ProcessId);
@@ -248,6 +273,14 @@ namespace GrouvyaDesktop.Services
                     inv.Invoke();
                     return true;
                 }
+
+                IntPtr hostRoot = bridgeHwnd != IntPtr.Zero ? GetAncestor(bridgeHwnd, GA_ROOT) : IntPtr.Zero;
+                bool hostVisible = hostRoot != IntPtr.Zero && IsWindowVisible(hostRoot);
+                bool clicked = hostVisible
+                    ? SendTrayLeftClick(btn)
+                    : PostTrayLeftClickToHiddenHost(btn, bridgeHwnd);
+                AppLog.Write($"NativeTrayForwarder: Windows 11 left-click gesture for '{item.Tooltip}' (PID {item.ProcessId}); {(hostVisible ? "mouse" : "hidden-host messages")} sent={clicked}.");
+                return clicked;
             }
             catch (Exception ex)
             {
@@ -258,27 +291,30 @@ namespace GrouvyaDesktop.Services
 
         private static bool TryWin11XamlTrayRightClick(TrayAppItem item, POINT clickPt, int minTopPx)
         {
-            var btn = FindWin11TrayButton(item);
+            var btn = FindWin11TrayButton(item, out IntPtr bridgeHwnd);
             if (btn == null) return false;
 
             var existingPopups = SnapshotCandidatePopups(item.ProcessId);
 
             if (item.ProcessId > 0) AllowSetForegroundWindow(item.ProcessId);
 
-            // Focus the live NotifyItemIcon inside the hidden DesktopWindowContentBridge
-            // (works even while Shell_TrayWnd and TopLevelWindowForOverflowXamlIsland stay hidden!).
-            btn.SetFocus();
-            Thread.Sleep(45);
+            // Windows 11's NotifyItemIcon provider can expose a tray item to UIA while
+            // its taskbar is hidden. Focus plus VK_APPS alone is not consistently routed
+            // to the icon's owner, so first send a real right-button gesture at its UIA
+            // screen position. Keep the context-key path as a fallback for providers that
+            // expose keyboard focus but no usable hit-test location.
+            try { btn.SetFocus(); } catch { }
+            Thread.Sleep(35);
+            IntPtr hostRoot = bridgeHwnd != IntPtr.Zero ? GetAncestor(bridgeHwnd, GA_ROOT) : IntPtr.Zero;
+            bool isHostVisible = hostRoot != IntPtr.Zero && IsWindowVisible(hostRoot);
+            bool gestureSent = isHostVisible
+                ? SendTrayRightClick(btn)
+                : PostTrayRightClickToHiddenHost(btn, bridgeHwnd);
+            AppLog.Write($"NativeTrayForwarder: Windows 11 right-click gesture for '{item.Tooltip}' (PID {item.ProcessId}); {(isHostVisible ? "mouse" : "hidden-host messages")} sent={gestureSent}.");
 
-            // Send VK_APPS (Context Menu key) via SendInput so explorer.exe dispatches
-            // the app's genuine Shell_NotifyIcon WM_CONTEXTMENU / WM_RBUTTONUP callback.
-            SendContextMenuKey();
-
-            // Wait briefly for the app's native #32768 Win32 menu or custom Electron/Qt/Steam popup
-            // and reposition it cleanly directly under the cursor below Smart DE's Top Bar.
             IntPtr menuHwnd = IntPtr.Zero;
             var sw = Stopwatch.StartNew();
-            while (sw.ElapsedMilliseconds < 420)
+            while (sw.ElapsedMilliseconds < 650)
             {
                 Thread.Sleep(18);
                 menuHwnd = FindNewlyOpenedPopup(existingPopups, item.ProcessId);
@@ -292,17 +328,143 @@ namespace GrouvyaDesktop.Services
                 return true;
             }
 
-            // Some tray apps (e.g. UWP / slow Electron apps) open their menu slightly after 420ms
-            // or show a main window/flyout directly — wait one brief extra beat before giving up.
-            Thread.Sleep(120);
-            menuHwnd = FindNewlyOpenedPopup(existingPopups, item.ProcessId);
-            if (menuHwnd != IntPtr.Zero)
+            // Only send VK_APPS if the tray button actually holds keyboard focus so we never
+            // hijack the context menu of an unrelated foreground application.
+            bool hasFocus = false;
+            try { hasFocus = btn.Current.HasKeyboardFocus; } catch { }
+            if (hasFocus)
             {
-                RepositionMenuToCursor(menuHwnd, clickPt, minTopPx);
-                return true;
+                SendContextMenuKey();
+                sw.Restart();
+                while (sw.ElapsedMilliseconds < 700)
+                {
+                    Thread.Sleep(20);
+                    menuHwnd = FindNewlyOpenedPopup(existingPopups, item.ProcessId);
+                    if (menuHwnd != IntPtr.Zero) break;
+                }
+                if (menuHwnd != IntPtr.Zero)
+                {
+                    RepositionMenuToCursor(menuHwnd, clickPt, minTopPx);
+                    return true;
+                }
             }
 
             return false;
+        }
+
+        private static bool SendTrayRightClick(AutomationElement button)
+        {
+            try
+            {
+                if (button.Current.IsOffscreen) return false;
+                System.Windows.Point point = button.GetClickablePoint();
+
+                if (double.IsNaN(point.X) || double.IsNaN(point.Y) || double.IsInfinity(point.X) || double.IsInfinity(point.Y))
+                    return false;
+
+                bool hadCursor = GetCursorPos(out POINT original);
+                if (!SetCursorPos((int)Math.Round(point.X), (int)Math.Round(point.Y))) return false;
+                Thread.Sleep(25);
+                var inputs = new INPUT[]
+                {
+                    new() { type = INPUT_MOUSE, U = new InputUnion { mi = new MOUSEINPUT { dwFlags = MOUSEEVENTF_RIGHTDOWN } } },
+                    new() { type = INPUT_MOUSE, U = new InputUnion { mi = new MOUSEINPUT { dwFlags = MOUSEEVENTF_RIGHTUP } } }
+                };
+                bool sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>()) == inputs.Length;
+                if (hadCursor) SetCursorPos(original.X, original.Y);
+                return sent;
+            }
+            catch (Exception ex)
+            {
+                AppLog.Write($"NativeTrayForwarder: could not send Windows 11 tray right-click: {ex.GetType().Name}: {ex.Message}");
+                return false;
+            }
+        }
+
+        private static bool SendTrayLeftClick(AutomationElement button)
+        {
+            try
+            {
+                if (button.Current.IsOffscreen) return false;
+                System.Windows.Point point = button.GetClickablePoint();
+                if (double.IsNaN(point.X) || double.IsNaN(point.Y) || double.IsInfinity(point.X) || double.IsInfinity(point.Y))
+                    return false;
+
+                bool hadCursor = GetCursorPos(out POINT original);
+                if (!SetCursorPos((int)Math.Round(point.X), (int)Math.Round(point.Y))) return false;
+                Thread.Sleep(25);
+                var inputs = new INPUT[]
+                {
+                    new() { type = INPUT_MOUSE, U = new InputUnion { mi = new MOUSEINPUT { dwFlags = MOUSEEVENTF_LEFTDOWN } } },
+                    new() { type = INPUT_MOUSE, U = new InputUnion { mi = new MOUSEINPUT { dwFlags = MOUSEEVENTF_LEFTUP } } }
+                };
+                bool sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>()) == inputs.Length;
+                if (hadCursor) SetCursorPos(original.X, original.Y);
+                return sent;
+            }
+            catch (Exception ex)
+            {
+                AppLog.Write($"NativeTrayForwarder: could not send Windows 11 tray left-click: {ex.GetType().Name}: {ex.Message}");
+                return false;
+            }
+        }
+
+        private static bool PostTrayLeftClickToHiddenHost(AutomationElement button, IntPtr bridgeHwnd)
+        {
+            try
+            {
+                if (bridgeHwnd == IntPtr.Zero) return false;
+                var bounds = button.Current.BoundingRectangle;
+                if (bounds.Width <= 0 || bounds.Height <= 0) return false;
+                var point = new POINT
+                {
+                    X = (int)Math.Round(bounds.Left + bounds.Width / 2),
+                    Y = (int)Math.Round(bounds.Top + bounds.Height / 2)
+                };
+                if (!ScreenToClient(bridgeHwnd, ref point)) return false;
+                IntPtr coordinates = (IntPtr)((point.Y << 16) | (point.X & 0xFFFF));
+                bool moved = PostMessage(bridgeHwnd, WM_MOUSEMOVE, IntPtr.Zero, coordinates);
+                bool down = PostMessage(bridgeHwnd, WM_LBUTTONDOWN, MK_LBUTTON, coordinates);
+                bool up = PostMessage(bridgeHwnd, WM_LBUTTONUP, IntPtr.Zero, coordinates);
+                Thread.Sleep(35);
+                return moved && down && up;
+            }
+            catch (Exception ex)
+            {
+                AppLog.Write($"NativeTrayForwarder: hidden tray host left-click failed: {ex.GetType().Name}: {ex.Message}");
+                return false;
+            }
+        }
+
+        private static bool PostTrayRightClickToHiddenHost(AutomationElement button, IntPtr bridgeHwnd)
+        {
+            try
+            {
+                if (bridgeHwnd == IntPtr.Zero) return false;
+                var bounds = button.Current.BoundingRectangle;
+                if (bounds.Width <= 0 || bounds.Height <= 0) return false;
+                var point = new POINT
+                {
+                    X = (int)Math.Round(bounds.Left + bounds.Width / 2),
+                    Y = (int)Math.Round(bounds.Top + bounds.Height / 2)
+                };
+                if (!ScreenToClient(bridgeHwnd, ref point)) return false;
+                IntPtr coordinates = (IntPtr)((point.Y << 16) | (point.X & 0xFFFF));
+
+                // Posting to the XAML island host routes the gesture through Explorer's
+                // NotifyItemIcon hit testing even though Shell_TrayWnd is intentionally
+                // hidden. A physical click here would hit the app underneath the taskbar.
+                bool moved = PostMessage(bridgeHwnd, WM_MOUSEMOVE, IntPtr.Zero, coordinates);
+                bool down = PostMessage(bridgeHwnd, WM_RBUTTONDOWN, MK_RBUTTON, coordinates);
+                bool up = PostMessage(bridgeHwnd, WM_RBUTTONUP, IntPtr.Zero, coordinates);
+                Thread.Sleep(35);
+                return moved && down && up;
+            }
+            catch (Exception ex)
+            {
+                AppLog.Write($"NativeTrayForwarder: hidden tray host right-click failed: {ex.GetType().Name}: {ex.Message}");
+                return false;
+            }
         }
 
         private static void SendContextMenuKey()
@@ -340,6 +502,7 @@ namespace GrouvyaDesktop.Services
         {
             IntPtr foundWin32Menu = IntPtr.Zero;
             IntPtr foundAppPopup = IntPtr.Zero;
+            var allowedPids = BuildRelatedPidSet(targetPid);
 
             EnumWindows((h, _) =>
             {
@@ -349,29 +512,56 @@ namespace GrouvyaDesktop.Services
                 GetClassName(h, sb, sb.Capacity);
                 string cls = sb.ToString();
 
+                GetWindowThreadProcessId(h, out uint pid);
                 if (cls == "#32768")
                 {
-                    foundWin32Menu = h;
-                    return false;
+                    if (targetPid <= 0 || allowedPids.Contains((int)pid))
+                    {
+                        foundWin32Menu = h;
+                        return false;
+                    }
+                    return true;
                 }
 
-                if (targetPid > 0)
+                if (targetPid > 0 && allowedPids.Contains((int)pid) && GetWindowRect(h, out var r))
                 {
-                    GetWindowThreadProcessId(h, out uint pid);
-                    if ((int)pid == targetPid && GetWindowRect(h, out var r))
+                    int w = r.Right - r.Left;
+                    int ht = r.Bottom - r.Top;
+                    if (w >= 60 && ht >= 30 && w <= 700 && ht <= 900)
                     {
-                        int w = r.Right - r.Left;
-                        int ht = r.Bottom - r.Top;
-                        if (w >= 60 && ht >= 30 && w <= 700 && ht <= 900)
-                        {
-                            foundAppPopup = h;
-                        }
+                        foundAppPopup = h;
                     }
                 }
                 return true;
             }, IntPtr.Zero);
 
             return foundWin32Menu != IntPtr.Zero ? foundWin32Menu : foundAppPopup;
+        }
+
+        private static HashSet<int> BuildRelatedPidSet(int targetPid)
+        {
+            var set = new HashSet<int>();
+            if (targetPid <= 0) return set;
+            set.Add(targetPid);
+            try
+            {
+                using var target = Process.GetProcessById(targetPid);
+                string name = target.ProcessName;
+                if (!string.IsNullOrWhiteSpace(name))
+                {
+                    var siblings = Process.GetProcessesByName(name);
+                    try
+                    {
+                        foreach (var s in siblings) set.Add(s.Id);
+                    }
+                    finally
+                    {
+                        foreach (var s in siblings) try { s.Dispose(); } catch { }
+                    }
+                }
+            }
+            catch { }
+            return set;
         }
 
         private static bool IsMenuOrTargetPopup(IntPtr h, int targetPid)
@@ -436,23 +626,24 @@ namespace GrouvyaDesktop.Services
             return bridges;
         }
 
-        private static AutomationElement? FindWin11TrayButton(TrayAppItem item)
+        private static AutomationElement? FindWin11TrayButton(TrayAppItem item, out IntPtr bridgeHwnd, bool openOverflowIfMissing = true)
         {
+            bridgeHwnd = IntPtr.Zero;
             var needles = BuildMatchTokens(item);
             if (needles.Count == 0) return null;
 
-            AutomationElement? best = null;
-            int bestScore = 0;
+            var scored = new List<(AutomationElement Element, IntPtr BridgeHwnd, int Score)>();
+            var names = new List<string>();
 
             var notifyCond = new OrCondition(
                 new PropertyCondition(AutomationElement.AutomationIdProperty, "NotifyItemIcon"),
                 new PropertyCondition(AutomationElement.AutomationIdProperty, "SystemTrayIcon"));
 
-            foreach (var bridgeHwnd in FindXamlBridges())
+            foreach (var hostHwnd in FindXamlBridges())
             {
                 try
                 {
-                    var root = AutomationElement.FromHandle(bridgeHwnd);
+                    var root = AutomationElement.FromHandle(hostHwnd);
                     if (root == null) continue;
                     var buttons = root.FindAll(TreeScope.Descendants, notifyCond);
                     foreach (AutomationElement btn in buttons)
@@ -461,12 +652,9 @@ namespace GrouvyaDesktop.Services
                         {
                             string rawName = (btn.Current.Name ?? "").Replace('\r', ' ').Replace('\n', ' ').Trim();
                             if (string.IsNullOrWhiteSpace(rawName)) continue;
+                            if (names.Count < 10) names.Add(rawName);
                             int score = ScoreMatch(rawName, needles);
-                            if (score > bestScore)
-                            {
-                                bestScore = score;
-                                best = btn;
-                            }
+                            if (score > 0) scored.Add((btn, hostHwnd, score));
                         }
                         catch { }
                     }
@@ -474,7 +662,105 @@ namespace GrouvyaDesktop.Services
                 catch { }
             }
 
-            return bestScore > 0 ? best : null;
+            var strongMatches = scored.Where(x => x.Score >= 70).ToList();
+            if (strongMatches.Count == 0)
+            {
+                if (openOverflowIfMissing && TryOpenWin11TrayOverflow())
+                {
+                    Thread.Sleep(180);
+                    return FindWin11TrayButton(item, out bridgeHwnd, openOverflowIfMissing: false);
+                }
+                AppLog.Write($"NativeTrayForwarder: no Windows 11 UIA tray match for '{item.Tooltip}' (PID {item.ProcessId}); candidates: {string.Join(" | ", names)}.");
+                return null;
+            }
+            int bestScore = strongMatches.Max(x => x.Score);
+            var bestMatches = strongMatches.Where(x => x.Score == bestScore).ToList();
+            if (bestMatches.Count != 1)
+            {
+                AppLog.Write($"NativeTrayForwarder: refusing ambiguous Windows 11 tray match for '{item.Tooltip}' ({bestMatches.Count} equal candidates, score {bestScore}).");
+                return null;
+            }
+            bridgeHwnd = bestMatches[0].BridgeHwnd;
+            return bestMatches[0].Element;
+        }
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetAncestor(IntPtr hwnd, uint gaFlags);
+        private const uint GA_ROOT = 2;
+
+        private static bool TryOpenWin11TrayOverflow()
+        {
+            // Look on Shell_TrayWnd first so we find the overflow chevron button across all Windows languages
+            IntPtr trayRoot = FindWindow("Shell_TrayWnd", null);
+            var trayBridges = new List<IntPtr>();
+            if (trayRoot != IntPtr.Zero)
+            {
+                EnumChildWindows(trayRoot, (child, _) =>
+                {
+                    var sb = new StringBuilder(128);
+                    GetClassName(child, sb, sb.Capacity);
+                    if (sb.ToString() == "Windows.UI.Composition.DesktopWindowContentBridge")
+                        trayBridges.Add(child);
+                    return true;
+                }, IntPtr.Zero);
+            }
+
+            foreach (IntPtr hostHwnd in trayBridges)
+            {
+                try
+                {
+                    var root = AutomationElement.FromHandle(hostHwnd);
+                    if (root == null) continue;
+                    var elements = root.FindAll(TreeScope.Descendants,
+                        new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button));
+                    foreach (AutomationElement element in elements)
+                    {
+                        try
+                        {
+                            string name = element.Current.Name ?? "";
+                            string automationId = element.Current.AutomationId ?? "";
+                            bool isOverflowControl =
+                                name.Contains("hidden icons", StringComparison.OrdinalIgnoreCase) ||
+                                automationId.Contains("overflow", StringComparison.OrdinalIgnoreCase) ||
+                                automationId.Contains("chevron", StringComparison.OrdinalIgnoreCase) ||
+                                (automationId.Equals("SystemTrayIcon", StringComparison.OrdinalIgnoreCase) &&
+                                 (element.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out _) ||
+                                  element.TryGetCurrentPattern(TogglePattern.Pattern, out _)));
+                            if (!isOverflowControl || !element.Current.IsEnabled) continue;
+
+                            if (element.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out object? expandObject) && expandObject is ExpandCollapsePattern expand)
+                            {
+                                if (expand.Current.ExpandCollapseState == ExpandCollapseState.Collapsed)
+                                {
+                                    expand.Expand();
+                                    AppLog.Write("NativeTrayForwarder: expanded the Windows 11 hidden tray overflow to locate the requested app icon.");
+                                    return true;
+                                }
+                                return false;
+                            }
+                            if (element.TryGetCurrentPattern(TogglePattern.Pattern, out object? toggleObject) && toggleObject is TogglePattern toggle)
+                            {
+                                if (toggle.Current.ToggleState == ToggleState.Off)
+                                {
+                                    toggle.Toggle();
+                                    AppLog.Write("NativeTrayForwarder: toggled the Windows 11 hidden tray overflow to locate the requested app icon.");
+                                    return true;
+                                }
+                                return false;
+                            }
+                            if (element.TryGetCurrentPattern(InvokePattern.Pattern, out object? invokeObject) && invokeObject is InvokePattern invoke)
+                            {
+                                invoke.Invoke();
+                                AppLog.Write("NativeTrayForwarder: opened the Windows 11 hidden tray overflow to locate the requested app icon.");
+                                return true;
+                            }
+                        }
+                        catch { }
+                    }
+                }
+                catch { }
+            }
+            return false;
         }
 
         private static List<string> BuildMatchTokens(TrayAppItem item)
@@ -559,9 +845,10 @@ namespace GrouvyaDesktop.Services
 
         #region Classic Windows 10 / ExplorerPatcher ToolbarWindow32 Fallback
 
-        private static bool TryClassicToolbarClick(TrayAppItem item, bool isRightClick, POINT clickPt)
+        private static bool TryClassicToolbarClick(TrayAppItem item, bool isRightClick, POINT clickPt, int minTopPx = 0)
         {
             var toolbars = new List<IntPtr>();
+            var candidates = new List<(IntPtr OwnerWindow, uint OwnerPid, uint Callback, uint IconId, string Label)>();
             IntPtr tray = FindWindow("Shell_TrayWnd", null);
             if (tray != IntPtr.Zero)
             {
@@ -605,21 +892,8 @@ namespace GrouvyaDesktop.Services
 
                         GetWindowThreadProcessId(td.hWnd, out uint iconPid);
                         if ((int)iconPid != item.ProcessId) continue;
-
-                        AllowSetForegroundWindow((int)iconPid);
-                        SetForegroundWindow(td.hWnd);
-                        if (isRightClick)
-                        {
-                            PostMessage(td.hWnd, td.uCallbackMessage, (IntPtr)td.uID, (IntPtr)WM_RBUTTONDOWN);
-                            PostMessage(td.hWnd, td.uCallbackMessage, (IntPtr)td.uID, (IntPtr)WM_RBUTTONUP);
-                            PostMessage(td.hWnd, td.uCallbackMessage, (IntPtr)td.uID, (IntPtr)WM_CONTEXTMENU);
-                        }
-                        else
-                        {
-                            PostMessage(td.hWnd, td.uCallbackMessage, (IntPtr)td.uID, (IntPtr)WM_LBUTTONDOWN);
-                            PostMessage(td.hWnd, td.uCallbackMessage, (IntPtr)td.uID, (IntPtr)WM_LBUTTONUP);
-                        }
-                        return true;
+                        string label = ReadToolbarButtonText(tb, hProc, btn.idCommand);
+                        candidates.Add((td.hWnd, iconPid, td.uCallbackMessage, td.uID, label));
                     }
                 }
                 finally
@@ -629,7 +903,105 @@ namespace GrouvyaDesktop.Services
                     CloseHandle(hProc);
                 }
             }
-            return false;
+            if (candidates.Count == 0) return false;
+            var selected = candidates;
+            if (candidates.Count > 1)
+            {
+                string expected = NormalizeAlphaNum(item.Tooltip);
+                selected = candidates.Where(c =>
+                {
+                    string label = NormalizeAlphaNum(c.Label);
+                    return expected.Length >= 3 && label.Length >= 3 &&
+                           (label == expected || label.Contains(expected) || expected.Contains(label));
+                }).ToList();
+                if (selected.Count != 1)
+                {
+                    AppLog.Write($"NativeTrayForwarder: refusing ambiguous classic tray match for '{item.Tooltip}' (PID {item.ProcessId}, {candidates.Count} matching icons).");
+                    return false;
+                }
+            }
+
+            var match = selected[0];
+            AllowSetForegroundWindow((int)match.OwnerPid);
+            SetForegroundWindow(match.OwnerWindow);
+            if (isRightClick)
+            {
+                // Per Win32 Shell_NotifyIcon NOTIFYICON_VERSION_4, WM_CONTEXTMENU expects:
+                //   wParam = MAKEWPARAM(x, y) (screen coordinates)
+                //   lParam = MAKELPARAM(WM_CONTEXTMENU, uID) (HIWORD = icon ID)
+                var existingPopups = SnapshotCandidatePopups(item.ProcessId);
+                IntPtr v4WParam = (IntPtr)(((clickPt.Y & 0xFFFF) << 16) | (clickPt.X & 0xFFFF));
+                IntPtr v4LParam = (IntPtr)(((int)(match.IconId & 0xFFFF) << 16) | (int)(WM_CONTEXTMENU & 0xFFFF));
+                bool contextQueued = PostMessage(match.OwnerWindow, match.Callback, v4WParam, v4LParam);
+                IntPtr popup = contextQueued
+                    ? WaitForNewTrayPopup(existingPopups, item.ProcessId, 360)
+                    : IntPtr.Zero;
+                if (popup != IntPtr.Zero)
+                {
+                    RepositionMenuToCursor(popup, clickPt, minTopPx);
+                    return true;
+                }
+
+                existingPopups = SnapshotCandidatePopups(item.ProcessId);
+                bool downQueued = PostMessage(match.OwnerWindow, match.Callback,
+                    (IntPtr)match.IconId, (IntPtr)WM_RBUTTONDOWN);
+                bool upQueued = PostMessage(match.OwnerWindow, match.Callback,
+                    (IntPtr)match.IconId, (IntPtr)WM_RBUTTONUP);
+                popup = (downQueued || upQueued)
+                    ? WaitForNewTrayPopup(existingPopups, item.ProcessId, 420)
+                    : IntPtr.Zero;
+                if (popup != IntPtr.Zero)
+                {
+                    RepositionMenuToCursor(popup, clickPt, minTopPx);
+                    return true;
+                }
+
+                AppLog.Write($"NativeTrayForwarder: classic right-click callback did not open a detectable menu for '{item.Tooltip}' (PID {item.ProcessId}); trying the Windows 11 tray path.");
+                return false;
+            }
+            else
+            {
+                bool downQueued = PostMessage(match.OwnerWindow, match.Callback,
+                    (IntPtr)match.IconId, (IntPtr)WM_LBUTTONDOWN);
+                bool upQueued = PostMessage(match.OwnerWindow, match.Callback,
+                    (IntPtr)match.IconId, (IntPtr)WM_LBUTTONUP);
+                return downQueued || upQueued;
+            }
+        }
+
+        private static IntPtr WaitForNewTrayPopup(HashSet<IntPtr> existing, int targetPid, int timeoutMs)
+        {
+            var timer = Stopwatch.StartNew();
+            while (timer.ElapsedMilliseconds < timeoutMs)
+            {
+                Thread.Sleep(18);
+                IntPtr popup = FindNewlyOpenedPopup(existing, targetPid);
+                if (popup != IntPtr.Zero)
+                    return popup;
+            }
+            return IntPtr.Zero;
+        }
+
+        private static string ReadToolbarButtonText(IntPtr toolbar, IntPtr explorerProcess, int commandId)
+        {
+            IntPtr remoteBuffer = VirtualAllocEx(explorerProcess, IntPtr.Zero, 512, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+            if (remoteBuffer == IntPtr.Zero) return "";
+            IntPtr localBuffer = Marshal.AllocHGlobal(512);
+            try
+            {
+                IntPtr chars = SendMessage(toolbar, TB_GETBUTTONTEXTW, (IntPtr)commandId, remoteBuffer);
+                int length = chars.ToInt32();
+                if (length <= 0 || length > 255) return "";
+                int bytes = (length + 1) * sizeof(char);
+                if (!ReadProcessMemory(explorerProcess, remoteBuffer, localBuffer, (uint)bytes, out UIntPtr read) || read.ToUInt64() < (ulong)(length * sizeof(char))) return "";
+                return Marshal.PtrToStringUni(localBuffer, length)?.TrimEnd('\0') ?? "";
+            }
+            catch { return ""; }
+            finally
+            {
+                Marshal.FreeHGlobal(localBuffer);
+                VirtualFreeEx(explorerProcess, remoteBuffer, 0, MEM_RELEASE);
+            }
         }
 
         #endregion
