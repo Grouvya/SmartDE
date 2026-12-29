@@ -125,8 +125,8 @@ begin
       Exit;
     end;
 
-    { 2. Force-close any leftover GrouvyaDesktop.exe process }
-    Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM GrouvyaDesktop.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    { 2. Force-close any leftover GrouvyaDesktop.exe process (NO /T so we never kill Setup if launched from Smart DE!) }
+    Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM GrouvyaDesktop.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
     Sleep(450);
 
     { 3. Remove previous executable and retry briefly if a lock is releasing }
