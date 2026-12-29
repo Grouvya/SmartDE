@@ -13,6 +13,7 @@ namespace GrouvyaDesktop.Views
     {
         private Point _start;
         private bool _dragging = false;
+        private bool _recordMode = false;
         private System.Drawing.Rectangle _screenBounds;
         private (int Px, int Py, int Pw, int Ph) _pendingRegion;
         private enum AnnotTool { None, Pen, Highlight }
@@ -57,7 +58,10 @@ namespace GrouvyaDesktop.Views
             SelectionRect.Visibility = Visibility.Collapsed;
             RegionSizePill.Visibility = Visibility.Collapsed;
             ActionBar.Visibility = Visibility.Collapsed;
-            HintPill.Visibility = Visibility.Visible;
+            HintPill.Visibility = Visibility.Collapsed;
+            _recordMode = false;
+            ModePickerCard.Visibility = Visibility.Visible;
+            Cursor = Cursors.Arrow;
             foreach (var hd in _handles) OverlayCanvas.Children.Remove(hd);
             _handles.Clear();
             ClearAnnotations();
@@ -75,8 +79,41 @@ namespace GrouvyaDesktop.Views
                     Height = _screenBounds.Height / ly;
                 }
             }
+            ModePickerCard.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            double cardW = ModePickerCard.DesiredSize.Width;
+            double cardH = ModePickerCard.DesiredSize.Height;
+            Canvas.SetLeft(ModePickerCard, Math.Max(16, (Width - cardW) / 2.0));
+            Canvas.SetTop(ModePickerCard, Math.Max(16, (Height - cardH) / 2.0));
             Activate();
             Focus();
+        }
+
+        private void BtnModeScreenshot_Click(object sender, RoutedEventArgs e)
+        {
+            _recordMode = false;
+            ModePickerCard.Visibility = Visibility.Collapsed;
+            TxtHint.Text = "Drag to capture region  •  Press F for Full Screen Screenshot  •  Esc to Cancel";
+            HintPill.Visibility = Visibility.Visible;
+            Cursor = Cursors.Cross;
+            Focus();
+        }
+
+        private void BtnModeRecord_Click(object sender, RoutedEventArgs e)
+        {
+            _recordMode = true;
+            ModePickerCard.Visibility = Visibility.Collapsed;
+            TxtHint.Text = "Drag to record region  •  Press F to Record Full Screen  •  Esc to Cancel";
+            HintPill.Visibility = Visibility.Visible;
+            Cursor = Cursors.Cross;
+            Focus();
+        }
+
+        private void BtnModeCancel_Click(object sender, RoutedEventArgs e)
+        {
+            _dragging = false;
+            _activeStroke = null;
+            ModePickerCard.Visibility = Visibility.Collapsed;
+            Hide();
         }
 
         private async void Window_KeyDown(object sender, KeyEventArgs e)
@@ -85,10 +122,21 @@ namespace GrouvyaDesktop.Views
             {
                 _dragging = false;
                 _activeStroke = null;
+                ModePickerCard.Visibility = Visibility.Collapsed;
                 Hide();
             }
             else if (e.Key == Key.F)
             {
+                if (ModePickerCard.Visibility == Visibility.Visible) return;
+                if (_recordMode)
+                {
+                    ActionBar.Visibility = Visibility.Collapsed;
+                    HintPill.Visibility = Visibility.Collapsed;
+                    Hide();
+                    await System.Threading.Tasks.Task.Delay(120);
+                    StartRecordingRegion(_screenBounds.Left, _screenBounds.Top, _screenBounds.Width, _screenBounds.Height);
+                    return;
+                }
                 try
                 {
                     ActionBar.Visibility = Visibility.Collapsed;
@@ -137,6 +185,7 @@ namespace GrouvyaDesktop.Views
 
         private void Canvas_MouseDown(object sender, MouseButtonEventArgs e)
         {
+            if (ModePickerCard.Visibility == Visibility.Visible) return;
             if (ActionBar.Visibility == Visibility.Visible)
             {
                 if (_annotTool == AnnotTool.None) return;
@@ -214,6 +263,17 @@ namespace GrouvyaDesktop.Views
                 _screenBounds.Top + (int)(y * sy),
                 (int)(w * sx),
                 (int)(h * sy));
+
+            if (_recordMode)
+            {
+                ActionBar.Visibility = Visibility.Collapsed;
+                HintPill.Visibility = Visibility.Collapsed;
+                SelectionRect.Visibility = Visibility.Collapsed;
+                RegionSizePill.Visibility = Visibility.Collapsed;
+                Hide();
+                StartRecordingRegion(_pendingRegion.Px, _pendingRegion.Py, _pendingRegion.Pw, _pendingRegion.Ph);
+                return;
+            }
 
             HintPill.Visibility = Visibility.Collapsed;
             foreach (var hd in _handles) OverlayCanvas.Children.Remove(hd);
@@ -381,25 +441,101 @@ namespace GrouvyaDesktop.Views
             catch { }
         }
 
+        private static string? ResolveFfmpegPath()
+        {
+            try
+            {
+                string bundled = Path.Combine(AppContext.BaseDirectory, "Tools", "ffmpeg", "ffmpeg.exe");
+                if (File.Exists(bundled)) return bundled;
+
+                string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                string wingetLink = Path.Combine(localAppData, "Microsoft", "WinGet", "Links", "ffmpeg.exe");
+                if (File.Exists(wingetLink)) return wingetLink;
+
+                string wingetPkgs = Path.Combine(localAppData, "Microsoft", "WinGet", "Packages");
+                if (Directory.Exists(wingetPkgs))
+                {
+                    foreach (var pkgDir in Directory.EnumerateDirectories(wingetPkgs, "Gyan.FFmpeg*"))
+                    {
+                        var opts = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint };
+                        foreach (var hit in Directory.EnumerateFiles(pkgDir, "ffmpeg.exe", opts))
+                            return hit;
+                    }
+                }
+
+                foreach (var fixedPath in new[] { @"C:\ffmpeg\bin\ffmpeg.exe", @"C:\Program Files\ffmpeg\bin\ffmpeg.exe" })
+                {
+                    if (File.Exists(fixedPath)) return fixedPath;
+                }
+
+                string pathEnv = Environment.GetEnvironmentVariable("PATH") ?? "";
+                foreach (var dir in pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    try
+                    {
+                        string candidate = Path.Combine(dir.Trim(), "ffmpeg.exe");
+                        if (File.Exists(candidate)) return candidate;
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+            return null;
+        }
+
         private void BtnCapRecord_Click(object sender, RoutedEventArgs e)
         {
             ActionBar.Visibility = Visibility.Collapsed;
             Hide();
+            StartRecordingRegion(_pendingRegion.Px, _pendingRegion.Py, _pendingRegion.Pw, _pendingRegion.Ph);
+        }
+
+        private void StartRecordingRegion(int rx, int ry, int rw, int rh)
+        {
             try
             {
-                int w = (_pendingRegion.Pw / 2) * 2;
-                int h = (_pendingRegion.Ph / 2) * 2;
+                int w = (rw / 2) * 2;
+                int h = (rh / 2) * 2;
                 if (w < 16 || h < 16) return;
+
+                string? ffmpegExe = ResolveFfmpegPath();
+                if (string.IsNullOrEmpty(ffmpegExe))
+                {
+                    NotificationService.AddToast("Screen Recorder", "FFmpeg not installed",
+                        "Install FFmpeg via 'winget install Gyan.FFmpeg' (or rerun Smart DE setup with FFmpeg checked) and try again.");
+                    return;
+                }
+
                 string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "Captures");
                 Directory.CreateDirectory(dir);
                 string outFile = GetUniqueCapturePath(dir, $"SmartDE_{DateTime.Now:yyyyMMdd_HHmmss}", ".mp4");
-                var psi = new System.Diagnostics.ProcessStartInfo("ffmpeg",
-                    $"-y -f gdigrab -framerate 30 -offset_x {_pendingRegion.Px} -offset_y {_pendingRegion.Py} -video_size {w}x{h} -i desktop -c:v libx264 -preset ultrafast -pix_fmt yuv420p \"{outFile}\"")
+                var psi = new System.Diagnostics.ProcessStartInfo
                 {
+                    FileName = ffmpegExe,
                     RedirectStandardInput = true,
                     UseShellExecute = false,
                     CreateNoWindow = true
                 };
+                psi.ArgumentList.Add("-y");
+                psi.ArgumentList.Add("-f");
+                psi.ArgumentList.Add("gdigrab");
+                psi.ArgumentList.Add("-framerate");
+                psi.ArgumentList.Add("30");
+                psi.ArgumentList.Add("-offset_x");
+                psi.ArgumentList.Add(rx.ToString());
+                psi.ArgumentList.Add("-offset_y");
+                psi.ArgumentList.Add(ry.ToString());
+                psi.ArgumentList.Add("-video_size");
+                psi.ArgumentList.Add($"{w}x{h}");
+                psi.ArgumentList.Add("-i");
+                psi.ArgumentList.Add("desktop");
+                psi.ArgumentList.Add("-c:v");
+                psi.ArgumentList.Add("libx264");
+                psi.ArgumentList.Add("-preset");
+                psi.ArgumentList.Add("ultrafast");
+                psi.ArgumentList.Add("-pix_fmt");
+                psi.ArgumentList.Add("yuv420p");
+                psi.ArgumentList.Add(outFile);
                 var proc = System.Diagnostics.Process.Start(psi);
                 if (proc == null)
                 {

@@ -2748,6 +2748,7 @@ namespace GrouvyaDesktop.Views
                 }
                 catch { }
 
+                bool bestFit = SmartDeDefaultWallpaperService.IsBestFitForPrimaryScreen(fullPath);
                 var meta = new StackPanel { Margin = new Thickness(7, 4, 7, 5) };
                 meta.Children.Add(new TextBlock
                 {
@@ -2759,9 +2760,9 @@ namespace GrouvyaDesktop.Views
                 });
                 meta.Children.Add(new TextBlock
                 {
-                    Text = item.SizeHint,
+                    Text = bestFit ? $"{item.SizeHint} · Best fit" : item.SizeHint,
                     FontSize = 9.5,
-                    Foreground = ThemeEngine.TextSecondaryBrush
+                    Foreground = bestFit ? ThemeEngine.SuccessBrush : ThemeEngine.TextSecondaryBrush
                 });
 
                 stack.Children.Add(thumbFrame);
@@ -3193,8 +3194,10 @@ namespace GrouvyaDesktop.Views
             _initializing = false;
             TxtWebWallpaperUrl.Text = "";
             UpdateDesktopWallpaperStatus();
+            BuildBuiltInWallpapersGallery();
             DesktopWallpaperChanged?.Invoke();
-            NotificationService.AddToast("Wallpaper", "Smart DE wallpaper restored", "The built-in Smart DE desktop wallpaper is active again.");
+            string chosenName = System.IO.Path.GetFileNameWithoutExtension(ConfigService.Current.DesktopWallpaperSource ?? "SmartDE-Concept");
+            NotificationService.AddToast("Wallpaper", "Smart DE default restored", $"Auto-selected {chosenName} for your screen size.");
         }
 
         private void ChkAutoThemeSchedule_Changed(object sender, RoutedEventArgs e)

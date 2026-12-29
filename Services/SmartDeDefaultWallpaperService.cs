@@ -31,8 +31,18 @@ namespace GrouvyaDesktop.Services
             string preferred = AssetRelativePath;
             try
             {
-                double w = SystemParameters.PrimaryScreenWidth;
-                double h = SystemParameters.PrimaryScreenHeight;
+                double w = 0, h = 0;
+                var screen = System.Windows.Forms.Screen.PrimaryScreen;
+                if (screen != null && screen.Bounds.Width > 0 && screen.Bounds.Height > 0)
+                {
+                    w = screen.Bounds.Width;
+                    h = screen.Bounds.Height;
+                }
+                else
+                {
+                    w = SystemParameters.PrimaryScreenWidth;
+                    h = SystemParameters.PrimaryScreenHeight;
+                }
                 if (w > 0 && h > 0)
                 {
                     double ratio = w / h;
@@ -55,9 +65,18 @@ namespace GrouvyaDesktop.Services
             return full;
         }
 
+        public static bool IsBestFitForPrimaryScreen(string fullOrRelativePath)
+        {
+            try
+            {
+                string target = Path.IsPathRooted(fullOrRelativePath) ? fullOrRelativePath : GetFullPath(fullOrRelativePath);
+                return Path.GetFullPath(target).Equals(Path.GetFullPath(GetBestDefaultPathForPrimaryScreen()), StringComparison.OrdinalIgnoreCase);
+            }
+            catch { return false; }
+        }
+
         public static void ApplyForFirstRun()
         {
-            if (ConfigService.Current.DefaultSmartDEWallpaperInitialized) return;
             string best = AssetPath;
             if (!File.Exists(best))
             {
@@ -65,14 +84,22 @@ namespace GrouvyaDesktop.Services
                 return;
             }
 
-            if (string.Equals(ConfigService.Current.DesktopWallpaperType, "None", StringComparison.OrdinalIgnoreCase) &&
-                string.IsNullOrWhiteSpace(ConfigService.Current.DesktopWallpaperSource))
-            {
-                TrySetAsDesktopWallpaper();
-            }
+            string current = ConfigService.Current.DesktopWallpaperSource ?? "";
+            bool isBlank = string.Equals(ConfigService.Current.DesktopWallpaperType, "None", StringComparison.OrdinalIgnoreCase) &&
+                           string.IsNullOrWhiteSpace(current);
+            bool isMissingFile = string.Equals(ConfigService.Current.DesktopWallpaperType, "Picture", StringComparison.OrdinalIgnoreCase) &&
+                                 !string.IsNullOrWhiteSpace(current) && !File.Exists(current);
+            bool isLegacyDefault = current.EndsWith("SmartDE-Concept-Default.png", StringComparison.OrdinalIgnoreCase);
 
-            ConfigService.Current.DefaultSmartDEWallpaperInitialized = true;
-            ConfigService.Save();
+            if (!ConfigService.Current.DefaultSmartDEWallpaperInitialized || isMissingFile || (isBlank && !ConfigService.Current.SyncWindowsBackgroundWithTheme))
+            {
+                if (isBlank || isMissingFile || isLegacyDefault)
+                {
+                    TrySetAsDesktopWallpaper();
+                }
+                ConfigService.Current.DefaultSmartDEWallpaperInitialized = true;
+                ConfigService.Save();
+            }
         }
 
         public static bool TrySetAsDesktopWallpaper()

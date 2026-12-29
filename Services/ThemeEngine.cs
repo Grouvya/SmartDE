@@ -597,7 +597,7 @@ namespace GrouvyaDesktop.Services
                 : !string.IsNullOrWhiteSpace(pal.Input)
                     ? ParseColor(pal.Input!)
                     : Color.FromArgb(
-                    (byte)Math.Clamp((int)(255 * Math.Max(OpacityFactor * 0.88, 0.55)), 110, 245),
+                    (byte)Math.Clamp((int)(255 * Math.Max(OpacityFactor * 0.94, 0.82)), 205, 250),
                     bgCol.R, bgCol.G, bgCol.B);
             var inputBrush = new SolidColorBrush(inputCol);
             inputBrush.Freeze();
@@ -667,7 +667,7 @@ namespace GrouvyaDesktop.Services
                 : !string.IsNullOrWhiteSpace(pal.Input)
                     ? ParseColor(pal.Input!)
                     : Color.FromArgb(
-                    (byte)Math.Clamp((int)(255 * Math.Max(OpacityFactor * 0.88, 0.58)), 120, 245),
+                    (byte)Math.Clamp((int)(255 * Math.Max(OpacityFactor * 0.94, 0.82)), 205, 250),
                     bgCol.R, bgCol.G, bgCol.B);
 
             return new global::FlipperLogin.App.FlipperHostThemeSnapshot
@@ -737,10 +737,10 @@ namespace GrouvyaDesktop.Services
                 : !string.IsNullOrWhiteSpace(pal.Input)
                     ? ParseColor(pal.Input!)
                     : Color.FromArgb(
-                        (byte)Math.Clamp((int)(255 * Math.Max(OpacityFactor * 0.86, 0.55)), 110, 240),
-                        (byte)Math.Clamp(bgCol.R + (IsLightTheme ? -14 : 22), 0, 255),
-                        (byte)Math.Clamp(bgCol.G + (IsLightTheme ? -14 : 22), 0, 255),
-                        (byte)Math.Clamp(bgCol.B + (IsLightTheme ? -14 : 22), 0, 255));
+                        (byte)Math.Clamp((int)(255 * Math.Max(OpacityFactor * 0.94, 0.82)), 205, 248),
+                        (byte)Math.Clamp(bgCol.R + (IsLightTheme ? -22 : 28), 0, 255),
+                        (byte)Math.Clamp(bgCol.G + (IsLightTheme ? -22 : 28), 0, 255),
+                        (byte)Math.Clamp(bgCol.B + (IsLightTheme ? -22 : 28), 0, 255));
 
             var toastBgCol = IsSystemHighContrast
                 ? SystemColors.WindowColor
@@ -820,10 +820,10 @@ namespace GrouvyaDesktop.Services
             var mutedCol = IsClassicRetroMode
                 ? (IsClassicRetroDark ? Color.FromRgb(0x28, 0x2A, 0x38) : Color.FromRgb(0xE8, 0xEC, 0xF4))
                 : Color.FromArgb(
-                    (byte)Math.Clamp((int)(255 * Math.Max(OpacityFactor * 0.86, 0.52)), 110, 240),
-                    (byte)Math.Clamp(bgCol.R + (isLight ? -16 : 20), 0, 255),
-                    (byte)Math.Clamp(bgCol.G + (isLight ? -16 : 20), 0, 255),
-                    (byte)Math.Clamp(bgCol.B + (isLight ? -16 : 20), 0, 255));
+                    (byte)Math.Clamp((int)(255 * Math.Max(OpacityFactor * 0.94, 0.82)), 205, 248),
+                    (byte)Math.Clamp(bgCol.R + (isLight ? -22 : 28), 0, 255),
+                    (byte)Math.Clamp(bgCol.G + (isLight ? -22 : 28), 0, 255),
+                    (byte)Math.Clamp(bgCol.B + (isLight ? -22 : 28), 0, 255));
 
             var mutedTextCol = isLight
                 ? Color.FromRgb(0x47, 0x55, 0x69)

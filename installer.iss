@@ -27,6 +27,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 CloseApplications=force
 CloseApplicationsFilter=GrouvyaDesktop.exe
 RestartApplications=no
+ChangesEnvironment=yes
 
 [Files]
 Source: "publish\win-x64-v19.9.187\GrouvyaDesktop.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -46,6 +47,7 @@ Name: "{autodesktop}\Smart DE"; Filename: "{app}\GrouvyaDesktop.exe"; Tasks: des
 [Tasks]
 Name: "desktopicon"; Description: "Create a Desktop shortcut"; GroupDescription: "Additional icons:"
 Name: "wslconnector"; Description: "Install Smart DE WSL Connector (.deb / .rpm) into WSL distros"; GroupDescription: "WSL Desktop Integration:"
+Name: "installffmpeg"; Description: "Install FFmpeg (via winget) and add it to PATH for Screen Recording"; GroupDescription: "Media & Screen Recording:"
 Name: "desktopreplacement"; Description: "Use Smart DE desktop, taskbar, and Start menu (keep Windows shell services)"; GroupDescription: "Windows desktop integration:"
 Name: "resetuserdata"; Description: "Delete Smart DE settings and saved customizations for a clean start"; GroupDescription: "Clean install:"; Flags: unchecked
 
@@ -149,6 +151,57 @@ begin
   { Best-effort cleanup of previous credential provider copy at app root }
   if FileExists(OldDll) then
     DeleteFile(OldDll);
+end;
+
+procedure AddDirToSystemPath(const DirToAdd: String);
+var
+  CurrentPath, UpperPath, UpperDir: String;
+begin
+  if not RegQueryStringValue(HKEY_LOCAL_MACHINE,
+    'SYSTEM\CurrentControlSet\Control\Session Manager\Environment', 'Path', CurrentPath) then
+    CurrentPath := '';
+
+  UpperPath := ';' + Uppercase(CurrentPath) + ';';
+  UpperDir := ';' + Uppercase(DirToAdd) + ';';
+  if Pos(UpperDir, UpperPath) > 0 then Exit;
+
+  if (CurrentPath <> '') and (CurrentPath[Length(CurrentPath)] <> ';') then
+    CurrentPath := CurrentPath + ';';
+  CurrentPath := CurrentPath + DirToAdd;
+
+  RegWriteExpandStringValue(HKEY_LOCAL_MACHINE,
+    'SYSTEM\CurrentControlSet\Control\Session Manager\Environment', 'Path', CurrentPath);
+end;
+
+procedure EnsureFfmpegInstalled();
+var
+  ResultCode: Integer;
+  LocalFfmpegDir, WingetLinksDir: String;
+begin
+  LocalFfmpegDir := ExpandConstant('{app}\Tools\ffmpeg');
+  if FileExists(LocalFfmpegDir + '\ffmpeg.exe') then
+  begin
+    AddDirToSystemPath(LocalFfmpegDir);
+    Exit;
+  end;
+
+  { Check if ffmpeg is already available in PATH }
+  if Exec(ExpandConstant('{sys}\where.exe'), 'ffmpeg.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0) then
+    Exit;
+
+  { Install official Gyan.FFmpeg via winget (run as original user so winget works reliably) }
+  Exec(ExpandConstant('{cmd}'), '/c winget install --id Gyan.FFmpeg -e --silent --accept-package-agreements --accept-source-agreements', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+
+  { Ensure WinGet Links directory is present on system PATH so Smart DE sees ffmpeg immediately }
+  WingetLinksDir := ExpandConstant('{localappdata}\Microsoft\WinGet\Links');
+  if FileExists(WingetLinksDir + '\ffmpeg.exe') then
+    AddDirToSystemPath(WingetLinksDir);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if (CurStep = ssPostInstall) and WizardIsTaskSelected('installffmpeg') then
+    EnsureFfmpegInstalled();
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;

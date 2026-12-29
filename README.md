@@ -24,8 +24,11 @@
 
 ## Screenshots
 
-### Desktop, Top Bar, Smart Stacks & Bundled Tools
+### Desktop, Top Bar, Smart Stacks & Today Widgets
 ![Smart DE Desktop Overview](docs/screenshots/desktop-overview.png)
+
+### Smart DE Files & AI Abstract Animated Background
+![Smart DE File Manager](docs/screenshots/file-manager.png)
 
 ### Top Bar Detail (Workspaces, Tray Icons, System Capsule & User Profile)
 ![Smart DE Top Bar](docs/screenshots/topbar.png)

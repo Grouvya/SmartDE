@@ -1181,7 +1181,7 @@ namespace GrouvyaDesktop.Views
                             if (isZip)
                             {
                                 string destDir = GetUniqueDesktopDestinationPath(parent, Path.GetFileNameWithoutExtension(src));
-                                System.IO.Compression.ZipFile.ExtractToDirectory(src, destDir);
+                                SafeArchiveHelper.SafeExtractToDirectory(src, destDir);
                                 Dispatcher.BeginInvoke(() => { RefreshIcons(); NotificationService.AddToast("ZIP", "Extracted", Path.GetFileName(destDir)); });
                             }
                             else

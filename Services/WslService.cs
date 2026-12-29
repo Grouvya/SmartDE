@@ -132,6 +132,8 @@ namespace GrouvyaDesktop.Services
             }
 
             // Fallback: elevated sc start if standard user lacks SERVICE_START permission
+            if (string.IsNullOrWhiteSpace(svcName) || !System.Text.RegularExpressions.Regex.IsMatch(svcName, "^[A-Za-z0-9._-]+$"))
+                return false;
             try
             {
                 var psi = new ProcessStartInfo

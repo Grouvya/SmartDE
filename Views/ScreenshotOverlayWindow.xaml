@@ -17,9 +17,40 @@
         <Border x:Name="RegionSizePill" Panel.ZIndex="98" CornerRadius="{DynamicResource PillCornerRadius}" Background="{DynamicResource ThemePanelBgBrush}" BorderBrush="{DynamicResource ThemeBorderBrush}" BorderThickness="1" Padding="9,4" Visibility="Collapsed">
             <TextBlock x:Name="TxtRegionSize" FontSize="12" FontWeight="SemiBold"/>
         </Border>
-        <Border x:Name="HintPill" CornerRadius="{DynamicResource PillCornerRadius}" Background="{DynamicResource ThemePanelBgBrush}" BorderBrush="{DynamicResource ThemeBorderBrush}" BorderThickness="1" Padding="14,7" Canvas.Top="18" Canvas.Left="18">
-            <TextBlock Text="Drag to capture region  •  Press F for Full Screen  •  Esc to Cancel"
+        <Border x:Name="HintPill" CornerRadius="{DynamicResource PillCornerRadius}" Background="{DynamicResource ThemePanelBgBrush}" BorderBrush="{DynamicResource ThemeBorderBrush}" BorderThickness="1" Padding="14,7" Canvas.Top="18" Canvas.Left="18" Visibility="Collapsed">
+            <TextBlock x:Name="TxtHint" Text="Drag to capture region  •  Press F for Full Screen  •  Esc to Cancel"
                        Foreground="{DynamicResource ThemeTextBrush}" FontSize="12.5" FontWeight="SemiBold"/>
+        </Border>
+        <!-- Ember Mode Picker shown first before capture/recording -->
+        <Border x:Name="ModePickerCard" Panel.ZIndex="100" CornerRadius="{DynamicResource CardCornerRadius}"
+                Background="{DynamicResource ThemePanelBgBrush}" BorderBrush="{DynamicResource ThemeBorderBrush}" BorderThickness="1.5"
+                Padding="20,16" Cursor="Arrow">
+            <StackPanel>
+                <TextBlock Text="What would you like to do?" FontSize="14.5" FontWeight="SemiBold"
+                           Foreground="{DynamicResource ThemeTextBrush}" HorizontalAlignment="Center" Margin="0,0,0,12"/>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                    <Button x:Name="BtnModeScreenshot" Click="BtnModeScreenshot_Click" Padding="16,10" Margin="0,0,10,0"
+                            BorderThickness="1" Cursor="Hand" ToolTip="Take a screenshot (region or press F for full screen)">
+                        <StackPanel Orientation="Horizontal">
+                            <Image Source="pack://application:,,,/Assets/FileManager/fm-pictures.png" Width="16" Height="16" Margin="0,0,8,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <TextBlock Text="Screenshot" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="BtnModeRecord" Click="BtnModeRecord_Click" Padding="16,10" Margin="0,0,10,0"
+                            BorderThickness="1" Cursor="Hand" ToolTip="Record screen with FFmpeg (region or press F for full screen)">
+                        <StackPanel Orientation="Horizontal">
+                            <Image Source="pack://application:,,,/Assets/FileManager/fm-record.png" Width="16" Height="16" Margin="0,0,8,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <TextBlock Text="Record Screen" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="BtnModeCancel" Click="BtnModeCancel_Click" Padding="12,10" BorderThickness="1" Cursor="Hand" ToolTip="Cancel (Esc)">
+                        <Image Source="pack://application:,,,/Assets/FileManager/fm-close.png" Width="13" Height="13" RenderOptions.BitmapScalingMode="HighQuality"/>
+                    </Button>
+                </StackPanel>
+                <TextBlock Text="Tip: After choosing, press F for full screen or drag a region  •  Esc to cancel"
+                           FontSize="10.5" Foreground="{DynamicResource ThemeTextSecondaryBrush}"
+                           HorizontalAlignment="Center" Margin="0,10,0,0"/>
+            </StackPanel>
         </Border>
         <Border x:Name="ActionBar" Panel.ZIndex="99" CornerRadius="{DynamicResource PillCornerRadius}" Background="{DynamicResource ThemePanelBgBrush}" BorderBrush="{DynamicResource ThemeBorderBrush}" BorderThickness="1" Padding="6,4" Visibility="Collapsed">
             <StackPanel Orientation="Horizontal">

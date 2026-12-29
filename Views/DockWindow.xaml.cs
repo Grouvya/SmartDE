@@ -318,10 +318,11 @@ namespace GrouvyaDesktop.Views
                         : System.Windows.Media.Effects.RenderingBias.Quality
                 };
             PeekHandle.Background = ThemeEngine.AccentBrush;
+            SepLeft.Background = ThemeEngine.BorderBrush;
             SepRight.Background = ThemeEngine.BorderBrush;
 
             var fg = ThemeEngine.TextBrush;
-            foreach (var b in new[] { BtnTrash, BtnShowDesktop })
+            foreach (var b in new[] { BtnFiles, BtnTrash, BtnShowDesktop })
             {
                 b.Background = Brushes.Transparent;
                 b.Foreground = fg;
@@ -1735,6 +1736,7 @@ namespace GrouvyaDesktop.Views
 
         #endregion
 
+        private void BtnFiles_Click(object sender, RoutedEventArgs e) => (Application.Current as App)?.OpenFileManager();
         private void BtnTrash_Click(object sender, RoutedEventArgs e) => Win32ShellService.Launch("explorer.exe", "shell:RecycleBinFolder");
         private void BtnShowDesktop_Click(object sender, RoutedEventArgs e) => Win32ShellService.MinimizeAllWindows();
     }

@@ -2728,7 +2728,7 @@ namespace GrouvyaDesktop.Views
                 TxtProgress.Text = "Extracting ZIP...";
                 try
                 {
-                    await Task.Run(() => ZipFile.ExtractToDirectory(srcZip, outDir));
+                    await Task.Run(() => SafeArchiveHelper.SafeExtractToDirectory(srcZip, outDir));
                     RefreshCurrentFolder(keepSelection: false);
                     SelectItemByPath(outDir);
                     NotificationService.AddToast("Smart DE Files", "Extracted ZIP", Path.GetFileName(outDir));
@@ -5328,7 +5328,10 @@ namespace GrouvyaDesktop.Views
                 if (entry == null) return;
                 string tmpDir = Path.Combine(Path.GetTempPath(), "SmartDE_ZipPreview");
                 Directory.CreateDirectory(tmpDir);
-                string dest = Path.Combine(tmpDir, Path.GetFileName(item.Name));
+                string safeName = Path.GetFileName(item.Name);
+                if (string.IsNullOrWhiteSpace(safeName) || safeName is "." or "..")
+                    throw new InvalidDataException("Invalid archive entry filename.");
+                string dest = SafeArchiveHelper.ValidateDestinationInsideRoot(tmpDir, safeName);
                 entry.ExtractToFile(dest, overwrite: true);
                 Win32ShellService.Launch(dest);
             }

@@ -149,6 +149,8 @@ namespace GrouvyaDesktop.Services
                     {
                         try
                         {
+                            // Never recursively follow symlinks or junctions out of temp directories.
+                            if ((new DirectoryInfo(d).Attributes & FileAttributes.ReparsePoint) != 0) continue;
                             if (!IsOldTempTree(d, cutoffUtc)) continue;
                             long sz = MeasureDirSafe(d, maxDepth: 2);
                             Directory.Delete(d, true);
