@@ -39,10 +39,6 @@
 ### High-Contrast Terminal ANSI Schemes (Auto 4.2:1 Contrast Guard & 256-Colour Support)
 ![Smart DE Terminal Schemes](docs/screenshots/terminal-schemes.png)
 
-### Built-In Concept Wallpapers (16:9, 4K, 16:10, 21:9 & 4:3)
-![Smart DE 16:9 Concept Wallpaper](docs/screenshots/concept-wallpaper-16x9.png)
-![Smart DE 21:9 Ultrawide Concept Wallpaper](docs/screenshots/concept-wallpaper-21x9.png)
-
 ---
 
 ## App Functions & Features
