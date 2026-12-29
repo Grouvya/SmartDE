@@ -4,6 +4,11 @@
 **Review type:** Static source review  
 **Status:** Initial findings snapshot; follow-up dispositions are recorded below.
 
+## Follow-up security patch as of v19.9.218
+
+- **SEC-14 (High, conditional on an attacker-controlled reparse point in the destination):** Fixed in source. Archive extraction and archive preview now reject reparse-point destination directories and target files, use the shared root-contained validator for archive-browser destinations, and check declared sizes without overflow. This closes the gap where lexical Zip Slip validation alone could still traverse a junction during an elevated extraction.
+- **SEC-15 (High, WSL app entry command injection):** Fixed in source. WSL app Exec commands are now parsed into bounded arguments and individually shell-quoted before launch, including the sudo path; malformed input is rejected.
+
 ## Follow-up status as of v19.9.180
 
 - **SEC-01:** Fixed in source in v19.9.156. Watchdog registration now checks the service image path and removes an existing unsafe registration when it can.

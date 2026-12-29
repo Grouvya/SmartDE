@@ -503,6 +503,10 @@ public partial class MainWindow : Window
         {
             _devices = await System.Threading.Tasks.Task.Run(() => KeyboardController.DiscoverKeyboards());
         }
+        catch
+        {
+            _devices = new();
+        }
         finally
         {
             _refreshingDevices = false;

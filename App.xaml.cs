@@ -537,6 +537,7 @@ namespace GrouvyaDesktop
                 _topBar.GetType().GetMethod("BtnClipboard_Click", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)
                     ?.Invoke(_topBar, new object?[] { _topBar, new RoutedEventArgs() }));
             Log("All shell windows shown successfully.");
+            WslPickerBridgeService.Start();
             StartupCrashLog.WriteEvent("App.OnStartup completed — all shell windows shown.");
             if (LaunchedInSafeRecoveryMode)
             {
@@ -1398,6 +1399,7 @@ namespace GrouvyaDesktop
                 RunCleanupStep("shutdown bluetooth sessions", BluetoothWinRtService.Shutdown);
                 RunCleanupStep("stop notifications", NotificationService.Stop);
                 RunCleanupStep("detach clipboard", ClipboardService.Detach);
+                RunCleanupStep("stop WSL picker bridge", WslPickerBridgeService.Stop);
                 RunCleanupStep("stop work area guard", WorkAreaGuardService.Stop);
                 RunCleanupStep("stop shell compatibility", ShellCompatService.Stop);
                 RunCleanupStep("stop Windows key hook", WinKeyBlockService.Stop);

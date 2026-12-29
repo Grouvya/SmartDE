@@ -2618,6 +2618,7 @@ namespace GrouvyaDesktop.Views
                 if (sb.Length > 0) sb.Append(' ');
                 sb.Append(tb.Text);
             }
+            if (obj is not (Visual or System.Windows.Media.Media3D.Visual3D)) return;
             int count = VisualTreeHelper.GetChildrenCount(obj);
             for (int i = 0; i < count; i++)
                 CollectChildText(VisualTreeHelper.GetChild(obj, i), sb);

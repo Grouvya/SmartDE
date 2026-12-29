@@ -233,6 +233,7 @@
             <Setter Property="FontSize" Value="{StaticResource FontSizeDefault}"/>
             <Setter Property="MinHeight" Value="32"/>
             <Setter Property="FontFamily" Value="{StaticResource UiFont}"/>
+            <Setter Property="Background" Value="Transparent"/>
             <Setter Property="Foreground" Value="{DynamicResource ThemeTextBrush}"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Template">
@@ -392,6 +393,7 @@
             <Setter Property="FontSize" Value="{StaticResource FontSizeDefault}"/>
             <Setter Property="MinHeight" Value="32"/>
             <Setter Property="FontFamily" Value="{StaticResource UiFont}"/>
+            <Setter Property="Background" Value="Transparent"/>
             <Setter Property="Foreground" Value="{DynamicResource ThemeTextBrush}"/>
             <Setter Property="Padding" Value="10,6"/>
             <Setter Property="Template">

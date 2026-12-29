@@ -51,7 +51,9 @@ namespace GrouvyaDesktop.Services
             while (current != null)
             {
                 if (current is System.Windows.Controls.ScrollViewer sv) return sv;
-                current = System.Windows.Media.VisualTreeHelper.GetParent(current);
+                current = current is System.Windows.Media.Visual or System.Windows.Media.Media3D.Visual3D
+                    ? System.Windows.Media.VisualTreeHelper.GetParent(current)
+                    : System.Windows.LogicalTreeHelper.GetParent(current);
             }
             return null;
         }

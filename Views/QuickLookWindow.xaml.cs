@@ -391,7 +391,7 @@ namespace GrouvyaDesktop.Views
                     return Convert.ToHexString(hash).ToLowerInvariant();
                 });
                 ClipboardService.CopyToClipboard(hex);
-                NotificationService.AddToast("SHA-256 Copied", Path.GetFileName(_currentPath), hex[..16] + "…");
+                NotificationService.AddToast("SHA-256 Copied", Path.GetFileName(path), hex[..16] + "…");
             }
             catch { }
             finally

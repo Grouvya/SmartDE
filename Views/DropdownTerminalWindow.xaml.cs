@@ -112,11 +112,15 @@ namespace GrouvyaDesktop.Views
         private CancellationTokenSource? _interactiveReadCts;
         private bool _interactiveMode;
         private bool _rawInputMode;
+        private bool _autoEnteredRawInput;
+        private bool _suppressAutoRawInputForRun;
         private VirtualTerminalScreen? _rawInputScreen;
         private string _rawSavedCommand = "";
         private string _rawSavedPrompt = "";
         private bool _rawWasPasswordInput;
         private readonly System.Windows.Threading.DispatcherTimer _commandClock = new() { Interval = TimeSpan.FromSeconds(1) };
+        private readonly System.Windows.Threading.DispatcherTimer _cursorBlinkTimer = new() { Interval = TimeSpan.FromMilliseconds(530) };
+        private bool _cursorBlinkOn = true;
 
         private sealed class TerminalWorkspaceSnapshot
         {
@@ -212,6 +216,12 @@ namespace GrouvyaDesktop.Views
             Deactivated += (_, _) => { if (_suppressDeactivateHide) return; _lastDeactivatedUtc = DateTime.UtcNow; Hide(); };
             Application.Current.Exit += (_, _) => { SaveTerminalWorkspace(cleanExit: true); DisposeAllSessions(); };
             _commandClock.Tick += (_, _) => UpdateSessionStatus();
+            _cursorBlinkTimer.Tick += (_, _) =>
+            {
+                _cursorBlinkOn = !_cursorBlinkOn;
+                if (_rawInputMode && InteractiveOutput.SelectionLength == 0)
+                    RenderRawInputScreen();
+            };
             var workspaceRecoveryTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
             workspaceRecoveryTimer.Tick += (_, _) => SaveTerminalWorkspace();
             workspaceRecoveryTimer.Start();
@@ -229,6 +239,7 @@ namespace GrouvyaDesktop.Views
             {
                 ThemeEngine.ThemeChanged -= themeHandler;
                 _commandClock.Stop();
+                _cursorBlinkTimer.Stop();
                 workspaceRecoveryTimer.Stop();
             };
             _ = LoadWslDistrosAsync();
@@ -248,10 +259,7 @@ namespace GrouvyaDesktop.Views
                 ? ConfigService.Current.TerminalFontSize
                 : 12.5;
 
-            // 19.9.0: scheme picker + opacity slider.
-            CmbTermScheme.Items.Clear();
-            foreach (var s in TerminalColorSchemes.All) CmbTermScheme.Items.Add(s.Name);
-            CmbTermScheme.SelectedItem = TerminalColorSchemes.Current.Name;
+            // Opacity slider.
             SldTermOpacity.Value = Math.Clamp(ConfigService.Current.TerminalOpacityPercent, 55, 100);
 
             string[] wslShells = { "Auto", "bash", "zsh", "fish", "tmux" };
@@ -261,20 +269,6 @@ namespace GrouvyaDesktop.Views
                 s.Equals(ConfigService.Current.WslTerminalShell, StringComparison.OrdinalIgnoreCase)) ?? "Auto";
 
             _initializingStyle = false;
-        }
-
-        private void CmbTermScheme_SelectionChanged(object sender, SelectionChangedEventArgs e)
-        {
-            if (_initializingStyle || CmbTermScheme.SelectedItem is not string name) return;
-            var scheme = TerminalColorSchemes.Get(name);
-            ConfigService.Current.TerminalSchemeName = scheme.Name;
-            // A scheme carries its own text/prompt/error colours; the
-            // per-colour pickers remain as fine-tuning on top.
-            ConfigService.Current.TerminalTextColor = scheme.Text;
-            ConfigService.Current.TerminalPromptColor = scheme.Prompt;
-            ConfigService.Current.TerminalErrorColor = scheme.Error;
-            ConfigService.Save();
-            ApplyTheme();
         }
 
         private void InitSplitShellPicker()
@@ -318,9 +312,12 @@ namespace GrouvyaDesktop.Views
         {
             try
             {
-                var scheme = TerminalColorSchemes.Current;
                 double factor = Math.Clamp(ConfigService.Current.TerminalOpacityPercent, 55, 100) / 100.0;
-                var consoleBg = ThemeEngine.BrushFromHex(scheme.Background, factor);
+                var baseBg = ThemeEngine.GetEffectiveBackgroundColor();
+                var consoleBg = new SolidColorBrush(Color.FromArgb(
+                    (byte)Math.Clamp((int)Math.Round(255 * factor), 0, 255),
+                    baseBg.R, baseBg.G, baseBg.B));
+                consoleBg.Freeze();
                 ConsoleBorder.Background = consoleBg;
                 InputBorder.Background = consoleBg;
                 SplitConsoleBorder.Background = consoleBg;
@@ -368,7 +365,7 @@ namespace GrouvyaDesktop.Views
                 TxtAdminWarning.Text = "Administrator commands run in a separate window. Your current session stays open.";
                 BtnElevateNow.Visibility = Visibility.Visible;
                 BtnElevateNow.Background = ThemeEngine.WarningBrush;
-                BtnElevateNow.Foreground = TerminalColorSchemes.GetRelativeLuminance(ThemeEngine.WarningBrush.Color) > 0.179
+                BtnElevateNow.Foreground = ThemeEngine.RelativeLuminance(ThemeEngine.WarningBrush.Color) > 0.179
                     ? Brushes.Black
                     : Brushes.White;
                 BtnElevateNow.BorderBrush = ThemeEngine.WarningBrush;
@@ -747,6 +744,18 @@ namespace GrouvyaDesktop.Views
         private void AppendToSession(string key, ShellSession session, string line)
             => AppendChunkToSession(key, session, line + "\n");
 
+        private static bool ContainsTuiScreenSequence(string chunk, string tail)
+        {
+            if (chunk.Contains("\x1b[?1049h", StringComparison.Ordinal) ||
+                chunk.Contains("\x1b[?1047h", StringComparison.Ordinal) ||
+                chunk.Contains("\x1b[?47h", StringComparison.Ordinal))
+                return true;
+            return tail.Contains("Package configuration", StringComparison.OrdinalIgnoreCase)
+                || (tail.Contains("<Ok>", StringComparison.OrdinalIgnoreCase) && tail.Contains("<Cancel>", StringComparison.OrdinalIgnoreCase))
+                || (tail.Contains("<Yes>", StringComparison.OrdinalIgnoreCase) && tail.Contains("<No>", StringComparison.OrdinalIgnoreCase))
+                || (tail.Contains('┌') && tail.Contains('┘'));
+        }
+
         private void AppendChunkToSession(string key, ShellSession session, string chunk, bool isErr = false)
         {
             if (session.IsBeingCancelled) return;
@@ -767,6 +776,7 @@ namespace GrouvyaDesktop.Views
                     : DateTime.UtcNow - session.CommandStartedAt;
                 session.LastCommandFinishedAt = DateTime.UtcNow;
                 session.CommandStartedAt = DateTime.MinValue;
+                if (isActiveSession) _suppressAutoRawInputForRun = false;
                 if (isActiveSession && _rawInputMode) ExitRawInputMode();
                 if (isActiveSession) UpdateSessionStatus();
             }
@@ -775,7 +785,22 @@ namespace GrouvyaDesktop.Views
             if (_rawInputMode)
             {
                 _rawInputScreen?.Feed(chunk);
+                if (_autoEnteredRawInput &&
+                    (chunk.Contains("\x1b[?1049l", StringComparison.Ordinal) ||
+                     chunk.Contains("\x1b[?1047l", StringComparison.Ordinal) ||
+                     chunk.Contains("\x1b[?47l", StringComparison.Ordinal)))
+                {
+                    ExitRawInputMode();
+                    return;
+                }
                 RenderRawInputScreen();
+                return;
+            }
+            if (_currentShell == ShellKind.Wsl && session.CommandRunning && !_suppressAutoRawInputForRun &&
+                ContainsTuiScreenSequence(chunk, tail))
+            {
+                _autoEnteredRawInput = true;
+                ToggleRawInputMode(true);
                 return;
             }
             SetPasswordInputMode(PasswordPromptRegex.IsMatch(tail));
@@ -974,14 +999,47 @@ namespace GrouvyaDesktop.Views
                 return;
             }
 
-            var scheme = TerminalColorSchemes.Current;
-            Color bgCol;
-            try { bgCol = (Color)ColorConverter.ConvertFromString(scheme.Background); }
-            catch { bgCol = Color.FromRgb(20, 22, 26); }
+            Color bgCol = ThemeEngine.GetEffectiveBackgroundColor();
+
+            static Color GetDefaultAnsiColor(int index) => index switch
+            {
+                0 => Color.FromRgb(0x4E, 0x52, 0x5A),
+                1 => Color.FromRgb(0xE0, 0x6C, 0x75),
+                2 => Color.FromRgb(0x7E, 0xC6, 0x99),
+                3 => Color.FromRgb(0xE5, 0xC0, 0x7B),
+                4 => Color.FromRgb(0x61, 0xAF, 0xEF),
+                5 => Color.FromRgb(0xC6, 0x78, 0xDD),
+                6 => Color.FromRgb(0x56, 0xB6, 0xC2),
+                7 => Color.FromRgb(0xDC, 0xDF, 0xE4),
+                8 => Color.FromRgb(0x7F, 0x84, 0x8E),
+                9 => Color.FromRgb(0xFF, 0x8A, 0x93),
+                10 => Color.FromRgb(0x98, 0xE0, 0xB0),
+                11 => Color.FromRgb(0xFF, 0xDB, 0x96),
+                12 => Color.FromRgb(0x82, 0xC8, 0xFF),
+                13 => Color.FromRgb(0xDE, 0x96, 0xF5),
+                14 => Color.FromRgb(0x76, 0xD2, 0xDE),
+                _ => Color.FromRgb(0xFA, 0xF7, 0xEF)
+            };
+
+            static Color Ansi256ToColor(int index)
+            {
+                index = Math.Clamp(index, 0, 255);
+                if (index < 16) return GetDefaultAnsiColor(index);
+                if (index < 232)
+                {
+                    int n = index - 16;
+                    byte[] steps = { 0, 95, 135, 175, 215, 255 };
+                    return Color.FromRgb(steps[n / 36], steps[(n / 6) % 6], steps[n % 6]);
+                }
+                byte g = (byte)(8 + (index - 232) * 10);
+                return Color.FromRgb(g, g, g);
+            }
 
             static SolidColorBrush ReadableBrush(Color raw, Color bg, double minContrast = 4.2)
             {
-                var safe = TerminalColorSchemes.EnsureReadableColor(raw, bg, minContrast);
+                var safe = ThemeEngine.ContrastRatio(bg, raw) >= minContrast
+                    ? raw
+                    : ThemeEngine.SubtractFromBackground(bg, minContrast);
                 var br = new SolidColorBrush(safe);
                 br.Freeze();
                 return br;
@@ -1016,31 +1074,20 @@ namespace GrouvyaDesktop.Views
                     case 39:
                         brush = defaultBrush;
                         break;
-                    // 16 ANSI colours from the active scheme with automatic contrast guard.
+                    // Standard 16 ANSI colours with automatic contrast guard against the active background.
                     case 30: case 31: case 32: case 33:
                     case 34: case 35: case 36: case 37:
-                        {
-                            Color raw;
-                            try { raw = (Color)ColorConverter.ConvertFromString(scheme.AnsiColor(c - 30)); }
-                            catch { raw = Colors.White; }
-                            brush = ReadableBrush(raw, bgCol, c == 30 ? 3.0 : 4.2);
-                        }
+                        brush = ReadableBrush(GetDefaultAnsiColor(c - 30), bgCol, c == 30 ? 3.0 : 4.2);
                         break;
                     case 90: case 91: case 92: case 93:
                     case 94: case 95: case 96: case 97:
-                        {
-                            Color raw;
-                            try { raw = (Color)ColorConverter.ConvertFromString(scheme.AnsiColor(c - 90 + 8)); }
-                            catch { raw = Colors.White; }
-                            brush = ReadableBrush(raw, bgCol, c == 90 ? 3.4 : 4.5);
-                        }
+                        brush = ReadableBrush(GetDefaultAnsiColor(c - 90 + 8), bgCol, c == 90 ? 3.4 : 4.5);
                         break;
                     case 38:
                         if (i + 2 < parts.Length && parts[i + 1] == "5" &&
                             int.TryParse(parts[i + 2], out int idx256))
                         {
-                            var raw = TerminalColorSchemes.Ansi256ToColor(idx256, scheme);
-                            brush = ReadableBrush(raw, bgCol, 4.2);
+                            brush = ReadableBrush(Ansi256ToColor(idx256), bgCol, 4.2);
                             i += 2;
                         }
                         else if (i + 4 < parts.Length && parts[i + 1] == "2" &&
@@ -1130,6 +1177,19 @@ namespace GrouvyaDesktop.Views
             double termSize = ConfigService.Current.TerminalFontSize;
             var textBrush = classic ? (ThemeEngine.IsClassicRetroDark ? Brushes.White : Brushes.Black) : ThemeEngine.BrushFromHex(ConfigService.Current.TerminalTextColor);
             var promptBrush = classic ? (ThemeEngine.IsClassicRetroDark ? Brushes.White : Brushes.Black) : ThemeEngine.BrushFromHex(ConfigService.Current.TerminalPromptColor);
+            var localConsoleBg = AdaptiveTextService.GetEffectiveLocalBackground(ConsoleBorder);
+            if (textBrush is SolidColorBrush tScb && ThemeEngine.ContrastRatio(localConsoleBg, tScb.Color) < 4.5)
+            {
+                var adapted = new SolidColorBrush(AdaptiveTextService.GetComplementaryTextColor(localConsoleBg));
+                adapted.Freeze();
+                textBrush = adapted;
+            }
+            if (promptBrush is SolidColorBrush pScb && ThemeEngine.ContrastRatio(localConsoleBg, pScb.Color) < 3.5)
+            {
+                var adapted = new SolidColorBrush(AdaptiveTextService.GetComplementaryTextColor(localConsoleBg));
+                adapted.Freeze();
+                promptBrush = adapted;
+            }
             _cachedTextBrush = textBrush;
             _cachedPromptBrush = promptBrush;
             _cachedErrorBrush = ThemeEngine.BrushFromHex(ConfigService.Current.TerminalErrorColor);
@@ -1149,7 +1209,6 @@ namespace GrouvyaDesktop.Views
             IconTermJump.Source = EmptyStateCard.GetIcon("fm-bookmark.png");
             IconTermWslSvc.Source = EmptyStateCard.GetIcon("fm-wsl.png");
             LblFont.Foreground = ThemeEngine.TextSecondaryBrush;
-            LblTermScheme.Foreground = ThemeEngine.TextSecondaryBrush;
             LblTermOpacity.Foreground = ThemeEngine.TextSecondaryBrush;
             TxtOutput.FontFamily = termFont;
             TxtOutput.FontSize = termSize * ReadabilityFontScale;
@@ -1453,7 +1512,6 @@ namespace GrouvyaDesktop.Views
             ConfigService.Current.TerminalTextColor = "#FAF7EF";
             ConfigService.Current.TerminalPromptColor = "#FFAD75";
             ConfigService.Current.TerminalErrorColor = "#FF938F";
-            ConfigService.Current.TerminalSchemeName = "Grouvya Dark";
             ConfigService.Current.TerminalOpacityPercent = 100;
             ConfigService.Save();
             InitStylePickers();
@@ -1791,7 +1849,13 @@ namespace GrouvyaDesktop.Views
             try { _interactiveSession.Resize(cols, rows); _interactiveScreen?.Resize(cols, rows); } catch { }
         }
 
-        private void BtnRawInput_Click(object sender, RoutedEventArgs e) => ToggleRawInputMode(!_rawInputMode);
+        private void BtnRawInput_Click(object sender, RoutedEventArgs e)
+        {
+            bool enable = !_rawInputMode;
+            _suppressAutoRawInputForRun = !enable;
+            _autoEnteredRawInput = false;
+            ToggleRawInputMode(enable);
+        }
 
         private void ToggleRawInputMode(bool enabled)
         {
@@ -1817,11 +1881,16 @@ namespace GrouvyaDesktop.Views
                 ConsoleBorder.Visibility = Visibility.Collapsed;
                 InteractiveConsoleBorder.Visibility = Visibility.Visible;
                 InteractiveOutput.UpdateLayout();
-                int columns = Math.Clamp((int)(InteractiveOutput.ActualWidth / Math.Max(1, InteractiveOutput.FontSize * 0.62)), 20, 240);
-                int rows = Math.Clamp(Math.Max(24, (int)(InteractiveOutput.ActualHeight / Math.Max(1, InteractiveOutput.FontSize * 1.45))), 24, 80);
+                double widthBasis = InteractiveOutput.ActualWidth > 50 ? InteractiveOutput.ActualWidth : ConsoleBorder.ActualWidth;
+                double heightBasis = InteractiveOutput.ActualHeight > 50 ? InteractiveOutput.ActualHeight : ConsoleBorder.ActualHeight;
+                int columns = Math.Clamp((int)(widthBasis / Math.Max(1, InteractiveOutput.FontSize * 0.62)), 80, 240);
+                int rows = Math.Clamp(Math.Max(24, (int)(heightBasis / Math.Max(1, InteractiveOutput.FontSize * 1.45))), 24, 80);
                 _rawInputScreen = new VirtualTerminalScreen(columns, rows);
                 _rawInputScreen.Feed(session.Buffer.ToString());
-                InteractiveOutput.Text = _rawInputScreen.Render();
+                _cursorBlinkOn = true;
+                _cursorBlinkTimer.Start();
+                InteractiveOutput.CaretBrush = ThemeEngine.AccentBrush;
+                RenderRawInputScreen();
                 BtnRawInput.Background = ThemeEngine.AccentBrush;
                 BtnRawInput.Foreground = ThemeEngine.ContrastOnAccentBrush;
                 TxtRawInputLabel.Text = "Typing to screen · F7 done";
@@ -1835,6 +1904,9 @@ namespace GrouvyaDesktop.Views
         {
             if (!_rawInputMode) return;
             _rawInputMode = false;
+            _autoEnteredRawInput = false;
+            _cursorBlinkTimer.Stop();
+            _cursorBlinkOn = false;
             _rawInputScreen = null;
             InteractiveConsoleBorder.Visibility = Visibility.Collapsed;
             ConsoleBorder.Visibility = Visibility.Visible;
@@ -1860,9 +1932,11 @@ namespace GrouvyaDesktop.Views
         private void RenderRawInputScreen()
         {
             if (!_rawInputMode || _rawInputScreen == null) return;
-            InteractiveOutput.Text = _rawInputScreen.Render();
-            InteractiveOutput.CaretIndex = InteractiveOutput.Text.Length;
-            InteractiveOutput.ScrollToEnd();
+            string rendered = _rawInputScreen.Render(showCursor: _cursorBlinkOn);
+            InteractiveOutput.Text = rendered;
+            int caretOffset = Math.Clamp(_rawInputScreen.GetCursorCharOffset(_cursorBlinkOn), 0, rendered.Length);
+            InteractiveOutput.CaretIndex = caretOffset;
+            try { InteractiveOutput.ScrollToLine(_rawInputScreen.CursorRow); } catch { }
         }
 
         private void SendRawTerminalInput(string text)
@@ -3524,7 +3598,7 @@ namespace GrouvyaDesktop.Views
                     return;
                 }
                 string? rawSequence = GetRawTerminalKeySequence(e);
-                if (rawSequence == "__toggle__") { e.Handled = true; ExitRawInputMode(); UpdateSessionStatus(); return; }
+                if (rawSequence == "__toggle__") { e.Handled = true; _suppressAutoRawInputForRun = true; ExitRawInputMode(); UpdateSessionStatus(); return; }
                 if (rawSequence != null) { e.Handled = true; SendRawTerminalInput(rawSequence); return; }
                 if ((Keyboard.Modifiers & ModifierKeys.Alt) != 0 && e.Key is >= Key.A and <= Key.Z)
                     SendRawTerminalInput("\u001b");

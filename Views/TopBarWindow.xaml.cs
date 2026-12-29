@@ -1925,10 +1925,23 @@ namespace GrouvyaDesktop.Views
         private void BtnFiles_Click(object sender, RoutedEventArgs e) => (System.Windows.Application.Current as App)?.OpenFileManager();
         private void BtnWslPill_Click(object sender, RoutedEventArgs e)
         {
-            _wslControlWindow ??= new WslControlWindow();
-            var pt = BtnWslPill.PointToScreen(new System.Windows.Point(0, 0));
-            double scaleX = PresentationSource.FromVisual(this)?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
-            _wslControlWindow.OpenAtTopBar(pt.X / scaleX);
+            if (_wslControlWindow == null)
+            {
+                _wslControlWindow = new WslControlWindow();
+                _wslControlWindow.Closed += (_, _) => _wslControlWindow = null;
+            }
+            double anchorX = 0;
+            try
+            {
+                if (PresentationSource.FromVisual(BtnWslPill) != null)
+                {
+                    var pt = BtnWslPill.PointToScreen(new System.Windows.Point(0, 0));
+                    double scaleX = PresentationSource.FromVisual(this)?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
+                    anchorX = pt.X / scaleX;
+                }
+            }
+            catch { }
+            _wslControlWindow.OpenAtTopBar(anchorX);
         }
 
         private string GetWorkspaceLabel(int index)
@@ -3398,12 +3411,13 @@ namespace GrouvyaDesktop.Views
                 focusClock.Text = FocusTimerService.FormatRemaining();
                 SetIconActionButton(btnToggle, FocusTimerService.IsRunning ? "Pause" : "Start Focus", FocusTimerService.IsRunning ? "fm-pause.png" : "fm-play.png", 13);
             };
-            flyoutClockTimer.Start();
-
             var pt = BtnClock.TransformToAncestor(this).Transform(new Point(0, 0));
             ShowFlyoutLeft(stack, 520, pt.X - 100, maxHeight: 660);
             if (_activeFlyout != null)
+            {
+                flyoutClockTimer.Start();
                 _activeFlyout.Closed += (_, _) => flyoutClockTimer.Stop();
+            }
         }
 
         private void BtnTray_Click(object sender, RoutedEventArgs e)

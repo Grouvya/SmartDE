@@ -432,6 +432,7 @@ namespace GrouvyaDesktop.Services
 
             AiBackgroundGeneratorService.InvalidateCache();
             UpdateAppResources();
+            AdaptiveTextService.EnsureInitialized();
             ThemeChanged?.Invoke();
         }
 
@@ -445,11 +446,13 @@ namespace GrouvyaDesktop.Services
             CustomPalette.TextSecondary = CustomPalette.Text;
             AiBackgroundGeneratorService.InvalidateCache();
             UpdateAppResources();
+            AdaptiveTextService.EnsureInitialized();
             ThemeChanged?.Invoke();
         }
 
         public static void UpdateAppResources()
         {
+            AdaptiveTextService.EnsureInitialized();
             try
             {
                 var res = Application.Current?.Resources;
@@ -1198,14 +1201,8 @@ namespace GrouvyaDesktop.Services
         {
             get
             {
-                if (IsSystemHighContrast) return SystemBrush(SystemColors.WindowTextColor);
-                if (IsClassicRetroMode) return IsClassicRetroDark ? Brushes.White : Brushes.Black;
                 var bg = GetEffectiveBackgroundColor();
-                var pref = ParseColor(GetPalette().Text);
-                var c = UseCustomColors
-                    ? EnsureContrastColor(bg, pref)
-                    : SubtractFromBackground(bg);
-                var b = new SolidColorBrush(c);
+                var b = new SolidColorBrush(SubtractFromBackground(bg));
                 b.Freeze();
                 return b;
             }
@@ -1215,15 +1212,7 @@ namespace GrouvyaDesktop.Services
         {
             get
             {
-                if (IsSystemHighContrast) return SystemBrush(SystemColors.WindowTextColor);
                 var bg = GetEffectiveBackgroundColor();
-                var pref = ParseColor(GetPalette().TextSecondary);
-                if (UseCustomColors)
-                {
-                    var customBrush = new SolidColorBrush(EnsureContrastColor(bg, pref));
-                    customBrush.Freeze();
-                    return customBrush;
-                }
                 var sub = SubtractFromBackground(bg);
                 var muted = Color.FromRgb(
                     (byte)Math.Clamp((int)Math.Round(sub.R * 0.78 + bg.R * 0.22), 0, 255),
@@ -1273,7 +1262,7 @@ namespace GrouvyaDesktop.Services
             return 0.2126 * Lin(c.R) + 0.7152 * Lin(c.G) + 0.0722 * Lin(c.B);
         }
 
-        private static double ContrastRatio(Color a, Color b)
+        public static double ContrastRatio(Color a, Color b)
         {
             double l1 = RelativeLuminance(a);
             double l2 = RelativeLuminance(b);
@@ -1511,7 +1500,6 @@ namespace GrouvyaDesktop.Services
             get
             {
                 if (IsSystemHighContrast) return SystemBrush(SystemColors.HighlightTextColor);
-                if (IsClassicRetroMode) return IsClassicRetroDark ? Brushes.White : Brushes.Black;
                 var c = ParseColor(AccentHex);
                 // Exact WCAG crossover where black and white yield equal contrast is L ≈ 0.179.
                 return RelativeLuminance(c) > 0.179

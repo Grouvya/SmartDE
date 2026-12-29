@@ -1029,6 +1029,195 @@ namespace GrouvyaDesktop.Views
             }
         }
 
+        private async void RunConnectorDiagAsync(string label, Func<string, (bool Ok, string Output, string Error)> action)
+        {
+            if (CmbDistro.SelectedItem is not string d) return;
+            ConnectorActionsPanel.Children.Clear();
+            ConnectorActionsPanel.Visibility = Visibility.Collapsed;
+            TxtConnectorDiag.Text = $"Running {label} in {d}...";
+            try
+            {
+                var (ok, output, error) = await Task.Run(() => action(d));
+                TxtConnectorDiag.Text = ok
+                    ? (string.IsNullOrWhiteSpace(output) ? $"{label}: OK" : output.Trim())
+                    : $"{label} failed: {(string.IsNullOrWhiteSpace(error) ? output : error).Trim()}";
+                if (ok && !string.IsNullOrWhiteSpace(output))
+                {
+                    if (label == "Ports") PopulatePortActionRows(output);
+                    else if (label == "Services") PopulateServiceActionRows(d, output);
+                }
+            }
+            catch (Exception ex)
+            {
+                TxtConnectorDiag.Text = $"{label} error: {ex.Message}";
+            }
+        }
+
+        private void PopulatePortActionRows(string json)
+        {
+            try
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(json);
+                if (doc.RootElement.ValueKind != System.Text.Json.JsonValueKind.Array) return;
+                int shown = 0;
+                foreach (var el in doc.RootElement.EnumerateArray())
+                {
+                    if (shown >= 8) break;
+                    int port = el.TryGetProperty("port", out var pEl) ? pEl.GetInt32() : 0;
+                    string proc = el.TryGetProperty("process", out var prEl) ? prEl.GetString() ?? "" : "";
+                    string proto = el.TryGetProperty("proto", out var ptEl) ? ptEl.GetString() ?? "tcp" : "tcp";
+                    if (port <= 0) continue;
+                    if (!proto.Equals("tcp", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (port is 22 or 53 or 123 or 323 or 5353) continue;
+
+                    var row = new DockPanel { Margin = new Thickness(0, 2, 0, 2) };
+                    var openBtn = new Button
+                    {
+                        Content = $"Open :{port}",
+                        Padding = new Thickness(8, 3, 8, 3),
+                        BorderThickness = new Thickness(1),
+                        Cursor = System.Windows.Input.Cursors.Hand
+                    };
+                    int capturedPort = port;
+                    openBtn.Click += (_, _) => Win32ShellService.Launch($"http://localhost:{capturedPort}/");
+                    DockPanel.SetDock(openBtn, Dock.Right);
+                    row.Children.Add(openBtn);
+                    row.Children.Add(new TextBlock
+                    {
+                        Text = $"{proto.ToUpperInvariant()} :{port}{(string.IsNullOrWhiteSpace(proc) ? "" : $"  ({proc})")}",
+                        VerticalAlignment = VerticalAlignment.Center,
+                        FontSize = 12.5
+                    });
+                    ConnectorActionsPanel.Children.Add(row);
+                    shown++;
+                }
+                if (shown > 0) ConnectorActionsPanel.Visibility = Visibility.Visible;
+            }
+            catch { }
+        }
+
+        private void PopulateServiceActionRows(string distro, string json)
+        {
+            try
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(json);
+                if (doc.RootElement.ValueKind != System.Text.Json.JsonValueKind.Array) return;
+                int shown = 0;
+                foreach (var el in doc.RootElement.EnumerateArray())
+                {
+                    if (shown >= 8) break;
+                    string unit = el.TryGetProperty("unit", out var uEl) ? uEl.GetString() ?? "" : "";
+                    string desc = el.TryGetProperty("description", out var dEl) ? dEl.GetString() ?? "" : "";
+                    if (string.IsNullOrWhiteSpace(unit)) continue;
+
+                    var row = new DockPanel { Margin = new Thickness(0, 2, 0, 2) };
+                    var btns = new StackPanel { Orientation = Orientation.Horizontal };
+                    string capturedUnit = unit;
+                    var restartBtn = new Button { Content = "Restart", Padding = new Thickness(7, 2, 7, 2), Margin = new Thickness(0, 0, 4, 0), BorderThickness = new Thickness(1), Cursor = System.Windows.Input.Cursors.Hand };
+                    restartBtn.Click += (_, _) => RunConnectorDiagAsync($"Restart {capturedUnit}", x => WslService.ControlConnectorService(x, "restart", capturedUnit));
+                    var stopBtn = new Button { Content = "Stop", Padding = new Thickness(7, 2, 7, 2), BorderThickness = new Thickness(1), Cursor = System.Windows.Input.Cursors.Hand };
+                    stopBtn.Click += (_, _) => RunConnectorDiagAsync($"Stop {capturedUnit}", x => WslService.ControlConnectorService(x, "stop", capturedUnit));
+                    btns.Children.Add(restartBtn);
+                    btns.Children.Add(stopBtn);
+                    DockPanel.SetDock(btns, Dock.Right);
+                    row.Children.Add(btns);
+                    row.Children.Add(new TextBlock
+                    {
+                        Text = string.IsNullOrWhiteSpace(desc) ? unit : $"{unit} — {desc}",
+                        VerticalAlignment = VerticalAlignment.Center,
+                        TextTrimming = TextTrimming.CharacterEllipsis,
+                        FontSize = 12.5
+                    });
+                    ConnectorActionsPanel.Children.Add(row);
+                    shown++;
+                }
+                if (shown > 0) ConnectorActionsPanel.Visibility = Visibility.Visible;
+            }
+            catch { }
+        }
+
+        private void BtnConnDoctor_Click(object sender, RoutedEventArgs e)
+            => RunConnectorDiagAsync("Doctor", WslService.GetConnectorDoctorJson);
+
+        private void BtnConnGpu_Click(object sender, RoutedEventArgs e)
+            => RunConnectorDiagAsync("GPU Info", WslService.GetConnectorGpuInfoJson);
+
+        private void BtnConnEnv_Click(object sender, RoutedEventArgs e)
+            => RunConnectorDiagAsync("Env Check", WslService.GetConnectorEnvCheckJson);
+
+        private void BtnConnPorts_Click(object sender, RoutedEventArgs e)
+            => RunConnectorDiagAsync("Ports", WslService.GetConnectorPortsJson);
+
+        private void BtnConnUpdates_Click(object sender, RoutedEventArgs e)
+            => RunConnectorDiagAsync("Updates", WslService.GetConnectorUpdatesJson);
+
+        private void BtnConnClean_Click(object sender, RoutedEventArgs e)
+            => RunConnectorDiagAsync("Clean Preview", d => WslService.RunConnectorClean(d, dryRun: true));
+
+        private void BtnConnSyncFonts_Click(object sender, RoutedEventArgs e)
+        {
+            double scale = PresentationSource.FromVisual(this)?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
+            int dpi = Math.Clamp((int)Math.Round(96 * scale), 72, 384);
+            RunConnectorDiagAsync("Sync Fonts", d => WslService.SyncFontsToWsl(d, dpi));
+        }
+
+        private void BtnConnHandlers_Click(object sender, RoutedEventArgs e)
+            => RunConnectorDiagAsync("Link Handlers", WslService.InstallConnectorHandlers);
+
+        private void BtnConnSyncGit_Click(object sender, RoutedEventArgs e)
+            => RunConnectorDiagAsync("Sync Git", d => WslService.SyncGitToWsl(d));
+
+        private void BtnConnMetrics_Click(object sender, RoutedEventArgs e)
+            => RunConnectorDiagAsync("Metrics", WslService.GetConnectorMetricsJson);
+
+        private void BtnConnServices_Click(object sender, RoutedEventArgs e)
+            => RunConnectorDiagAsync("Services", WslService.GetConnectorServicesJson);
+
+        private void BtnConnAudio_Click(object sender, RoutedEventArgs e)
+            => RunConnectorDiagAsync("Audio", WslService.GetConnectorAudioJson);
+
+        private void BtnConnLogs_Click(object sender, RoutedEventArgs e)
+            => RunConnectorDiagAsync("Journal Logs", d => WslService.GetConnectorLogsJson(d, "", 50));
+
+        private void BtnConnBackupInfo_Click(object sender, RoutedEventArgs e)
+            => RunConnectorDiagAsync("Backup Info", WslService.GetConnectorBackupInfoJson);
+
+        private void BtnConnCheckVersion_Click(object sender, RoutedEventArgs e)
+            => RunConnectorDiagAsync("Connector Version", d =>
+            {
+                string installed = WslService.GetConnectorVersion(d);
+                if (string.IsNullOrWhiteSpace(installed))
+                    return (false, "", "Connector not installed in this distro.");
+                bool outdated = WslService.IsConnectorOutdated(d);
+                if (outdated)
+                    NotificationService.AddToast("WSL Connector", $"Update available in {d}", $"Installed {installed} → bundled {WslService.BundledConnectorVersion}. Click Upgrade Connector.");
+                return (true, $"Installed: {installed}\nBundled: {WslService.BundledConnectorVersion}\nStatus: {(outdated ? "Update available" : "Up to date")}", "");
+            });
+
+        private void BtnConnCleanRun_Click(object sender, RoutedEventArgs e)
+        {
+            if (CmbDistro.SelectedItem is not string d) return;
+            MessageBoxResult confirm;
+            _suppressDeactivateHide = true;
+            try
+            {
+                confirm = EmberMessageDialog.Show(this,
+                    $"Clean package caches, thumbnail caches, and old journal logs in '{d}'?",
+                    "Confirm WSL Cleanup",
+                    MessageBoxButton.YesNo, MessageBoxImage.Question, origin: "WSL Control");
+            }
+            finally { _suppressDeactivateHide = false; }
+            if (confirm != MessageBoxResult.Yes) return;
+            RunConnectorDiagAsync("Clean Cache", x => WslService.RunConnectorClean(x, dryRun: false));
+        }
+
+        private void BtnConnUpgrade_Click(object sender, RoutedEventArgs e)
+            => RunConnectorDiagAsync("Upgrade Connector", d =>
+            {
+                var (ok, msg) = WslService.InstallConnectorInDistro(d);
+                return (ok, msg, ok ? "" : msg);
+            });
+
         private void BtnClose_Click(object sender, RoutedEventArgs e) => Hide();
     }
 }

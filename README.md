@@ -33,10 +33,20 @@
 ### Top Bar Detail (Workspaces, Tray Icons, System Capsule & User Profile)
 ![Smart DE Top Bar](docs/screenshots/topbar.png)
 
-### Ember Theme Collection (v19.9.204 — WCAG Verified Across All 20 Themes)
+### All 20 Themes (WCAG Verified · OKLab Background-Aware Adaptive Text)
+![Smart DE All 20 Themes](docs/screenshots/all-themes.png)
+![Smart DE Ember Themes](docs/screenshots/ember-themes.png)
 
-### Terminal improvements (v19.9.205)
-- Fixed arrow-key navigation in WSL text dialogs by honoring the terminal's application cursor-key mode.
+### What's New in `v19.9.221`
+- **Real-Time Background-Aware Text (`AdaptiveTextService`)**: Automatically adapts foreground colors across windows, cards, buttons, popups, tooltips, and **`RichTextBox` terminal output** using exact WCAG luminance (`<= 0.179`) crossover, gentle OKLab chroma inversion, `DrawingBrush` theme base resolution, `Brush.Opacity` handling, double-buffered screen sampling, and font preservation for monospace/icon/emoji fonts.
+- **File Manager Cross-Process Persistence**: Tags, tab presets, folder emojis, smart filters, network shares, and Quick Access pins now persist atomically in `%APPDATA%\GrouvyaDesktop\filemanager_state.json` with `OrdinalIgnoreCase` lookups and trailing-slash normalization—so standalone File Manager and the main shell never overwrite each other.
+- **Terminal TUI & Scheme Cleanup**: Auto-switches WSL `debconf`/`whiptail`/`dialog` programs into the upgraded `VirtualTerminalScreen` (DEC Special Graphics box-drawing, `VPA`/`HPA`/`DECSTBM`/`IL`/`DL`, `>= 80` cols, blinking `█` cursor, manual **F7** override). Removed redundant terminal color schemes in favor of unified `ThemeEngine` + `AdaptiveTextService` styling.
+- **WSL Connector `19.9.221`**: Switched installer to `sh -s` over `stdin` (fixing `dash` `exit=2` on paths with spaces in Ubuntu/Kali), fixed `RunConnectorCommand` and `/etc/wsl.conf` stdout/stderr redirection, fixed `.deb` `smartde-wsl-open` `$1` escaping, hardened `WslPickerBridgeService` (request-ID validation, `SemaphoreSlim` queueing, atomic writes), synced `ConnectorVersion = "19.9.221"` to eliminate redundant startup reinstalls, and verified `exit=0` across `Ubuntu`, `kali-linux`, and `fedoraremix`.
+- **Stability & Crash Fixes**: Guarded `FindAncestor<T>`, `FindAncestorScrollViewer`, `CollectChildText`, `IndexSettingControls`, and `ApplyCompactSettingsLayout` against non-visual `ContentElement`/`Run` inputs; guarded `BtnWslPill.PointToScreen` and `_wslControlWindow` reuse; fixed `flyoutClockTimer` and `ToastBannerWindow` timer leaks; added missing `catch` in `AniviaKM180Light.RefreshDevices`; fixed `QuickLookWindow` SHA-256 toast filename capture; fixed `App.xaml` `CheckBox`/`MenuItem` `Background="Transparent"` (fixing WPF `Aero2` black-text regression).
+- **Stress Test Verified**: Built-in `--stress-test` suite passed with exit code `0` (`13.4 s`, `244` apps indexed, WinRT WiFi `Allowed`, 0 crashes).
+
+### Terminal Improvements
+- Fixed arrow-key navigation in WSL text dialogs by honoring the terminal's application cursor-key mode and auto-switching into the virtual terminal screen with a blinking block cursor.
 - Embedded ConPTY mode for interactive console applications. WSL programs such as `vim`, `nano`, `htop`, and `tmux` can run inside the app; prefix a command with `interactive` to request the embedded console.
 - Interactive keyboard, paste, mouse tracking, terminal resize, and interrupt support.
 - Search captured output across tabs, filter for errors or warnings, and copy matching context.
@@ -46,10 +56,6 @@
 - Raw WSL interaction mode for interactive dialogs launched from a regular shell, including keyboard layout and package configuration screens. Use **Interact** while the WSL command is running; press **F7** to return to command entry.
 - Pinned command history with filters for the current tab and shell, reusable terminal profiles, and periodic crash recovery snapshots.
 - A keyboard shortcut and accessibility reference is available from the terminal footer. Smart DE already follows Windows reduced-motion preferences and supports High Contrast.
-![Smart DE Ember Themes](docs/screenshots/ember-themes.png)
-
-### High-Contrast Terminal ANSI Schemes (Auto 4.2:1 Contrast Guard & 256-Colour Support)
-![Smart DE Terminal Schemes](docs/screenshots/terminal-schemes.png)
 
 ### Built-In Concept Wallpapers (16:9, 4K, 16:10, 21:9 & 4:3)
 ![Smart DE 16:9 Concept Wallpaper](docs/screenshots/concept-wallpaper-16x9.png)
@@ -110,7 +116,7 @@
 
 ```powershell
 dotnet restore -r win-x64
-dotnet publish GrouvyaDesktop.csproj -c Release -r win-x64 --self-contained true --no-restore -p:PublishSingleFile=true -p:IncludeAllContentForSelfExtract=true -o publish/win-x64-v19.9.191
+dotnet publish GrouvyaDesktop.csproj -c Release -r win-x64 --self-contained true --no-restore -p:PublishSingleFile=true -p:IncludeAllContentForSelfExtract=true -o publish/win-x64-v19.9.221
 ```
 
 To compile the Inno Setup installer:

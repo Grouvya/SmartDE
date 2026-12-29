@@ -259,7 +259,7 @@ namespace GrouvyaDesktop.Views
             MouseLeftButtonUp += (_, _) => Dismiss();
             MouseRightButtonUp += (_, _) => DismissAll();
             MouseEnter += (_, _) => _closeTimer.Stop();
-            MouseLeave += (_, _) => _closeTimer.Start();
+            MouseLeave += (_, _) => { if (IsLoaded && IsVisible) _closeTimer.Start(); };
             SourceInitialized += (_, _) => Win32ShellService.PinToAllWorkspaces(this);
             SizeChanged += (_, _) => ReflowAll();
             Closed += (_, _) =>

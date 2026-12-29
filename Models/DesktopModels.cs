@@ -137,7 +137,6 @@ namespace GrouvyaDesktop.Models
         public string TerminalTextColor { get; set; } = "#FAF7EF";
         public string TerminalPromptColor { get; set; } = "#FFAD75";
         public string TerminalErrorColor { get; set; } = "#FF938F";
-        public string TerminalSchemeName { get; set; } = "Grouvya Dark"; // 19.9.0: named terminal colour scheme (Services/TerminalColorSchemes.cs) — drives the console background + the 16-colour ANSI palette; picking a scheme also writes its text/prompt/error colours into the three fields above
         public int TerminalOpacityPercent { get; set; } = 100; // 19.9.0: terminal background translucency (55–100); 100 = fully opaque
         public Dictionary<string, string> TerminalKeyBindings { get; set; } = new(StringComparer.OrdinalIgnoreCase)
         {

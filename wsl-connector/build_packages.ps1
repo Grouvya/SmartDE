@@ -1,6 +1,6 @@
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
-$ver = "19.9.96"
+$ver = "19.9.221"
 $assetsDir = Join-Path $root "Assets\WslConnector"
 $distDir = Join-Path $root "dist"
 New-Item -ItemType Directory -Force -Path $assetsDir | Out-Null
@@ -30,7 +30,7 @@ chmod 0755 /tmp/smartde-deb/usr/bin/smartde-wsl-connector
 
 cat << 'EOF' > /tmp/smartde-deb/usr/bin/smartde-wsl-open
 #!/bin/sh
-exec /usr/bin/smartde-wsl-connector open "$1"
+exec /usr/bin/smartde-wsl-connector open "`$1"
 EOF
 chmod 0755 /tmp/smartde-deb/usr/bin/smartde-wsl-open
 

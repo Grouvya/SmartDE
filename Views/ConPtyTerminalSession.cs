@@ -176,8 +176,9 @@ internal sealed class VirtualTerminalScreen
     private int _columns;
     private int _rows;
     private int _x, _y, _savedX, _savedY;
-    private bool _escape, _csi, _osc, _oscEscape, _privateMode, _bracketedPaste;
-    private bool _mouseTracking, _sgrMouse, _applicationCursorKeys;
+    private int _scrollTop, _scrollBottom;
+    private bool _escape, _csi, _osc, _oscEscape, _dcs, _dcsEscape, _charsetSelect, _privateMode, _bracketedPaste;
+    private bool _decGraphics, _mouseTracking, _sgrMouse, _applicationCursorKeys;
     private readonly StringBuilder _control = new();
     private readonly object _sync = new();
 
@@ -185,11 +186,16 @@ internal sealed class VirtualTerminalScreen
     public bool SgrMouse { get { lock (_sync) return _sgrMouse; } }
     public bool BracketedPaste { get { lock (_sync) return _bracketedPaste; } }
     public bool ApplicationCursorKeys { get { lock (_sync) return _applicationCursorKeys; } }
+    public bool InAlternateScreen { get { lock (_sync) return _primary != null; } }
+    public int CursorColumn { get { lock (_sync) return _x; } }
+    public int CursorRow { get { lock (_sync) return _y; } }
 
     public VirtualTerminalScreen(int columns = 100, int rows = 28)
     {
         _columns = Math.Clamp(columns, 20, 240);
         _rows = Math.Clamp(rows, 8, 80);
+        _scrollTop = 0;
+        _scrollBottom = _rows - 1;
         _cells = NewBuffer();
     }
 
@@ -199,6 +205,15 @@ internal sealed class VirtualTerminalScreen
         for (int y = 0; y < _rows; y++) for (int x = 0; x < _columns; x++) buffer[y, x] = ' ';
         return buffer;
     }
+
+    private static char MapDecGraphics(char c) => c switch
+    {
+        '`' => '◆', 'a' => '▒', 'f' => '°', 'g' => '±', 'j' => '┘', 'k' => '┐',
+        'l' => '┌', 'm' => '└', 'n' => '┼', 'o' => '⎺', 'p' => '⎻', 'q' => '─',
+        'r' => '⎼', 's' => '⎽', 't' => '├', 'u' => '┤', 'v' => '┴', 'w' => '┬',
+        'x' => '│', 'y' => '≤', 'z' => '≥', '{' => 'π', '|' => '≠', '}' => '£',
+        '~' => '·', _ => c
+    };
 
     public void Feed(string input)
     {
@@ -212,10 +227,24 @@ internal sealed class VirtualTerminalScreen
                     else _oscEscape = c == '\x1b';
                     continue;
                 }
+                if (_dcs)
+                {
+                    if (_dcsEscape && c == '\\') { _dcs = false; _dcsEscape = false; }
+                    else _dcsEscape = c == '\x1b';
+                    continue;
+                }
+                if (_charsetSelect)
+                {
+                    _charsetSelect = false;
+                    _decGraphics = c == '0';
+                    continue;
+                }
                 if (_escape)
                 {
                     if (!_csi && c == '[') { _csi = true; _privateMode = false; _control.Clear(); continue; }
                     if (!_csi && c == ']') { _escape = false; _osc = true; _oscEscape = false; continue; }
+                    if (!_csi && c is 'P' or 'X' or '^' or '_') { _escape = false; _dcs = true; _dcsEscape = false; continue; }
+                    if (!_csi && c is '(' or ')' or '*' or '+') { _escape = false; _charsetSelect = true; continue; }
                     if (!_csi)
                     {
                         _escape = false;
@@ -225,20 +254,23 @@ internal sealed class VirtualTerminalScreen
                         else if (c == 'M') ReverseIndex();
                         else if (c == 'E') { _x = 0; Index(); }
                         else if (c == 'c') Reset();
+                        // '=', '>' (keypad modes) and unknown single-char ESC sequences are consumed.
                         continue;
                     }
-                    if (_control.Length == 0 && c == '?') { _privateMode = true; continue; }
+                    if (_control.Length == 0 && c is '?' or '>' or '=' or '<') { _privateMode = c == '?'; continue; }
                     if (c is >= '@' and <= '~') { ApplyCsi(c); _escape = false; _csi = false; _control.Clear(); }
                     else if (_control.Length < 80) _control.Append(c);
                     continue;
                 }
                 if (c == '\x1b') { _escape = true; continue; }
+                if (c == '\x0e') { _decGraphics = true; continue; }
+                if (c == '\x0f') { _decGraphics = false; continue; }
                 if (c == '\r') { _x = 0; continue; }
                 if (c == '\n') { Index(); continue; }
                 if (c == '\b') { _x = Math.Max(0, _x - 1); continue; }
                 if (c == '\t') { _x = Math.Min(_columns - 1, (_x / 8 + 1) * 8); continue; }
                 if (c < ' ') continue;
-                _cells[_y, _x] = c;
+                _cells[_y, _x] = _decGraphics ? MapDecGraphics(c) : c;
                 _x++;
                 if (_x >= _columns) { _x = 0; Index(); }
             }
@@ -259,12 +291,16 @@ internal sealed class VirtualTerminalScreen
             _cells = resized;
             _columns = columns;
             _rows = rows;
+            _scrollTop = 0;
+            _scrollBottom = _rows - 1;
             _x = Math.Min(_x, columns - 1);
             _y = Math.Min(_y, rows - 1);
         }
     }
 
-    public string Render()
+    public string Render() => Render(showCursor: false);
+
+    public string Render(bool showCursor)
     {
         lock (_sync)
         {
@@ -273,10 +309,33 @@ internal sealed class VirtualTerminalScreen
             {
                 int last = _columns - 1;
                 while (last >= 0 && _cells[y, last] == ' ') last--;
-                for (int x = 0; x <= last; x++) output.Append(_cells[y, x]);
+                if (showCursor && y == _y && _x > last)
+                    last = _x;
+                for (int x = 0; x <= last; x++)
+                {
+                    if (showCursor && y == _y && x == _x)
+                        output.Append('█');
+                    else
+                        output.Append(_cells[y, x]);
+                }
                 if (y < _rows - 1) output.Append('\n');
             }
             return output.ToString();
+        }
+    }
+
+    public int GetCursorCharOffset(bool showCursor = true)
+    {
+        lock (_sync)
+        {
+            int offset = 0;
+            for (int y = 0; y < _y && y < _rows; y++)
+            {
+                int last = _columns - 1;
+                while (last >= 0 && _cells[y, last] == ' ') last--;
+                offset += (last + 1) + 1;
+            }
+            return offset + Math.Clamp(_x, 0, _columns - 1);
         }
     }
 
@@ -293,10 +352,20 @@ internal sealed class VirtualTerminalScreen
             case 'D': _x = Math.Max(0, _x - n); break;
             case 'E': _y = Math.Min(_rows - 1, _y + n); _x = 0; break;
             case 'F': _y = Math.Max(0, _y - n); _x = 0; break;
-            case 'G': _x = Math.Clamp(n - 1, 0, _columns - 1); break;
+            case 'G': case '`': _x = Math.Clamp(n - 1, 0, _columns - 1); break;
+            case 'd': _y = Math.Clamp(n - 1, 0, _rows - 1); break;
             case 'H': case 'f': _y = Math.Clamp((p.Length > 0 ? Math.Max(1, p[0]) : 1) - 1, 0, _rows - 1); _x = Math.Clamp((p.Length > 1 ? Math.Max(1, p[1]) : 1) - 1, 0, _columns - 1); break;
             case 'J': EraseDisplay(p.Length > 0 ? p[0] : 0); break;
             case 'K': EraseLine(p.Length > 0 ? p[0] : 0); break;
+            case 'L': InsertLines(n); break;
+            case 'M': DeleteLines(n); break;
+            case 'r':
+                int top = p.Length > 0 && p[0] > 0 ? p[0] - 1 : 0;
+                int bot = p.Length > 1 && p[1] > 0 ? p[1] - 1 : _rows - 1;
+                if (top < bot && bot < _rows) { _scrollTop = top; _scrollBottom = bot; }
+                else { _scrollTop = 0; _scrollBottom = _rows - 1; }
+                _x = 0; _y = 0;
+                break;
             case 's': _savedX = _x; _savedY = _y; break;
             case 'u': _x = _savedX; _y = _savedY; break;
             case 'S': for (int i = 0; i < n; i++) ScrollUp(); break;
@@ -315,8 +384,8 @@ internal sealed class VirtualTerminalScreen
             if (mode == 1) _applicationCursorKeys = enabled;
             else if (mode is 47 or 1047 or 1049)
             {
-                if (enabled && _primary == null) { _primary = _cells; _cells = NewBuffer(); _x = _y = 0; }
-                else if (!enabled && _primary != null) { _cells = _primary; _primary = null; _x = _y = 0; }
+                if (enabled && _primary == null) { _primary = _cells; _cells = NewBuffer(); _x = _y = 0; _scrollTop = 0; _scrollBottom = _rows - 1; }
+                else if (!enabled && _primary != null) { _cells = _primary; _primary = null; _x = _y = 0; _scrollTop = 0; _scrollBottom = _rows - 1; }
             }
             else if (mode is 1000 or 1002 or 1003) _mouseTracking = enabled;
             else if (mode == 1006) _sgrMouse = enabled;
@@ -341,9 +410,8 @@ internal sealed class VirtualTerminalScreen
 
     private void EraseLine(int mode)
     {
-        int start = mode == 1 ? 0 : _x;
-        int end = mode == 0 ? _columns : mode == 1 ? _x + 1 : _columns;
-        if (mode == 2) start = 0;
+        int start = mode is 1 or 2 ? 0 : _x;
+        int end = mode == 1 ? Math.Min(_columns, _x + 1) : _columns;
         for (int x = start; x < end; x++) _cells[_y, x] = ' ';
     }
 
@@ -359,29 +427,52 @@ internal sealed class VirtualTerminalScreen
         for (int x = Math.Max(_x, _columns - count); x < _columns; x++) _cells[_y, x] = ' ';
     }
 
+    private void InsertLines(int count)
+    {
+        if (_y < _scrollTop || _y > _scrollBottom) return;
+        for (int i = 0; i < count; i++)
+        {
+            for (int y = _scrollBottom; y > _y; y--)
+                for (int x = 0; x < _columns; x++) _cells[y, x] = _cells[y - 1, x];
+            for (int x = 0; x < _columns; x++) _cells[_y, x] = ' ';
+        }
+    }
+
+    private void DeleteLines(int count)
+    {
+        if (_y < _scrollTop || _y > _scrollBottom) return;
+        for (int i = 0; i < count; i++)
+        {
+            for (int y = _y; y < _scrollBottom; y++)
+                for (int x = 0; x < _columns; x++) _cells[y, x] = _cells[y + 1, x];
+            for (int x = 0; x < _columns; x++) _cells[_scrollBottom, x] = ' ';
+        }
+    }
+
     private void Index()
     {
-        if (_y < _rows - 1) _y++;
-        else ScrollUp();
+        if (_y == _scrollBottom) ScrollUp();
+        else if (_y < _rows - 1) _y++;
     }
     private void ReverseIndex()
     {
-        if (_y > 0) _y--;
-        else ScrollDown();
+        if (_y == _scrollTop) ScrollDown();
+        else if (_y > 0) _y--;
     }
     private void ScrollUp()
     {
-        for (int y = 0; y < _rows - 1; y++) for (int x = 0; x < _columns; x++) _cells[y, x] = _cells[y + 1, x];
-        for (int x = 0; x < _columns; x++) _cells[_rows - 1, x] = ' ';
+        for (int y = _scrollTop; y < _scrollBottom; y++) for (int x = 0; x < _columns; x++) _cells[y, x] = _cells[y + 1, x];
+        for (int x = 0; x < _columns; x++) _cells[_scrollBottom, x] = ' ';
     }
     private void ScrollDown()
     {
-        for (int y = _rows - 1; y > 0; y--) for (int x = 0; x < _columns; x++) _cells[y, x] = _cells[y - 1, x];
-        for (int x = 0; x < _columns; x++) _cells[0, x] = ' ';
+        for (int y = _scrollBottom; y > _scrollTop; y--) for (int x = 0; x < _columns; x++) _cells[y, x] = _cells[y - 1, x];
+        for (int x = 0; x < _columns; x++) _cells[_scrollTop, x] = ' ';
     }
     private void Reset()
     {
         _cells = NewBuffer(); _primary = null; _x = _y = _savedX = _savedY = 0;
-        _mouseTracking = _sgrMouse = _bracketedPaste = _applicationCursorKeys = false;
+        _scrollTop = 0; _scrollBottom = _rows - 1;
+        _decGraphics = _mouseTracking = _sgrMouse = _bracketedPaste = _applicationCursorKeys = false;
     }
 }

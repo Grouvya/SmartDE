@@ -19,6 +19,8 @@ namespace GrouvyaDesktop.Services
             "GrouvyaDesktop");
 
         private static readonly string ConfigPath = Path.Combine(ConfigDir, "config.json");
+        private static readonly string FileManagerStatePath = Path.Combine(ConfigDir, "filemanager_state.json");
+        private static DateTime _lastFmStateWriteUtc = DateTime.MinValue;
         public static string LastKnownGoodBackupPath => ConfigPath + ".bak";
 
         private static readonly JsonSerializerOptions JsonOptions = new()
@@ -43,6 +45,7 @@ namespace GrouvyaDesktop.Services
                     IsReadOnlyDueToNewerVersion = false;
                     if (requiresRewrite)
                         Save();
+                    SyncFileManagerStateOnLoad();
                     return;
                 }
                 catch (Exception ex)
@@ -83,6 +86,7 @@ namespace GrouvyaDesktop.Services
                     IsReadOnlyDueToNewerVersion = true;
                     LastSaveError = "Settings failed to load; original config.json was preserved (use Reset or Import to overwrite).";
                     Current = NormalizeConfig(CreateDefaultConfig());
+                    SyncFileManagerStateOnLoad();
                     return;
                 }
             }
@@ -126,6 +130,8 @@ namespace GrouvyaDesktop.Services
                 {
                     Directory.CreateDirectory(ConfigDir);
                     Current.ConfigSchemaVersion = CurrentConfigSchemaVersion;
+                    // Never clobber File Manager tags/presets/pins saved by another process.
+                    MergeLatestFileManagerStateIfChangedLocked();
                     var json = JsonSerializer.Serialize(Current, JsonOptions);
                     // Atomic swap (19.8.7 sweep): write to a temp file, then move it
                     // over config.json. Save() runs on every settings change, and a
@@ -540,10 +546,16 @@ namespace GrouvyaDesktop.Services
 
             cfg.FileManagerBookmarks ??= new();
             cfg.FileManagerSessionTabs ??= new();
-            cfg.FileManagerTags ??= new();
+            cfg.FileManagerTags = cfg.FileManagerTags == null
+                ? new(StringComparer.OrdinalIgnoreCase)
+                : new Dictionary<string, string>(cfg.FileManagerTags, StringComparer.OrdinalIgnoreCase);
             cfg.FileManagerNetworkPaths ??= new();
-            cfg.FileManagerTabWorkspaces ??= new();
-            cfg.FileManagerSmartSearches ??= new();
+            cfg.FileManagerTabWorkspaces = cfg.FileManagerTabWorkspaces == null
+                ? new(StringComparer.OrdinalIgnoreCase)
+                : new Dictionary<string, List<string>>(cfg.FileManagerTabWorkspaces, StringComparer.OrdinalIgnoreCase);
+            cfg.FileManagerSmartSearches = cfg.FileManagerSmartSearches == null
+                ? new(StringComparer.OrdinalIgnoreCase)
+                : new Dictionary<string, string>(cfg.FileManagerSmartSearches, StringComparer.OrdinalIgnoreCase);
             if (cfg.FileManagerSmartSearches.Count == 0)
             {
                 cfg.FileManagerSmartSearches["Large Files (>100 MB)"] = "size>100mb";
@@ -552,7 +564,9 @@ namespace GrouvyaDesktop.Services
                 cfg.FileManagerSmartSearches["Videos"] = "ext:mp4,mkv,avi,mov,webm";
                 cfg.FileManagerSmartSearches["Docs & PDFs"] = "ext:pdf,doc,docx,txt,md";
             }
-            cfg.FileManagerFolderEmojis ??= new();
+            cfg.FileManagerFolderEmojis = cfg.FileManagerFolderEmojis == null
+                ? new(StringComparer.OrdinalIgnoreCase)
+                : new Dictionary<string, string>(cfg.FileManagerFolderEmojis, StringComparer.OrdinalIgnoreCase);
             cfg.TerminalFontSize = double.IsFinite(cfg.TerminalFontSize) ? Math.Clamp(cfg.TerminalFontSize, 8, 36) : 13;
             cfg.StickyNoteFontSize = double.IsFinite(cfg.StickyNoteFontSize) ? Math.Clamp(cfg.StickyNoteFontSize, 8, 36) : 12.5;
             foreach (var fence in cfg.DesktopFences)
@@ -566,6 +580,115 @@ namespace GrouvyaDesktop.Services
                 if (!double.IsFinite(fence.Height) || fence.Height < 90) fence.Height = 230;
             }
             return cfg;
+        }
+
+        private sealed class FileManagerStateSnapshot
+        {
+            public List<string>? Bookmarks { get; set; }
+            public Dictionary<string, string>? Tags { get; set; }
+            public Dictionary<string, List<string>>? TabWorkspaces { get; set; }
+            public Dictionary<string, string>? SmartSearches { get; set; }
+            public Dictionary<string, string>? FolderEmojis { get; set; }
+            public List<string>? NetworkPaths { get; set; }
+            public List<string>? SessionTabs { get; set; }
+        }
+
+        private static void SyncFileManagerStateOnLoad()
+        {
+            lock (_saveLock)
+            {
+                if (File.Exists(FileManagerStatePath))
+                    MergeLatestFileManagerStateIfChangedLocked(force: true);
+                else
+                    WriteFileManagerStateLocked();
+            }
+        }
+
+        /// <summary>Reloads filemanager_state.json if another Smart DE process updated it.</summary>
+        public static bool ReloadFileManagerStateIfChanged()
+        {
+            lock (_saveLock)
+            {
+                return MergeLatestFileManagerStateIfChangedLocked(force: false);
+            }
+        }
+
+        private static bool MergeLatestFileManagerStateIfChangedLocked(bool force = false)
+        {
+            try
+            {
+                if (!File.Exists(FileManagerStatePath)) return false;
+                var writeUtc = File.GetLastWriteTimeUtc(FileManagerStatePath);
+                if (!force && writeUtc <= _lastFmStateWriteUtc) return false;
+                string json = File.ReadAllText(FileManagerStatePath);
+                var snap = JsonSerializer.Deserialize<FileManagerStateSnapshot>(json, JsonOptions);
+                if (snap == null) return false;
+
+                if (snap.Bookmarks != null) Current.FileManagerBookmarks = snap.Bookmarks;
+                if (snap.Tags != null) Current.FileManagerTags = new Dictionary<string, string>(snap.Tags, StringComparer.OrdinalIgnoreCase);
+                if (snap.TabWorkspaces != null) Current.FileManagerTabWorkspaces = new Dictionary<string, List<string>>(snap.TabWorkspaces, StringComparer.OrdinalIgnoreCase);
+                if (snap.SmartSearches != null && snap.SmartSearches.Count > 0)
+                    Current.FileManagerSmartSearches = new Dictionary<string, string>(snap.SmartSearches, StringComparer.OrdinalIgnoreCase);
+                if (snap.FolderEmojis != null) Current.FileManagerFolderEmojis = new Dictionary<string, string>(snap.FolderEmojis, StringComparer.OrdinalIgnoreCase);
+                if (snap.NetworkPaths != null) Current.FileManagerNetworkPaths = snap.NetworkPaths;
+                if (snap.SessionTabs != null) Current.FileManagerSessionTabs = snap.SessionTabs;
+                _lastFmStateWriteUtc = writeUtc;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                AppLog.Write($"Config: FileManager state reload failed ({ex.GetType().Name}: {ex.Message}).");
+                return false;
+            }
+        }
+
+        private static bool WriteFileManagerStateLocked()
+        {
+            string tmpPath = $"{FileManagerStatePath}.{Guid.NewGuid():N}.tmp";
+            try
+            {
+                Directory.CreateDirectory(ConfigDir);
+                var snap = new FileManagerStateSnapshot
+                {
+                    Bookmarks = Current.FileManagerBookmarks,
+                    Tags = Current.FileManagerTags,
+                    TabWorkspaces = Current.FileManagerTabWorkspaces,
+                    SmartSearches = Current.FileManagerSmartSearches,
+                    FolderEmojis = Current.FileManagerFolderEmojis,
+                    NetworkPaths = Current.FileManagerNetworkPaths,
+                    SessionTabs = Current.FileManagerSessionTabs
+                };
+                string json = JsonSerializer.Serialize(snap, JsonOptions);
+                File.WriteAllText(tmpPath, json);
+                File.Move(tmpPath, FileManagerStatePath, overwrite: true);
+                _lastFmStateWriteUtc = File.GetLastWriteTimeUtc(FileManagerStatePath);
+                LastSaveError = null;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                LastSaveError = ex.Message;
+                AppLog.Write($"Config: FileManager state save failed ({ex.GetType().Name}: {ex.Message}).");
+                return false;
+            }
+            finally
+            {
+                try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch { }
+            }
+        }
+
+        /// <summary>Atomically persists File Manager tags, presets, bookmarks, emojis, and smart searches
+        /// to a dedicated file so standalone File Manager and shell processes never overwrite each other.</summary>
+        public static bool SaveFileManagerState()
+        {
+            lock (_saveLock)
+            {
+                bool fmOk = WriteFileManagerStateLocked();
+                // Mirror into config.json when writable so legacy readers/exports stay in sync.
+                if (!IsReadOnlyDueToNewerVersion)
+                    Save();
+                return fmOk;
+            }
         }
 
         private static DesktopConfig CreateDefaultConfig()

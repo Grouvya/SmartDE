@@ -544,10 +544,6 @@
                             <TextBlock Text="Reset" VerticalAlignment="Center"/>
                         </StackPanel>
                     </Button>
-                    <Image Source="pack://application:,,,/Assets/FileManager/fm-palette.png" Width="12" Height="12" Margin="2,0,3,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
-                    <TextBlock x:Name="LblTermScheme" Text="Scheme:" FontSize="13.75" VerticalAlignment="Center" Margin="0,0,4,0"/>
-                    <ComboBox x:Name="CmbTermScheme" Width="116" Padding="5,2" Margin="0,0,6,0"
-                              SelectionChanged="CmbTermScheme_SelectionChanged" ToolTip="Terminal Colour Scheme"/>
                     <Image Source="pack://application:,,,/Assets/FileManager/fm-droplet.png" Width="12" Height="12" Margin="2,0,3,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
                     <TextBlock x:Name="LblTermOpacity" Text="Opacity:" FontSize="13.75" VerticalAlignment="Center" Margin="0,0,4,0"/>
                     <Slider x:Name="SldTermOpacity" Width="72" Minimum="55" Maximum="100" VerticalAlignment="Center"

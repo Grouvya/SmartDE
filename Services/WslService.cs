@@ -1192,7 +1192,7 @@ for d in dirs:
             }
         }
 
-        public const string ConnectorVersion = "19.9.96";
+        public const string ConnectorVersion = "19.9.221";
 
         private static (bool Exited, string? Version) ProbeInstalledConnectorVersion(string distro)
         {
@@ -1309,28 +1309,46 @@ for d in dirs:
 
                 var (_, debWsl) = debWin != null ? WindowsPathToWsl(debWin) : (null, "");
                 var (_, rpmWsl) = rpmWin != null ? WindowsPathToWsl(rpmWin) : (null, "");
-                string safeDeb = EscapePosixSingleQuoted(debWsl);
-                string safeRpm = EscapePosixSingleQuoted(rpmWsl);
 
-                string installCmd =
-                    $"if command -v dpkg >/dev/null 2>&1; then " +
-                    $"i=0; while :; do " +
-                    $"dpkg_out=$(dpkg -i '{safeDeb}' 2>&1); dpkg_rc=$?; " +
-                    $"if [ $dpkg_rc -eq 0 ]; then echo \"$dpkg_out\"; exit 0; fi; " +
-                    $"case \"$dpkg_out\" in " +
-                    $"*'/var/lib/dpkg/lock-frontend'*|*'dpkg frontend lock'*) " +
-                    $"i=$((i+1)); if [ $i -lt 30 ]; then sleep 4; continue; fi; " +
-                    $"echo \"$dpkg_out\" >&2; exit $dpkg_rc ;; " +
-                    $"*) echo \"$dpkg_out\" >&2; " +
-                    $"apt-get -o DPkg::Lock::Timeout=15 update && apt-get -o DPkg::Lock::Timeout=15 install -f -y; exit $? ;; " +
-                    $"esac; done; " +
-                    $"elif command -v rpm >/dev/null 2>&1; then " +
-                    $"rpm -Uvh --force '{safeRpm}' || (command -v dnf >/dev/null 2>&1 && dnf install -y '{safeRpm}'); " +
-                    $"else echo 'Unsupported package manager'; exit 2; fi";
+                // Pass the script over stdin (sh -s) with paths as $1/$2 to avoid wsl.exe
+                // re-quoting spaces, parentheses, and case patterns in dash/sh -c.
+                const string installScript =
+                    "deb=\"$1\"\n" +
+                    "rpm=\"$2\"\n" +
+                    "if command -v dpkg >/dev/null 2>&1; then\n" +
+                    "  i=0\n" +
+                    "  while :; do\n" +
+                    "    dpkg_out=$(dpkg -i \"$deb\" 2>&1)\n" +
+                    "    dpkg_rc=$?\n" +
+                    "    if [ \"$dpkg_rc\" -eq 0 ]; then\n" +
+                    "      printf '%s\\n' \"$dpkg_out\"\n" +
+                    "      exit 0\n" +
+                    "    fi\n" +
+                    "    if printf '%s\\n' \"$dpkg_out\" | grep -qE '/var/lib/dpkg/lock-frontend|dpkg frontend lock'; then\n" +
+                    "      i=$((i+1))\n" +
+                    "      if [ \"$i\" -lt 30 ]; then\n" +
+                    "        sleep 4\n" +
+                    "        continue\n" +
+                    "      fi\n" +
+                    "      printf '%s\\n' \"$dpkg_out\" >&2\n" +
+                    "      exit \"$dpkg_rc\"\n" +
+                    "    fi\n" +
+                    "    printf '%s\\n' \"$dpkg_out\" >&2\n" +
+                    "    apt-get -o DPkg::Lock::Timeout=15 update && apt-get -o DPkg::Lock::Timeout=15 install -f -y\n" +
+                    "    exit $?\n" +
+                    "  done\n" +
+                    "elif command -v rpm >/dev/null 2>&1; then\n" +
+                    "  rpm -Uvh --force \"$rpm\" || (command -v dnf >/dev/null 2>&1 && dnf install -y \"$rpm\")\n" +
+                    "else\n" +
+                    "  echo 'Unsupported package manager' >&2\n" +
+                    "  exit 2\n" +
+                    "fi\n" +
+                    "#";
 
                 var psi = new ProcessStartInfo
                 {
                     FileName = GetWslExePath(),
+                    RedirectStandardInput = true,
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,
                     UseShellExecute = false,
@@ -1342,13 +1360,15 @@ for d in dirs:
                 psi.ArgumentList.Add("root");
                 psi.ArgumentList.Add("--");
                 psi.ArgumentList.Add("sh");
-                psi.ArgumentList.Add("-c");
-                psi.ArgumentList.Add(installCmd);
+                psi.ArgumentList.Add("-s");
+                psi.ArgumentList.Add("--");
+                psi.ArgumentList.Add(debWsl);
+                psi.ArgumentList.Add(rpmWsl);
                 // A running distro may still be completing first-boot apt setup, which
                 // can legitimately hold dpkg's lock for over a minute. Wait up to two
                 // minutes for that owner instead of removing lock files or giving up
                 // before a normal package transaction has time to finish.
-                var (exited, exitCode, stdout, stderr) = RunProcessCapture(psi, 120000);
+                var (exited, exitCode, stdout, stderr) = RunProcessCapture(psi, 120000, installScript);
 
                 bool connectorPresent = exited && exitCode == 0 && IsConnectorInstalled(distro);
                 if (connectorPresent)
@@ -1406,9 +1426,14 @@ for d in dirs:
                     psiRoot.ArgumentList.Add("--");
                     psiRoot.ArgumentList.Add("smartde-wsl-connector");
                     psiRoot.ArgumentList.Add("force-default");
-                    RunProcessCapture(psiRoot, 5000);
+                    psiRoot.RedirectStandardOutput = true;
+                    psiRoot.RedirectStandardError = true;
+                    var (exited, exitCode, _, stderr) = RunProcessCapture(psiRoot, 5000);
 
-                    AppLog.Write($"WslConnector: forced SmartDE as default desktop environment in '{d}' (root).");
+                    if (exited && exitCode == 0)
+                        AppLog.Write($"WslConnector: forced SmartDE as default desktop environment in '{d}' (root).");
+                    else
+                        AppLog.Write($"WslConnector: force-default failed in '{d}' (exited={exited}, exit={exitCode}): {stderr.Trim()}");
                 }
             }
             catch (Exception ex)
@@ -1707,6 +1732,9 @@ for d in dirs:
                     var psi = new ProcessStartInfo
                     {
                         FileName = GetWslExePath(),
+                        RedirectStandardInput = true,
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
                         UseShellExecute = false,
                         CreateNoWindow = true
                     };
@@ -1716,9 +1744,18 @@ for d in dirs:
                     psi.ArgumentList.Add("root");
                     psi.ArgumentList.Add("--");
                     psi.ArgumentList.Add("sh");
-                    psi.ArgumentList.Add("-c");
+                    psi.ArgumentList.Add("-s");
+                    psi.ArgumentList.Add("--");
                     string enabled = systemdEnabled ? "true" : "false";
-                    string awkScript = """
+                    psi.ArgumentList.Add(enabled);
+                    const string script = """
+                        set -e
+                        value="$1"
+                        cfg=/etc/wsl.conf
+                        touch "$cfg"
+                        tmp=$(mktemp /etc/wsl.conf.smartde.XXXXXX)
+                        trap 'rm -f "$tmp"' EXIT
+                        awk -v value="$value" '
                         BEGIN { inBoot=0; seen=0 }
                         {
                             line=$0
@@ -1736,12 +1773,12 @@ for d in dirs:
                             if (inBoot && !seen) { print "systemd=" value; seen=1 }
                             if (!seen) { print ""; print "[boot]"; print "systemd=" value }
                         }
+                        ' "$cfg" > "$tmp"
+                        chmod 644 "$tmp"
+                        mv "$tmp" "$cfg"
+                        #
                         """;
-                    string script =
-                        "set -e; cfg=/etc/wsl.conf; touch \"$cfg\"; tmp=$(mktemp /etc/wsl.conf.smartde.XXXXXX); " +
-                        "trap 'rm -f \"$tmp\"' EXIT; awk -v value=" + enabled + " '" + awkScript + "' \"$cfg\" > \"$tmp\"; chmod 644 \"$tmp\"; mv \"$tmp\" \"$cfg\"";
-                    psi.ArgumentList.Add(script);
-                    var (exited, exitCode, _, stderr) = RunProcessCapture(psi, 15000);
+                    var (exited, exitCode, _, stderr) = RunProcessCapture(psi, 15000, script.Replace("\r\n", "\n"));
                     if (!exited || exitCode != 0)
                         return (false, $"Saved global .wslconfig, but failed to update /etc/wsl.conf in {distroForSystemd}: {stderr.Trim()}");
                 }
@@ -2681,6 +2718,123 @@ for d in dirs:
                 lock (_themeSyncStateLock) retry = _themeSyncPending;
                 if (retry) _ = System.Threading.Tasks.Task.Run(() => SyncThemeToWsl(null));
             }
+        }
+
+        /// <summary>Executes a smartde-wsl-connector subcommand using ArgumentList (no shell injection).</summary>
+        public static (bool Ok, string Output, string Error) RunConnectorCommand(string distro, int timeoutMs = 8000, params string[] args)
+        {
+            if (string.IsNullOrWhiteSpace(distro) || args == null || args.Length == 0)
+                return (false, "", "Invalid distro or arguments.");
+            try
+            {
+                var psi = new ProcessStartInfo
+                {
+                    FileName = GetWslExePath(),
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                };
+                psi.ArgumentList.Add("-d");
+                psi.ArgumentList.Add(distro);
+                psi.ArgumentList.Add("--");
+                psi.ArgumentList.Add("smartde-wsl-connector");
+                foreach (var arg in args)
+                    psi.ArgumentList.Add(arg);
+                var (exited, exitCode, stdout, stderr) = RunProcessCapture(psi, timeoutMs);
+                return (exited && exitCode == 0, stdout ?? "", stderr ?? "");
+            }
+            catch (Exception ex)
+            {
+                return (false, "", ex.Message);
+            }
+        }
+
+        public const string BundledConnectorVersion = ConnectorVersion;
+
+        public static string GetConnectorVersion(string distro)
+        {
+            var (ok, output, _) = RunConnectorCommand(distro, 3500, "--version");
+            return ok ? output.Trim() : "";
+        }
+
+        public static bool IsConnectorOutdated(string distro)
+        {
+            string installed = GetConnectorVersion(distro);
+            if (string.IsNullOrWhiteSpace(installed)) return false;
+            if (Version.TryParse(installed, out var iv) && Version.TryParse(BundledConnectorVersion, out var bv))
+                return iv < bv;
+            return !installed.Equals(BundledConnectorVersion, StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static (bool Ok, string Json, string Error) GetConnectorDoctorJson(string distro)
+            => RunConnectorCommand(distro, 6000, "doctor");
+
+        public static (bool Ok, string Json, string Error) GetConnectorMetricsJson(string distro)
+            => RunConnectorCommand(distro, 4000, "metrics");
+
+        public static (bool Ok, string Json, string Error) GetConnectorPortsJson(string distro)
+            => RunConnectorCommand(distro, 5000, "ports");
+
+        public static (bool Ok, string Json, string Error) GetConnectorServicesJson(string distro)
+            => RunConnectorCommand(distro, 5000, "services");
+
+        public static (bool Ok, string Output, string Error) ControlConnectorService(string distro, string action, string unit)
+            => RunConnectorCommand(distro, 10000, "service-ctl", action, unit);
+
+        public static (bool Ok, string Json, string Error) GetConnectorEnvCheckJson(string distro)
+            => RunConnectorCommand(distro, 8000, "env-check");
+
+        public static (bool Ok, string Json, string Error) GetConnectorUpdatesJson(string distro)
+            => RunConnectorCommand(distro, 15000, "updates");
+
+        public static (bool Ok, string Json, string Error) RunConnectorClean(string distro, bool dryRun = true)
+            => dryRun
+                ? RunConnectorCommand(distro, 8000, "clean", "--dry-run")
+                : RunConnectorCommand(distro, 30000, "clean");
+
+        public static (bool Ok, string Json, string Error) GetConnectorGpuInfoJson(string distro)
+            => RunConnectorCommand(distro, 6000, "gpu-info");
+
+        public static (bool Ok, string Json, string Error) GetConnectorBackupInfoJson(string distro)
+            => RunConnectorCommand(distro, 8000, "backup-info");
+
+        public static (bool Ok, string Json, string Error) GetConnectorLogsJson(string distro, string unit = "", int lines = 50)
+            => string.IsNullOrWhiteSpace(unit)
+                ? RunConnectorCommand(distro, 6000, "logs", "", Math.Clamp(lines, 1, 500).ToString())
+                : RunConnectorCommand(distro, 6000, "logs", unit, Math.Clamp(lines, 1, 500).ToString());
+
+        public static (bool Ok, string Json, string Error) ResolveConnectorIconJson(string distro, string iconName)
+            => RunConnectorCommand(distro, 5000, "resolve-icon", iconName);
+
+        public static (bool Ok, string Json, string Error) GetConnectorExposeJson(string distro, int port)
+            => RunConnectorCommand(distro, 5000, "expose", Math.Clamp(port, 1, 65535).ToString());
+
+        public static (bool Ok, string Json, string Error) GetConnectorAudioJson(string distro)
+            => RunConnectorCommand(distro, 4000, "audio", "status");
+
+        public static (bool Ok, string Output, string Error) SetConnectorAudioVolume(string distro, int percent)
+            => RunConnectorCommand(distro, 4000, "audio", "set-volume", Math.Clamp(percent, 0, 150).ToString());
+
+        public static (bool Ok, string Output, string Error) ToggleConnectorAudioMute(string distro)
+            => RunConnectorCommand(distro, 4000, "audio", "mute");
+
+        public static (bool Ok, string Output, string Error) SyncFontsToWsl(string distro, int dpi, string bodyFont = "Segoe UI", string monoFont = "Cascadia Code")
+            => RunConnectorCommand(distro, 6000, "sync-fonts", Math.Clamp(dpi, 72, 384).ToString(), bodyFont, monoFont);
+
+        public static (bool Ok, string Output, string Error) SyncGitToWsl(string distro, string name = "", string email = "")
+            => RunConnectorCommand(distro, 6000, "sync-git", name, email);
+
+        public static (bool Ok, string Output, string Error) InstallConnectorHandlers(string distro)
+            => RunConnectorCommand(distro, 6000, "install-handlers");
+
+        /// <summary>Queries the connector's local command endpoint (falling back cleanly to
+        /// direct invocation when the Unix socket daemon is not running).</summary>
+        public static (bool Ok, string Json, string Error) QueryConnectorFast(string distro, string command)
+        {
+            if (string.IsNullOrWhiteSpace(distro) || string.IsNullOrWhiteSpace(command))
+                return (false, "", "Invalid distro or command.");
+            return RunConnectorCommand(distro, 4500, command);
         }
     }
 }

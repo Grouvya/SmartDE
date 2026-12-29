@@ -316,7 +316,7 @@ namespace GrouvyaDesktop.Views
                 cfg.FileManagerViewMode = _isGridView ? "Grid" : "Details";
                 cfg.FileManagerSortMode = _sortMode;
                 cfg.FileManagerGridIconSize = (int)Math.Round(_gridIconSize);
-                ConfigService.Save();
+                ConfigService.SaveFileManagerState();
             }
             catch { }
         }
@@ -425,7 +425,9 @@ namespace GrouvyaDesktop.Views
             while (current != null)
             {
                 if (current is T match) return match;
-                current = VisualTreeHelper.GetParent(current);
+                current = current is Visual or System.Windows.Media.Media3D.Visual3D
+                    ? VisualTreeHelper.GetParent(current)
+                    : LogicalTreeHelper.GetParent(current);
             }
             return null;
         }
@@ -1036,7 +1038,8 @@ namespace GrouvyaDesktop.Views
             }
             BtnBookmark.IsEnabled = true;
             var cfg = ConfigService.Current;
-            bool pinned = cfg.FileManagerBookmarks.Any(b => string.Equals(b, path, StringComparison.OrdinalIgnoreCase));
+            string normPath = NormalizeBookmarkPath(path);
+            bool pinned = cfg.FileManagerBookmarks.Any(b => string.Equals(NormalizeBookmarkPath(b), normPath, StringComparison.OrdinalIgnoreCase));
             IconBookmark.Source = LoadFmIcon(pinned ? "fm-star.png" : "fm-star-outline.png");
         }
 
@@ -1099,6 +1102,7 @@ namespace GrouvyaDesktop.Views
 
         private void BuildSidebar()
         {
+            ConfigService.ReloadFileManagerStateIfChanged();
             QuickAccessPanel.Children.Clear();
             AddSidebarLink("Home", Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), iconFile: "fm-home.png");
             AddSidebarLink("Desktop", Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), iconFile: "fm-desktop.png");
@@ -1153,6 +1157,7 @@ namespace GrouvyaDesktop.Views
                 btn.ContextMenu = bmMenu;
                 BookmarksPanel.Children.Add(btn);
             }
+            BookmarksHeader.Visibility = BookmarksPanel.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
             DrivesPanel.Children.Clear();
             AddSidebarLink("This PC", ThisPcPath, DrivesPanel, "fm-pc.png");
@@ -2601,14 +2606,27 @@ namespace GrouvyaDesktop.Views
             }
         }
 
+        private static string NormalizeBookmarkPath(string path)
+        {
+            string trimmed = path.Trim();
+            if (trimmed.Length == 2 && char.IsLetter(trimmed[0]) && trimmed[1] == ':')
+                return trimmed + "\\";
+            if (trimmed.Length == 3 && char.IsLetter(trimmed[0]) && trimmed[1] == ':' && trimmed[2] == '\\')
+                return trimmed;
+            return trimmed.TrimEnd('\\');
+        }
+
         private void TogglePinFolder(string folderPath)
         {
             if (string.IsNullOrWhiteSpace(folderPath) || folderPath is ThisPcPath or RecycleBinPath) return;
+            folderPath = NormalizeBookmarkPath(folderPath);
+            ConfigService.ReloadFileManagerStateIfChanged();
             var cfg = ConfigService.Current;
-            int idx = cfg.FileManagerBookmarks.FindIndex(b => string.Equals(b, folderPath, StringComparison.OrdinalIgnoreCase));
+            int idx = cfg.FileManagerBookmarks.FindIndex(b => string.Equals(NormalizeBookmarkPath(b), folderPath, StringComparison.OrdinalIgnoreCase));
             if (idx >= 0) cfg.FileManagerBookmarks.RemoveAt(idx);
             else cfg.FileManagerBookmarks.Add(folderPath);
-            ConfigService.Save();
+            if (!ConfigService.SaveFileManagerState())
+                NotificationService.AddToast("Quick Access", "Could not save pin", ConfigService.LastSaveError ?? "Write failed.");
             UpdateBookmarkStar();
             BuildSidebar();
         }
@@ -4926,10 +4944,12 @@ namespace GrouvyaDesktop.Views
         private void SetFolderEmoji(FileItemEntry entry, string? emoji)
         {
             if (!entry.IsDirectory || entry.IsDrive || entry.IsRecycleItem || entry.IsZipEntry) return;
+            ConfigService.ReloadFileManagerStateIfChanged();
             var map = ConfigService.Current.FileManagerFolderEmojis;
             if (string.IsNullOrEmpty(emoji)) map.Remove(entry.FullPath);
             else map[entry.FullPath] = emoji;
-            ConfigService.Save();
+            if (!ConfigService.SaveFileManagerState())
+                NotificationService.AddToast("Folder Icon", "Could not save emoji", ConfigService.LastSaveError ?? "Write failed.");
             ApplyTagDisplay(entry);
         }
 
@@ -4939,8 +4959,10 @@ namespace GrouvyaDesktop.Views
             if (string.IsNullOrWhiteSpace(name)) return;
             string? rule = PromptText("Smart Filter Rule", "Rule (e.g. ext:mp3,wav,flac | size>50mb | days<=3):", "ext:mp3,wav,flac");
             if (string.IsNullOrWhiteSpace(rule)) return;
+            ConfigService.ReloadFileManagerStateIfChanged();
             ConfigService.Current.FileManagerSmartSearches[name.Trim()] = rule.Trim();
-            ConfigService.Save();
+            if (!ConfigService.SaveFileManagerState())
+                NotificationService.AddToast("Smart Filter", "Could not save filter", ConfigService.LastSaveError ?? "Write failed.");
             BuildSidebar();
             NavigateTo(SmartPrefix + name.Trim());
         }
@@ -5230,34 +5252,43 @@ namespace GrouvyaDesktop.Views
         private void SetItemTag(FileItemEntry entry, string? tag)
         {
             if (entry.IsDrive || entry.IsRecycleItem || entry.IsZipEntry) return;
+            ConfigService.ReloadFileManagerStateIfChanged();
             var tags = ConfigService.Current.FileManagerTags;
             if (string.IsNullOrEmpty(tag)) tags.Remove(entry.FullPath);
             else tags[entry.FullPath] = tag;
-            ConfigService.Save();
+            if (!ConfigService.SaveFileManagerState())
+                NotificationService.AddToast("Tags", "Could not save tag", ConfigService.LastSaveError ?? "Write failed.");
             ApplyTagDisplay(entry);
             BuildSidebar();
         }
 
         private void LoadTaggedEntries(string tagName)
         {
+            ConfigService.ReloadFileManagerStateIfChanged();
             foreach (var kv in ConfigService.Current.FileManagerTags)
             {
                 if (!string.Equals(kv.Value, tagName, StringComparison.OrdinalIgnoreCase)) continue;
                 string p = kv.Key;
-                bool isDir = Directory.Exists(p);
-                if (!isDir && !File.Exists(p)) continue;
-                _allEntries.Add(new FileItemEntry
+                try
                 {
-                    Name = Path.GetFileName(p.TrimEnd('\\')),
-                    FullPath = p,
-                    IsDirectory = isDir,
-                    SizeBytes = isDir ? 0 : new FileInfo(p).Length,
-                    SizeText = isDir ? "" : FormatSize(new FileInfo(p).Length),
-                    TypeText = isDir ? "Tagged Folder" : "Tagged File",
-                    DateModifiedText = (isDir ? Directory.GetLastWriteTime(p) : File.GetLastWriteTime(p)).ToString("yyyy-MM-dd HH:mm"),
-                    IconSize = _gridIconSize,
-                    Icon = GetFastIcon(p, isDir)
-                });
+                    bool isDir = Directory.Exists(p);
+                    if (!isDir && !File.Exists(p)) continue;
+                    long size = isDir ? 0 : new FileInfo(p).Length;
+                    DateTime modified = isDir ? Directory.GetLastWriteTime(p) : File.GetLastWriteTime(p);
+                    _allEntries.Add(new FileItemEntry
+                    {
+                        Name = Path.GetFileName(p.TrimEnd('\\')),
+                        FullPath = p,
+                        IsDirectory = isDir,
+                        SizeBytes = size,
+                        SizeText = isDir ? "" : FormatSize(size),
+                        TypeText = isDir ? "Tagged Folder" : "Tagged File",
+                        DateModifiedText = modified.ToString("yyyy-MM-dd HH:mm"),
+                        IconSize = _gridIconSize,
+                        Icon = GetFastIcon(p, isDir)
+                    });
+                }
+                catch { }
             }
         }
 
@@ -5414,8 +5445,9 @@ namespace GrouvyaDesktop.Views
             unc = unc.Trim();
             if (!ConfigService.Current.FileManagerNetworkPaths.Contains(unc, StringComparer.OrdinalIgnoreCase))
             {
+                ConfigService.ReloadFileManagerStateIfChanged();
                 ConfigService.Current.FileManagerNetworkPaths.Add(unc);
-                ConfigService.Save();
+                ConfigService.SaveFileManagerState();
                 BuildSidebar();
             }
             if (Directory.Exists(unc)) NavigateTo(unc);
@@ -5791,14 +5823,18 @@ namespace GrouvyaDesktop.Views
 
         private void BtnTabPresets_Click(object sender, RoutedEventArgs e)
         {
+            ConfigService.ReloadFileManagerStateIfChanged();
             var menu = new ContextMenu();
             menu.Items.Add(MakeMenuItem("Save Current Tabs as Preset...", (_, _) =>
             {
                 string? name = PromptText("Save Tab Preset", "Preset name:", "Workspace");
                 if (string.IsNullOrWhiteSpace(name)) return;
+                ConfigService.ReloadFileManagerStateIfChanged();
                 ConfigService.Current.FileManagerTabWorkspaces[name.Trim()] = _tabs.Select(t => t.CurrentPath).ToList();
-                ConfigService.Save();
-                NotificationService.AddToast("Tab Presets", "Saved", $"Saved {_tabs.Count} tab(s) as \"{name.Trim()}\".");
+                if (ConfigService.SaveFileManagerState())
+                    NotificationService.AddToast("Tab Presets", "Saved", $"Saved {_tabs.Count} tab(s) as \"{name.Trim()}\".");
+                else
+                    NotificationService.AddToast("Tab Presets", "Could not save preset", ConfigService.LastSaveError ?? "Write failed.");
             }, "fm-bookmark.png"));
 
             var presets = ConfigService.Current.FileManagerTabWorkspaces;
@@ -5814,6 +5850,7 @@ namespace GrouvyaDesktop.Views
                         if (paths.Count == 0) return;
                         _tabs.Clear();
                         foreach (var p in paths) AddNewTab(ResolveInitialPath(p), selectAfter: false);
+                        if (_tabs.Count == 0) AddNewTab(ThisPcPath, selectAfter: false);
                         _activeTabIndex = 0;
                         LoadDirectory(CurrentTab.CurrentPath);
                         RenderTabs();
@@ -5826,8 +5863,10 @@ namespace GrouvyaDesktop.Views
                     string k = key;
                     delMenu.Items.Add(MakeMenuItem(k, (_, _) =>
                     {
+                        ConfigService.ReloadFileManagerStateIfChanged();
                         ConfigService.Current.FileManagerTabWorkspaces.Remove(k);
-                        ConfigService.Save();
+                        if (!ConfigService.SaveFileManagerState())
+                            NotificationService.AddToast("Tab Presets", "Could not delete preset", ConfigService.LastSaveError ?? "Write failed.");
                     }, "fm-trash.png"));
                 }
                 menu.Items.Add(new Separator());
