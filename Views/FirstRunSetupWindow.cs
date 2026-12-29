@@ -85,7 +85,7 @@ namespace GrouvyaDesktop.Views
             var titleTb = new TextBlock
             {
                 Text = "Start Smart DE with Windows?",
-                FontSize = 22,
+                FontSize = 27.5,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = ThemeEngine.TextBrush,
                 VerticalAlignment = VerticalAlignment.Center
@@ -95,7 +95,7 @@ namespace GrouvyaDesktop.Views
             var descTb = new TextBlock
             {
                 Text = "You can change startup and desktop integration later in Settings.",
-                FontSize = 13.5,
+                FontSize = 16.875,
                 Foreground = ThemeEngine.TextSecondaryBrush,
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 0, 0, 22)
@@ -163,7 +163,7 @@ namespace GrouvyaDesktop.Views
                 var labelTb = new TextBlock
                 {
                     Text = capName,
-                    FontSize = 14,
+                    FontSize = 17.5,
                     FontWeight = FontWeights.SemiBold,
                     HorizontalAlignment = HorizontalAlignment.Center,
                     Margin = new Thickness(0, 10, 0, 0),
@@ -235,15 +235,17 @@ namespace GrouvyaDesktop.Views
                 {
                     try
                     {
-                        ServiceManager.WriteSharedConfig();
                         if (ServiceManager.IsAdministrator())
                         {
                             var r = ServiceManager.Install();
                             if (r.Ok)
                             {
-                                ServiceManager.Start();
-                                NotificationService.AddToast("Smart DE", "Start with Windows is ON",
-                                    "The Smart DE service was installed — Smart DE will start automatically when you sign in.");
+                                var started = ServiceManager.Start();
+                                NotificationService.AddToast("Smart DE",
+                                    started.Ok ? "Start with Windows is ON" : "Startup service did not start",
+                                    started.Ok
+                                        ? "The Smart DE service was installed and started."
+                                        : started.Error);
                             }
                             else
                             {
@@ -255,8 +257,21 @@ namespace GrouvyaDesktop.Views
                         }
                         else if (ServiceManager.RunElevatedMode("--install-service"))
                         {
-                            NotificationService.AddToast("Smart DE", "Approve the UAC prompt",
-                                "An elevated copy of Smart DE is installing the autostart service.");
+                            bool running = false;
+                            for (int i = 0; i < 15; i++)
+                            {
+                                if (ServiceManager.GetState() == SmartDeServiceState.Running)
+                                {
+                                    running = true;
+                                    break;
+                                }
+                                System.Threading.Thread.Sleep(1000);
+                            }
+                            NotificationService.AddToast("Smart DE",
+                                running ? "Start with Windows is ON" : "Startup service did not start",
+                                running
+                                    ? "The Smart DE service was installed and started."
+                                    : "The elevated install did not bring the watchdog service online. Review the service log or try again in Settings.");
                         }
                         else
                         {

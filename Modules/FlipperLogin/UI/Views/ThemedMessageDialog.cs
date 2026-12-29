@@ -75,14 +75,14 @@ namespace FlipperLogin.App.Views
             {
                 Text = "FLIPPER LOGIN",
                 FontFamily = new FontFamily("IBM Plex Mono, Cascadia Mono, Consolas"),
-                FontSize = 11,
+                FontSize = 13.75,
                 Foreground = sec,
                 VerticalAlignment = VerticalAlignment.Center
             });
             var closeGlyph = new TextBlock
             {
                 Text = "×",
-                FontSize = 18,
+                FontSize = 22.5,
                 Foreground = sec,
                 HorizontalAlignment = HorizontalAlignment.Right,
                 Cursor = Cursors.Hand
@@ -99,7 +99,7 @@ namespace FlipperLogin.App.Views
             content.Children.Add(new TextBlock
             {
                 Text = string.IsNullOrWhiteSpace(title) ? "Flipper Login" : title,
-                FontSize = 18,
+                FontSize = 22.5,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = isDanger ? danger : fg,
                 TextWrapping = TextWrapping.Wrap,
@@ -113,8 +113,8 @@ namespace FlipperLogin.App.Views
                 Content = new TextBlock
                 {
                     Text = message ?? "",
-                    FontSize = 13,
-                    LineHeight = 19,
+                    FontSize = 16.25,
+                    LineHeight = 23.75,
                     Foreground = sec,
                     TextWrapping = TextWrapping.Wrap
                 }
@@ -147,7 +147,7 @@ namespace FlipperLogin.App.Views
                     MinWidth = 100,
                     Padding = new Thickness(16, 7, 16, 7),
                     Margin = new Thickness(i == 0 ? 0 : 8, 0, 0, 0),
-                    FontSize = 13,
+                    FontSize = 16.25,
                     FontWeight = primary ? FontWeights.SemiBold : FontWeights.Normal,
                     Cursor = Cursors.Hand,
                     Background = primary ? (isDanger ? danger : accent) : surf,

@@ -1,4 +1,4 @@
-﻿<Window x:Class="GrouvyaDesktop.Views.TopBarWindow"
+<Window x:Class="GrouvyaDesktop.Views.TopBarWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         WindowStyle="None"
@@ -62,7 +62,7 @@
                         Padding="6,3" Margin="0,0,3,0" Cursor="Hand" BorderThickness="0">
                     <StackPanel Orientation="Horizontal">
                         <Image x:Name="ImgTopMenu" Width="16" Height="16" VerticalAlignment="Center" Margin="0,0,5,0"/>
-                        <TextBlock Text="Smart DE" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center"/>
+                        <TextBlock Text="Smart DE" FontWeight="SemiBold" FontSize="15" VerticalAlignment="Center"/>
                     </StackPanel>
                 </Button>
 
@@ -80,7 +80,10 @@
                             <Image Source="pack://application:,,,/Assets/FileManager/fm-arrow-left.png" Width="11" Height="11" RenderOptions.BitmapScalingMode="HighQuality"/>
                         </Button>
                         <Button x:Name="BtnWsLabel" Click="BtnTaskView_Click" Padding="5,2" BorderThickness="0" ToolTip="Task View / Workspaces" Cursor="Hand">
-                            <TextBlock x:Name="TxtWorkspace" Text="WS 1" FontSize="11.5" FontWeight="SemiBold"/>
+                            <StackPanel Orientation="Horizontal">
+                                <Image Source="pack://application:,,,/Assets/FileManager/fm-workspaces.png" Width="12" Height="12" Margin="0,0,4,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                <TextBlock x:Name="TxtWorkspace" Text="WS 1" FontSize="14.375" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            </StackPanel>
                         </Button>
                         <Button x:Name="BtnWsNext" Click="BtnWsNext_Click"
                                 Padding="5,2" BorderThickness="0" ToolTip="Next Workspace" Cursor="Hand">
@@ -90,7 +93,7 @@
                                 Padding="5,2" BorderThickness="0" ToolTip="New Workspace" Cursor="Hand">
                             <Image Source="pack://application:,,,/Assets/FileManager/fm-plus.png" Width="11" Height="11" RenderOptions.BitmapScalingMode="HighQuality"/>
                         </Button>
-                        <Button x:Name="BtnWsTile" Click="BtnWsTile_Click" FontSize="10" FontWeight="SemiBold"
+                        <Button x:Name="BtnWsTile" Click="BtnWsTile_Click" FontSize="12.5" FontWeight="SemiBold"
                                 Padding="5,2" BorderThickness="0" ToolTip="Toggle Master-Stack Auto-Tiling (Alt+T)" Cursor="Hand">
                             <StackPanel Orientation="Horizontal">
                                 <Image Source="pack://application:,,,/Assets/FileManager/fm-tile.png" Width="11" Height="11" Margin="0,0,4,0" RenderOptions.BitmapScalingMode="HighQuality"/>
@@ -115,7 +118,7 @@
                             <StackPanel Orientation="Horizontal">
                                 <Image x:Name="ImgActiveApp" Width="15" Height="15" Margin="0,0,5,0" Visibility="Collapsed"/>
                                 <Image x:Name="TxtActiveIconFallback" Source="pack://application:,,,/Assets/FileManager/fm-windows.png" Width="13" Height="13" VerticalAlignment="Center" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
-                                <TextBlock x:Name="TxtActiveWindow" Text="Desktop" FontSize="11.5" MaxWidth="95" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="TxtActiveWindow" Text="Desktop" FontSize="14.375" MaxWidth="95" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Button>
                         <Button x:Name="BtnCloseActiveApp" Click="BtnCloseActiveApp_Click" ToolTip="Close Active App"
@@ -140,7 +143,7 @@
                                 Padding="5,3" Margin="0,0,1,0" Cursor="Hand" BorderThickness="0">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <Image Source="pack://application:,,,/Assets/FileManager/fm-cpu.png" Width="13" Height="13" Margin="0,0,5,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
-                                <TextBlock x:Name="TxtMiniStats" Text="CPU 0%  RAM 0%" FontFamily="{StaticResource MonoFont}" FontSize="11" MaxWidth="190" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="TxtMiniStats" Text="CPU 0%  RAM 0%" FontFamily="{StaticResource MonoFont}" FontSize="13.75" MaxWidth="190" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Button>
                         <Button x:Name="BtnTaskManager" Click="BtnTaskManager_Click" ToolTip="Open Windows Task Manager"
@@ -169,12 +172,12 @@
                     <StackPanel Orientation="Horizontal">
                         <Border x:Name="AvatarCircle" Width="20" Height="20" CornerRadius="10" Margin="0,0,5,0" ClipToBounds="True">
                             <Grid>
-                                <TextBlock x:Name="TxtAvatarInitial" Text="U" FontSize="10.5" FontWeight="Bold"
+                                <TextBlock x:Name="TxtAvatarInitial" Text="U" FontSize="13.125" FontWeight="Bold"
                                            HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                 <Image x:Name="ImgAvatar" Stretch="UniformToFill" Visibility="Collapsed"/>
                             </Grid>
                         </Border>
-                        <TextBlock x:Name="TxtUserName" Text="User" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" MaxWidth="110" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock x:Name="TxtUserName" Text="User" FontSize="14.375" FontWeight="SemiBold" VerticalAlignment="Center" MaxWidth="110" TextTrimming="CharacterEllipsis"/>
                     </StackPanel>
                 </Button>
             </Grid>
@@ -192,25 +195,25 @@
                 </Grid.ColumnDefinitions>
                 <Border x:Name="LaunchCapsule" Grid.Column="0" VerticalAlignment="Center" Style="{StaticResource CapsuleBorderStyle}" Margin="0,0,6,0">
                     <StackPanel Orientation="Horizontal">
-                        <Button x:Name="BtnTerminal" Click="BtnTerminal_Click" ToolTip="Dropdown Terminal (Administrator Mode — PowerShell, CMD, WSL/Fish)"
+                        <Button x:Name="BtnTerminal" Click="BtnTerminal_Click" ToolTip="Dropdown Terminal (PowerShell, CMD, WSL/Fish)"
                                 Padding="6,3" Margin="0,0,1,0" Cursor="Hand" BorderThickness="0">
                             <StackPanel Orientation="Horizontal">
                                 <Image x:Name="ImgTopTerminal" Width="15" Height="15" VerticalAlignment="Center" Margin="0,0,5,0"/>
-                                <TextBlock Text="Terminal" FontSize="11.5" VerticalAlignment="Center"/>
+                                <TextBlock Text="Terminal" FontSize="14.375" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Button>
                         <Button x:Name="BtnFiles" Click="BtnFiles_Click" ToolTip="Smart DE Files (Built-in Explorer Replacement)"
                                 Padding="6,3" Margin="0,0,1,0" Cursor="Hand" BorderThickness="0">
                             <StackPanel Orientation="Horizontal">
                                 <Image Source="pack://application:,,,/Assets/FileManager/fm-app.png" Width="15" Height="15" VerticalAlignment="Center" Margin="0,0,4,0" RenderOptions.BitmapScalingMode="HighQuality"/>
-                                <TextBlock Text="Files" FontSize="11.5" VerticalAlignment="Center"/>
+                                <TextBlock Text="Files" FontSize="14.375" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Button>
                         <Button x:Name="BtnWslPill" Click="BtnWslPill_Click" ToolTip="WSL Distros, Ports, Packages, Systemd &amp; USB"
                                 Padding="6,3" Cursor="Hand" BorderThickness="0">
                             <StackPanel Orientation="Horizontal">
                                 <Image x:Name="ImgTopWsl" Width="15" Height="15" VerticalAlignment="Center" Margin="0,0,4,0" RenderOptions.BitmapScalingMode="HighQuality"/>
-                                <TextBlock Text="WSL" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                <TextBlock Text="WSL" FontSize="14.375" FontWeight="SemiBold" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Button>
                     </StackPanel>
@@ -227,7 +230,7 @@
                                     <Border x:Name="VizBar3" Width="2" Height="8" CornerRadius="1" Margin="0,0,1.5,0" VerticalAlignment="Bottom"/>
                                     <Border x:Name="VizBar4" Width="2" Height="12" CornerRadius="1" VerticalAlignment="Bottom"/>
                                 </StackPanel>
-                                <TextBlock x:Name="TxtMediaNowPlaying" Text="" FontSize="11" MaxWidth="105" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="TxtMediaNowPlaying" Text="" FontSize="13.75" MaxWidth="105" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Button>
                         <Button x:Name="BtnMediaPrev" Click="BtnMediaPrev_Click"
@@ -288,7 +291,7 @@
                                 Padding="5,3" Margin="0,0,1,0" Cursor="Hand" BorderThickness="0">
                             <StackPanel Orientation="Horizontal">
                                 <Image x:Name="ImgTopDropShelf" Width="15" Height="15" VerticalAlignment="Center"/>
-                                <TextBlock x:Name="TxtDropCount" Text="" FontSize="10" FontWeight="Bold" Margin="2,0,0,0" VerticalAlignment="Center" Visibility="Collapsed"/>
+                                <TextBlock x:Name="TxtDropCount" Text="" FontSize="12.5" FontWeight="Bold" Margin="2,0,0,0" VerticalAlignment="Center" Visibility="Collapsed"/>
                             </StackPanel>
                         </Button>
 
@@ -341,14 +344,14 @@
                                 Padding="5,3" Margin="0,0,1,0" Cursor="Hand" BorderThickness="0">
                             <StackPanel Orientation="Horizontal">
                                 <Image x:Name="ImgTopUsb" Width="15" Height="15" VerticalAlignment="Center"/>
-                                <TextBlock x:Name="TxtUsbCount" Text="" FontSize="10" Margin="2,0,0,0" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="TxtUsbCount" Text="" FontSize="12.5" Margin="2,0,0,0" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Button>
 
                         <!-- Language Switch -->
                         <Button x:Name="BtnLang" Click="BtnLang_Click" ToolTip="Keyboard Language Switch"
                                 Padding="6,3" Margin="0,0,1,0" Cursor="Hand" BorderThickness="0">
-                            <TextBlock x:Name="TxtLang" Text="ENG" FontSize="11" FontWeight="SemiBold"/>
+                            <TextBlock x:Name="TxtLang" Text="ENG" FontSize="13.75" FontWeight="SemiBold"/>
                         </Button>
 
                         <!-- Bluetooth -->
@@ -368,7 +371,7 @@
                                 Padding="5,3" Margin="0,0,1,0" Cursor="Hand" BorderThickness="0" Visibility="Collapsed">
                             <StackPanel Orientation="Horizontal">
                                 <Image x:Name="ImgBattery" Width="15" Height="15" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
-                                <TextBlock x:Name="TxtBattery" Text="" FontSize="11" Margin="3,0,0,0" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="TxtBattery" Text="" FontSize="13.75" Margin="3,0,0,0" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Button>
 
@@ -377,7 +380,7 @@
                                 Padding="5,3" Margin="0,0,1,0" Cursor="Hand" BorderThickness="0">
                             <StackPanel Orientation="Horizontal">
                                 <Image x:Name="ImgTopVol" Width="15" Height="15" VerticalAlignment="Center"/>
-                                <TextBlock x:Name="TxtVolPct" Text="50%" FontSize="11" Margin="4,0,0,0" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="TxtVolPct" Text="50%" FontSize="13.75" Margin="4,0,0,0" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Button>
 
@@ -386,7 +389,7 @@
                                 Padding="5,3" Margin="0,0,1,0" Cursor="Hand" BorderThickness="0">
                             <StackPanel Orientation="Horizontal">
                                 <Image x:Name="ImgTopNotif" Width="15" Height="15" VerticalAlignment="Center"/>
-                                <TextBlock x:Name="TxtNotifCount" Text="" FontSize="10" FontWeight="Bold" Margin="3,0,0,0" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="TxtNotifCount" Text="" FontSize="12.5" FontWeight="Bold" Margin="3,0,0,0" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Button>
 

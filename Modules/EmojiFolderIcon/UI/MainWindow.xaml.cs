@@ -15,6 +15,7 @@ using System.Windows.Navigation;
 using System.IO;
 using System.Windows.Forms;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using EmojiFolderIcon.Core;
 
@@ -72,7 +73,6 @@ namespace EmojiFolderIcon.UI
         public event Action<string>? HostThemeSelected;
 
         private HostThemeSnapshot? _hostTheme;
-        private bool _applyingHostTheme;
         private readonly List<(Window Dialog, Border RootBorder, Border HeaderBorder, TextBlock TitleText)> _openDialogs = new();
 
         public void OpenForHost(string? folderPath = null)
@@ -96,42 +96,25 @@ namespace EmojiFolderIcon.UI
             }
 
             _hostTheme = theme;
-            _applyingHostTheme = true;
-            try
+            Resources["WindowBackgroundBrush"] = theme.WindowBackground;
+            Resources["AppBackground"] = theme.PanelBackground;
+            Resources["InputBackgroundBrush"] = theme.InputBackgroundBrush;
+            Resources["SurfaceBrush"] = theme.SurfaceBrush;
+            Resources["SurfaceHoverBrush"] = theme.SurfaceHoverBrush;
+            Resources["TextBrush"] = theme.TextBrush;
+            Resources["SecondaryTextBrush"] = theme.SecondaryTextBrush;
+            Resources["OutlineBrush"] = theme.OutlineBrush;
+            Resources["AccentBrush"] = theme.AccentBrush;
+            Resources["AccentGradientBrush"] = theme.AccentGradientBrush;
+            Resources["AccentTextBrush"] = theme.AccentTextBrush;
+
+            ApplyChromeStyleFromHost(theme);
+
+            // Live-refresh any currently open child dialogs (Tools, System Icons, Presets, etc.)
+            foreach (var entry in _openDialogs.ToArray())
             {
-                Resources["WindowBackgroundBrush"] = theme.WindowBackground;
-                Resources["AppBackground"] = theme.PanelBackground;
-                Resources["InputBackgroundBrush"] = theme.InputBackgroundBrush;
-                Resources["SurfaceBrush"] = theme.SurfaceBrush;
-                Resources["SurfaceHoverBrush"] = theme.SurfaceHoverBrush;
-                Resources["TextBrush"] = theme.TextBrush;
-                Resources["SecondaryTextBrush"] = theme.SecondaryTextBrush;
-                Resources["OutlineBrush"] = theme.OutlineBrush;
-                Resources["AccentBrush"] = theme.AccentBrush;
-                Resources["AccentGradientBrush"] = theme.AccentGradientBrush;
-                Resources["AccentTextBrush"] = theme.AccentTextBrush;
-
-                ApplyChromeStyleFromHost(theme);
-
-                if (ThemeSelector != null && theme.AvailableThemeNames.Count > 0)
-                {
-                    var items = theme.AvailableThemeNames.ToList();
-                    if (!items.Contains(theme.ThemeName, StringComparer.OrdinalIgnoreCase))
-                        items.Insert(0, theme.ThemeName);
-                    ThemeSelector.ItemsSource = items;
-                    ThemeSelector.SelectedItem = items.FirstOrDefault(n => string.Equals(n, theme.ThemeName, StringComparison.OrdinalIgnoreCase)) ?? items[0];
-                }
-
-                // Live-refresh any currently open child dialogs (Tools, System Icons, Presets, etc.)
-                foreach (var entry in _openDialogs.ToArray())
-                {
-                    try { ApplyThemeResourcesToDialog(entry.Dialog, entry.RootBorder, entry.HeaderBorder, entry.TitleText); }
-                    catch { }
-                }
-            }
-            finally
-            {
-                _applyingHostTheme = false;
+                try { ApplyThemeResourcesToDialog(entry.Dialog, entry.RootBorder, entry.HeaderBorder, entry.TitleText); }
+                catch { }
             }
         }
 
@@ -176,8 +159,6 @@ namespace EmojiFolderIcon.UI
                 TxtWindowTitle.Foreground = classic ? System.Windows.Media.Brushes.Black : theme.TextBrush;
             if (TxtWindowSubtitle != null)
                 TxtWindowSubtitle.Foreground = classic ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(30, 30, 36)) : theme.SecondaryTextBrush;
-            if (LblTheme != null)
-                LblTheme.Foreground = classic ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(30, 30, 36)) : theme.SecondaryTextBrush;
         }
 
         public MainWindow() : this(new SettingsService()) { }
@@ -210,8 +191,6 @@ namespace EmojiFolderIcon.UI
             };
             LoadEmojis();
             LoadCategories();
-            ThemeSelector.ItemsSource = ThemeManager.Instance.GetThemeNames();
-            ThemeSelector.SelectedItem = ThemeManager.Instance.GetThemeNames().Contains(_settings.Theme) ? _settings.Theme : "Light";
             PortableIcons.IsChecked = _settings.PortableMode;
             ChkFolderBadge.IsChecked = _settings.FolderBadgeEnabled;
             SelectBadgeColor(_settings.FolderBadgeColor);
@@ -235,7 +214,20 @@ namespace EmojiFolderIcon.UI
         {
             bool maximized = WindowState == WindowState.Maximized;
             if (BtnMaximize != null)
-                BtnMaximize.Content = maximized ? "\uE923" : "\uE922";
+                BtnMaximize.Content = new Viewbox
+                {
+                    Width = 11,
+                    Height = 11,
+                    Child = new System.Windows.Shapes.Path
+                    {
+                        Data = Geometry.Parse(maximized
+                            ? "M 2,4.5 H 8.5 V 11 H 2 Z M 4,4.5 V 2.5 H 10.5 V 9 H 8.5"
+                            : "M 2,2 H 10 V 10 H 2 Z"),
+                        Stroke = (System.Windows.Media.Brush)FindResource("TextBrush"),
+                        StrokeThickness = 1.4,
+                        StrokeLineJoin = PenLineJoin.Round
+                    }
+                };
             if (_hostTheme != null)
             {
                 ApplyChromeStyleFromHost(_hostTheme);
@@ -411,53 +403,467 @@ namespace EmojiFolderIcon.UI
             catch (ObjectDisposedException) { return CancellationToken.None; }
         }
 
-        private void ThemeSelector_SelectionChanged(object sender, SelectionChangedEventArgs e)
-        {
-            if (_applyingHostTheme || ThemeSelector.SelectedItem is not string name)
-                return;
-
-            if (EmbeddedInHost && _hostTheme != null)
-            {
-                if (!_initializing && !string.Equals(name, _hostTheme.ThemeName, StringComparison.OrdinalIgnoreCase))
-                    HostThemeSelected?.Invoke(name);
-                return;
-            }
-
-            var manager = ThemeManager.Instance;
-            manager.CurrentTheme = name;
-            var theme = manager.GetCurrentTheme();
-            var bgBrush = new SolidColorBrush(theme.Background);
-            var surfBrush = new SolidColorBrush(theme.Surface);
-            Resources["WindowBackgroundBrush"] = bgBrush;
-            Resources["AppBackground"] = bgBrush;
-            Resources["InputBackgroundBrush"] = bgBrush;
-            Resources["SurfaceBrush"] = surfBrush;
-            Resources["SurfaceHoverBrush"] = bgBrush;
-            Resources["TextBrush"] = new SolidColorBrush(theme.Text);
-            Resources["SecondaryTextBrush"] = new SolidColorBrush(theme.TextSecondary);
-            Resources["OutlineBrush"] = new SolidColorBrush(theme.Border);
-            Resources["AccentBrush"] = new SolidColorBrush(theme.Accent);
-            Resources["AccentGradientBrush"] = new SolidColorBrush(theme.Accent);
-            static double Linear(byte value)
-            {
-                double component = value / 255.0;
-                return component <= 0.04045 ? component / 12.92 : Math.Pow((component + 0.055) / 1.055, 2.4);
-            }
-            double luminance = 0.2126 * Linear(theme.Accent.R) + 0.7152 * Linear(theme.Accent.G) + 0.0722 * Linear(theme.Accent.B);
-            Resources["AccentTextBrush"] = luminance > 0.179 ? System.Windows.Media.Brushes.Black : System.Windows.Media.Brushes.White;
-            if (!_initializing)
-            {
-                _settings.Theme = name;
-                SaveSettings();
-            }
-        }
-
         private void LoadCategories()
         {
             var categories = EmojiLibrary.Categories.Select(c => c.Item1).Distinct().ToList();
-            categories.InsertRange(0, new[] { "All", "Favorites", "Recent", "Online Icons" });
+            categories.InsertRange(0, new[] { "All", "Favorites", "Recent", "Online Icons", "Ember Folders", "Ember Badges", "Ember Work", "Ember Neon", "Ember Glass", "Ember Gradient", "Ember Pride", "Ember Seasonal", "Ember Metals", "Ember Cute", "Ember Retro", "Ember Minimal", "Ember Dark", "Ember Tech", "Ember Media", "Ember Games", "Ember Cyber", "Ember Crystal", "Ember Space", "Ember Nature" });
             CategoryTabs.ItemsSource = categories;
             CategoryTabs.SelectedItem = "All";
+        }
+
+        private static readonly (string FileName, string DisplayName)[] EmberNatureDefinitions =
+        {
+            ("nature-forest.png",   "Nature Forest Folder"),
+            ("nature-moss.png",     "Nature Moss Folder"),
+            ("nature-sage.png",     "Nature Sage Folder"),
+            ("nature-fern.png",     "Nature Fern Folder"),
+            ("nature-autumn.png",   "Nature Autumn Folder"),
+            ("nature-cherry.png",   "Nature Cherry Blossom Folder"),
+            ("nature-ocean.png",    "Nature Ocean Folder"),
+            ("nature-sand.png",     "Nature Sand Dune Folder"),
+            ("nature-meadow.png",   "Nature Meadow Folder"),
+            ("nature-bamboo.png",   "Nature Bamboo Folder"),
+            ("nature-lavender.png", "Nature Lavender Folder"),
+            ("nature-pine.png",     "Nature Pine Folder"),
+        };
+
+        private EmojiItemWithImage[]? _emberNatureItems;
+
+        private static readonly (string FileName, string DisplayName)[] EmberSpaceDefinitions =
+        {
+            ("space-nebula.png",    "Space Nebula Folder"),
+            ("space-saturn.png",    "Space Saturn Ring Folder"),
+            ("space-eclipse.png",   "Space Solar Eclipse Folder"),
+            ("space-comet.png",     "Space Comet Ice Folder"),
+            ("space-supernova.png", "Space Supernova Folder"),
+            ("space-milkyway.png",  "Space Milky Way Folder"),
+            ("space-mars.png",      "Space Mars Dust Folder"),
+            ("space-uranus.png",    "Space Uranus Ice Folder"),
+            ("space-pulsar.png",    "Space Pulsar Cyan Folder"),
+            ("space-void.png",      "Space Void Galaxy Folder"),
+            ("space-cluster.png",   "Space Star Cluster Folder"),
+            ("space-aurora.png",    "Space Aurora Orbit Folder"),
+        };
+
+        private EmojiItemWithImage[]? _emberSpaceItems;
+
+        private static readonly (string FileName, string DisplayName)[] EmberCrystalDefinitions =
+        {
+            ("crystal-amber.png",      "Crystal Amber Prism Folder"),
+            ("crystal-rose.png",       "Crystal Rose Quartz Folder"),
+            ("crystal-amethyst.png",   "Crystal Amethyst Folder"),
+            ("crystal-sapphire.png",   "Crystal Sapphire Folder"),
+            ("crystal-emerald.png",    "Crystal Emerald Cut Folder"),
+            ("crystal-aquamarine.png", "Crystal Aquamarine Folder"),
+            ("crystal-topaz.png",      "Crystal Topaz Folder"),
+            ("crystal-ruby.png",       "Crystal Ruby Facet Folder"),
+            ("crystal-obsidian.png",   "Crystal Obsidian Folder"),
+            ("crystal-opal.png",       "Crystal Opal Mist Folder"),
+            ("crystal-citrine.png",    "Crystal Citrine Folder"),
+            ("crystal-diamond.png",    "Crystal Ice Diamond Folder"),
+        };
+
+        private EmojiItemWithImage[]? _emberCrystalItems;
+
+        private static readonly (string FileName, string DisplayName)[] EmberCyberDefinitions =
+        {
+            ("cyber-coral.png",   "Cyber Circuit Coral Folder"),
+            ("cyber-cyan.png",    "Cyber Circuit Cyan Folder"),
+            ("cyber-mint.png",    "Cyber Circuit Mint Folder"),
+            ("cyber-violet.png",  "Cyber Circuit Violet Folder"),
+            ("cyber-magenta.png", "Cyber Circuit Magenta Folder"),
+            ("cyber-gold.png",    "Cyber Circuit Gold Folder"),
+            ("cyber-ice.png",     "Cyber Circuit Ice Folder"),
+            ("cyber-lime.png",    "Cyber Circuit Lime Folder"),
+            ("cyber-crimson.png", "Cyber Circuit Crimson Folder"),
+            ("cyber-indigo.png",  "Cyber Circuit Indigo Folder"),
+            ("cyber-amber.png",   "Cyber Circuit Amber Folder"),
+            ("cyber-white.png",   "Cyber Circuit White Folder"),
+        };
+
+        private EmojiItemWithImage[]? _emberCyberItems;
+
+        private static readonly (string FileName, string DisplayName)[] EmberGamesDefinitions =
+        {
+            ("game-pad.png",      "Games Controller Folder"),
+            ("game-sword.png",    "Games RPG Sword Folder"),
+            ("game-shield.png",   "Games Defense Shield Folder"),
+            ("game-trophy.png",   "Games Trophy Achievements Folder"),
+            ("game-dice.png",     "Games Tabletop Dice Folder"),
+            ("game-joystick.png", "Games Arcade Joystick Folder"),
+            ("game-target.png",   "Games FPS Target Folder"),
+            ("game-heart.png",    "Games HP Heart Folder"),
+            ("game-crown.png",    "Games Royale Crown Folder"),
+            ("game-wheel.png",    "Games Racing Wheel Folder"),
+            ("game-portal.png",   "Games Sci-Fi Portal Folder"),
+            ("game-star.png",     "Games Bonus Star Folder"),
+        };
+
+        private EmojiItemWithImage[]? _emberGamesItems;
+
+        private static readonly (string FileName, string DisplayName)[] EmberMediaDefinitions =
+        {
+            ("media-mic.png",        "Media Podcast Mic Folder"),
+            ("media-headphones.png", "Media Headphones Folder"),
+            ("media-film.png",       "Media Film Reel Folder"),
+            ("media-camera.png",     "Media Camera Photo Folder"),
+            ("media-vinyl.png",      "Media Vinyl Record Folder"),
+            ("media-speaker.png",    "Media Speaker Audio Folder"),
+            ("media-eq.png",         "Media Equalizer Sound Folder"),
+            ("media-live.png",       "Media Live Stream Folder"),
+            ("media-palette.png",    "Media Color Palette Folder"),
+            ("media-timeline.png",   "Media Video Timeline Folder"),
+            ("media-clapper.png",    "Media Clapperboard Folder"),
+            ("media-stream.png",     "Media Broadcast Play Folder"),
+        };
+
+        private EmojiItemWithImage[]? _emberMediaItems;
+
+        private static readonly (string FileName, string DisplayName)[] EmberTechDefinitions =
+        {
+            ("tech-git.png",    "Tech Git Branch Folder"),
+            ("tech-docker.png", "Tech Docker Container Folder"),
+            ("tech-db.png",     "Tech Database Folder"),
+            ("tech-api.png",    "Tech API Network Folder"),
+            ("tech-shield.png", "Tech Security Shield Folder"),
+            ("tech-cpu.png",    "Tech CPU Chip Folder"),
+            ("tech-ram.png",    "Tech RAM Memory Folder"),
+            ("tech-gpu.png",    "Tech GPU Graphics Folder"),
+            ("tech-wifi.png",   "Tech Wi-Fi Signal Folder"),
+            ("tech-server.png", "Tech Server Rack Folder"),
+            ("tech-bug.png",    "Tech Debug Bug Folder"),
+            ("tech-rocket.png", "Tech Rocket Deploy Folder"),
+        };
+
+        private EmojiItemWithImage[]? _emberTechItems;
+
+        private static readonly (string FileName, string DisplayName)[] EmberDarkDefinitions =
+        {
+            ("dark-coral.png",   "Dark Stealth Coral Folder"),
+            ("dark-mint.png",    "Dark Stealth Mint Folder"),
+            ("dark-sky.png",     "Dark Stealth Sky Folder"),
+            ("dark-amber.png",   "Dark Stealth Amber Folder"),
+            ("dark-violet.png",  "Dark Stealth Violet Folder"),
+            ("dark-rose.png",    "Dark Stealth Rose Folder"),
+            ("dark-crimson.png", "Dark Stealth Crimson Folder"),
+            ("dark-emerald.png", "Dark Stealth Emerald Folder"),
+            ("dark-ice.png",     "Dark Stealth Ice Folder"),
+            ("dark-gold.png",    "Dark Stealth Gold Folder"),
+            ("dark-lime.png",    "Dark Stealth Lime Folder"),
+            ("dark-chrome.png",  "Dark Stealth Chrome Folder"),
+        };
+
+        private EmojiItemWithImage[]? _emberDarkItems;
+
+        private static readonly (string FileName, string DisplayName)[] EmberMinimalDefinitions =
+        {
+            ("min-chalk.png",    "Minimal Chalk Outline Folder"),
+            ("min-coral.png",    "Minimal Ember Coral Line Folder"),
+            ("min-mint.png",     "Minimal Mint Wireframe Folder"),
+            ("min-sky.png",      "Minimal Sky Blueprint Folder"),
+            ("min-gold.png",     "Minimal Gold Hairline Folder"),
+            ("min-lavender.png", "Minimal Lavender Outline Folder"),
+            ("min-rose.png",     "Minimal Rose Hairline Folder"),
+            ("min-sage.png",     "Minimal Sage Line Folder"),
+            ("min-amber.png",    "Minimal Amber Wire Folder"),
+            ("min-slate.png",    "Minimal Slate Outline Folder"),
+            ("min-aqua.png",     "Minimal Aqua Outline Folder"),
+            ("min-pearl.png",    "Minimal Pearl Outline Folder"),
+        };
+
+        private EmojiItemWithImage[]? _emberMinimalItems;
+
+        private static readonly (string FileName, string DisplayName)[] EmberRetroDefinitions =
+        {
+            ("retro-amber.png",  "Retro Amber CRT Folder"),
+            ("retro-mint.png",   "Retro Mint Terminal Folder"),
+            ("retro-synth.png",  "Retro Synth Sunset Folder"),
+            ("retro-arcade.png", "Retro Arcade Violet Folder"),
+            ("retro-cream.png",  "Retro Cream Classic Folder"),
+            ("retro-sage.png",   "Retro Sage Floppy Folder"),
+            ("retro-coral.png",  "Retro Coral Tape Folder"),
+            ("retro-cobalt.png", "Retro Cobalt BIOS Folder"),
+            ("retro-rose95.png", "Retro Rose Quartz 95 Folder"),
+            ("retro-dos.png",    "Retro Charcoal DOS Folder"),
+            ("retro-gold.png",   "Retro Gold Cartridge Folder"),
+            ("retro-matrix.png", "Retro Green Matrix Folder"),
+        };
+
+        private EmojiItemWithImage[]? _emberRetroItems;
+
+        private static readonly (string FileName, string DisplayName)[] EmberCuteDefinitions =
+        {
+            ("cute-smile.png",   "Cute Smile Folder"),
+            ("cute-paw.png",     "Cute Paw Print Folder"),
+            ("cute-crown.png",   "Cute Crown Folder"),
+            ("cute-bow.png",     "Cute Ribbon Bow Folder"),
+            ("cute-clover.png",  "Cute Lucky Clover Folder"),
+            ("cute-coffee.png",  "Cute Cozy Coffee Folder"),
+            ("cute-sparkle.png", "Cute Sparkle Star Folder"),
+            ("cute-rainbow.png", "Cute Rainbow Arc Folder"),
+            ("cute-heart.png",   "Cute Sweet Heart Folder"),
+            ("cute-diamond.png", "Cute Diamond Gem Folder"),
+            ("cute-bolt.png",    "Cute Lightning Bolt Folder"),
+            ("cute-note.png",    "Cute Music Note Folder"),
+        };
+
+        private EmojiItemWithImage[]? _emberCuteItems;
+
+        private static readonly (string FileName, string DisplayName)[] EmberMetalsDefinitions =
+        {
+            ("metal-silver.png",    "Metal Brushed Silver Folder"),
+            ("metal-rosegold.png",  "Metal Rose Gold Folder"),
+            ("metal-titanium.png",  "Metal Titanium Folder"),
+            ("metal-copper.png",    "Metal Copper Folder"),
+            ("metal-champagne.png", "Metal Champagne Gold Folder"),
+            ("metal-gunmetal.png",  "Metal Gunmetal Folder"),
+            ("metal-platinum.png",  "Metal Platinum Folder"),
+            ("metal-bronze.png",    "Metal Bronze Folder"),
+            ("metal-cobalt.png",    "Metal Cobalt Steel Folder"),
+            ("metal-mint.png",      "Metal Anodized Mint Folder"),
+            ("metal-obsidian.png",  "Metal Obsidian Gold Folder"),
+            ("metal-pearl.png",     "Metal Pearl Chrome Folder"),
+        };
+
+        private EmojiItemWithImage[]? _emberMetalsItems;
+
+        private static readonly (string FileName, string DisplayName)[] EmberSeasonalDefinitions =
+        {
+            ("season-blossom.png",  "Seasonal Spring Blossom Folder"),
+            ("season-summer.png",   "Seasonal Summer Sun Folder"),
+            ("season-autumn.png",   "Seasonal Autumn Leaf Folder"),
+            ("season-winter.png",   "Seasonal Winter Snow Folder"),
+            ("season-moon.png",     "Seasonal Midnight Moon Folder"),
+            ("season-sunrise.png",  "Seasonal Sunrise Glow Folder"),
+            ("season-rain.png",     "Seasonal Rainy Day Folder"),
+            ("season-breeze.png",   "Seasonal Ocean Breeze Folder"),
+            ("season-pine.png",     "Seasonal Pine Forest Folder"),
+            ("season-dune.png",     "Seasonal Desert Dune Folder"),
+            ("season-lavender.png", "Seasonal Lavender Field Folder"),
+            ("season-starry.png",   "Seasonal Starry Night Folder"),
+        };
+
+        private EmojiItemWithImage[]? _emberSeasonalItems;
+
+        private static readonly (string FileName, string DisplayName)[] EmberPrideDefinitions =
+        {
+            ("pride-rainbow.png",     "Pride Rainbow Folder"),
+            ("pride-trans.png",       "Pride Trans Folder"),
+            ("pride-bi.png",          "Pride Bisexual Folder"),
+            ("pride-pan.png",         "Pride Pansexual Folder"),
+            ("pride-enby.png",        "Pride Non-Binary Folder"),
+            ("pride-lesbian.png",     "Pride Lesbian Folder"),
+            ("pride-ace.png",         "Pride Asexual Folder"),
+            ("pride-aro.png",         "Pride Aromantic Folder"),
+            ("pride-genderfluid.png", "Pride Genderfluid Folder"),
+            ("pride-agender.png",     "Pride Agender Folder"),
+            ("pride-omni.png",        "Pride Omnisexual Folder"),
+            ("pride-pastel.png",      "Pride Pastel Rainbow Folder"),
+        };
+
+        private EmojiItemWithImage[]? _emberPrideItems;
+
+        private static readonly (string FileName, string DisplayName)[] EmberGradientDefinitions =
+        {
+            ("grad-sunset.png",   "Gradient Sunset Folder"),
+            ("grad-aurora.png",   "Gradient Aurora Folder"),
+            ("grad-ocean.png",    "Gradient Ocean Folder"),
+            ("grad-flamingo.png", "Gradient Flamingo Folder"),
+            ("grad-forest.png",   "Gradient Forest Folder"),
+            ("grad-berry.png",    "Gradient Berry Folder"),
+            ("grad-solar.png",    "Gradient Solar Folder"),
+            ("grad-twilight.png", "Gradient Twilight Folder"),
+            ("grad-mango.png",    "Gradient Mango Folder"),
+            ("grad-lagoon.png",   "Gradient Lagoon Folder"),
+            ("grad-nebula.png",   "Gradient Nebula Folder"),
+            ("grad-ember.png",    "Gradient Classic Ember Folder"),
+        };
+
+        private EmojiItemWithImage[]? _emberGradientItems;
+
+        private static readonly (string FileName, string DisplayName)[] EmberGlassDefinitions =
+        {
+            ("glass-peach.png",      "Glass Peach Folder"),
+            ("glass-mint.png",       "Glass Mint Folder"),
+            ("glass-lavender.png",   "Glass Lavender Folder"),
+            ("glass-sky.png",        "Glass Sky Folder"),
+            ("glass-rose.png",       "Glass Rose Folder"),
+            ("glass-butter.png",     "Glass Butter Folder"),
+            ("glass-sage.png",       "Glass Sage Folder"),
+            ("glass-periwinkle.png", "Glass Periwinkle Folder"),
+            ("glass-apricot.png",    "Glass Apricot Folder"),
+            ("glass-aqua.png",       "Glass Aqua Folder"),
+            ("glass-lilac.png",      "Glass Lilac Folder"),
+            ("glass-pearl.png",      "Glass Pearl Folder"),
+        };
+
+        private EmojiItemWithImage[]? _emberGlassItems;
+
+        private static readonly (string FileName, string DisplayName)[] EmberNeonDefinitions =
+        {
+            ("neon-cyan.png",    "Neon Cyber Cyan Folder"),
+            ("neon-violet.png",  "Neon Electric Violet Folder"),
+            ("neon-magenta.png", "Neon Sunset Magenta Folder"),
+            ("neon-lime.png",    "Neon Lime Pulse Folder"),
+            ("neon-coral.png",   "Neon Coral Flare Folder"),
+            ("neon-ice.png",     "Neon Ice Blue Folder"),
+            ("neon-gold.png",    "Neon Solar Gold Folder"),
+            ("neon-emerald.png", "Neon Emerald Glow Folder"),
+            ("neon-crimson.png", "Neon Crimson Edge Folder"),
+            ("neon-orchid.png",  "Neon Orchid Mist Folder"),
+            ("neon-chrome.png",  "Neon Steel Chrome Folder"),
+            ("neon-indigo.png",  "Neon Midnight Indigo Folder"),
+        };
+
+        private EmojiItemWithImage[]? _emberNeonItems;
+
+        private static readonly (string FileName, string DisplayName)[] EmberWorkDefinitions =
+        {
+            ("work-projects.png",  "Ember Projects Briefcase Folder"),
+            ("work-finance.png",   "Ember Finance Budget Folder"),
+            ("work-school.png",    "Ember School Study Folder"),
+            ("work-travel.png",    "Ember Travel Flight Folder"),
+            ("work-archive.png",   "Ember Archive Box Folder"),
+            ("work-analytics.png", "Ember Analytics Chart Folder"),
+            ("work-web.png",       "Ember Web Globe Folder"),
+            ("work-chat.png",      "Ember Chat Social Folder"),
+            ("work-calendar.png",  "Ember Calendar Schedule Folder"),
+            ("work-home.png",      "Ember Home Personal Folder"),
+            ("work-tools.png",     "Ember Tools Utilities Folder"),
+            ("work-lab.png",       "Ember Lab Experiments Folder"),
+        };
+
+        private EmojiItemWithImage[]? _emberWorkItems;
+
+        private static readonly (string FileName, string DisplayName)[] EmberBadgeDefinitions =
+        {
+            ("badge-music.png",    "Ember Music Folder"),
+            ("badge-pictures.png", "Ember Pictures Folder"),
+            ("badge-video.png",    "Ember Video Folder"),
+            ("badge-download.png", "Ember Downloads Folder"),
+            ("badge-docs.png",     "Ember Documents Folder"),
+            ("badge-zip.png",      "Ember Archive ZIP Folder"),
+            ("badge-cloud.png",    "Ember Cloud Sync Folder"),
+            ("badge-terminal.png", "Ember Terminal Shell Folder"),
+            ("badge-ai.png",       "Ember AI Spark Folder"),
+            ("badge-design.png",   "Ember Design Studio Folder"),
+            ("badge-heart.png",    "Ember Favorites Heart Folder"),
+            ("badge-star.png",     "Ember Starred Folder"),
+        };
+
+        private EmojiItemWithImage[]? _emberBadgeItems;
+
+        private EmojiItemWithImage[] LoadFolderPackItems(
+            ref EmojiItemWithImage[]? cache,
+            (string FileName, string DisplayName)[] defs,
+            string categoryName)
+        {
+            if (cache != null) return cache;
+            var asm = typeof(MainWindow).Assembly;
+            string outDir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "EmojiFolderIcon", "EmberFolders");
+            try { Directory.CreateDirectory(outDir); } catch { }
+
+            var list = new List<EmojiItemWithImage>();
+            foreach (var (fileName, displayName) in defs)
+            {
+                string resName = $"EmojiFolderIcon.UI.FolderPack.{fileName}";
+                string diskPath = Path.Combine(outDir, fileName);
+                try
+                {
+                    if (!File.Exists(diskPath) || new FileInfo(diskPath).Length == 0)
+                    {
+                        using var res = asm.GetManifestResourceStream(resName);
+                        if (res == null) continue;
+                        using var fs = File.Create(diskPath);
+                        res.CopyTo(fs);
+                    }
+                    var bmp = new BitmapImage();
+                    bmp.BeginInit();
+                    bmp.UriSource = new Uri(diskPath, UriKind.Absolute);
+                    bmp.CacheOption = BitmapCacheOption.OnLoad;
+                    bmp.DecodePixelWidth = 128;
+                    bmp.EndInit();
+                    bmp.Freeze();
+
+                    list.Add(new EmojiItemWithImage
+                    {
+                        Emoji = displayName,
+                        Keyword = displayName,
+                        Category = categoryName,
+                        OnlineSvgPath = diskPath,
+                        ColorfulImage = bmp
+                    });
+                }
+                catch { }
+            }
+            cache = list.ToArray();
+            return cache;
+        }
+
+        private static readonly (string FileName, string DisplayName)[] EmberFolderDefinitions =
+        {
+            ("ember-coral.png",    "Ember Coral Folder"),
+            ("ember-mint.png",     "Ember Mint Folder"),
+            ("ember-hearth.png",   "Ember Hearth Folder"),
+            ("ember-dusk.png",     "Ember Dusk Folder"),
+            ("ember-frost.png",    "Ember Frost Folder"),
+            ("ember-obsidian.png", "Ember Obsidian Folder"),
+            ("ember-rose.png",     "Ember Rose Folder"),
+            ("ember-gold.png",     "Ember Gold Folder"),
+            ("ember-dev.png",      "Ember Dev Code Folder"),
+            ("ember-media.png",    "Ember Media Play Folder"),
+            ("ember-games.png",    "Ember Gaming Folder"),
+            ("ember-secure.png",   "Ember Vault Lock Folder"),
+        };
+
+        private EmojiItemWithImage[]? _emberFolderItems;
+
+        private EmojiItemWithImage[] GetEmberFolderItems()
+        {
+            if (_emberFolderItems != null) return _emberFolderItems;
+            var asm = typeof(MainWindow).Assembly;
+            string outDir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "EmojiFolderIcon", "EmberFolders");
+            try { Directory.CreateDirectory(outDir); } catch { }
+
+            var list = new List<EmojiItemWithImage>();
+            foreach (var (fileName, displayName) in EmberFolderDefinitions)
+            {
+                string resName = $"EmojiFolderIcon.UI.FolderPack.{fileName}";
+                string diskPath = Path.Combine(outDir, fileName);
+                try
+                {
+                    if (!File.Exists(diskPath) || new FileInfo(diskPath).Length == 0)
+                    {
+                        using var res = asm.GetManifestResourceStream(resName);
+                        if (res == null) continue;
+                        using var fs = File.Create(diskPath);
+                        res.CopyTo(fs);
+                    }
+                    var bmp = new BitmapImage();
+                    bmp.BeginInit();
+                    bmp.UriSource = new Uri(diskPath, UriKind.Absolute);
+                    bmp.CacheOption = BitmapCacheOption.OnLoad;
+                    bmp.DecodePixelWidth = 128;
+                    bmp.EndInit();
+                    bmp.Freeze();
+
+                    list.Add(new EmojiItemWithImage
+                    {
+                        Emoji = displayName,
+                        Keyword = displayName,
+                        Category = "Ember Folders",
+                        OnlineSvgPath = diskPath,
+                        ColorfulImage = bmp
+                    });
+                }
+                catch { }
+            }
+            _emberFolderItems = list.ToArray();
+            return _emberFolderItems;
         }
 
         private void BtnQuit_Click(object? sender, RoutedEventArgs e)
@@ -532,6 +938,326 @@ namespace EmojiFolderIcon.UI
                 }
                 finally { _updatingEmojiList = false; }
                 EmojiCount.Text = $"{_onlineCollection.Count} {(_onlineCollection.Count == 1 ? "icon" : "icons")}";
+                return;
+            }
+
+            if (category == "Ember Folders")
+            {
+                var emberItems = GetEmberFolderItems();
+                if (!string.IsNullOrEmpty(filter))
+                    emberItems = emberItems.Where(e => e.Keyword.Contains(filter, StringComparison.OrdinalIgnoreCase)).ToArray();
+                _updatingEmojiList = true;
+                try
+                {
+                    EmojiGrid.ItemsSource = emberItems;
+                    EmojiGrid.SelectedItem = null;
+                }
+                finally { _updatingEmojiList = false; }
+                EmojiCount.Text = $"{emberItems.Length} {(emberItems.Length == 1 ? "icon" : "icons")}";
+                return;
+            }
+
+            if (category == "Ember Badges")
+            {
+                var badgeItems = LoadFolderPackItems(ref _emberBadgeItems, EmberBadgeDefinitions, "Ember Badges");
+                if (!string.IsNullOrEmpty(filter))
+                    badgeItems = badgeItems.Where(e => e.Keyword.Contains(filter, StringComparison.OrdinalIgnoreCase)).ToArray();
+                _updatingEmojiList = true;
+                try
+                {
+                    EmojiGrid.ItemsSource = badgeItems;
+                    EmojiGrid.SelectedItem = null;
+                }
+                finally { _updatingEmojiList = false; }
+                EmojiCount.Text = $"{badgeItems.Length} {(badgeItems.Length == 1 ? "icon" : "icons")}";
+                return;
+            }
+
+            if (category == "Ember Work")
+            {
+                var workItems = LoadFolderPackItems(ref _emberWorkItems, EmberWorkDefinitions, "Ember Work");
+                if (!string.IsNullOrEmpty(filter))
+                    workItems = workItems.Where(e => e.Keyword.Contains(filter, StringComparison.OrdinalIgnoreCase)).ToArray();
+                _updatingEmojiList = true;
+                try
+                {
+                    EmojiGrid.ItemsSource = workItems;
+                    EmojiGrid.SelectedItem = null;
+                }
+                finally { _updatingEmojiList = false; }
+                EmojiCount.Text = $"{workItems.Length} {(workItems.Length == 1 ? "icon" : "icons")}";
+                return;
+            }
+
+            if (category == "Ember Neon")
+            {
+                var neonItems = LoadFolderPackItems(ref _emberNeonItems, EmberNeonDefinitions, "Ember Neon");
+                if (!string.IsNullOrEmpty(filter))
+                    neonItems = neonItems.Where(e => e.Keyword.Contains(filter, StringComparison.OrdinalIgnoreCase)).ToArray();
+                _updatingEmojiList = true;
+                try
+                {
+                    EmojiGrid.ItemsSource = neonItems;
+                    EmojiGrid.SelectedItem = null;
+                }
+                finally { _updatingEmojiList = false; }
+                EmojiCount.Text = $"{neonItems.Length} {(neonItems.Length == 1 ? "icon" : "icons")}";
+                return;
+            }
+
+            if (category == "Ember Glass")
+            {
+                var glassItems = LoadFolderPackItems(ref _emberGlassItems, EmberGlassDefinitions, "Ember Glass");
+                if (!string.IsNullOrEmpty(filter))
+                    glassItems = glassItems.Where(e => e.Keyword.Contains(filter, StringComparison.OrdinalIgnoreCase)).ToArray();
+                _updatingEmojiList = true;
+                try
+                {
+                    EmojiGrid.ItemsSource = glassItems;
+                    EmojiGrid.SelectedItem = null;
+                }
+                finally { _updatingEmojiList = false; }
+                EmojiCount.Text = $"{glassItems.Length} {(glassItems.Length == 1 ? "icon" : "icons")}";
+                return;
+            }
+
+            if (category == "Ember Gradient")
+            {
+                var gradItems = LoadFolderPackItems(ref _emberGradientItems, EmberGradientDefinitions, "Ember Gradient");
+                if (!string.IsNullOrEmpty(filter))
+                    gradItems = gradItems.Where(e => e.Keyword.Contains(filter, StringComparison.OrdinalIgnoreCase)).ToArray();
+                _updatingEmojiList = true;
+                try
+                {
+                    EmojiGrid.ItemsSource = gradItems;
+                    EmojiGrid.SelectedItem = null;
+                }
+                finally { _updatingEmojiList = false; }
+                EmojiCount.Text = $"{gradItems.Length} {(gradItems.Length == 1 ? "icon" : "icons")}";
+                return;
+            }
+
+            if (category == "Ember Pride")
+            {
+                var prideItems = LoadFolderPackItems(ref _emberPrideItems, EmberPrideDefinitions, "Ember Pride");
+                if (!string.IsNullOrEmpty(filter))
+                    prideItems = prideItems.Where(e => e.Keyword.Contains(filter, StringComparison.OrdinalIgnoreCase)).ToArray();
+                _updatingEmojiList = true;
+                try
+                {
+                    EmojiGrid.ItemsSource = prideItems;
+                    EmojiGrid.SelectedItem = null;
+                }
+                finally { _updatingEmojiList = false; }
+                EmojiCount.Text = $"{prideItems.Length} {(prideItems.Length == 1 ? "icon" : "icons")}";
+                return;
+            }
+
+            if (category == "Ember Seasonal")
+            {
+                var seasonItems = LoadFolderPackItems(ref _emberSeasonalItems, EmberSeasonalDefinitions, "Ember Seasonal");
+                if (!string.IsNullOrEmpty(filter))
+                    seasonItems = seasonItems.Where(e => e.Keyword.Contains(filter, StringComparison.OrdinalIgnoreCase)).ToArray();
+                _updatingEmojiList = true;
+                try
+                {
+                    EmojiGrid.ItemsSource = seasonItems;
+                    EmojiGrid.SelectedItem = null;
+                }
+                finally { _updatingEmojiList = false; }
+                EmojiCount.Text = $"{seasonItems.Length} {(seasonItems.Length == 1 ? "icon" : "icons")}";
+                return;
+            }
+
+            if (category == "Ember Metals")
+            {
+                var metalItems = LoadFolderPackItems(ref _emberMetalsItems, EmberMetalsDefinitions, "Ember Metals");
+                if (!string.IsNullOrEmpty(filter))
+                    metalItems = metalItems.Where(e => e.Keyword.Contains(filter, StringComparison.OrdinalIgnoreCase)).ToArray();
+                _updatingEmojiList = true;
+                try
+                {
+                    EmojiGrid.ItemsSource = metalItems;
+                    EmojiGrid.SelectedItem = null;
+                }
+                finally { _updatingEmojiList = false; }
+                EmojiCount.Text = $"{metalItems.Length} {(metalItems.Length == 1 ? "icon" : "icons")}";
+                return;
+            }
+
+            if (category == "Ember Cute")
+            {
+                var cuteItems = LoadFolderPackItems(ref _emberCuteItems, EmberCuteDefinitions, "Ember Cute");
+                if (!string.IsNullOrEmpty(filter))
+                    cuteItems = cuteItems.Where(e => e.Keyword.Contains(filter, StringComparison.OrdinalIgnoreCase)).ToArray();
+                _updatingEmojiList = true;
+                try
+                {
+                    EmojiGrid.ItemsSource = cuteItems;
+                    EmojiGrid.SelectedItem = null;
+                }
+                finally { _updatingEmojiList = false; }
+                EmojiCount.Text = $"{cuteItems.Length} {(cuteItems.Length == 1 ? "icon" : "icons")}";
+                return;
+            }
+
+            if (category == "Ember Retro")
+            {
+                var retroItems = LoadFolderPackItems(ref _emberRetroItems, EmberRetroDefinitions, "Ember Retro");
+                if (!string.IsNullOrEmpty(filter))
+                    retroItems = retroItems.Where(e => e.Keyword.Contains(filter, StringComparison.OrdinalIgnoreCase)).ToArray();
+                _updatingEmojiList = true;
+                try
+                {
+                    EmojiGrid.ItemsSource = retroItems;
+                    EmojiGrid.SelectedItem = null;
+                }
+                finally { _updatingEmojiList = false; }
+                EmojiCount.Text = $"{retroItems.Length} {(retroItems.Length == 1 ? "icon" : "icons")}";
+                return;
+            }
+
+            if (category == "Ember Minimal")
+            {
+                var minItems = LoadFolderPackItems(ref _emberMinimalItems, EmberMinimalDefinitions, "Ember Minimal");
+                if (!string.IsNullOrEmpty(filter))
+                    minItems = minItems.Where(e => e.Keyword.Contains(filter, StringComparison.OrdinalIgnoreCase)).ToArray();
+                _updatingEmojiList = true;
+                try
+                {
+                    EmojiGrid.ItemsSource = minItems;
+                    EmojiGrid.SelectedItem = null;
+                }
+                finally { _updatingEmojiList = false; }
+                EmojiCount.Text = $"{minItems.Length} {(minItems.Length == 1 ? "icon" : "icons")}";
+                return;
+            }
+
+            if (category == "Ember Dark")
+            {
+                var darkItems = LoadFolderPackItems(ref _emberDarkItems, EmberDarkDefinitions, "Ember Dark");
+                if (!string.IsNullOrEmpty(filter))
+                    darkItems = darkItems.Where(e => e.Keyword.Contains(filter, StringComparison.OrdinalIgnoreCase)).ToArray();
+                _updatingEmojiList = true;
+                try
+                {
+                    EmojiGrid.ItemsSource = darkItems;
+                    EmojiGrid.SelectedItem = null;
+                }
+                finally { _updatingEmojiList = false; }
+                EmojiCount.Text = $"{darkItems.Length} {(darkItems.Length == 1 ? "icon" : "icons")}";
+                return;
+            }
+
+            if (category == "Ember Tech")
+            {
+                var techItems = LoadFolderPackItems(ref _emberTechItems, EmberTechDefinitions, "Ember Tech");
+                if (!string.IsNullOrEmpty(filter))
+                    techItems = techItems.Where(e => e.Keyword.Contains(filter, StringComparison.OrdinalIgnoreCase)).ToArray();
+                _updatingEmojiList = true;
+                try
+                {
+                    EmojiGrid.ItemsSource = techItems;
+                    EmojiGrid.SelectedItem = null;
+                }
+                finally { _updatingEmojiList = false; }
+                EmojiCount.Text = $"{techItems.Length} {(techItems.Length == 1 ? "icon" : "icons")}";
+                return;
+            }
+
+            if (category == "Ember Media")
+            {
+                var mediaItems = LoadFolderPackItems(ref _emberMediaItems, EmberMediaDefinitions, "Ember Media");
+                if (!string.IsNullOrEmpty(filter))
+                    mediaItems = mediaItems.Where(e => e.Keyword.Contains(filter, StringComparison.OrdinalIgnoreCase)).ToArray();
+                _updatingEmojiList = true;
+                try
+                {
+                    EmojiGrid.ItemsSource = mediaItems;
+                    EmojiGrid.SelectedItem = null;
+                }
+                finally { _updatingEmojiList = false; }
+                EmojiCount.Text = $"{mediaItems.Length} {(mediaItems.Length == 1 ? "icon" : "icons")}";
+                return;
+            }
+
+            if (category == "Ember Games")
+            {
+                var gameItems = LoadFolderPackItems(ref _emberGamesItems, EmberGamesDefinitions, "Ember Games");
+                if (!string.IsNullOrEmpty(filter))
+                    gameItems = gameItems.Where(e => e.Keyword.Contains(filter, StringComparison.OrdinalIgnoreCase)).ToArray();
+                _updatingEmojiList = true;
+                try
+                {
+                    EmojiGrid.ItemsSource = gameItems;
+                    EmojiGrid.SelectedItem = null;
+                }
+                finally { _updatingEmojiList = false; }
+                EmojiCount.Text = $"{gameItems.Length} {(gameItems.Length == 1 ? "icon" : "icons")}";
+                return;
+            }
+
+            if (category == "Ember Cyber")
+            {
+                var cyberItems = LoadFolderPackItems(ref _emberCyberItems, EmberCyberDefinitions, "Ember Cyber");
+                if (!string.IsNullOrEmpty(filter))
+                    cyberItems = cyberItems.Where(e => e.Keyword.Contains(filter, StringComparison.OrdinalIgnoreCase)).ToArray();
+                _updatingEmojiList = true;
+                try
+                {
+                    EmojiGrid.ItemsSource = cyberItems;
+                    EmojiGrid.SelectedItem = null;
+                }
+                finally { _updatingEmojiList = false; }
+                EmojiCount.Text = $"{cyberItems.Length} {(cyberItems.Length == 1 ? "icon" : "icons")}";
+                return;
+            }
+
+            if (category == "Ember Crystal")
+            {
+                var crystalItems = LoadFolderPackItems(ref _emberCrystalItems, EmberCrystalDefinitions, "Ember Crystal");
+                if (!string.IsNullOrEmpty(filter))
+                    crystalItems = crystalItems.Where(e => e.Keyword.Contains(filter, StringComparison.OrdinalIgnoreCase)).ToArray();
+                _updatingEmojiList = true;
+                try
+                {
+                    EmojiGrid.ItemsSource = crystalItems;
+                    EmojiGrid.SelectedItem = null;
+                }
+                finally { _updatingEmojiList = false; }
+                EmojiCount.Text = $"{crystalItems.Length} {(crystalItems.Length == 1 ? "icon" : "icons")}";
+                return;
+            }
+
+            if (category == "Ember Nature")
+            {
+                var natureItems = LoadFolderPackItems(ref _emberNatureItems, EmberNatureDefinitions, "Ember Nature");
+                if (!string.IsNullOrEmpty(filter))
+                    natureItems = natureItems.Where(e => e.Keyword.Contains(filter, StringComparison.OrdinalIgnoreCase)).ToArray();
+                _updatingEmojiList = true;
+                try
+                {
+                    EmojiGrid.ItemsSource = natureItems;
+                    EmojiGrid.SelectedItem = null;
+                }
+                finally { _updatingEmojiList = false; }
+                EmojiCount.Text = $"{natureItems.Length} {(natureItems.Length == 1 ? "icon" : "icons")}";
+                return;
+            }
+
+            if (category == "Ember Space")
+            {
+                var spaceItems = LoadFolderPackItems(ref _emberSpaceItems, EmberSpaceDefinitions, "Ember Space");
+                if (!string.IsNullOrEmpty(filter))
+                    spaceItems = spaceItems.Where(e => e.Keyword.Contains(filter, StringComparison.OrdinalIgnoreCase)).ToArray();
+                _updatingEmojiList = true;
+                try
+                {
+                    EmojiGrid.ItemsSource = spaceItems;
+                    EmojiGrid.SelectedItem = null;
+                }
+                finally { _updatingEmojiList = false; }
+                EmojiCount.Text = $"{spaceItems.Length} {(spaceItems.Length == 1 ? "icon" : "icons")}";
                 return;
             }
 
@@ -1023,7 +1749,7 @@ namespace EmojiFolderIcon.UI
             var root = new Grid { Margin = new Thickness(20) };
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-            var hdr = new TextBlock { Text = "Edit image", FontSize = 20, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 14) };
+            var hdr = new TextBlock { Text = "Edit image", FontSize = 25, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 14) };
             hdr.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
             root.Children.Add(hdr);
 
@@ -1051,7 +1777,7 @@ namespace EmojiFolderIcon.UI
             void AddLabeledSlider(string label, double min, double max, double val, Action<double> onChange)
             {
                 var p = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
-                var lbl = new TextBlock { Text = label, FontSize = 12, Margin = new Thickness(0, 0, 0, 3) };
+                var lbl = new TextBlock { Text = label, FontSize = 15, Margin = new Thickness(0, 0, 0, 3) };
                 lbl.SetResourceReference(TextBlock.ForegroundProperty, "SecondaryTextBrush");
                 var sl = new Slider { Minimum = min, Maximum = max, Value = val };
                 sl.ValueChanged += (_, args) => { onChange(args.NewValue); RefreshBigPreview(); };

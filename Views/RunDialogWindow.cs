@@ -71,20 +71,20 @@ namespace GrouvyaDesktop.Views
             };
             RenderOptions.SetBitmapScalingMode(runIcon, BitmapScalingMode.HighQuality);
             titleRow.Children.Add(runIcon);
-            _lblTitle = new TextBlock { Text = "Run", FontSize = 15, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+            _lblTitle = new TextBlock { Text = "Run", FontSize = 18.75, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
             titleRow.Children.Add(_lblTitle);
             panel.Children.Add(titleRow);
 
             _lblHint = new TextBlock
             {
                 Text = "Type the name of a program, folder, document, settings page (e.g. ms-settings:) or web address, and Smart DE will open it.",
-                FontSize = 11.5,
+                FontSize = 14.375,
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 4, 0, 12)
             };
             panel.Children.Add(_lblHint);
 
-            _lblOpen = new TextBlock { Text = "Open:", FontSize = 11.5, Margin = new Thickness(0, 0, 0, 4) };
+            _lblOpen = new TextBlock { Text = "Open:", FontSize = 14.375, Margin = new Thickness(0, 0, 0, 4) };
             panel.Children.Add(_lblOpen);
 
             var inputRow = new Grid();
@@ -95,7 +95,7 @@ namespace GrouvyaDesktop.Views
             {
                 IsEditable = true,
                 IsTextSearchEnabled = false,
-                FontSize = 12.5,
+                FontSize = 15.625,
                 Padding = new Thickness(6, 3, 6, 3)
             };
             _combo.PreviewKeyDown += OnComboKeyDown;

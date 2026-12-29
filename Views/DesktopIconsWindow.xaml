@@ -19,7 +19,7 @@
         <Border x:Name="DefaultWallpaperWatermark" HorizontalAlignment="Right" VerticalAlignment="Bottom"
                 Margin="0,0,36,28" Padding="14,8" CornerRadius="{DynamicResource PillCornerRadius}" BorderThickness="1"
                 Background="{DynamicResource ThemePanelBgBrush}" Opacity="0.72" BorderBrush="{DynamicResource ThemeBorderBrush}" Visibility="Collapsed" IsHitTestVisible="False">
-            <TextBlock FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="14" FontWeight="SemiBold" Foreground="White">
+            <TextBlock FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="17.5" FontWeight="SemiBold" Foreground="White">
                 <Run Text="Made with "/><Run Text="❤️" FontFamily="Segoe UI Emoji" Foreground="#FFFF5B77"/><Run Text=" by Grouvya!"/>
             </TextBlock>
         </Border>
@@ -28,7 +28,7 @@
             <StackPanel Orientation="Horizontal">
                 <Image Source="pack://application:,,,/Assets/FileManager/fm-search.png" Width="14" Height="14" VerticalAlignment="Center" Margin="0,0,7,0" RenderOptions.BitmapScalingMode="HighQuality"/>
                 <TextBox x:Name="TxtDesktopSearch" Width="220" BorderThickness="0" Background="Transparent"
-                         FontSize="12.5" TextChanged="TxtDesktopSearch_TextChanged" KeyDown="TxtDesktopSearch_KeyDown"
+                         FontSize="15.625" TextChanged="TxtDesktopSearch_TextChanged" KeyDown="TxtDesktopSearch_KeyDown"
                          ToolTip="Filter desktop icons (Esc to close)"/>
                 <Button x:Name="BtnCloseDesktopSearch" Click="BtnCloseDesktopSearch_Click" Padding="6,2" Margin="6,0,0,0"
                         BorderThickness="0" Background="Transparent" Cursor="Hand" ToolTip="Close search">

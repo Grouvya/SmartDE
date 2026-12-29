@@ -29,7 +29,7 @@
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0">
                     <Image Source="pack://application:,,,/Assets/FileManager/fm-wsl.png" Width="22" Height="22" VerticalAlignment="Center" Margin="0,0,8,0" RenderOptions.BitmapScalingMode="HighQuality"/>
-                    <TextBlock x:Name="TxtHeader" Text="WSL Control Center" FontSize="15" FontWeight="Bold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock x:Name="TxtHeader" Text="WSL Control Center" FontSize="18.75" FontWeight="Bold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                 </StackPanel>
                 <WrapPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
                     <Button x:Name="BtnRefreshAll" Click="BtnRefreshAll_Click" Padding="9,4" Margin="0,0,6,2" BorderThickness="1" Cursor="Hand">
@@ -54,6 +54,7 @@
             <Border x:Name="PkgBorder" Grid.Row="1" CornerRadius="{DynamicResource PillCornerRadius}" BorderThickness="1" Padding="10" Margin="0,0,0,10">
                 <StackPanel>
                     <WrapPanel Orientation="Horizontal" Margin="0,0,0,8">
+                        <Image Source="pack://application:,,,/Assets/FileManager/fm-wsl.png" Width="14" Height="14" Margin="0,0,5,4" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
                         <TextBlock x:Name="LblDistro" Text="Distro:" VerticalAlignment="Center" Margin="0,0,6,4" FontWeight="SemiBold"/>
                         <ComboBox x:Name="CmbDistro" Width="155" Height="28" SelectionChanged="CmbDistro_SelectionChanged" Margin="0,0,6,4"/>
                         <Button x:Name="BtnOpenTerm" Click="BtnOpenTerm_Click" Padding="8,3" Margin="0,0,5,4" BorderThickness="1" Cursor="Hand">
@@ -123,13 +124,13 @@
                             </StackPanel>
                         </Button>
                     </WrapPanel>
-                    <TextBlock x:Name="TxtDiag" Text="Checking WSLg GPU / Audio / Disk..." FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                    <TextBlock x:Name="TxtDiag" Text="Checking WSLg GPU / Audio / Disk..." FontSize="14.375" TextWrapping="Wrap" Margin="0,0,0,8"/>
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <TextBox x:Name="TxtPkgName" Grid.Column="0" Padding="8,5" BorderThickness="1" FontSize="12.5"
+                        <TextBox x:Name="TxtPkgName" Grid.Column="0" Padding="8,5" BorderThickness="1" FontSize="15.625"
                                  ToolTip="Enter Linux package name (apt/dnf/pacman), e.g. htop or gimp"/>
                         <Button x:Name="BtnInstallPkg" Grid.Column="1" Click="BtnInstallPkg_Click"
                                 Padding="11,5" Margin="8,0,0,0" BorderThickness="0" Cursor="Hand">
@@ -151,7 +152,7 @@
                 <Border x:Name="WslNavigationRail" Grid.Column="0" CornerRadius="{DynamicResource SectionCardCornerRadius}" BorderThickness="1" Padding="8" Margin="0,0,10,0">
                     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                         <StackPanel>
-                            <TextBlock Text="WSL CONTROL" FontSize="10" FontWeight="SemiBold" Margin="8,4,0,8" Opacity="0.72"/>
+                            <TextBlock Text="WSL CONTROL" FontSize="12.5" FontWeight="SemiBold" Margin="8,4,0,8" Opacity="0.72"/>
                             <Button x:Name="NavDistributions" Tag="SecDistros" Click="SectionNav_Click" HorizontalContentAlignment="Left" Padding="9,7" Margin="0,1" BorderThickness="0">
                                 <StackPanel Orientation="Horizontal">
                                     <Image Source="pack://application:,,,/Assets/FileManager/fm-wsl.png" Width="15" Height="15" Margin="0,0,8,0" RenderOptions.BitmapScalingMode="HighQuality"/>
@@ -232,7 +233,7 @@
                     <StackPanel x:Name="SecDistros">
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                             <Image Source="pack://application:,,,/Assets/FileManager/fm-wsl.png" Width="18" Height="18" Margin="0,0,8,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
-                            <TextBlock x:Name="LblDistros" Text="Distributions" FontSize="15" FontWeight="Bold" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="LblDistros" Text="Distributions" FontSize="18.75" FontWeight="Bold" VerticalAlignment="Center"/>
                         </StackPanel>
                         <StackPanel x:Name="DistrosPanel" Margin="0,0,0,10"/>
                     </StackPanel>
@@ -240,16 +241,16 @@
                     <StackPanel x:Name="SecContainers" Visibility="Collapsed">
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,2">
                             <Image Source="pack://application:,,,/Assets/FileManager/fm-package.png" Width="18" Height="18" Margin="0,0,8,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
-                            <TextBlock x:Name="LblContainers" Text="Containers" FontSize="15" FontWeight="Bold" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="LblContainers" Text="Containers" FontSize="18.75" FontWeight="Bold" VerticalAlignment="Center"/>
                         </StackPanel>
-                        <TextBlock Text="Docker  /  Podman" FontSize="12" Foreground="{DynamicResource ThemeTextSecondaryBrush}" Margin="0,0,0,8"/>
+                        <TextBlock Text="Docker  /  Podman" FontSize="15" Foreground="{DynamicResource ThemeTextSecondaryBrush}" Margin="0,0,0,8"/>
                         <StackPanel x:Name="ContainersPanel" Margin="0,0,0,10"/>
                     </StackPanel>
 
                     <StackPanel x:Name="SecPorts" Visibility="Collapsed">
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                             <Image Source="pack://application:,,,/Assets/FileManager/fm-ports.png" Width="18" Height="18" Margin="0,0,8,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
-                            <TextBlock x:Name="LblPorts" Text="Listening ports" FontSize="15" FontWeight="Bold" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="LblPorts" Text="Listening ports" FontSize="18.75" FontWeight="Bold" VerticalAlignment="Center"/>
                         </StackPanel>
                         <WrapPanel x:Name="PortsPanel" Margin="0,0,0,10"/>
                     </StackPanel>
@@ -257,7 +258,7 @@
                     <StackPanel x:Name="SecServices" Visibility="Collapsed">
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                             <Image Source="pack://application:,,,/Assets/FileManager/fm-process.png" Width="18" Height="18" Margin="0,0,8,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
-                            <TextBlock x:Name="LblServices" Text="Systemd services" FontSize="15" FontWeight="Bold" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="LblServices" Text="Systemd services" FontSize="18.75" FontWeight="Bold" VerticalAlignment="Center"/>
                         </StackPanel>
                         <StackPanel x:Name="ServicesPanel" Margin="0,0,0,10"/>
                     </StackPanel>
@@ -265,7 +266,7 @@
                     <StackPanel x:Name="SecUsb" Visibility="Collapsed">
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                             <Image Source="pack://application:,,,/Assets/FileManager/fm-usb.png" Width="18" Height="18" Margin="0,0,8,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
-                            <TextBlock x:Name="LblUsb" Text="USB devices (usbipd)" FontSize="15" FontWeight="Bold" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="LblUsb" Text="USB devices (usbipd)" FontSize="18.75" FontWeight="Bold" VerticalAlignment="Center"/>
                         </StackPanel>
                         <StackPanel x:Name="UsbPanel" Margin="0,0,0,10"/>
                     </StackPanel>
@@ -273,7 +274,7 @@
                     <StackPanel x:Name="SecInstallDistro" Visibility="Collapsed">
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                             <Image Source="pack://application:,,,/Assets/FileManager/fm-downloads.png" Width="18" Height="18" Margin="0,0,8,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
-                            <TextBlock x:Name="LblInstallDistro" Text="Install New WSL Distro" FontSize="15" FontWeight="Bold" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="LblInstallDistro" Text="Install New WSL Distro" FontSize="18.75" FontWeight="Bold" VerticalAlignment="Center"/>
                         </StackPanel>
                         <WrapPanel Orientation="Horizontal" Margin="0,0,0,10">
                             <ComboBox x:Name="CmbOnlineDistro" Width="210" Height="28" Margin="0,0,8,4"/>
@@ -289,14 +290,14 @@
                     <StackPanel x:Name="SecStartup" Visibility="Collapsed">
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                             <Image Source="pack://application:,,,/Assets/FileManager/fm-run.png" Width="18" Height="18" Margin="0,0,8,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
-                            <TextBlock x:Name="LblStartup" Text="WSL Startup Commands (Auto-run on Smart DE start)" FontSize="15" FontWeight="Bold" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="LblStartup" Text="WSL Startup Commands (Auto-run on Smart DE start)" FontSize="18.75" FontWeight="Bold" VerticalAlignment="Center"/>
                         </StackPanel>
                         <Grid Margin="0,0,0,6">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
-                            <TextBox x:Name="TxtStartupCmd" Grid.Column="0" Padding="6,4" BorderThickness="1" FontSize="11.5"
+                            <TextBox x:Name="TxtStartupCmd" Grid.Column="0" Padding="6,4" BorderThickness="1" FontSize="14.375"
                                      ToolTip="Command to run in selected distro on startup, e.g. service docker start"/>
                             <Button x:Name="BtnAddStartup" Grid.Column="1" Click="BtnAddStartup_Click" Padding="10,4" Margin="6,0,0,0" BorderThickness="1" Cursor="Hand">
                                 <StackPanel Orientation="Horizontal">
@@ -311,7 +312,7 @@
                     <StackPanel x:Name="SecEnv" Visibility="Collapsed">
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                             <Image Source="pack://application:,,,/Assets/FileManager/fm-code.png" Width="18" Height="18" Margin="0,0,8,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
-                            <TextBlock x:Name="LblEnv" Text="Shared Environment Variables (/etc/environment.d)" FontSize="15" FontWeight="Bold" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="LblEnv" Text="Shared Environment Variables (/etc/environment.d)" FontSize="18.75" FontWeight="Bold" VerticalAlignment="Center"/>
                         </StackPanel>
                         <Grid Margin="0,0,0,6">
                             <Grid.ColumnDefinitions>
@@ -319,8 +320,8 @@
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
-                            <TextBox x:Name="TxtEnvKey" Grid.Column="0" Padding="6,4" BorderThickness="1" FontSize="11.5" Margin="0,0,6,0" ToolTip="Variable name (e.g. OPENAI_API_KEY)"/>
-                            <TextBox x:Name="TxtEnvVal" Grid.Column="1" Padding="6,4" BorderThickness="1" FontSize="11.5" ToolTip="Variable value"/>
+                            <TextBox x:Name="TxtEnvKey" Grid.Column="0" Padding="6,4" BorderThickness="1" FontSize="14.375" Margin="0,0,6,0" ToolTip="Variable name (e.g. OPENAI_API_KEY)"/>
+                            <TextBox x:Name="TxtEnvVal" Grid.Column="1" Padding="6,4" BorderThickness="1" FontSize="14.375" ToolTip="Variable value"/>
                             <Button x:Name="BtnAddEnv" Grid.Column="2" Click="BtnAddEnv_Click" Padding="10,4" Margin="6,0,0,0" BorderThickness="1" Cursor="Hand">
                                 <StackPanel Orientation="Horizontal">
                                     <Image Source="pack://application:,,,/Assets/FileManager/fm-sync.png" Width="12" Height="12" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
@@ -334,11 +335,11 @@
                     <StackPanel x:Name="SecUser" Visibility="Collapsed">
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                             <Image Source="pack://application:,,,/Assets/FileManager/fm-clock.png" Width="18" Height="18" Margin="0,0,8,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
-                            <TextBlock x:Name="LblUser" Text="Default Distro User &amp; Cron Jobs" FontSize="15" FontWeight="Bold" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="LblUser" Text="Default Distro User &amp; Cron Jobs" FontSize="18.75" FontWeight="Bold" VerticalAlignment="Center"/>
                         </StackPanel>
-                        <TextBlock x:Name="TxtCurrentDistroUser" Text="Current default user: loading..." FontSize="11.5" Margin="0,0,0,6"/>
+                        <TextBlock x:Name="TxtCurrentDistroUser" Text="Current default user: loading..." FontSize="14.375" Margin="0,0,0,6"/>
                         <WrapPanel Orientation="Horizontal" Margin="0,0,0,6">
-                            <TextBox x:Name="TxtDefaultUser" Width="160" Padding="6,4" Margin="0,0,8,4" BorderThickness="1" FontSize="11.5" ToolTip="Linux username (e.g. root or grouvya)"/>
+                            <TextBox x:Name="TxtDefaultUser" Width="160" Padding="6,4" Margin="0,0,8,4" BorderThickness="1" FontSize="14.375" ToolTip="Linux username (e.g. root or grouvya)"/>
                             <Button x:Name="BtnSetDefaultUser" Click="BtnSetDefaultUser_Click" Padding="10,4" Margin="0,0,0,4" BorderThickness="1" Cursor="Hand">
                                 <StackPanel Orientation="Horizontal">
                                     <Image x:Name="IconWslSetUser" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
@@ -352,7 +353,7 @@
                     <StackPanel x:Name="SecProcs" Visibility="Collapsed">
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                             <Image Source="pack://application:,,,/Assets/FileManager/fm-chart.png" Width="18" Height="18" Margin="0,0,8,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
-                            <TextBlock x:Name="LblProcs" Text="Top Linux Processes" FontSize="15" FontWeight="Bold" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="LblProcs" Text="Top Linux Processes" FontSize="18.75" FontWeight="Bold" VerticalAlignment="Center"/>
                         </StackPanel>
                         <StackPanel x:Name="ProcessesPanel" Margin="0,0,0,10"/>
                     </StackPanel>
@@ -360,37 +361,55 @@
                     <StackPanel x:Name="SecLogs" Visibility="Collapsed">
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                             <Image Source="pack://application:,,,/Assets/FileManager/fm-logs.png" Width="18" Height="18" Margin="0,0,8,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
-                            <TextBlock x:Name="LblLogs" Text="WSL System Logs (journalctl / dmesg)" FontSize="15" FontWeight="Bold" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="LblLogs" Text="WSL System Logs (journalctl / dmesg)" FontSize="18.75" FontWeight="Bold" VerticalAlignment="Center"/>
                         </StackPanel>
                         <TextBox x:Name="TxtWslLogs" IsReadOnly="True" TextWrapping="Wrap" MaxHeight="260"
-                                 VerticalScrollBarVisibility="Auto" FontFamily="{StaticResource MonoFont}" FontSize="11"
+                                 VerticalScrollBarVisibility="Auto" FontFamily="{StaticResource MonoFont}" FontSize="13.75"
                                  BorderThickness="1" Padding="6"/>
                     </StackPanel>
 
                     <StackPanel x:Name="SecConfig" Visibility="Collapsed">
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                             <Image Source="pack://application:,,,/Assets/FileManager/fm-props.png" Width="18" Height="18" Margin="0,0,8,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
-                            <TextBlock x:Name="LblConfig" Text="Configuration" FontSize="15" FontWeight="Bold" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="LblConfig" Text="Configuration" FontSize="18.75" FontWeight="Bold" VerticalAlignment="Center"/>
                         </StackPanel>
                         <Border x:Name="CfgBorder" CornerRadius="{DynamicResource PillCornerRadius}" BorderThickness="1" Padding="12" Margin="0,0,0,12">
                             <StackPanel>
                                 <Grid Margin="0,0,0,8">
-                                    <TextBlock Text="Global settings" FontSize="13" FontWeight="SemiBold"/>
-                                    <TextBlock Text=".wslconfig" FontSize="11.5" HorizontalAlignment="Right" Foreground="{DynamicResource ThemeTextSecondaryBrush}"/>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Image Source="pack://application:,,,/Assets/FileManager/fm-globe.png" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                        <TextBlock Text="Global settings" FontSize="16.25" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                    <TextBlock Text=".wslconfig" FontSize="14.375" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{DynamicResource ThemeTextSecondaryBrush}"/>
                                 </Grid>
                                 <WrapPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,10">
-                                    <TextBlock x:Name="LblRam" Text="Memory limit (GB):" VerticalAlignment="Center" Margin="0,0,6,6" FontSize="12"/>
-                                    <TextBox x:Name="TxtWslRam" Width="56" Padding="6,4" Margin="0,0,14,6" BorderThickness="1" FontSize="12"/>
-                                    <TextBlock x:Name="LblCpus" Text="Virtual processors:" VerticalAlignment="Center" Margin="0,0,6,6" FontSize="12"/>
-                                    <TextBox x:Name="TxtWslCpus" Width="52" Padding="6,4" Margin="0,0,14,6" BorderThickness="1" FontSize="12"/>
-                                    <CheckBox x:Name="ChkMirroredNet" Content="Mirrored networking" VerticalAlignment="Center" Margin="0,0,14,6" FontSize="12"/>
+                                    <Image Source="pack://application:,,,/Assets/FileManager/fm-ram.png" Width="13" Height="13" Margin="0,0,4,6" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                    <TextBlock x:Name="LblRam" Text="Memory limit (GB):" VerticalAlignment="Center" Margin="0,0,6,6" FontSize="15"/>
+                                    <TextBox x:Name="TxtWslRam" Width="56" Padding="6,4" Margin="0,0,14,6" BorderThickness="1" FontSize="15"/>
+                                    <Image Source="pack://application:,,,/Assets/FileManager/fm-cpu.png" Width="13" Height="13" Margin="0,0,4,6" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                    <TextBlock x:Name="LblCpus" Text="Virtual processors:" VerticalAlignment="Center" Margin="0,0,6,6" FontSize="15"/>
+                                    <TextBox x:Name="TxtWslCpus" Width="52" Padding="6,4" Margin="0,0,14,6" BorderThickness="1" FontSize="15"/>
+                                    <CheckBox x:Name="ChkMirroredNet" VerticalAlignment="Center" Margin="0,0,14,6" FontSize="15">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Image Source="pack://application:,,,/Assets/FileManager/fm-network.png" Width="13" Height="13" Margin="0,0,5,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                            <TextBlock Text="Mirrored networking" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </CheckBox>
                                 </WrapPanel>
                                 <Border Height="1" Background="{DynamicResource ThemeBorderBrush}" Margin="0,2,0,10"/>
                                 <Grid Margin="0,0,0,8">
-                                    <TextBlock Text="Selected distribution" FontSize="13" FontWeight="SemiBold"/>
-                                    <TextBlock Text="wsl.conf" FontSize="11.5" HorizontalAlignment="Right" Foreground="{DynamicResource ThemeTextSecondaryBrush}"/>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Image Source="pack://application:,,,/Assets/FileManager/fm-wsl.png" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                        <TextBlock Text="Selected distribution" FontSize="16.25" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                    <TextBlock Text="wsl.conf" FontSize="14.375" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{DynamicResource ThemeTextSecondaryBrush}"/>
                                 </Grid>
-                                <CheckBox x:Name="ChkDistroSystemd" Content="Systemd" IsChecked="True" VerticalAlignment="Center" Margin="0,0,10,10" FontSize="12"/>
+                                <CheckBox x:Name="ChkDistroSystemd" IsChecked="True" VerticalAlignment="Center" Margin="0,0,10,10" FontSize="15">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Image Source="pack://application:,,,/Assets/FileManager/fm-systemd.png" Width="13" Height="13" Margin="0,0,5,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                        <TextBlock Text="Systemd" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </CheckBox>
                                 <Button x:Name="BtnSaveWslConfig" Click="BtnSaveWslConfig_Click" HorizontalAlignment="Right" Padding="14,6" BorderThickness="1" Cursor="Hand">
                                     <StackPanel Orientation="Horizontal">
                                         <Image Source="pack://application:,,,/Assets/FileManager/fm-save.png" Width="13" Height="13" Margin="0,0,6,0" RenderOptions.BitmapScalingMode="HighQuality"/>

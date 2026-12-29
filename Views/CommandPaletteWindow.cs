@@ -62,7 +62,7 @@ namespace GrouvyaDesktop.Views
 
             _txtSearch = new TextBox
             {
-                FontSize = 14,
+                FontSize = 17.5,
                 Padding = new Thickness(10, 7, 10, 7),
                 BorderThickness = new Thickness(1),
                 ToolTip = "Type a Smart DE command • Enter to run • Esc to close"
@@ -96,7 +96,7 @@ namespace GrouvyaDesktop.Views
             var footerHint = new TextBlock
             {
                 Text = "↑ ↓  Select      Enter  Run      Esc  Close",
-                FontSize = 11.5,
+                FontSize = 14.375,
                 Margin = new Thickness(4, 10, 0, 0)
             };
             footerHint.SetResourceReference(TextBlock.ForegroundProperty, "ThemeTextSecondaryBrush");
@@ -295,7 +295,7 @@ namespace GrouvyaDesktop.Views
                 var iconImg = EmptyStateCard.MakeIcon(rowIcon, 15);
                 iconImg.Margin = new Thickness(0, 0, 9, 0);
                 row.Children.Add(iconImg);
-                var titleTb = new TextBlock { Text = c.Title, FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextBrush, VerticalAlignment = VerticalAlignment.Center };
+                var titleTb = new TextBlock { Text = c.Title, FontSize = 15.625, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextBrush, VerticalAlignment = VerticalAlignment.Center };
                 Grid.SetColumn(titleTb, 1);
                 row.Children.Add(titleTb);
                 var catPill = new Border
@@ -310,7 +310,7 @@ namespace GrouvyaDesktop.Views
                     Child = new TextBlock
                     {
                         Text = c.Category,
-                        FontSize = 10,
+                        FontSize = 12.5,
                         FontWeight = FontWeights.SemiBold,
                         Foreground = c.Category is "Power" ? ThemeEngine.DangerBrush
                                    : c.Category is "Timer" or "Calculator (Copy)" ? ThemeEngine.SuccessBrush

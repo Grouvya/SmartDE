@@ -31,7 +31,7 @@
             <Grid Grid.Row="0" Margin="0,0,0,10">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <Image x:Name="ImgResTitleIcon" Width="20" Height="20" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                    <TextBlock x:Name="TxtTitle" Text="System Resource Statistics" FontSize="16" FontWeight="Bold" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="TxtTitle" Text="System Resource Statistics" FontSize="20" FontWeight="Bold" VerticalAlignment="Center"/>
                 </StackPanel>
                 <Button x:Name="BtnClose" Click="BtnClose_Click"
                         HorizontalAlignment="Right" Padding="8,5" BorderThickness="1" Cursor="Hand" ToolTip="Close">
@@ -85,10 +85,10 @@
                             <StackPanel>
                                 <StackPanel Orientation="Horizontal">
                                     <Image Source="pack://application:,,,/Assets/FileManager/fm-cpu.png" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
-                                    <TextBlock x:Name="LblCpu" Text="CPU" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="LblCpu" Text="CPU" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
                                 </StackPanel>
-                                <TextBlock x:Name="TxtCpuVal" Text="0%" FontSize="24" FontWeight="Bold" Margin="0,2,0,2"/>
-                                <TextBlock x:Name="TxtCpuName" Text="Processor" FontSize="10.5" TextTrimming="CharacterEllipsis" Margin="0,0,0,6"/>
+                                <TextBlock x:Name="TxtCpuVal" Text="0%" FontSize="30" FontWeight="Bold" Margin="0,2,0,2"/>
+                                <TextBlock x:Name="TxtCpuName" Text="Processor" FontSize="13.125" TextTrimming="CharacterEllipsis" Margin="0,0,0,6"/>
                                 <ProgressBar x:Name="ProgCpu" Minimum="0" Maximum="100" Height="4" Margin="0,0,0,6"/>
                                 <Canvas x:Name="CanvasCpu" Height="52" ClipToBounds="True"/>
                             </StackPanel>
@@ -98,10 +98,10 @@
                             <StackPanel>
                                 <StackPanel Orientation="Horizontal">
                                     <Image x:Name="IconResGpu" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
-                                    <TextBlock x:Name="LblGpu" Text="GPU" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="LblGpu" Text="GPU" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
                                 </StackPanel>
-                                <TextBlock x:Name="TxtGpuVal" Text="0%" FontSize="24" FontWeight="Bold" Margin="0,2,0,2"/>
-                                <TextBlock x:Name="TxtGpuName" Text="Graphics" FontSize="10.5" TextTrimming="CharacterEllipsis" Margin="0,0,0,6"/>
+                                <TextBlock x:Name="TxtGpuVal" Text="0%" FontSize="30" FontWeight="Bold" Margin="0,2,0,2"/>
+                                <TextBlock x:Name="TxtGpuName" Text="Graphics" FontSize="13.125" TextTrimming="CharacterEllipsis" Margin="0,0,0,6"/>
                                 <ProgressBar x:Name="ProgGpu" Minimum="0" Maximum="100" Height="4" Margin="0,0,0,6"/>
                                 <Canvas x:Name="CanvasGpu" Height="52" ClipToBounds="True"/>
                             </StackPanel>
@@ -110,10 +110,10 @@
                             <StackPanel>
                                 <StackPanel Orientation="Horizontal">
                                     <Image x:Name="IconResRam" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
-                                    <TextBlock x:Name="LblRam" Text="Memory (RAM)" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="LblRam" Text="Memory (RAM)" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
                                 </StackPanel>
-                                <TextBlock x:Name="TxtRamVal" Text="0%" FontSize="24" FontWeight="Bold" Margin="0,2,0,2"/>
-                                <TextBlock x:Name="TxtRamDetail" Text="0 / 0 GB" FontSize="10.5" Margin="0,0,0,6"/>
+                                <TextBlock x:Name="TxtRamVal" Text="0%" FontSize="30" FontWeight="Bold" Margin="0,2,0,2"/>
+                                <TextBlock x:Name="TxtRamDetail" Text="0 / 0 GB" FontSize="13.125" Margin="0,0,0,6"/>
                                 <ProgressBar x:Name="ProgRam" Minimum="0" Maximum="100" Height="4" Margin="0,0,0,6"/>
                                 <Canvas x:Name="CanvasRam" Height="52" ClipToBounds="True"/>
                             </StackPanel>
@@ -123,11 +123,11 @@
                             <StackPanel>
                                 <StackPanel Orientation="Horizontal">
                                     <Image x:Name="IconResNet" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
-                                    <TextBlock x:Name="LblNet" Text="Network" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="LblNet" Text="Network" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
                                 </StackPanel>
-                                <TextBlock x:Name="TxtNetDown" Text="↓ 0.00 Mbps" FontSize="15" FontWeight="Bold" Margin="0,4,0,2"/>
-                                <TextBlock x:Name="TxtNetUp" Text="↑ 0.00 Mbps" FontSize="15" FontWeight="Bold" Margin="0,0,0,4"/>
-                                <TextBlock x:Name="TxtNetAdapter" Text="Adapter" FontSize="10.5" TextTrimming="CharacterEllipsis"/>
+                                <TextBlock x:Name="TxtNetDown" Text="↓ 0.00 Mbps" FontSize="18.75" FontWeight="Bold" Margin="0,4,0,2"/>
+                                <TextBlock x:Name="TxtNetUp" Text="↑ 0.00 Mbps" FontSize="18.75" FontWeight="Bold" Margin="0,0,0,4"/>
+                                <TextBlock x:Name="TxtNetAdapter" Text="Adapter" FontSize="13.125" TextTrimming="CharacterEllipsis"/>
                                 <Canvas x:Name="CanvasNet" Height="52" ClipToBounds="True" Margin="0,2,0,0"/>
                             </StackPanel>
                         </Border>
@@ -138,7 +138,7 @@
                         <StackPanel>
                             <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                                 <Image x:Name="IconResDisks" Width="14" Height="14" Margin="0,0,6,0" RenderOptions.BitmapScalingMode="HighQuality"/>
-                                <TextBlock x:Name="LblDisks" Text="Disks &amp; Storage" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="LblDisks" Text="Disks &amp; Storage" FontSize="15.625" FontWeight="SemiBold" VerticalAlignment="Center"/>
                             </StackPanel>
                             <StackPanel x:Name="DisksPanel"/>
                         </StackPanel>
@@ -150,9 +150,9 @@
                             <Grid Margin="0,0,0,6">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <Image x:Name="IconResTopProcs" Width="14" Height="14" Margin="0,0,6,0" RenderOptions.BitmapScalingMode="HighQuality"/>
-                                    <TextBlock x:Name="LblTopProcs" Text="Top Memory Consumers" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="LblTopProcs" Text="Top Memory Consumers" FontSize="15.625" FontWeight="SemiBold" VerticalAlignment="Center"/>
                                 </StackPanel>
-                                <Button x:Name="BtnCopyProcs" Click="BtnCopyProcs_Click" FontSize="10" Padding="7,2" BorderThickness="1" Cursor="Hand" HorizontalAlignment="Right" ToolTip="Copy Top 5 Memory Consumers">
+                                <Button x:Name="BtnCopyProcs" Click="BtnCopyProcs_Click" FontSize="12.5" Padding="7,2" BorderThickness="1" Cursor="Hand" HorizontalAlignment="Right" ToolTip="Copy Top 5 Memory Consumers">
                                     <StackPanel Orientation="Horizontal">
                                         <Image x:Name="IconResCopyProcs" Width="11" Height="11" Margin="0,0,4,0" RenderOptions.BitmapScalingMode="HighQuality"/>
                                         <TextBlock Text="Copy" VerticalAlignment="Center"/>
@@ -174,7 +174,7 @@
                 <Grid Grid.Row="0" Margin="0,0,0,8">
                     <TextBox x:Name="TxtPortFilter" TextChanged="TxtPortFilter_TextChanged" Padding="28,5,8,5" Margin="0,0,84,0" ToolTip="Filter by port or process name"/>
                     <Image Source="pack://application:,,,/Assets/FileManager/fm-port-filter.png" Width="13" Height="13" Margin="9,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center" IsHitTestVisible="False" RenderOptions.BitmapScalingMode="HighQuality"/>
-                    <TextBlock x:Name="TxtPortFilterPlaceholder" Text="Filter port or process..." Margin="29,0,90,0" VerticalAlignment="Center" IsHitTestVisible="False" Opacity="0.78" FontSize="11.5"/>
+                    <TextBlock x:Name="TxtPortFilterPlaceholder" Text="Filter port or process..." Margin="29,0,90,0" VerticalAlignment="Center" IsHitTestVisible="False" Opacity="0.78" FontSize="14.375"/>
                     <Button x:Name="BtnRefreshPorts" Click="BtnRefreshPorts_Click" HorizontalAlignment="Right" Padding="10,5" BorderThickness="1" Cursor="Hand">
                         <StackPanel Orientation="Horizontal">
                             <Image x:Name="IconResRefreshPorts" Width="12" Height="12" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
@@ -201,7 +201,7 @@
                     </Grid.ColumnDefinitions>
                     <TextBox x:Name="TxtStartupFilter" Grid.Column="0" TextChanged="TxtStartupFilter_TextChanged" Padding="28,5,8,5" Margin="0,0,6,0" ToolTip="Filter startup apps"/>
                     <Image Grid.Column="0" Source="pack://application:,,,/Assets/FileManager/fm-startup-filter.png" Width="13" Height="13" Margin="9,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center" IsHitTestVisible="False" RenderOptions.BitmapScalingMode="HighQuality"/>
-                    <TextBlock x:Name="TxtStartupFilterPlaceholder" Grid.Column="0" Text="Filter startup apps..." Margin="29,0,12,0" VerticalAlignment="Center" IsHitTestVisible="False" Opacity="0.78" FontSize="11.5"/>
+                    <TextBlock x:Name="TxtStartupFilterPlaceholder" Grid.Column="0" Text="Filter startup apps..." Margin="29,0,12,0" VerticalAlignment="Center" IsHitTestVisible="False" Opacity="0.78" FontSize="14.375"/>
                     <Button x:Name="BtnRefreshStartup" Grid.Column="1" Click="BtnRefreshStartup_Click" Padding="10,5" Margin="0,0,6,0" BorderThickness="1" Cursor="Hand">
                         <StackPanel Orientation="Horizontal">
                             <Image x:Name="IconResRefreshStartup" Width="12" Height="12" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
@@ -232,7 +232,7 @@
                     <StackPanel>
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                             <Image Source="pack://application:,,,/Assets/FileManager/fm-chart.png" Width="14" Height="14" Margin="0,0,6,0" RenderOptions.BitmapScalingMode="HighQuality"/>
-                            <TextBlock Text="Drive space" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            <TextBlock Text="Drive space" FontSize="16.25" FontWeight="SemiBold" VerticalAlignment="Center"/>
                         </StackPanel>
                         <WrapPanel x:Name="StorageDriveCards"/>
                     </StackPanel>
@@ -263,7 +263,7 @@
                         </StackPanel>
                     </Button>
                 </WrapPanel>
-                <TextBlock x:Name="TxtCleanupStatus" Grid.Row="2" Text="Click 'Scan User Folders' to analyze storage." FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                <TextBlock x:Name="TxtCleanupStatus" Grid.Row="2" Text="Click 'Scan User Folders' to analyze storage." FontSize="14.375" TextWrapping="Wrap" Margin="0,0,0,8"/>
                 <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto">
                     <StackPanel x:Name="CleanupListPanel"/>
                 </ScrollViewer>
@@ -277,7 +277,7 @@
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
-                <TextBlock x:Name="TxtSysUptime" Grid.Column="0" Text="Uptime: 0h 0m" FontSize="11" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                <TextBlock x:Name="TxtSysUptime" Grid.Column="0" Text="Uptime: 0h 0m" FontSize="13.75" VerticalAlignment="Center" Margin="0,0,10,0"/>
                 <WrapPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
                     <Button x:Name="BtnCopySpecs" Click="BtnCopySpecs_Click" Padding="10,6" Margin="0,0,8,4" BorderThickness="1" Cursor="Hand">
                         <StackPanel Orientation="Horizontal">

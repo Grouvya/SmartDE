@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-19.9.187-6366F1?style=flat-square" alt="Version 19.9.187" />
+  <img src="https://img.shields.io/badge/Version-19.9.221-6366F1?style=flat-square" alt="Version 19.9.221" />
   <img src="https://img.shields.io/badge/Status-Alpha-EF4444?style=flat-square" alt="Alpha Release" />
   <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0EA5E9?style=flat-square" alt="Windows x64" />
   <img src="https://img.shields.io/badge/.NET-11.0%20WPF-6366F1?style=flat-square" alt=".NET 11 WPF" />
@@ -18,7 +18,7 @@
 </p>
 
 > [!WARNING]
-> **Alpha Software (`v19.9.187`)**: Smart DE is currently in **Alpha**. Features are actively evolving and may change between builds. The installer requests administrator approval for installation. Smart DE itself runs with your normal account privileges and requests elevation for actions that need it, such as installing the watchdog service or launching an app as administrator. Setup also offers an optional clean-start task that removes Smart DE settings and saved customizations for the current user.
+> **Alpha Software (`v19.9.221`)**: Smart DE is currently in **Alpha**. Features are actively evolving and may change between builds. The installer requests administrator approval for installation. Smart DE itself runs with your normal account privileges and requests elevation for actions that need it, such as installing the watchdog service or launching an app as administrator. Setup also offers an optional clean-start task that removes Smart DE settings and saved customizations for the current user.
 
 ---
 
@@ -33,11 +33,27 @@
 ### Top Bar Detail (Workspaces, Tray Icons, System Capsule & User Profile)
 ![Smart DE Top Bar](docs/screenshots/topbar.png)
 
-### Ember Theme Collection (v19.9.187 — WCAG Verified Across All 20 Themes)
+### Ember Theme Collection (v19.9.204 — WCAG Verified Across All 20 Themes)
+
+### Terminal improvements (v19.9.205)
+- Fixed arrow-key navigation in WSL text dialogs by honoring the terminal's application cursor-key mode.
+- Embedded ConPTY mode for interactive console applications. WSL programs such as `vim`, `nano`, `htop`, and `tmux` can run inside the app; prefix a command with `interactive` to request the embedded console.
+- Interactive keyboard, paste, mouse tracking, terminal resize, and interrupt support.
+- Search captured output across tabs, filter for errors or warnings, and copy matching context.
+- Split panes can swap shells, move into a new tab, use independent working folders, and remember their font size.
+- Running command elapsed status, waiting-for-input status, and a review prompt for commands recognized as potentially destructive.
+- Optional local restore of scrollback and the unsent command. This stays off unless enabled because terminal text can contain sensitive information.
+- Raw WSL interaction mode for interactive dialogs launched from a regular shell, including keyboard layout and package configuration screens. Use **Interact** while the WSL command is running; press **F7** to return to command entry.
+- Pinned command history with filters for the current tab and shell, reusable terminal profiles, and periodic crash recovery snapshots.
+- A keyboard shortcut and accessibility reference is available from the terminal footer. Smart DE already follows Windows reduced-motion preferences and supports High Contrast.
 ![Smart DE Ember Themes](docs/screenshots/ember-themes.png)
 
 ### High-Contrast Terminal ANSI Schemes (Auto 4.2:1 Contrast Guard & 256-Colour Support)
 ![Smart DE Terminal Schemes](docs/screenshots/terminal-schemes.png)
+
+### Built-In Concept Wallpapers (16:9, 4K, 16:10, 21:9 & 4:3)
+![Smart DE 16:9 Concept Wallpaper](docs/screenshots/concept-wallpaper-16x9.png)
+![Smart DE 21:9 Ultrawide Concept Wallpaper](docs/screenshots/concept-wallpaper-21x9.png)
 
 ---
 
@@ -94,7 +110,7 @@
 
 ```powershell
 dotnet restore -r win-x64
-dotnet publish GrouvyaDesktop.csproj -c Release -r win-x64 --self-contained true --no-restore -p:PublishSingleFile=true -p:IncludeAllContentForSelfExtract=true -o publish/win-x64-v19.9.187
+dotnet publish GrouvyaDesktop.csproj -c Release -r win-x64 --self-contained true --no-restore -p:PublishSingleFile=true -p:IncludeAllContentForSelfExtract=true -o publish/win-x64-v19.9.191
 ```
 
 To compile the Inno Setup installer:

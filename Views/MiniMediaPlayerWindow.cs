@@ -66,14 +66,14 @@ namespace GrouvyaDesktop.Views
             var top = new Grid { Margin = new Thickness(0, 0, 0, 4), Cursor = Cursors.SizeAll };
             top.MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed) try { DragMove(); } catch { } };
             var textStack = new StackPanel { Margin = new Thickness(0, 0, 22, 0) };
-            _track = new TextBlock { Text = "Media Controls", FontSize = 11.5, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
-            _artist = new TextBlock { Text = "", FontSize = 10, TextTrimming = TextTrimming.CharacterEllipsis };
+            _track = new TextBlock { Text = "Media Controls", FontSize = 14.375, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
+            _artist = new TextBlock { Text = "", FontSize = 12.5, TextTrimming = TextTrimming.CharacterEllipsis };
             textStack.Children.Add(_track);
             textStack.Children.Add(_artist);
             var hdrBtns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top };
             double[] opacities = { 1.0, 0.75, 0.55 };
             int opIdx = 0;
-            var opBtn = new Button { Content = "100%", FontSize = 9.5, Padding = new Thickness(5, 1, 5, 1), Margin = new Thickness(0, 0, 4, 0), Background = Brushes.Transparent, BorderThickness = new Thickness(0), Cursor = Cursors.Hand, ToolTip = "Cycle player opacity" };
+            var opBtn = new Button { Content = "100%", FontSize = 11.875, Padding = new Thickness(5, 1, 5, 1), Margin = new Thickness(0, 0, 4, 0), Background = Brushes.Transparent, BorderThickness = new Thickness(0), Cursor = Cursors.Hand, ToolTip = "Cycle player opacity" };
             opBtn.Click += (_, _) => { opIdx = (opIdx + 1) % opacities.Length; Opacity = opacities[opIdx]; opBtn.Content = $"{(int)(opacities[opIdx] * 100)}%"; };
             var minBtn = new Button { Content = EmptyStateCard.MakeIcon("fm-minimize.png", 10), Padding = new Thickness(4, 2, 4, 2), Margin = new Thickness(0, 0, 4, 0), Background = Brushes.Transparent, BorderThickness = new Thickness(0), Cursor = Cursors.Hand, ToolTip = "Minimize" };
             minBtn.Click += (_, _) => WindowState = WindowState.Minimized;

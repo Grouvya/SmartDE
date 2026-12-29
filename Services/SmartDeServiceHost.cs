@@ -21,8 +21,6 @@ namespace GrouvyaDesktop.Services
     ///      that session with the user's token (WTSQueryUserToken +
     ///      CreateProcessAsUser).
     ///   3. Watch the UI process and relaunch it after a crash (non-zero exit),
-    ///      unless the user exited deliberately (the UI writes an exit marker
-    ///      file on a clean shutdown) or the "keep running" option is off.
     /// The service control protocol is implemented directly on advapi32
     /// (StartServiceCtrlDispatcher / RegisterServiceCtrlHandlerEx /
     /// SetServiceStatus) so no extra NuGet packages are needed.
@@ -173,9 +171,6 @@ namespace GrouvyaDesktop.Services
 
         private static void Tick()
         {
-            var shared = ServiceManager.ReadSharedConfig();
-            // Security (C7): NEVER execute an arbitrary path from user-writable service.json
-            // under LocalSystem. Only launch this service's own verified executable path.
             string uiExe = Environment.ProcessPath ?? "";
             if (string.IsNullOrWhiteSpace(uiExe) || !File.Exists(uiExe)) return;
 
@@ -237,7 +232,7 @@ namespace GrouvyaDesktop.Services
                         var replacementUi = FindUiProcessInSession(sessionId);
                         if (replacementUi != null)
                         {
-                            ConsumeDeliberateExitMarker(sessionId);
+
                             _deliberateExitSessions.Remove(sessionId);
                             _uiProcesses[sessionId] = replacementUi;
                             _uiStartedUtc[sessionId] = DateTime.UtcNow;
@@ -245,17 +240,10 @@ namespace GrouvyaDesktop.Services
                             continue;
                         }
 
-                        if (ConsumeDeliberateExitMarker(sessionId))
+                        if (exitCode == 0)
                         {
+                            ServiceManager.Log($"Session {sessionId}: clean exit (code 0) — not restarting.");
                             _deliberateExitSessions.Add(sessionId);
-                            ServiceManager.Log($"Session {sessionId}: deliberate exit marker found — not restarting.");
-                            continue;
-                        }
-
-                        if (!shared.RestartOnCrash)
-                        {
-                            _deliberateExitSessions.Add(sessionId);
-                            ServiceManager.Log($"Session {sessionId}: RestartOnCrash is disabled — not restarting.");
                             continue;
                         }
 
@@ -279,13 +267,6 @@ namespace GrouvyaDesktop.Services
                             }
                         }
                         else _fastExitCounts.Remove(sessionId);
-
-                        if (exitCode == 0)
-                        {
-                            ServiceManager.Log($"Session {sessionId}: clean exit (code 0) — not restarting.");
-                            _deliberateExitSessions.Add(sessionId);
-                            continue;
-                        }
 
                         int attempts = aliveSeconds >= 30 ? 1 :
                             (_restartAttempts.TryGetValue(sessionId, out var previous) ? previous + 1 : 1);
@@ -322,24 +303,6 @@ namespace GrouvyaDesktop.Services
             }
         }
 
-        private static bool ConsumeDeliberateExitMarker(uint sessionId)
-        {
-            try
-            {
-                string marker = Path.Combine(ServiceManager.DataDir, $"ui-exit-{sessionId}.flag");
-                if (!File.Exists(marker)) return false;
-                string text = File.ReadAllText(marker).Trim();
-                File.Delete(marker);
-                if (long.TryParse(text, out long ticks))
-                {
-                    var when = new DateTime(ticks, DateTimeKind.Utc);
-                    return (DateTime.UtcNow - when).TotalSeconds < 60;
-                }
-                return true;
-            }
-            catch { return false; }
-        }
-
         private static Process? FindUiProcessInSession(uint sessionId)
         {
             try
@@ -349,8 +312,17 @@ namespace GrouvyaDesktop.Services
                 {
                     try
                     {
-                        if (found == null && (uint)p.SessionId == sessionId)
+                        if (found == null && (uint)p.SessionId == sessionId &&
+                            string.Equals(p.MainModule?.FileName, Environment.ProcessPath, StringComparison.OrdinalIgnoreCase))
                         {
+                            if (EventWaitHandle.TryOpenExisting($@"Global\SmartDE_FlipperHelper_{p.Id}", out var helper))
+                            {
+                                helper.Dispose();
+                                p.Dispose();
+                                continue;
+                            }
+                            // Hold a process handle while it is alive so ExitCode remains available.
+                            _ = p.Handle;
                             found = p;
                             continue;
                         }
@@ -429,6 +401,7 @@ namespace GrouvyaDesktop.Services
                 try
                 {
                     var proc = Process.GetProcessById((int)pi.dwProcessId);
+                    _ = proc.Handle;
                     if (waitForExit)
                     {
                         try

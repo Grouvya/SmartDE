@@ -92,11 +92,20 @@ namespace GrouvyaDesktop.Views
             _pill.Effect = ThemeEngine.IsClassicRetroMode ? ThemeEngine.CreateClassicShadowEffect() : null;
         }
 
+        public void ApplyDockPreferences()
+        {
+            ApplyTheme();
+            RenderPinned();
+        }
+
         private void RenderPinned()
         {
             _icons.Children.Clear();
+            int sz = Math.Clamp(ConfigService.Current.DockIconSize, 38, 64);
+            int imgSz = Math.Max(22, sz - 18);
             foreach (var pin in ConfigService.Current.PinnedApps)
             {
+                if (pin == null || string.IsNullOrWhiteSpace(pin.ExecutablePath)) continue;
                 ImageSource? icon = null;
                 if (!string.IsNullOrWhiteSpace(pin.IconPath))
                     icon = IconHelper.GetIconForPath(pin.IconPath);
@@ -105,8 +114,8 @@ namespace GrouvyaDesktop.Views
 
                 var tile = new Border
                 {
-                    Width = 44,
-                    Height = 44,
+                    Width = sz,
+                    Height = sz,
                     Margin = new Thickness(3, 0, 3, 0),
                     CornerRadius = new CornerRadius(ThemeEngine.IsClassicRetroMode ? 0 : 10),
                     Background = Brushes.Transparent,
@@ -116,8 +125,8 @@ namespace GrouvyaDesktop.Views
                 var img = new Image
                 {
                     Source = icon,
-                    Width = 28,
-                    Height = 28,
+                    Width = imgSz,
+                    Height = imgSz,
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center
                 };

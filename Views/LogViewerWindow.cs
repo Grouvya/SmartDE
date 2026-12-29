@@ -81,7 +81,7 @@ namespace GrouvyaDesktop.Views
             _hdrTitle = new TextBlock
             {
                 Text = "App Diagnostics & Live Log",
-                FontSize = 15,
+                FontSize = 18.75,
                 FontWeight = FontWeights.Bold,
                 Foreground = ThemeEngine.TextBrush,
                 VerticalAlignment = VerticalAlignment.Center
@@ -94,9 +94,8 @@ namespace GrouvyaDesktop.Views
             Grid.SetColumn(controls, 1);
             _txtSearch = new TextBox
             {
-                Width = 140,
-                Margin = new Thickness(0, 0, 6, 0),
-                Padding = new Thickness(6, 4, 6, 4),
+                Width = 152,
+                Padding = new Thickness(24, 4, 6, 4),
                 Background = ThemeEngine.SurfaceBrush,
                 Foreground = ThemeEngine.TextBrush,
                 CaretBrush = ThemeEngine.TextBrush,
@@ -105,14 +104,28 @@ namespace GrouvyaDesktop.Views
                 ToolTip = "Filter log lines by keyword..."
             };
             _txtSearch.TextChanged += (_, _) => RefreshLog();
-            controls.Children.Add(_txtSearch);
+            var searchHost = new Grid { Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center };
+            searchHost.Children.Add(_txtSearch);
+            var searchIcon = EmptyStateCard.MakeIcon("fm-search.png", 12);
+            searchIcon.HorizontalAlignment = HorizontalAlignment.Left;
+            searchIcon.VerticalAlignment = VerticalAlignment.Center;
+            searchIcon.Margin = new Thickness(7, 0, 0, 0);
+            searchIcon.IsHitTestVisible = false;
+            searchHost.Children.Add(searchIcon);
+            controls.Children.Add(searchHost);
 
-            _cmbFilter = new ComboBox { Width = 120, Margin = new Thickness(0, 0, 6, 0), Padding = new Thickness(6, 4, 6, 4) };
+            var filterHost = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center };
+            var filterIcon = EmptyStateCard.MakeIcon("fm-log-filter.png", 13);
+            filterIcon.Margin = new Thickness(0, 0, 4, 0);
+            filterIcon.VerticalAlignment = VerticalAlignment.Center;
+            filterHost.Children.Add(filterIcon);
+            _cmbFilter = new ComboBox { Width = 120, Padding = new Thickness(6, 4, 6, 4) };
             foreach (var f in new[] { "All", "Errors", "WiFi", "Bluetooth", "WorkAreaGuard", "Config" })
                 _cmbFilter.Items.Add(f);
             _cmbFilter.SelectedIndex = 0;
             _cmbFilter.SelectionChanged += (_, _) => RefreshLog();
-            controls.Children.Add(_cmbFilter);
+            filterHost.Children.Add(_cmbFilter);
+            controls.Children.Add(filterHost);
 
             Button MakeIconBtn(string label, string fmFile)
             {
@@ -166,7 +179,7 @@ namespace GrouvyaDesktop.Views
             };
             controls.Children.Add(btnClearLog);
 
-            var btnNotepad = MakeIconBtn("Notepad", "fm-file.png");
+            var btnNotepad = MakeIconBtn("Notepad", "fm-notepad.png");
             btnNotepad.Margin = new Thickness(0, 0, 6, 0);
             btnNotepad.Click += (_, _) => { if (File.Exists(_logPath)) Win32ShellService.Launch("notepad.exe", $"\"{_logPath}\""); };
             controls.Children.Add(btnNotepad);
@@ -187,7 +200,7 @@ namespace GrouvyaDesktop.Views
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 FontFamily = (FontFamily)Application.Current.Resources["MonoFont"],
-                FontSize = 11.5,
+                FontSize = 14.375,
                 Background = ThemeEngine.SurfaceBrush,
                 Foreground = ThemeEngine.TextBrush,
                 BorderBrush = ThemeEngine.BorderBrush,
@@ -200,7 +213,7 @@ namespace GrouvyaDesktop.Views
             _footer = new TextBlock
             {
                 Text = _logPath,
-                FontSize = 10.5,
+                FontSize = 13.125,
                 Foreground = ThemeEngine.TextSecondaryBrush,
                 Margin = new Thickness(0, 8, 0, 0)
             };

@@ -25,8 +25,8 @@
 
             <StackPanel Margin="0,0,0,16">
                 <Image Source="pack://application:,,,/Assets/FileManager/fm-power.png" Width="34" Height="34" HorizontalAlignment="Center" Margin="0,0,0,8" RenderOptions.BitmapScalingMode="HighQuality"/>
-                <TextBlock x:Name="TxtTitle" Text="Power options" FontSize="19" FontWeight="SemiBold" HorizontalAlignment="Center"/>
-                <TextBlock x:Name="TxtUptime" Text="" FontSize="12" HorizontalAlignment="Center" Margin="0,4,0,0" Foreground="{DynamicResource ThemeTextSecondaryBrush}"/>
+                <TextBlock x:Name="TxtTitle" Text="Power options" FontSize="23.75" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                <TextBlock x:Name="TxtUptime" Text="" FontSize="15" HorizontalAlignment="Center" Margin="0,4,0,0" Foreground="{DynamicResource ThemeTextSecondaryBrush}"/>
             </StackPanel>
 
             <Button x:Name="BtnTaskMgr" Grid.Row="1" Click="BtnTaskMgr_Click"

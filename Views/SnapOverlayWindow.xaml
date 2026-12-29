@@ -19,7 +19,7 @@
                 Padding="20,10"
                 HorizontalAlignment="Center"
                 VerticalAlignment="Center">
-            <TextBlock x:Name="TxtZonePct" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource ThemeAccentBrush}"/>
+            <TextBlock x:Name="TxtZonePct" FontSize="18.75" FontWeight="SemiBold" Foreground="{DynamicResource ThemeAccentTextBrush}"/>
         </Border>
     </Border>
 </Window>

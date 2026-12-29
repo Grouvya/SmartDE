@@ -391,12 +391,17 @@ namespace GrouvyaDesktop.Services
                 {
                     const uint SMTO_ABORTIFHUNG = 0x0002;
                     const uint SMTO_BLOCK = 0x0001;
+                    // Dock scans can inspect many unrelated app windows. Keep each
+                    // cross-process icon probe short; if a window does not answer,
+                    // the executable icon fallback below is safer than stalling the
+                    // full scan for 75 ms per window.
+                    const uint ICON_MESSAGE_TIMEOUT_MS = 12;
                     IntPtr hIcon = IntPtr.Zero;
-                    SendMessageTimeout(hwnd, 0x007F /* WM_GETICON */, (IntPtr)1 /* ICON_BIG */, IntPtr.Zero, SMTO_ABORTIFHUNG | SMTO_BLOCK, 25, out hIcon);
+                    SendMessageTimeout(hwnd, 0x007F /* WM_GETICON */, (IntPtr)1 /* ICON_BIG */, IntPtr.Zero, SMTO_ABORTIFHUNG | SMTO_BLOCK, ICON_MESSAGE_TIMEOUT_MS, out hIcon);
                     if (hIcon == IntPtr.Zero)
-                        SendMessageTimeout(hwnd, 0x007F, (IntPtr)2 /* ICON_SMALL2 */, IntPtr.Zero, SMTO_ABORTIFHUNG | SMTO_BLOCK, 25, out hIcon);
+                        SendMessageTimeout(hwnd, 0x007F, (IntPtr)2 /* ICON_SMALL2 */, IntPtr.Zero, SMTO_ABORTIFHUNG | SMTO_BLOCK, ICON_MESSAGE_TIMEOUT_MS, out hIcon);
                     if (hIcon == IntPtr.Zero)
-                        SendMessageTimeout(hwnd, 0x007F, IntPtr.Zero, IntPtr.Zero, SMTO_ABORTIFHUNG | SMTO_BLOCK, 25, out hIcon);
+                        SendMessageTimeout(hwnd, 0x007F, IntPtr.Zero, IntPtr.Zero, SMTO_ABORTIFHUNG | SMTO_BLOCK, ICON_MESSAGE_TIMEOUT_MS, out hIcon);
                     if (hIcon == IntPtr.Zero)
                         hIcon = IntPtr.Size == 8 ? GetClassLongPtr64(hwnd, -14 /* GCLP_HICON */) : (IntPtr)GetClassLong32(hwnd, -14);
 
@@ -440,6 +445,12 @@ namespace GrouvyaDesktop.Services
                 WindowIconCache.TryRemove(stale.Key, out _);
         }
 
+        public static void ClearCache()
+        {
+            Cache.Clear();
+            WindowIconCache.Clear();
+        }
+
         private static ImageSource? FromHIcon(IntPtr hIcon)
         {
             try
@@ -449,7 +460,7 @@ namespace GrouvyaDesktop.Services
                     Int32Rect.Empty,
                     BitmapSizeOptions.FromEmptyOptions());
                 src.Freeze();
-                return src;
+                return ColorfulIconHelper.ToMonochromeOrTrack(src);
             }
             catch
             {

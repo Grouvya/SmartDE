@@ -69,6 +69,7 @@
                 Padding="12,7"
                 AllowDrop="True"
                 DragOver="DockPill_DragOver"
+                DragLeave="DockPill_DragLeave"
                 Drop="DockPill_Drop">
             <Border.Effect>
                 <DropShadowEffect Color="Black" BlurRadius="18" ShadowDepth="4" Opacity="0.45"/>

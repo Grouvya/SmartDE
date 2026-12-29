@@ -41,7 +41,6 @@ namespace GrouvyaDesktop.Services
                 or "DesktopWidgetsWindow"
                 or "SecondaryBarWindow"
                 or "SecondaryDockWindow"
-                or "WebWallpaperWindow"
                 or "ScreenshotOverlayWindow"
                 or "ColorPickerOverlayWindow"
                 or "NightLightOverlayWindow"

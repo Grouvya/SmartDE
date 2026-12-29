@@ -1,3 +1,206 @@
+## What's new in 19.9.221
+
+- Watchdog recovery uses process exit codes and checks the executable path before adopting a running instance. Removed shared restart configuration and exit marker files.
+- Keep Run history local. Exclude it, WSL startup commands and shared environment values from profile exports. Report export errors in Settings.
+- Omit command text from WSL launch failure logs.
+
+## What's new in 19.9.220
+
+- Terminal opens a separate administrator shell on request. Open Window uses the current privilege level.
+- Flipper Login opens its own elevated window. Retry the protected action there.
+- Restart from Settings closes the desktop normally and waits for its instance lock without terminating other windows by process name.
+- Omit raw launch arguments from startup and launch failure logs.
+
+## What's new in 19.9.219
+
+- Keep local WSL startup commands, environment settings and integration preferences during profile imports. Roll back failed imports and preserve recovery backups across failed saves.
+- Resolve recognized elevated Windows tools to absolute system paths, including Windows PowerShell and Registry Editor.
+- Isolate ZIP previews and enforce size limits for preview and selected extraction. Reject single-file destinations outside the target folder or naming alternate data streams.
+
+## What's new in 19.9.218
+
+### WSL desktop-entry command safety
+- Parse WSL desktop-entry commands into bounded arguments and shell-quote each argument before launching. Malformed entries are refused, and elevation-required commands fail closed without the sudo prompt path.
+
+## What's new in 19.9.217
+
+### Archive extraction path validation
+- Route archive-browser folder and file destinations through the shared root-contained path validator, rejecting invalid path components and alternate data stream names as well as traversal.
+
+## What's new in 19.9.216
+
+### Archive extraction security
+- Reject reparse-point directories and file targets during extraction and archive preview, preventing junctions from redirecting writes outside the selected folder.
+- Check declared archive sizes without integer overflow before extraction.
+
+## What's new in 19.9.215
+
+### UAC service actions
+- Pass the original user data folders to elevated service commands so diagnostics and fallback configuration stay tied to the initiating user.
+- First-run startup setup now reports success only after the watchdog service starts; it surfaces start failures instead of claiming startup is enabled.
+
+## What's new in 19.9.214
+
+### UAC startup handoff
+- Centralize user-data argument handling in the pre-WPF startup path, so settings and crash logging use the preserved profile before any UI initialization.
+
+## What's new in 19.9.213
+
+### UAC restart and settings continuity
+- Read and validate original user data-folder arguments before configuration or logs load, preventing elevated restarts from switching to a different profile's settings.
+- Route Terminal's Elevate Session action through the same controlled restart flow as Flipper Login, preserving service tracking and taskbar handoff.
+
+## What's new in 19.9.212
+
+### WSL connector install reliability
+- Allow up to two minutes for dpkg's existing lock owner and the connector package transaction to finish. The installer still leaves package-manager lock files untouched.
+
+## What's new in 19.9.211
+
+### Dock refresh performance
+- Shorten each cross-process window-icon probe timeout so one slow app cannot add up to 75 ms to dock enumeration; executable icons remain the fallback.
+
+## What's new in 19.9.210
+
+### Native tray input
+- Fall back to the center of a visible tray icon's UI Automation bounds when Windows does not provide a clickable point. This keeps native left- and right-click forwarding available for those tray providers.
+
+## What's new in 19.9.209
+
+### File manager and diagnostics stability
+- Resolve legacy or missing file-manager icon names to a known embedded icon. This prevents the Settings → View Log window from crashing the app when an older surface requests an icon that is no longer packaged.
+
+## What's new in 19.9.208
+
+### WSL connector install reporting
+- Verify that `smartde-wsl-connector` is present after package commands finish, so dependency repair success cannot be mistaken for a successful connector install.
+
+## What's new in 19.9.207
+
+### Startup and tray reliability
+- Retry WSL connector installation briefly when first-boot package setup holds dpkg's lock; do not remove or bypass package-manager locks.
+- When taskbar replacement hides Explorer, temporarily restore the native taskbar for Windows 11 tray context-menu input and hide it again after the menu closes.
+
+## What's new in 19.9.206
+
+### Copyright attribution
+- Added "Copyright: Grouvya! 2026" to the About page, application metadata, and installer metadata.
+
+## What's new in 19.9.205
+
+### Terminal keyboard navigation
+- Track the terminal's application-cursor-key mode and send the matching arrow-key sequences to WSL dialogs and embedded interactive programs, fixing arrow-key navigation in ncurses screens such as Debian keyboard configuration.
+
+## What's new in 19.9.204
+
+### Terminal TUI sizing
+- Kept at least 24 rows in the raw WSL Interact virtual screen so full-screen configuration dialogs retain their footer and action buttons at common terminal sizes.
+
+## What's new in 19.9.203
+
+### Terminal raw-input rendering
+- Rendered WSL text UI output in a dedicated virtual terminal screen during Interact mode, hiding the plain transcript so redraws no longer stack into duplicated, misaligned dialogs.
+- Routed mouse interaction to the visible terminal screen and restored the transcript cleanly when Interact mode ends.
+
+## What's new in 19.9.202
+
+### Terminal stability
+- Stopped an active embedded interactive console when restarting its shell, changing shell type, or switching WSL distributions so the old ConPTY process cannot remain attached to a different shell session.
+- Refreshed split panes when switching terminal tabs and cleaned up saved split-pane state when tabs close.
+
+## What's new in 19.9.201
+
+### Terminal build cleanup
+- Marked coalesced ConPTY redraw dispatch as intentionally fire-and-forget to keep the terminal build warning-free for that path.
+
+## What's new in 19.9.200
+
+### Terminal validation
+- Restored a missing WPF imaging namespace import in the embedded Emoji Folder module so the full app builds with current source.
+
+## What's new in 19.9.199
+
+### Terminal stability
+- Batched and bounded persistent-shell and split-pane output so high-volume commands cannot flood the WPF dispatcher queue.
+- Coalesced ConPTY screen redraws to one pending UI refresh while continuing to consume terminal output.
+- Kept interactive consoles associated with their originating tab when switching tabs and stopped them cleanly when that tab is closed.
+
+## What's new in 19.9.198
+
+### Terminal fixes
+- Prevented bracketed paste from wrapping ordinary typed text and double-wrapping pasted text in WSL raw-input and ConPTY interaction modes.
+- Kept rejected or failed commands in the command field, and changed clipboard paste to insert at the caret or replace the current selection.
+- Removed a duplicate hard-coded history shortcut so the configured binding is used consistently.
+- Tracked command elapsed time per shell session so switching tabs no longer shows another tab's timer.
+- Preserved split-pane font size and working folders when reopening a recently closed terminal tab.
+- Kept Up and Down available for cursor movement in multiline terminal commands.
+
+## What's new in 19.9.197
+
+### Readability and layout
+- Increased literal UI font sizes by 25% across the main app and built-in modules, including text in code-created windows.
+- Scaled terminal, split-terminal, and sticky-note text while preserving each user's saved size preference.
+- Raised shared control minimum heights and added a larger inherited fallback size so controls make room for the new text.
+
+## What's new in 19.9.196
+
+### Readability
+- Added contrast-checked accent, success, warning, danger, info, sky, and purple text brushes so status and accent labels remain readable across themes.
+- Fixed check-box and combo-box content styles to inherit the shared theme foreground and text shadow.
+- Applied the readable accent text brush to XAML labels that previously used the raw accent color as foreground.
+
+## What's new in 19.9.195
+
+### Readability
+- Fixed theme text contrast selection to target at least 4.5:1 against the effective theme background, including secondary text.
+- Added a subtle adaptive text edge shadow for shared text styles. Windows High Contrast disables the shadow and retains system colors.
+
+## What's new in 19.9.194
+
+### Terminal
+- Added configurable shortcuts for command execution, focus, history, output search, tab management, copying, interrupt, and WSL raw-input mode. The shortcut help reflects saved bindings.
+- Added selective crash recovery for tabs, scrollback, and the staged command.
+- Added profile rename and delete actions.
+- Added elapsed completion status and clear messaging when an exit code is unavailable from the persistent shell host.
+- Added risk categories to destructive-command confirmations.
+
+## What's new in 19.9.193
+
+### Terminal
+- Added **Interact** mode for WSL programs that open a keyboard-driven terminal dialog from the regular shell. It forwards text, common keys, paste, and supported mouse events; F7 returns to command entry.
+- Added command history metadata, pinning, and filters by tab or shell, while retaining migration from the previous string-only history file.
+- Added reusable tab profiles with shell, distro, working folders, split layout, and split font size.
+- Added periodic atomic workspace snapshots and a crash-recovery notice. Scrollback and unsent command recovery remain separately opt-in.
+- Added a terminal shortcut and accessibility reference.
+- Expanded destructive-command confirmations to explain the detected risk.
+
+## What's new in 19.9.192
+
+### Cleanup
+- Removed the duplicate restart action from the shell-exited banner; the toolbar restart action remains the single restart control.
+- Removed the second arbitrary-folder browser entry from the quick-jump menu. Quick Jump now contains shortcuts; Working Folder owns custom folder selection.
+- Consolidated current and split-pane directory-change parsing into one resolver so both shell contexts handle `cd`, `pushd`, and PowerShell location commands consistently.
+- Removed the legacy Windows Terminal launch path for WSL TUIs, which are now routed through the embedded interactive console.
+
+## What's new in 19.9.191
+
+### Terminal
+- Added embedded ConPTY support for interactive full-screen console programs, with keyboard input, paste, mouse tracking, resize, and interrupt handling.
+- Added `interactive <command>` to start a command inside the embedded console. Known WSL TUI programs now use the embedded path.
+- Added elapsed command status, waiting-for-input status, and a confirmation prompt for commands detected as potentially destructive.
+- Expanded output search across captured tabs with error and warning filters and a copy-context action.
+- Added split shell swap and move-to-tab actions, plus per-pane font size and working-folder persistence.
+- Added opt-in local persistence for scrollback and the staged command. It is disabled by default because console output can include sensitive text.
+
+## What's new in 19.9.190
+- Hardened saved terminal working-folder restore to avoid probing offline UNC paths, and preserved WSL working folders as distro paths across restarts.
+
+## What's new in 19.9.189
+- Added terminal workspace restore, per-tab split shell and sizing, launch review, output result navigation, clickable file locations with editor line jumps, command status and cancellation, and command-copy controls.
+
+## What's new in 19.9.188
+- Added per-tab shell/distro labels and working folders, a recent-tab reopen action, close confirmation for active sessions, output find and pause controls, optional copy-on-selection, clickable output URLs and paths, keyboard shortcuts, and a draggable split pane.
+
 ## What's new in 19.9.187
 - Added a themed new terminal tab picker for PowerShell, Command Prompt, and installed WSL distributions while keeping the existing one-click current-shell action.
 

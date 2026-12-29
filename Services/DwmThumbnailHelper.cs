@@ -149,6 +149,7 @@ namespace GrouvyaDesktop.Services
 
                 EventHandler layoutHandler = (_, _) => UpdateRect();
                 EventHandler closedHandler = (_, _) => DetachThumbnail(thumbId);
+                if (_activeHandlers.ContainsKey(thumbId)) DetachThumbnail(thumbId);
                 targetSlot.LayoutUpdated += layoutHandler;
                 destWindow.Closed += closedHandler;
                 _activeHandlers[thumbId] = (targetSlot, layoutHandler, destWindow, closedHandler, UpdateRect);

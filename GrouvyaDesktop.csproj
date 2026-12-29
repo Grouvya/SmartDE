@@ -20,9 +20,10 @@
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <Product>Smart DE</Product>
     <Title>Smart DE</Title>
-    <Version>19.9.187</Version>
-    <AssemblyVersion>19.9.187.0</AssemblyVersion>
-    <FileVersion>19.9.187.0</FileVersion>
+    <Copyright>Copyright: Grouvya! 2026</Copyright>
+    <Version>19.9.221</Version>
+    <AssemblyVersion>19.9.221.0</AssemblyVersion>
+    <FileVersion>19.9.221.0</FileVersion>
     <DefaultItemExcludes>$(DefaultItemExcludes);Modules\**</DefaultItemExcludes>
     <!-- Required for WPF single-file publish so mixed-mode C++/CLI DirectWriteForwarder.dll extracts cleanly -->
     <IncludeAllContentForSelfExtract>true</IncludeAllContentForSelfExtract>

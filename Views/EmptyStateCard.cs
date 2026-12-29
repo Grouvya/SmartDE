@@ -5,6 +5,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using GrouvyaDesktop.Services;
 
 namespace GrouvyaDesktop.Views
 {
@@ -50,8 +51,6 @@ namespace GrouvyaDesktop.Views
             ["🛡"] = "fm-shield.png"
         };
 
-        private static readonly Dictionary<string, BitmapImage> IconCache = new(StringComparer.OrdinalIgnoreCase);
-
         public static string GetWeatherIconFile(string? condition, string? glyph = null)
         {
             string c = $"{condition} {glyph}".ToLowerInvariant();
@@ -72,15 +71,33 @@ namespace GrouvyaDesktop.Views
             return "fm-sun.png";
         }
 
-        public static BitmapImage GetIcon(string fileName)
+        public static ImageSource GetIcon(string fileName)
         {
-            if (!IconCache.TryGetValue(fileName, out var bmp))
+            // Older UI surfaces may still request a semantic name such as "open".
+            // Resolve only embedded FileManager assets here so a stale/missing icon
+            // cannot escape as a deferred WPF resource exception on the dispatcher.
+            string assetName = System.IO.Path.GetFileName(fileName?.Trim() ?? "");
+            if (string.IsNullOrWhiteSpace(assetName)) assetName = "fm-folder.png";
+            if (!assetName.Contains('.'))
+                assetName = assetName.StartsWith("fm-", StringComparison.OrdinalIgnoreCase)
+                    ? assetName + ".png"
+                    : $"fm-{assetName}.png";
+
+            var packUri = $"pack://application:,,,/Assets/FileManager/{assetName}";
+            var resourceUri = new Uri(packUri, UriKind.Absolute);
+            try
             {
-                bmp = new BitmapImage(new Uri($"pack://application:,,,/Assets/FileManager/{fileName}"));
-                bmp.Freeze();
-                IconCache[fileName] = bmp;
+                using var resourceStream = Application.GetResourceStream(resourceUri)?.Stream;
+                if (resourceStream != null)
+                    return ColorfulIconHelper.GetPackIcon(packUri);
             }
-            return bmp;
+            catch
+            {
+                // Fall through to a guaranteed embedded icon. UI feedback must not
+                // turn a missing decorative asset into an application-wide crash.
+            }
+
+            return ColorfulIconHelper.GetPackIcon("pack://application:,,,/Assets/FileManager/fm-folder.png");
         }
 
         public static Image MakeIcon(string fileName, double size = 14)
@@ -150,7 +167,7 @@ namespace GrouvyaDesktop.Views
                 var symbol = new TextBlock
                 {
                     Text = glyph,
-                    FontSize = 17,
+                    FontSize = 21.25,
                     FontWeight = FontWeights.SemiBold,
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center
@@ -164,7 +181,7 @@ namespace GrouvyaDesktop.Views
             var heading = new TextBlock
             {
                 Text = title,
-                FontSize = 12.5,
+                FontSize = 15.625,
                 FontWeight = FontWeights.SemiBold,
                 TextWrapping = TextWrapping.Wrap
             };
@@ -172,7 +189,7 @@ namespace GrouvyaDesktop.Views
             var body = new TextBlock
             {
                 Text = detail,
-                FontSize = 11.5,
+                FontSize = 14.375,
                 Margin = new Thickness(0, 3, 0, 0),
                 TextWrapping = TextWrapping.Wrap
             };

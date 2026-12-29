@@ -133,26 +133,16 @@ namespace GrouvyaDesktop.Views
         private enum ConflictChoice { Replace, Skip, KeepBoth }
 
         private static readonly Dictionary<string, ImageSource?> _extIconCache = new(StringComparer.OrdinalIgnoreCase);
-        private static readonly Dictionary<string, ImageSource?> _fmIconCache = new(StringComparer.OrdinalIgnoreCase);
         private static readonly TreeViewItem _dummyTreeNode = new() { Header = "Loading..." };
 
         private static ImageSource? LoadFmIcon(string fileName)
         {
-            if (_fmIconCache.TryGetValue(fileName, out var cached)) return cached;
             try
             {
-                var bi = new BitmapImage();
-                bi.BeginInit();
-                bi.UriSource = new Uri($"pack://application:,,,/Assets/FileManager/{fileName}", UriKind.Absolute);
-                bi.CacheOption = BitmapCacheOption.OnLoad;
-                bi.EndInit();
-                bi.Freeze();
-                _fmIconCache[fileName] = bi;
-                return bi;
+                return ColorfulIconHelper.GetPackIcon($"pack://application:,,,/Assets/FileManager/{fileName}");
             }
             catch
             {
-                _fmIconCache[fileName] = null;
                 return null;
             }
         }
@@ -537,7 +527,7 @@ namespace GrouvyaDesktop.Views
                 sp.Children.Add(new TextBlock
                 {
                     Text = tab.Title,
-                    FontSize = 11.5,
+                    FontSize = 14.375,
                     FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal,
                     Foreground = active ? ThemeEngine.ContrastOnAccentBrush : ThemeEngine.TextBrush,
                     MaxWidth = 145,
@@ -991,7 +981,7 @@ namespace GrouvyaDesktop.Views
                     Foreground = ThemeEngine.TextSecondaryBrush,
                     VerticalAlignment = VerticalAlignment.Center,
                     Margin = new Thickness(2, 0, 2, 0),
-                    FontSize = 12
+                    FontSize = 15
                 });
                 BreadcrumbPanel.Children.Add(MakeCrumb(parts[i], accum));
             }
@@ -1021,7 +1011,7 @@ namespace GrouvyaDesktop.Views
                 Style = (Style)FindResource("FmBtn"),
                 BorderThickness = new Thickness(0),
                 Padding = new Thickness(6, 3, 6, 3),
-                FontSize = 12
+                FontSize = 15
             };
             btn.Click += (_, _) => NavigateTo(targetPath);
             return btn;
@@ -1225,7 +1215,7 @@ namespace GrouvyaDesktop.Views
                     BorderThickness = new Thickness(0),
                     Padding = new Thickness(10, 4, 8, 4),
                     Margin = new Thickness(0, 1, 0, 1),
-                    FontSize = 12
+                    FontSize = 15
                 };
                 btn.Click += (_, _) => NavigateTo(TagPrefix + tagName);
                 TagsPanel.Children.Add(btn);
@@ -1340,7 +1330,7 @@ namespace GrouvyaDesktop.Views
                     BorderThickness = new Thickness(0),
                     Padding = new Thickness(10, 4, 8, 4),
                     Margin = new Thickness(0, 1, 0, 1),
-                    FontSize = 12
+                    FontSize = 15
                 };
                 btn.Click += (_, _) => NavigateTo(TagPrefix + tagName);
                 TagsPanel.Children.Add(btn);
@@ -1436,7 +1426,7 @@ namespace GrouvyaDesktop.Views
                 BorderThickness = new Thickness(0),
                 Padding = new Thickness(10, 5, 8, 5),
                 Margin = new Thickness(0, 1, 0, 1),
-                FontSize = 12
+                FontSize = 15
             };
         }
 
@@ -2844,8 +2834,8 @@ namespace GrouvyaDesktop.Views
             };
 
             var sp = new StackPanel();
-            sp.Children.Add(new TextBlock { Text = title, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextBrush, Margin = new Thickness(0, 0, 0, 6) });
-            sp.Children.Add(new TextBlock { Text = label, FontSize = 12, Foreground = ThemeEngine.TextSecondaryBrush, Margin = new Thickness(0, 0, 0, 6) });
+            sp.Children.Add(new TextBlock { Text = title, FontSize = 17.5, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextBrush, Margin = new Thickness(0, 0, 0, 6) });
+            sp.Children.Add(new TextBlock { Text = label, FontSize = 15, Foreground = ThemeEngine.TextSecondaryBrush, Margin = new Thickness(0, 0, 0, 6) });
 
             var pb = new PasswordBox
             {
@@ -2855,7 +2845,7 @@ namespace GrouvyaDesktop.Views
                 BorderBrush = ThemeEngine.BorderBrush,
                 BorderThickness = new Thickness(1),
                 Padding = new Thickness(8, 5, 8, 5),
-                FontSize = 12.5
+                FontSize = 15.625
             };
             sp.Children.Add(pb);
 
@@ -2917,7 +2907,7 @@ namespace GrouvyaDesktop.Views
 
             var sp = new StackPanel();
             var hdr = new Grid { Margin = new Thickness(0, 0, 0, 10) };
-            hdr.Children.Add(new TextBlock { Text = "File conflict", FontSize = 18, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextBrush });
+            hdr.Children.Add(new TextBlock { Text = "File conflict", FontSize = 22.5, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextBrush });
             var closeX = EmptyStateCard.MakeIcon("fm-close.png", 12);
             closeX.HorizontalAlignment = HorizontalAlignment.Right;
             closeX.VerticalAlignment = VerticalAlignment.Center;
@@ -2929,7 +2919,7 @@ namespace GrouvyaDesktop.Views
             sp.Children.Add(new TextBlock
             {
                 Text = $"The destination already contains {fileName}.",
-                FontSize = 13,
+                FontSize = 16.25,
                 TextWrapping = TextWrapping.Wrap,
                 Foreground = ThemeEngine.TextSecondaryBrush,
                 Margin = new Thickness(0, 0, 0, 14)
@@ -2964,9 +2954,9 @@ namespace GrouvyaDesktop.Views
                     {
                         Children =
                         {
-                            new TextBlock { Text = label, FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextSecondaryBrush },
-                            new TextBlock { Text = sz, FontSize = 17, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextBrush, Margin = new Thickness(0, 4, 0, 4) },
-                            new TextBlock { Text = mod, FontSize = 11.5, Foreground = ThemeEngine.TextSecondaryBrush }
+                            new TextBlock { Text = label, FontSize = 14.375, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextSecondaryBrush },
+                            new TextBlock { Text = sz, FontSize = 21.25, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextBrush, Margin = new Thickness(0, 4, 0, 4) },
+                            new TextBlock { Text = mod, FontSize = 14.375, Foreground = ThemeEngine.TextSecondaryBrush }
                         }
                     }
                 };
@@ -2985,7 +2975,7 @@ namespace GrouvyaDesktop.Views
             {
                 Content = "Apply to all remaining conflicts",
                 Foreground = ThemeEngine.TextBrush,
-                FontSize = 12,
+                FontSize = 15,
                 Margin = new Thickness(0, 0, 0, 16)
             };
             sp.Children.Add(chkAll);
@@ -3044,7 +3034,7 @@ namespace GrouvyaDesktop.Views
             sp.Children.Add(new TextBlock
             {
                 Text = title,
-                FontSize = 14,
+                FontSize = 17.5,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = ThemeEngine.TextBrush,
                 Margin = new Thickness(0, 0, 0, 6)
@@ -3052,7 +3042,7 @@ namespace GrouvyaDesktop.Views
             sp.Children.Add(new TextBlock
             {
                 Text = label,
-                FontSize = 12,
+                FontSize = 15,
                 Foreground = ThemeEngine.TextSecondaryBrush,
                 Margin = new Thickness(0, 0, 0, 6)
             });
@@ -3066,7 +3056,7 @@ namespace GrouvyaDesktop.Views
                 BorderBrush = ThemeEngine.BorderBrush,
                 BorderThickness = new Thickness(1),
                 Padding = new Thickness(8, 5, 8, 5),
-                FontSize = 12.5
+                FontSize = 15.625
             };
             sp.Children.Add(tb);
 
@@ -3319,7 +3309,7 @@ namespace GrouvyaDesktop.Views
                     }
                     LoadDirectory(tab.CurrentPath);
                     RenderTabs();
-                }));
+                }, "fm-folder.png"));
             }
             menu.PlacementTarget = anchor;
             menu.IsOpen = true;
@@ -3370,9 +3360,9 @@ namespace GrouvyaDesktop.Views
                 _ => CurrentTab.CurrentPath
             };
 
-            menu.Items.Add(MakeMenuItem("Copy address", (_, _) => ClipboardService.CopyToClipboard(cur)));
-            menu.Items.Add(MakeMenuItem("Copy address as quoted path (Ctrl+Shift+C)", (_, _) => CopyAsPath(true)));
-            menu.Items.Add(MakeMenuItem("Edit address (Ctrl+L)", (_, _) => EnterAddressEditMode()));
+            menu.Items.Add(MakeMenuItem("Copy address", (_, _) => ClipboardService.CopyToClipboard(cur), "fm-copy.png"));
+            menu.Items.Add(MakeMenuItem("Copy address as quoted path (Ctrl+Shift+C)", (_, _) => CopyAsPath(true), "fm-copy.png"));
+            menu.Items.Add(MakeMenuItem("Edit address (Ctrl+L)", (_, _) => EnterAddressEditMode(), "fm-rename.png"));
 
             if (SafeClipboardContainsText())
             {
@@ -3384,7 +3374,7 @@ namespace GrouvyaDesktop.Views
                         if (Directory.Exists(clip)) NavigateTo(clip);
                         else if (File.Exists(clip)) Win32ShellService.Launch(clip);
                         else NotificationService.AddToast("Smart DE Files", "Path Not Found", clip);
-                    }));
+                    }, "fm-paste.png"));
                 }
             }
 
@@ -3683,12 +3673,12 @@ namespace GrouvyaDesktop.Views
         private void BtnSort_Click(object sender, RoutedEventArgs e)
         {
             var menu = new ContextMenu();
-            menu.Items.Add(MakeMenuItem("Name (A → Z)", (_, _) => SetSortMode("NameAsc")));
-            menu.Items.Add(MakeMenuItem("Name (Z → A)", (_, _) => SetSortMode("NameDesc")));
-            menu.Items.Add(MakeMenuItem("Date Modified (Newest)", (_, _) => SetSortMode("DateDesc")));
-            menu.Items.Add(MakeMenuItem("Date Modified (Oldest)", (_, _) => SetSortMode("DateAsc")));
-            menu.Items.Add(MakeMenuItem("Size (Largest)", (_, _) => SetSortMode("SizeDesc")));
-            menu.Items.Add(MakeMenuItem("Type", (_, _) => SetSortMode("TypeAsc")));
+            menu.Items.Add(MakeMenuItem("Name (A → Z)", (_, _) => SetSortMode("NameAsc"), "fm-arrow-up.png"));
+            menu.Items.Add(MakeMenuItem("Name (Z → A)", (_, _) => SetSortMode("NameDesc"), "fm-arrow-down.png"));
+            menu.Items.Add(MakeMenuItem("Date Modified (Newest)", (_, _) => SetSortMode("DateDesc"), "fm-clock.png"));
+            menu.Items.Add(MakeMenuItem("Date Modified (Oldest)", (_, _) => SetSortMode("DateAsc"), "fm-clock.png"));
+            menu.Items.Add(MakeMenuItem("Size (Largest)", (_, _) => SetSortMode("SizeDesc"), "fm-layers.png"));
+            menu.Items.Add(MakeMenuItem("Type", (_, _) => SetSortMode("TypeAsc"), "fm-props.png"));
             menu.PlacementTarget = BtnSort;
             menu.IsOpen = true;
         }
@@ -3962,14 +3952,14 @@ namespace GrouvyaDesktop.Views
                 {
                     if (entry.IsDirectory) LoadSecondaryDirectory(entry.FullPath);
                     else Win32ShellService.Launch(entry.FullPath);
-                }));
+                }, "fm-folder.png"));
                 if (entry.IsDirectory)
-                    menu.Items.Add(MakeMenuItem("Open in Left Pane", (_, _) => NavigateTo(entry.FullPath)));
-                menu.Items.Add(MakeMenuItem("Copy Path", (_, _) => ClipboardService.CopyToClipboard($"\"{entry.FullPath}\"")));
+                    menu.Items.Add(MakeMenuItem("Open in Left Pane", (_, _) => NavigateTo(entry.FullPath), "fm-swap-panes.png"));
+                menu.Items.Add(MakeMenuItem("Copy Path", (_, _) => ClipboardService.CopyToClipboard($"\"{entry.FullPath}\""), "fm-copy.png"));
                 menu.Items.Add(new Separator());
             }
-            menu.Items.Add(MakeMenuItem("Refresh Right Pane", (_, _) => LoadSecondaryDirectory(_secondaryPath)));
-            menu.Items.Add(MakeMenuItem("Open Right Folder in Left Pane", (_, _) => NavigateTo(_secondaryPath)));
+            menu.Items.Add(MakeMenuItem("Refresh Right Pane", (_, _) => LoadSecondaryDirectory(_secondaryPath), "fm-sync.png"));
+            menu.Items.Add(MakeMenuItem("Open Right Folder in Left Pane", (_, _) => NavigateTo(_secondaryPath), "fm-swap-panes.png"));
             menu.PlacementTarget = SecondaryList;
             menu.IsOpen = true;
         }
@@ -5053,19 +5043,21 @@ namespace GrouvyaDesktop.Views
             string fileName = Path.GetFileName(filePath);
             string safeHeaderFileName = new string(fileName.Where(c => c >= 32 && c != '"' && c != '\r' && c != '\n').ToArray());
             if (string.IsNullOrWhiteSpace(safeHeaderFileName)) safeHeaderFileName = "download.bin";
-            string url = $"http://{ip}:{port}/{Uri.EscapeDataString(fileName)}";
+            string shareToken = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
+            string expectedPath = $"/{shareToken}/{Uri.EscapeDataString(fileName)}";
+            string url = $"http://{ip}:{port}{expectedPath}";
 
             var cts = new CancellationTokenSource();
             var token = cts.Token;
             var dlg = CreateThemedToolWindow($"Wi-Fi QR Share — {fileName}", 390, 490, out var bodyPanel);
             string sizeLabel = "";
             try { sizeLabel = $"{FormatSize(new FileInfo(filePath).Length)}  /  {Path.GetExtension(filePath).TrimStart('.').ToUpperInvariant()} file"; } catch { }
-            bodyPanel.Children.Add(new TextBlock { Text = fileName, FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextBrush, HorizontalAlignment = HorizontalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
+            bodyPanel.Children.Add(new TextBlock { Text = fileName, FontSize = 18.75, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextBrush, HorizontalAlignment = HorizontalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
             if (!string.IsNullOrEmpty(sizeLabel))
-                bodyPanel.Children.Add(new TextBlock { Text = sizeLabel, FontSize = 11.5, Foreground = ThemeEngine.TextSecondaryBrush, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 2, 0, 8) });
+                bodyPanel.Children.Add(new TextBlock { Text = sizeLabel, FontSize = 14.375, Foreground = ThemeEngine.TextSecondaryBrush, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 2, 0, 8) });
             var qrFrame = new Border { Background = Brushes.White, CornerRadius = new CornerRadius(9), Padding = new Thickness(10), HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 10), Child = new Image { Source = QrCodeHelper.GenerateQr(url, 200), Width = 200, Height = 200 } };
-            var txtUrl = new TextBox { Text = url, IsReadOnly = true, Background = ThemeEngine.InputBrush, Foreground = ThemeEngine.TextBrush, BorderBrush = ThemeEngine.BorderBrush, Padding = new Thickness(8, 6, 8, 6), FontSize = 11.5 };
-            var txtHits = new TextBlock { Text = "Scan with your phone on the same Wi-Fi to download.\nDownloads: 0", Foreground = ThemeEngine.TextSecondaryBrush, FontSize = 11.5, TextAlignment = TextAlignment.Center, Margin = new Thickness(0, 8, 0, 10) };
+            var txtUrl = new TextBox { Text = url, IsReadOnly = true, Background = ThemeEngine.InputBrush, Foreground = ThemeEngine.TextBrush, BorderBrush = ThemeEngine.BorderBrush, Padding = new Thickness(8, 6, 8, 6), FontSize = 14.375 };
+            var txtHits = new TextBlock { Text = "Scan with your phone on the same Wi-Fi to download.\nDownloads: 0", Foreground = ThemeEngine.TextSecondaryBrush, FontSize = 14.375, TextAlignment = TextAlignment.Center, Margin = new Thickness(0, 8, 0, 10) };
             var stopBtn = new Button { Content = EmptyStateCard.MakeIconText("Stop sharing", "fm-stop.png", 12, 6), Style = (Style)FindResource("FmBtn"), Padding = new Thickness(16, 7, 16, 7), HorizontalAlignment = HorizontalAlignment.Center };
             stopBtn.Click += (_, _) => dlg.Close();
             bodyPanel.Children.Add(qrFrame);
@@ -5083,12 +5075,27 @@ namespace GrouvyaDesktop.Views
                         try
                         {
                             using var client = await tcp.AcceptTcpClientAsync(token);
+                            client.ReceiveTimeout = 5000;
+                            client.SendTimeout = 30000;
                             using var stream = client.GetStream();
                             byte[] reqBuf = new byte[2048];
-                            _ = await stream.ReadAtLeastAsync(reqBuf, 1, throwOnEndOfStream: false, token);
+                            int read = await stream.ReadAtLeastAsync(reqBuf, 1, throwOnEndOfStream: false, token);
+                            if (read <= 0) continue;
+                            string req = Encoding.ASCII.GetString(reqBuf, 0, read);
+                            string firstLine = req.Split('\r', '\n')[0];
+                            string[] parts = firstLine.Split(' ');
+                            if (parts.Length < 2 || !parts[0].Equals("GET", StringComparison.Ordinal) ||
+                                !System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
+                                    Encoding.UTF8.GetBytes(parts[1]),
+                                    Encoding.UTF8.GetBytes(expectedPath)))
+                            {
+                                byte[] deny = Encoding.ASCII.GetBytes("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                                await stream.WriteAsync(deny, token);
+                                continue;
+                            }
 
                             using var fs = File.OpenRead(filePath);
-                            string hdr = $"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"{safeHeaderFileName}\"\r\nContent-Length: {fs.Length}\r\nConnection: close\r\n\r\n";
+                            string hdr = $"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nX-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\nContent-Disposition: attachment; filename=\"{safeHeaderFileName}\"\r\nContent-Length: {fs.Length}\r\nConnection: close\r\n\r\n";
                             byte[] hdrBytes = Encoding.UTF8.GetBytes(hdr);
                             await stream.WriteAsync(hdrBytes, token);
                             await fs.CopyToAsync(stream, token);
@@ -5118,7 +5125,7 @@ namespace GrouvyaDesktop.Views
             {
                 Text = Path.GetFileName(filePath),
                 Foreground = ThemeEngine.TextBrush,
-                FontSize = 15,
+                FontSize = 18.75,
                 FontWeight = FontWeights.SemiBold,
                 Margin = new Thickness(0, 0, 0, 12)
             });
@@ -5134,7 +5141,7 @@ namespace GrouvyaDesktop.Views
                 BorderThickness = new Thickness(1),
                 Padding = new Thickness(12, 10, 12, 10),
                 FontFamily = mono,
-                FontSize = 12.5
+                FontSize = 15.625
             };
             var txtExpected = new TextBox
             {
@@ -5145,13 +5152,13 @@ namespace GrouvyaDesktop.Views
                 BorderThickness = new Thickness(1),
                 Padding = new Thickness(12, 10, 12, 10),
                 FontFamily = mono,
-                FontSize = 12.5
+                FontSize = 15.625
             };
 
             var txtVerdict = new TextBlock
             {
                 Text = "Waiting for the file checksum…",
-                FontSize = 13.5,
+                FontSize = 16.875,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = ThemeEngine.TextSecondaryBrush,
                 VerticalAlignment = VerticalAlignment.Center
@@ -5167,9 +5174,9 @@ namespace GrouvyaDesktop.Views
                 Child = txtVerdict
             };
 
-            bodyPanel.Children.Add(new TextBlock { Text = "Actual SHA-256", Foreground = ThemeEngine.TextSecondaryBrush, FontSize = 12, Margin = new Thickness(2, 0, 0, 5) });
+            bodyPanel.Children.Add(new TextBlock { Text = "Actual SHA-256", Foreground = ThemeEngine.TextSecondaryBrush, FontSize = 15, Margin = new Thickness(2, 0, 0, 5) });
             bodyPanel.Children.Add(txtActual);
-            bodyPanel.Children.Add(new TextBlock { Text = "Expected SHA-256", Foreground = ThemeEngine.TextSecondaryBrush, FontSize = 12, Margin = new Thickness(2, 14, 0, 5) });
+            bodyPanel.Children.Add(new TextBlock { Text = "Expected SHA-256", Foreground = ThemeEngine.TextSecondaryBrush, FontSize = 15, Margin = new Thickness(2, 14, 0, 5) });
             bodyPanel.Children.Add(txtExpected);
             bodyPanel.Children.Add(statusCard);
 
@@ -5326,13 +5333,14 @@ namespace GrouvyaDesktop.Views
                 using var archive = ZipFile.OpenRead(zipPath);
                 var entry = archive.GetEntry(item.OriginalPath);
                 if (entry == null) return;
-                string tmpDir = Path.Combine(Path.GetTempPath(), "SmartDE_ZipPreview");
-                Directory.CreateDirectory(tmpDir);
+                string tmpDir = Directory.CreateTempSubdirectory("SmartDE_ZipPreview_").FullName;
+                SafeArchiveHelper.EnsureSafeDirectoryTree(tmpDir, tmpDir);
                 string safeName = Path.GetFileName(item.Name);
                 if (string.IsNullOrWhiteSpace(safeName) || safeName is "." or "..")
                     throw new InvalidDataException("Invalid archive entry filename.");
                 string dest = SafeArchiveHelper.ValidateDestinationInsideRoot(tmpDir, safeName);
-                entry.ExtractToFile(dest, overwrite: true);
+                SafeArchiveHelper.EnsureSafeFileDestination(dest);
+                SafeArchiveHelper.ExtractNewFile(entry, dest);
                 Win32ShellService.Launch(dest);
             }
             catch (Exception ex)
@@ -5347,40 +5355,48 @@ namespace GrouvyaDesktop.Views
             {
                 string zipPath = item.FullPath.Substring(ZipPrefix.Length).Split('|')[0];
                 string hostDir = Path.GetDirectoryName(zipPath) ?? Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+                SafeArchiveHelper.EnsureSafeDirectoryTree(hostDir, hostDir);
                 using var archive = ZipFile.OpenRead(zipPath);
                 if (!item.IsDirectory)
                 {
                     var entry = archive.GetEntry(item.OriginalPath);
                     if (entry == null) return;
-                    string dest = GetUniqueDestinationPath(hostDir, Path.GetFileName(item.Name));
-                    entry.ExtractToFile(dest, overwrite: false);
+                    string requested = SafeArchiveHelper.ValidateDestinationInsideRoot(hostDir, item.Name);
+                    string dest = GetUniqueDestinationPath(hostDir, Path.GetFileName(requested));
+                    SafeArchiveHelper.EnsureSafeFileDestination(dest);
+                    SafeArchiveHelper.ExtractNewFile(entry, dest);
                     NotificationService.AddToast("Archive Browser", "Extracted", Path.GetFileName(dest));
                 }
                 else
                 {
-                    string outFolder = GetUniqueDestinationPath(hostDir, item.Name);
-                    string root = Path.GetFullPath(outFolder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-                    string rootPrefix = root + Path.DirectorySeparatorChar;
+                    string requestedFolder = SafeArchiveHelper.ValidateDestinationInsideRoot(hostDir, item.Name);
+                    string outFolder = GetUniqueDestinationPath(hostDir, Path.GetFileName(requestedFolder));
+                    string relativeOutput = Path.GetRelativePath(hostDir, outFolder);
+                    outFolder = SafeArchiveHelper.ValidateDestinationInsideRoot(hostDir, relativeOutput);
                     var filesToExtract = new List<(ZipArchiveEntry Entry, string Destination)>();
+                    long remainingBytes = SafeArchiveHelper.DefaultMaxTotalUncompressedBytes;
                     var destinations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                     foreach (var e in archive.Entries)
                     {
                         string norm = e.FullName.Replace('\\', '/');
                         if (!norm.StartsWith(item.OriginalPath, StringComparison.OrdinalIgnoreCase) || norm.EndsWith("/")) continue;
                         string rel = norm.Substring(item.OriginalPath.Length);
-                        string destFile = Path.GetFullPath(Path.Combine(outFolder, rel.Replace('/', Path.DirectorySeparatorChar)));
-                        if (!destFile.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
-                            throw new InvalidDataException($"Archive entry escapes the output folder: {e.FullName}");
+                        string destFile = SafeArchiveHelper.ValidateDestinationInsideRoot(outFolder, rel);
                         if (!destinations.Add(destFile))
                             throw new InvalidDataException($"Archive contains duplicate output paths: {e.FullName}");
+                        if (filesToExtract.Count >= SafeArchiveHelper.DefaultMaxEntryCount ||
+                            e.Length < 0 || e.Length > remainingBytes)
+                            throw new InvalidDataException("Archive selection exceeds the extraction limits.");
+                        remainingBytes -= e.Length;
                         filesToExtract.Add((e, destFile));
                     }
 
-                    Directory.CreateDirectory(outFolder);
+                    SafeArchiveHelper.EnsureSafeDirectoryTree(outFolder, outFolder);
                     foreach (var (entry, destFile) in filesToExtract)
                     {
-                        Directory.CreateDirectory(Path.GetDirectoryName(destFile) ?? outFolder);
-                        entry.ExtractToFile(destFile, overwrite: false);
+                        SafeArchiveHelper.EnsureSafeDirectoryTree(outFolder, Path.GetDirectoryName(destFile) ?? outFolder);
+                        SafeArchiveHelper.EnsureSafeFileDestination(destFile);
+                        SafeArchiveHelper.ExtractNewFile(entry, destFile);
                     }
                     NotificationService.AddToast("Archive Browser", "Extracted Folder", Path.GetFileName(outFolder));
                 }
@@ -5465,12 +5481,12 @@ namespace GrouvyaDesktop.Views
                     };
                     var sp = new StackPanel();
                     var top = new DockPanel();
-                    top.Children.Add(new TextBlock { Text = $"{FormatSize(r.Bytes)} ({pct:0.0}%)", FontSize = 11.5, Foreground = ThemeEngine.TextSecondaryBrush }.ApplyDockRight());
+                    top.Children.Add(new TextBlock { Text = $"{FormatSize(r.Bytes)} ({pct:0.0}%)", FontSize = 14.375, Foreground = ThemeEngine.TextSecondaryBrush }.ApplyDockRight());
                     var nameRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
                     var nameIcon = EmptyStateCard.MakeIcon(r.IsDir ? "fm-folder.png" : "fm-file.png", 14);
                     nameIcon.Margin = new Thickness(0, 0, 6, 0);
                     nameRow.Children.Add(nameIcon);
-                    nameRow.Children.Add(new TextBlock { Text = r.Name, FontSize = 12, Foreground = ThemeEngine.TextBrush, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
+                    nameRow.Children.Add(new TextBlock { Text = r.Name, FontSize = 15, Foreground = ThemeEngine.TextBrush, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
                     top.Children.Add(nameRow);
                     sp.Children.Add(top);
                     sp.Children.Add(new ProgressBar { Value = pct, Maximum = 100, Height = 5, Margin = new Thickness(0, 4, 0, 0), Foreground = ThemeEngine.AccentBrush, Background = ThemeEngine.BlendedBgBrush, BorderThickness = new Thickness(0) });
@@ -5587,7 +5603,7 @@ namespace GrouvyaDesktop.Views
                 var stack = new StackPanel();
                 foreach (var grp in groups)
                 {
-                    stack.Children.Add(new TextBlock { Text = $"Duplicate Group ({grp.Count} copies)", FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.AccentBrush, Margin = new Thickness(0, 6, 0, 2) });
+                    stack.Children.Add(new TextBlock { Text = $"Duplicate Group ({grp.Count} copies)", FontSize = 14.375, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.AccentBrush, Margin = new Thickness(0, 6, 0, 2) });
                     for (int i = 0; i < grp.Count; i++)
                     {
                         var cb = new CheckBox
@@ -5595,7 +5611,7 @@ namespace GrouvyaDesktop.Views
                             Content = grp[i],
                             IsChecked = i > 0,
                             Foreground = ThemeEngine.TextBrush,
-                            FontSize = 11.5,
+                            FontSize = 14.375,
                             Margin = new Thickness(8, 1, 0, 1)
                         };
                         checks.Add((cb, grp[i]));
@@ -5668,7 +5684,7 @@ namespace GrouvyaDesktop.Views
                 var scroll = new ScrollViewer { MaxHeight = 300, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
                 var stack = new StackPanel();
                 foreach (var d in diffs)
-                    stack.Children.Add(new TextBlock { Text = $"• {d.Name}  —  {d.Status}", Foreground = ThemeEngine.TextBrush, FontSize = 12, Margin = new Thickness(0, 2, 0, 2) });
+                    stack.Children.Add(new TextBlock { Text = $"• {d.Name}  —  {d.Status}", Foreground = ThemeEngine.TextBrush, FontSize = 15, Margin = new Thickness(0, 2, 0, 2) });
                 scroll.Content = stack;
                 bodyPanel.Children.Add(scroll);
 
@@ -5764,7 +5780,7 @@ namespace GrouvyaDesktop.Views
             closeBtn.Click += (_, _) => dlg.Close();
             DockPanel.SetDock(closeBtn, Dock.Right);
             hdr.Children.Add(closeBtn);
-            hdr.Children.Add(new TextBlock { Text = title, FontSize = 14.5, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextBrush, VerticalAlignment = VerticalAlignment.Center });
+            hdr.Children.Add(new TextBlock { Text = title, FontSize = 18.125, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextBrush, VerticalAlignment = VerticalAlignment.Center });
             bodyPanel.Children.Add(hdr);
             root.Child = bodyPanel;
             dlg.Content = root;
@@ -6156,14 +6172,14 @@ namespace GrouvyaDesktop.Views
                     string b = i < linesB.Length ? linesB[i] : "";
                     if (string.Equals(a, b, StringComparison.Ordinal))
                     {
-                        stack.Children.Add(new TextBlock { Text = $"  {i + 1,4}: {a}", FontFamily = new FontFamily("Consolas"), FontSize = 11.5, Foreground = ThemeEngine.TextSecondaryBrush });
+                        stack.Children.Add(new TextBlock { Text = $"  {i + 1,4}: {a}", FontFamily = new FontFamily("Consolas"), FontSize = 14.375, Foreground = ThemeEngine.TextSecondaryBrush });
                     }
                     else
                     {
                         if (i < linesA.Length)
-                            stack.Children.Add(new TextBlock { Text = $"- {i + 1,4}: {a}", FontFamily = new FontFamily("Consolas"), FontSize = 11.5, Foreground = new SolidColorBrush(Color.FromRgb(239, 68, 68)) });
+                            stack.Children.Add(new TextBlock { Text = $"- {i + 1,4}: {a}", FontFamily = new FontFamily("Consolas"), FontSize = 14.375, Foreground = new SolidColorBrush(Color.FromRgb(239, 68, 68)) });
                         if (i < linesB.Length)
-                            stack.Children.Add(new TextBlock { Text = $"+ {i + 1,4}: {b}", FontFamily = new FontFamily("Consolas"), FontSize = 11.5, Foreground = new SolidColorBrush(Color.FromRgb(16, 185, 129)) });
+                            stack.Children.Add(new TextBlock { Text = $"+ {i + 1,4}: {b}", FontFamily = new FontFamily("Consolas"), FontSize = 14.375, Foreground = new SolidColorBrush(Color.FromRgb(16, 185, 129)) });
                     }
                 }
                 scroll.Content = stack;

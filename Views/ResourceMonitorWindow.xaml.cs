@@ -35,7 +35,11 @@ namespace GrouvyaDesktop.Views
             ApplyTheme();
             Action themeHandler = () => Dispatcher.BeginInvoke(ApplyTheme);
             ThemeEngine.ThemeChanged += themeHandler;
-            Closed += (_, _) => ThemeEngine.ThemeChanged -= themeHandler;
+            Closed += (_, _) =>
+            {
+                ThemeEngine.ThemeChanged -= themeHandler;
+                _timer?.Stop();
+            };
 
             _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
             _timer.Tick += (_, _) => RefreshStats();
@@ -242,7 +246,7 @@ namespace GrouvyaDesktop.Views
                     cardStack.Children.Add(new TextBlock
                     {
                         Text = $"{disk.Name}  ·  {disk.Label}",
-                        FontSize = 11.5,
+                        FontSize = 14.375,
                         FontWeight = FontWeights.SemiBold,
                         Foreground = ThemeEngine.TextBrush,
                         TextTrimming = TextTrimming.CharacterEllipsis
@@ -250,7 +254,7 @@ namespace GrouvyaDesktop.Views
                     cardStack.Children.Add(new TextBlock
                     {
                         Text = $"{disk.UsedGb:F1} GB used of {disk.TotalGb:F1} GB",
-                        FontSize = 10.5,
+                        FontSize = 13.125,
                         Foreground = ThemeEngine.TextSecondaryBrush,
                         Margin = new Thickness(0, 3, 0, 5)
                     });
@@ -330,7 +334,7 @@ namespace GrouvyaDesktop.Views
                     Children =
                     {
                         new Border { Width = 10, Height = 10, CornerRadius = new CornerRadius(2), Background = colBrush, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center },
-                        new TextBlock { Text = $"{tf.Name} ({StorageCleanupService.FormatBytes(tf.SizeBytes)})", FontSize = 11, Foreground = ThemeEngine.TextSecondaryBrush }
+                        new TextBlock { Text = $"{tf.Name} ({StorageCleanupService.FormatBytes(tf.SizeBytes)})", FontSize = 13.75, Foreground = ThemeEngine.TextSecondaryBrush }
                     }
                 });
             }
@@ -366,7 +370,7 @@ namespace GrouvyaDesktop.Views
                     Children =
                     {
                         new Border { Width = 10, Height = 10, CornerRadius = new CornerRadius(2), Background = avBrush, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center },
-                        new TextBlock { Text = $"Available ({StorageCleanupService.FormatBytes(availBytes)})", FontSize = 11, Foreground = ThemeEngine.TextSecondaryBrush }
+                        new TextBlock { Text = $"Available ({StorageCleanupService.FormatBytes(availBytes)})", FontSize = 13.75, Foreground = ThemeEngine.TextSecondaryBrush }
                     }
                 });
             }
@@ -407,8 +411,8 @@ namespace GrouvyaDesktop.Views
                 };
                 var sp = new StackPanel();
                 var top = new Grid();
-                top.Children.Add(new TextBlock { Text = f.Name, FontWeight = FontWeights.SemiBold, FontSize = 12, Foreground = ThemeEngine.TextBrush });
-                top.Children.Add(new TextBlock { Text = StorageCleanupService.FormatBytes(f.SizeBytes), FontSize = 11.5, Foreground = ThemeEngine.AccentBrush, HorizontalAlignment = HorizontalAlignment.Right });
+                top.Children.Add(new TextBlock { Text = f.Name, FontWeight = FontWeights.SemiBold, FontSize = 15, Foreground = ThemeEngine.TextBrush });
+                top.Children.Add(new TextBlock { Text = StorageCleanupService.FormatBytes(f.SizeBytes), FontSize = 14.375, Foreground = ThemeEngine.AccentBrush, HorizontalAlignment = HorizontalAlignment.Right });
                 sp.Children.Add(top);
 
                 var bar = new ProgressBar
@@ -451,8 +455,8 @@ namespace GrouvyaDesktop.Views
                 g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                g.Children.Add(new TextBlock { Text = f.Name, Foreground = ThemeEngine.TextBrush, FontSize = 11.5, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, ToolTip = pathCopy });
-                var sz = new TextBlock { Text = StorageCleanupService.FormatBytes(f.SizeBytes), Foreground = ThemeEngine.AccentBrush, FontSize = 11.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 8, 0) };
+                g.Children.Add(new TextBlock { Text = f.Name, Foreground = ThemeEngine.TextBrush, FontSize = 14.375, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, ToolTip = pathCopy });
+                var sz = new TextBlock { Text = StorageCleanupService.FormatBytes(f.SizeBytes), Foreground = ThemeEngine.AccentBrush, FontSize = 14.375, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 8, 0) };
                 Grid.SetColumn(sz, 1);
                 var openBtn = new Button { Content = EmptyStateCard.MakeIconText("Reveal", "fm-folder.png", 11, 4), Padding = new Thickness(8, 3, 8, 3), Background = ThemeEngine.BgBrush, Foreground = ThemeEngine.TextBrush, BorderBrush = ThemeEngine.BorderBrush, BorderThickness = new Thickness(1), Cursor = Cursors.Hand };
                 openBtn.Click += (_, _) => Win32ShellService.Launch("explorer.exe", $"/select,\"{pathCopy}\"");
@@ -569,13 +573,13 @@ namespace GrouvyaDesktop.Views
                 {
                     Text = $"{p.Protocol} :{p.Port}  —  {p.ProcessName} (PID {p.Pid})",
                     FontWeight = FontWeights.SemiBold,
-                    FontSize = 12,
+                    FontSize = 15,
                     Foreground = ThemeEngine.TextBrush
                 });
                 info.Children.Add(new TextBlock
                 {
                     Text = $"Address: {p.LocalAddress}:{p.Port}",
-                    FontSize = 10.5,
+                    FontSize = 13.125,
                     Foreground = ThemeEngine.TextSecondaryBrush
                 });
                 Grid.SetColumn(info, 0);
@@ -690,13 +694,13 @@ namespace GrouvyaDesktop.Views
                 {
                     Text = $"{item.Name}  [{item.Source}]",
                     FontWeight = FontWeights.SemiBold,
-                    FontSize = 12,
+                    FontSize = 15,
                     Foreground = ThemeEngine.TextBrush
                 });
                 info.Children.Add(new TextBlock
                 {
                     Text = item.Command,
-                    FontSize = 10.5,
+                    FontSize = 13.125,
                     Foreground = ThemeEngine.TextSecondaryBrush,
                     TextTrimming = TextTrimming.CharacterEllipsis
                 });
@@ -839,7 +843,7 @@ namespace GrouvyaDesktop.Views
                     Text = $"{d.Name} ({d.Label})",
                     Foreground = isCritical ? ThemeEngine.DangerBrush : ThemeEngine.TextBrush,
                     FontWeight = FontWeights.SemiBold,
-                    FontSize = 12,
+                    FontSize = 15,
                     VerticalAlignment = VerticalAlignment.Center
                 });
                 top.Children.Add(driveLabelRow);
@@ -849,7 +853,7 @@ namespace GrouvyaDesktop.Views
                     Foreground = isCritical ? ThemeEngine.DangerBrush : ThemeEngine.TextSecondaryBrush,
                     FontWeight = isCritical ? FontWeights.Bold : FontWeights.Normal,
                     HorizontalAlignment = HorizontalAlignment.Right,
-                    FontSize = 11.5
+                    FontSize = 14.375
                 });
                 row.Children.Add(top);
 
@@ -918,7 +922,7 @@ namespace GrouvyaDesktop.Views
                     row.Children.Add(new TextBlock
                     {
                         Text = tp.Name,
-                        FontSize = 11.5,
+                        FontSize = 14.375,
                         Foreground = ThemeEngine.TextBrush,
                         VerticalAlignment = VerticalAlignment.Center,
                         TextTrimming = TextTrimming.CharacterEllipsis
@@ -927,7 +931,7 @@ namespace GrouvyaDesktop.Views
                     {
                         Text = $"{tp.Mem / (1024.0 * 1024):F0} MB",
                         FontFamily = (FontFamily)Application.Current.Resources["MonoFont"],
-                        FontSize = 11,
+                        FontSize = 13.75,
                         Foreground = ThemeEngine.TextSecondaryBrush,
                         VerticalAlignment = VerticalAlignment.Center,
                         Margin = new Thickness(8, 0, 8, 0)
@@ -940,7 +944,7 @@ namespace GrouvyaDesktop.Views
                     var locBtn = new Button
                     {
                         Content = "Loc",
-                        FontSize = 10,
+                        FontSize = 12.5,
                         Padding = new Thickness(6, 2, 6, 2),
                         Margin = new Thickness(0, 0, 4, 0),
                         Background = ThemeEngine.BgBrush,
@@ -964,7 +968,7 @@ namespace GrouvyaDesktop.Views
                     var endBtn = new Button
                     {
                         Content = "End",
-                        FontSize = 10,
+                        FontSize = 12.5,
                         Padding = new Thickness(7, 2, 7, 2),
                         Background = ThemeEngine.BgBrush,
                         Foreground = ThemeEngine.DangerBrush,
@@ -974,6 +978,11 @@ namespace GrouvyaDesktop.Views
                     };
                     endBtn.Click += (_, _) =>
                     {
+                        if (pid == Environment.ProcessId || pid == 0)
+                        {
+                            NotificationService.AddToast("Task Manager", "Cannot End Process", "Smart DE cannot terminate itself from Task Manager.");
+                            return;
+                        }
                         try
                         {
                             using var pr = System.Diagnostics.Process.GetProcessById(pid);

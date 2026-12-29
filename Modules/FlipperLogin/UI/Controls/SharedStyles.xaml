@@ -181,7 +181,7 @@
                                                 <ColumnDefinition Width="*"/>
                                                 <ColumnDefinition Width="24"/>
                                             </Grid.ColumnDefinitions>
-                                            <TextBlock Grid.Column="1" Text="▾" FontSize="12"
+                                            <TextBlock Grid.Column="1" Text="▾" FontSize="15"
                                                        Foreground="{DynamicResource TextSecondaryBrush}"
                                                        HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                         </Grid>

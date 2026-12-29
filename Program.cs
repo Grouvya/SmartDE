@@ -26,7 +26,7 @@ namespace GrouvyaDesktop
         [STAThread]
         public static void Main(string[] args)
         {
-            ApplyUserDataContextArgs(args);
+            Services.UserDataPaths.ApplyCommandLineOverrides(args);
             // 19.8.5: crash capture FIRST — before any other code runs.
             // 19.8.4 could die at startup with no window, no error and
             // nothing readable left behind; from now on every launch
@@ -60,7 +60,7 @@ namespace GrouvyaDesktop
                     Services.ConfigService.Load();
                     Services.ConfigService.Current.UseWindowsShellIntegration = true;
                     Services.ConfigService.Save();
-                    Services.ServiceManager.WriteSharedConfig();
+
                     Services.StartupCrashLog.WriteEvent("Installer enabled Smart DE desktop, taskbar, and Start menu integration for this user.");
                     return;
                 case "--restore-native-shell":
@@ -82,15 +82,6 @@ namespace GrouvyaDesktop
                     Services.StartupCrashLog.WriteEvent("Main: '--service' watchdog host exited — by design (no UI in this mode).");
                     return;
                 case "--install-service":
-                    // The Settings UI already wrote service.json with the user's
-                    // real choices; only create it here when it's missing (the
-                    // elevated process may run under a different admin account,
-                    // whose %AppData% config is not the user's).
-                    if (!System.IO.File.Exists(Services.ServiceManager.SharedConfigPath))
-                    {
-                        Services.ConfigService.Load();
-                        Services.ServiceManager.WriteSharedConfig();
-                    }
                     var (okI, errI) = Services.ServiceManager.Install();
                     Services.ServiceManager.Log(okI ? "--install-service: OK" : $"--install-service: FAILED — {errI}");
                     if (okI)
@@ -132,28 +123,6 @@ namespace GrouvyaDesktop
             app.InitializeComponent();
             int exitCode = app.Run();
             Services.StartupCrashLog.WriteEvent($"Main: UI exited (app.Run returned {exitCode}).");
-        }
-
-        private static void ApplyUserDataContextArgs(string[] args)
-        {
-            for (int i = 0; i + 1 < args.Length; i++)
-            {
-                string? variable = args[i].ToLowerInvariant() switch
-                {
-                    "--smartde-roaming-appdata" => Services.UserDataPaths.RoamingOverrideVariable,
-                    "--smartde-local-appdata" => Services.UserDataPaths.LocalOverrideVariable,
-                    "--smartde-user-profile" => Services.UserDataPaths.ProfileOverrideVariable,
-                    _ => null
-                };
-                if (variable == null) continue;
-                string path = args[++i];
-                try
-                {
-                    if (Path.IsPathFullyQualified(path) && Directory.Exists(path))
-                        Environment.SetEnvironmentVariable(variable, Path.GetFullPath(path));
-                }
-                catch { }
-            }
         }
 
         private static void CleanUserCustomizationData()

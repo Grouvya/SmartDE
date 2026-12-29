@@ -29,7 +29,7 @@ namespace GrouvyaDesktop.Views
             _screenTxt = new TextBlock
             {
                 Text = $"Workspace {monitorNumber}",
-                FontSize = 13,
+                FontSize = 16.25,
                 FontWeight = FontWeights.SemiBold,
                 VerticalAlignment = VerticalAlignment.Center
             };
@@ -38,7 +38,7 @@ namespace GrouvyaDesktop.Views
             _clockTxt = new TextBlock
             {
                 Text = DateTime.Now.ToString("HH:mm"),
-                FontSize = 13,
+                FontSize = 16.25,
                 FontWeight = FontWeights.SemiBold,
                 HorizontalAlignment = HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Center
@@ -47,7 +47,7 @@ namespace GrouvyaDesktop.Views
             var sysTxt = new TextBlock
             {
                 Text = "",
-                FontSize = 11.5,
+                FontSize = 14.375,
                 VerticalAlignment = VerticalAlignment.Center
             };
             var batIcon = EmptyStateCard.MakeIcon("fm-battery.png", 13);
@@ -56,7 +56,7 @@ namespace GrouvyaDesktop.Views
             var batTxt = new TextBlock
             {
                 Text = "",
-                FontSize = 11.5,
+                FontSize = 14.375,
                 VerticalAlignment = VerticalAlignment.Center
             };
             var sysRow = new StackPanel

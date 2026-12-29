@@ -67,7 +67,7 @@ namespace GrouvyaDesktop.Views
             {
                 Text = string.IsNullOrWhiteSpace(origin) ? "SMART DE" : origin.ToUpperInvariant(),
                 FontFamily = new FontFamily("IBM Plex Mono, Cascadia Mono, Consolas"),
-                FontSize = 11,
+                FontSize = 13.75,
                 Foreground = ThemeEngine.TextSecondaryBrush,
                 VerticalAlignment = VerticalAlignment.Center
             });
@@ -113,7 +113,7 @@ namespace GrouvyaDesktop.Views
             var titleTb = new TextBlock
             {
                 Text = string.IsNullOrWhiteSpace(title) ? "Smart DE" : title,
-                FontSize = 19,
+                FontSize = 23.75,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = danger ? ThemeEngine.DangerBrush : ThemeEngine.TextBrush,
                 TextWrapping = TextWrapping.Wrap,
@@ -132,8 +132,8 @@ namespace GrouvyaDesktop.Views
             bodyScroll.Content = new TextBlock
             {
                 Text = message ?? "",
-                FontSize = 13,
-                LineHeight = 20,
+                FontSize = 16.25,
+                LineHeight = 25,
                 Foreground = ThemeEngine.TextSecondaryBrush,
                 TextWrapping = TextWrapping.Wrap
             };
@@ -167,7 +167,7 @@ namespace GrouvyaDesktop.Views
                     MinWidth = 108,
                     Padding = new Thickness(16, 8, 16, 8),
                     Margin = new Thickness(i == 0 ? 0 : 8, 0, 0, 0),
-                    FontSize = 13,
+                    FontSize = 16.25,
                     FontWeight = isPrimary ? FontWeights.SemiBold : FontWeights.Normal,
                     Cursor = Cursors.Hand,
                     Background = isPrimary

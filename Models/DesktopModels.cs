@@ -139,6 +139,12 @@ namespace GrouvyaDesktop.Models
         public string TerminalErrorColor { get; set; } = "#FF938F";
         public string TerminalSchemeName { get; set; } = "Grouvya Dark"; // 19.9.0: named terminal colour scheme (Services/TerminalColorSchemes.cs) — drives the console background + the 16-colour ANSI palette; picking a scheme also writes its text/prompt/error colours into the three fields above
         public int TerminalOpacityPercent { get; set; } = 100; // 19.9.0: terminal background translucency (55–100); 100 = fully opaque
+        public Dictionary<string, string> TerminalKeyBindings { get; set; } = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["RunCommand"] = "Enter", ["FocusCommand"] = "F6", ["History"] = "Ctrl+R", ["FindOutput"] = "Ctrl+F",
+            ["CloseTab"] = "Ctrl+W", ["ReopenTab"] = "Ctrl+Shift+T", ["CopyCommand"] = "Ctrl+Shift+X",
+            ["CopyOutput"] = "Ctrl+Shift+C", ["InterruptCommand"] = "Ctrl+C", ["ToggleRawInput"] = "F7"
+        };
         public List<string> TrayIconOrder { get; set; } = new();
         public List<string> HiddenTrayIcons { get; set; } = new();
         public List<AppSnapRule> AppSnapRules { get; set; } = new();

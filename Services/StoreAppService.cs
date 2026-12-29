@@ -284,7 +284,7 @@ namespace GrouvyaDesktop.Services
                 var src = Imaging.CreateBitmapSourceFromHBitmap(
                     hbm, IntPtr.Zero, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
                 src.Freeze();
-                return src;
+                return ColorfulIconHelper.ToMonochromeOrTrack(src);
             }
             catch
             {

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -88,7 +88,30 @@ namespace GrouvyaDesktop.Views
                 ThemeEngine.ApplyGlassBackdrop(this, rounded: false);
             });
             ThemeEngine.ThemeChanged += themeHandler;
-            Closed += (_, _) => ThemeEngine.ThemeChanged -= themeHandler;
+            Action notifHandler = () => Dispatcher.BeginInvoke(UpdateNotificationBadge);
+            Action focusUpdatedHandler = () => Dispatcher.BeginInvoke(UpdateClock);
+            Action<bool> tilingHandler = on => Dispatcher.BeginInvoke(() =>
+            {
+                BtnWsTile.Background = on ? ThemeEngine.AccentBrush : Brushes.Transparent;
+                BtnWsTile.Foreground = on ? ThemeEngine.ContrastOnAccentBrush : ThemeEngine.TextBrush;
+            });
+            Action<bool> dndHandler = dnd => Dispatcher.BeginInvoke(() =>
+            {
+                NotificationService.IsFocusMode = dnd;
+                BtnFocusMode.Background = dnd ? ThemeEngine.AccentBrush : Brushes.Transparent;
+                BtnFocusMode.Foreground = dnd ? ThemeEngine.ContrastOnAccentBrush : ThemeEngine.TextBrush;
+            });
+            Closed += (_, _) =>
+            {
+                ThemeEngine.ThemeChanged -= themeHandler;
+                NotificationService.NotificationsChanged -= notifHandler;
+                FocusTimerService.Updated -= focusUpdatedHandler;
+                AutoTilingService.TilingStateChanged -= tilingHandler;
+                FocusTimerService.FocusDndSyncRequested -= dndHandler;
+                _clockTimer?.Stop();
+                _statusTimer?.Stop();
+                _hotCornerTimer?.Stop();
+            };
 
             _clockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
             _clockTimer.Tick += (_, _) => UpdateClock();
@@ -100,19 +123,10 @@ namespace GrouvyaDesktop.Views
             _statusTimer.Start();
             UpdateLiveStatus();
 
-            NotificationService.NotificationsChanged += () => Dispatcher.BeginInvoke(UpdateNotificationBadge);
-            FocusTimerService.Updated += () => Dispatcher.BeginInvoke(UpdateClock);
-            AutoTilingService.TilingStateChanged += on => Dispatcher.BeginInvoke(() =>
-            {
-                BtnWsTile.Background = on ? ThemeEngine.AccentBrush : Brushes.Transparent;
-                BtnWsTile.Foreground = on ? ThemeEngine.ContrastOnAccentBrush : ThemeEngine.TextBrush;
-            });
-            FocusTimerService.FocusDndSyncRequested += dnd => Dispatcher.BeginInvoke(() =>
-            {
-                NotificationService.IsFocusMode = dnd;
-                BtnFocusMode.Background = dnd ? ThemeEngine.AccentBrush : Brushes.Transparent;
-                BtnFocusMode.Foreground = dnd ? ThemeEngine.ContrastOnAccentBrush : ThemeEngine.TextBrush;
-            });
+            NotificationService.NotificationsChanged += notifHandler;
+            FocusTimerService.Updated += focusUpdatedHandler;
+            AutoTilingService.TilingStateChanged += tilingHandler;
+            FocusTimerService.FocusDndSyncRequested += dndHandler;
             _ = System.Threading.Tasks.Task.Run(() => NotificationService.Start());
             UpdateNotificationBadge();
             _ = RefreshWeatherAsync();
@@ -510,7 +524,7 @@ namespace GrouvyaDesktop.Views
                 }
                 else
                 {
-                    btn.Content = new TextBlock { Text = captured.Name.Length > 0 ? captured.Name[..1].ToUpperInvariant() : "•", FontSize = 11, FontWeight = FontWeights.Bold, Foreground = ThemeEngine.TextBrush };
+                    btn.Content = new TextBlock { Text = captured.Name.Length > 0 ? captured.Name[..1].ToUpperInvariant() : "•", FontSize = 13.75, FontWeight = FontWeights.Bold, Foreground = ThemeEngine.TextBrush };
                 }
                 btn.Click += (_, _) => Win32ShellService.Launch(captured.ExecutablePath, captured.Arguments, displayName: captured.Name);
                 btn.MouseRightButtonUp += (_, _) =>
@@ -942,7 +956,7 @@ namespace GrouvyaDesktop.Views
                 stack.Children.Add(new TextBlock
                 {
                     Text = $"{pct}%",
-                    FontSize = 26,
+                    FontSize = 32.5,
                     FontWeight = FontWeights.Bold,
                     Foreground = pct <= 20 && !charging ? ThemeEngine.DangerBrush : ThemeEngine.AccentBrush
                 });
@@ -957,7 +971,7 @@ namespace GrouvyaDesktop.Views
                 stateBadge.Child = new TextBlock
                 {
                     Text = charging ? "Charging" : (pct <= 20 ? "Low battery" : "On battery"),
-                    FontSize = 10.5,
+                    FontSize = 13.125,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = charging ? ThemeEngine.SuccessBrush : (pct <= 20 ? ThemeEngine.DangerBrush : ThemeEngine.InfoBrush)
                 };
@@ -965,7 +979,7 @@ namespace GrouvyaDesktop.Views
                 stateRow.Children.Add(new TextBlock
                 {
                     Text = rem,
-                    FontSize = 11.5,
+                    FontSize = 14.375,
                     Foreground = ThemeEngine.TextSecondaryBrush,
                     VerticalAlignment = VerticalAlignment.Center
                 });
@@ -987,7 +1001,7 @@ namespace GrouvyaDesktop.Views
             stack.Children.Add(new TextBlock
             {
                 Text = "Power Plan",
-                FontSize = 11,
+                FontSize = 13.75,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = ThemeEngine.TextSecondaryBrush,
                 Margin = new Thickness(0, 0, 0, 4)
@@ -1370,7 +1384,7 @@ namespace GrouvyaDesktop.Views
                         {
                             Text = string.IsNullOrEmpty(item.Name) ? "?" : item.Name.Substring(0, 1),
                             Foreground = ThemeEngine.TextBrush,
-                            FontSize = 11,
+                            FontSize = 13.75,
                             HorizontalAlignment = HorizontalAlignment.Center,
                             VerticalAlignment = VerticalAlignment.Center,
                             IsHitTestVisible = false
@@ -2065,7 +2079,7 @@ namespace GrouvyaDesktop.Views
             stack.Children.Add(new TextBlock
             {
                 Text = "Workspace Theme Profile:",
-                FontSize = 11.5,
+                FontSize = 14.375,
                 Foreground = ThemeEngine.TextSecondaryBrush,
                 Margin = new Thickness(0, 0, 0, 4)
             });
@@ -2151,7 +2165,7 @@ namespace GrouvyaDesktop.Views
             stack.Children.Add(new TextBlock
             {
                 Text = "Workspace Snapshots:",
-                FontSize = 11.5,
+                FontSize = 14.375,
                 Foreground = ThemeEngine.TextSecondaryBrush,
                 Margin = new Thickness(0, 10, 0, 4)
             });
@@ -2273,7 +2287,7 @@ namespace GrouvyaDesktop.Views
             meta.Children.Add(new TextBlock
             {
                 Text = smtc.HasSession && !string.IsNullOrWhiteSpace(smtc.Title) ? smtc.Title : info.Label,
-                FontSize = 13,
+                FontSize = 16.25,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = ThemeEngine.TextBrush,
                 TextWrapping = TextWrapping.Wrap
@@ -2283,7 +2297,7 @@ namespace GrouvyaDesktop.Views
                 meta.Children.Add(new TextBlock
                 {
                     Text = string.IsNullOrWhiteSpace(smtc.AlbumTitle) ? smtc.Artist : $"{smtc.Artist} • {smtc.AlbumTitle}",
-                    FontSize = 11,
+                    FontSize = 13.75,
                     Foreground = ThemeEngine.TextSecondaryBrush,
                     TextTrimming = TextTrimming.CharacterEllipsis,
                     Margin = new Thickness(0, 2, 0, 0)
@@ -2359,10 +2373,10 @@ namespace GrouvyaDesktop.Views
                 }
                 catch { memText = $"PID: {_activeWindow.ProcessId}"; }
 
-                infoStack.Children.Add(new TextBlock { Text = memText, FontSize = 11, Foreground = ThemeEngine.TextSecondaryBrush, Margin = new Thickness(0, 4, 0, 2) });
+                infoStack.Children.Add(new TextBlock { Text = memText, FontSize = 13.75, Foreground = ThemeEngine.TextSecondaryBrush, Margin = new Thickness(0, 4, 0, 2) });
                 if (!string.IsNullOrEmpty(_activeWindow.ExecutablePath))
                 {
-                    infoStack.Children.Add(new TextBlock { Text = _activeWindow.ExecutablePath, FontSize = 10.5, Foreground = ThemeEngine.TextSecondaryBrush, TextTrimming = TextTrimming.CharacterEllipsis });
+                    infoStack.Children.Add(new TextBlock { Text = _activeWindow.ExecutablePath, FontSize = 13.125, Foreground = ThemeEngine.TextSecondaryBrush, TextTrimming = TextTrimming.CharacterEllipsis });
                 }
 
                 var appOps = new UniformGrid { Columns = 3, Margin = new Thickness(0, 8, 0, 0) };
@@ -2385,9 +2399,9 @@ namespace GrouvyaDesktop.Views
                 opSliderRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 opSliderRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 opSliderRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                opSliderRow.Children.Add(new TextBlock { Text = "Opacity:", FontSize = 10.5, Foreground = ThemeEngine.TextSecondaryBrush, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) });
+                opSliderRow.Children.Add(new TextBlock { Text = "Opacity:", FontSize = 13.125, Foreground = ThemeEngine.TextSecondaryBrush, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) });
                 var opSlider = new Slider { Minimum = 30, Maximum = 100, Value = 100, VerticalAlignment = VerticalAlignment.Center };
-                var opPct = new TextBlock { Text = "100%", FontSize = 10.5, Foreground = ThemeEngine.TextSecondaryBrush, VerticalAlignment = VerticalAlignment.Center, Width = 34, TextAlignment = TextAlignment.Right, Margin = new Thickness(4, 0, 0, 0) };
+                var opPct = new TextBlock { Text = "100%", FontSize = 13.125, Foreground = ThemeEngine.TextSecondaryBrush, VerticalAlignment = VerticalAlignment.Center, Width = 34, TextAlignment = TextAlignment.Right, Margin = new Thickness(4, 0, 0, 0) };
                 opSlider.ValueChanged += (_, args) =>
                 {
                     int pct = (int)Math.Round(args.NewValue);
@@ -2648,7 +2662,7 @@ namespace GrouvyaDesktop.Views
                 var tempTxt = new TextBlock
                 {
                     Text = $"{WeatherService.ConvertTemp(snap.TempC):F0}{WeatherService.UnitSuffix}",
-                    FontSize = 30,
+                    FontSize = 37.5,
                     FontWeight = FontWeights.Bold,
                     Foreground = ThemeEngine.TextBrush,
                     VerticalAlignment = VerticalAlignment.Center,
@@ -2660,7 +2674,7 @@ namespace GrouvyaDesktop.Views
                 condStack.Children.Add(new TextBlock
                 {
                     Text = snap.Condition,
-                    FontSize = 13.5,
+                    FontSize = 16.875,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = ThemeEngine.TextBrush,
                     TextWrapping = TextWrapping.Wrap
@@ -2668,7 +2682,7 @@ namespace GrouvyaDesktop.Views
                 condStack.Children.Add(new TextBlock
                 {
                     Text = ConfigService.Current.WeatherUseFahrenheit ? "Fahrenheit (°F)" : "Celsius (°C)",
-                    FontSize = 10.5,
+                    FontSize = 13.125,
                     Foreground = ThemeEngine.TextSecondaryBrush,
                     Margin = new Thickness(0, 2, 0, 0)
                 });
@@ -2690,14 +2704,14 @@ namespace GrouvyaDesktop.Views
                         Margin = new Thickness(2)
                     };
                     var sp = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
-                    sp.Children.Add(new TextBlock { Text = day.DateLabel, Foreground = ThemeEngine.TextSecondaryBrush, FontSize = 10.5, HorizontalAlignment = HorizontalAlignment.Center });
+                    sp.Children.Add(new TextBlock { Text = day.DateLabel, Foreground = ThemeEngine.TextSecondaryBrush, FontSize = 13.125, HorizontalAlignment = HorizontalAlignment.Center });
                     var dayIcon = EmptyStateCard.MakeIcon(EmptyStateCard.GetWeatherIconFile(day.Condition), 22);
                     dayIcon.HorizontalAlignment = HorizontalAlignment.Center;
                     dayIcon.Margin = new Thickness(0, 5, 0, 2);
                     sp.Children.Add(dayIcon);
-                    sp.Children.Add(new TextBlock { Text = $"{WeatherService.ConvertTemp(day.MaxTempC):F0}°", Foreground = ThemeEngine.AccentBrush, FontWeight = FontWeights.Bold, FontSize = 14, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 2, 0, 2) });
-                    sp.Children.Add(new TextBlock { Text = $"{WeatherService.ConvertTemp(day.MinTempC):F0}°", Foreground = ThemeEngine.TextSecondaryBrush, FontSize = 10.5, HorizontalAlignment = HorizontalAlignment.Center });
-                    sp.Children.Add(new TextBlock { Text = day.Condition, Foreground = ThemeEngine.TextBrush, FontSize = 9.5, TextTrimming = TextTrimming.CharacterEllipsis, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 4, 0, 0) });
+                    sp.Children.Add(new TextBlock { Text = $"{WeatherService.ConvertTemp(day.MaxTempC):F0}°", Foreground = ThemeEngine.AccentBrush, FontWeight = FontWeights.Bold, FontSize = 17.5, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 2, 0, 2) });
+                    sp.Children.Add(new TextBlock { Text = $"{WeatherService.ConvertTemp(day.MinTempC):F0}°", Foreground = ThemeEngine.TextSecondaryBrush, FontSize = 13.125, HorizontalAlignment = HorizontalAlignment.Center });
+                    sp.Children.Add(new TextBlock { Text = day.Condition, Foreground = ThemeEngine.TextBrush, FontSize = 11.875, TextTrimming = TextTrimming.CharacterEllipsis, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 4, 0, 0) });
                     card.Child = sp;
                     forecastStrip.Children.Add(card);
                 }
@@ -2760,7 +2774,7 @@ namespace GrouvyaDesktop.Views
             header.Children.Add(new TextBlock
             {
                 Text = "Ctrl + Shift + V",
-                FontSize = 11.5,
+                FontSize = 14.375,
                 Foreground = ThemeEngine.TextSecondaryBrush,
                 HorizontalAlignment = HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Center
@@ -2849,7 +2863,7 @@ namespace GrouvyaDesktop.Views
                     list.Children.Add(new TextBlock
                     {
                         Text = "PINNED",
-                        FontSize = 11,
+                        FontSize = 13.75,
                         FontWeight = FontWeights.SemiBold,
                         Foreground = ThemeEngine.AccentBrush,
                         Margin = new Thickness(2, 2, 0, 6)
@@ -2861,7 +2875,7 @@ namespace GrouvyaDesktop.Views
                     list.Children.Add(new TextBlock
                     {
                         Text = "RECENT",
-                        FontSize = 11,
+                        FontSize = 13.75,
                         FontWeight = FontWeights.SemiBold,
                         Foreground = ThemeEngine.TextSecondaryBrush,
                         Margin = new Thickness(2, 8, 0, 6)
@@ -2942,7 +2956,7 @@ namespace GrouvyaDesktop.Views
             {
                 var sp = new StackPanel { Orientation = Orientation.Horizontal };
                 sp.Children.Add(new Image { Source = img, Width = 140, Height = 96, Stretch = Stretch.Uniform, Margin = new Thickness(0, 0, 12, 0) });
-                sp.Children.Add(new TextBlock { Text = $"{text}\n({sub})", Foreground = ThemeEngine.TextBrush, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center });
+                sp.Children.Add(new TextBlock { Text = $"{text}\n({sub})", Foreground = ThemeEngine.TextBrush, FontSize = 14.375, VerticalAlignment = VerticalAlignment.Center });
                 mainBtn.Content = sp;
                 mainBtn.Click += (_, _) => { ClipboardService.CopyImageToClipboard(img); _activeFlyout?.CloseSafe(); };
 
@@ -3011,7 +3025,7 @@ namespace GrouvyaDesktop.Views
                     urlImg.Margin = new Thickness(0, 0, 6, 0);
                     contentPanel.Children.Add(urlImg);
                 }
-                contentPanel.Children.Add(new TextBlock { Text = $"{preview}\n({sub}  •  {text.Length} chars)", Foreground = ThemeEngine.TextBrush, FontSize = 11.5, TextWrapping = TextWrapping.Wrap });
+                contentPanel.Children.Add(new TextBlock { Text = $"{preview}\n({sub}  •  {text.Length} chars)", Foreground = ThemeEngine.TextBrush, FontSize = 14.375, TextWrapping = TextWrapping.Wrap });
                 mainBtn.Content = contentPanel;
                 mainBtn.Click += (_, _) => { ClipboardService.CopyToClipboard(ClipboardService.ExpandSnippetVariables(text)); _activeFlyout?.CloseSafe(); };
             }
@@ -3148,7 +3162,7 @@ namespace GrouvyaDesktop.Views
             var liveClock = new TextBlock
             {
                 Text = DateTime.Now.ToString("HH:mm:ss"),
-                FontSize = 24,
+                FontSize = 30,
                 FontWeight = FontWeights.Bold,
                 Foreground = ThemeEngine.AccentBrush,
                 Margin = new Thickness(0, 0, 0, 8)
@@ -3193,8 +3207,8 @@ namespace GrouvyaDesktop.Views
                     {
                         Children =
                         {
-                            new TextBlock { Text = capturedLbl, FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextBrush, VerticalAlignment = VerticalAlignment.Center },
-                            new TextBlock { Text = capturedTime.ToString("HH:mm"), FontFamily = monoWorld, FontSize = 13, Foreground = ThemeEngine.AccentBrush, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center }
+                            new TextBlock { Text = capturedLbl, FontSize = 15.625, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextBrush, VerticalAlignment = VerticalAlignment.Center },
+                            new TextBlock { Text = capturedTime.ToString("HH:mm"), FontFamily = monoWorld, FontSize = 16.25, Foreground = ThemeEngine.AccentBrush, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center }
                         }
                     }
                 };
@@ -3222,7 +3236,7 @@ namespace GrouvyaDesktop.Views
             var focusStatus = new TextBlock
             {
                 Text = $"Focus Timer ({FocusTimerService.StatusLabel})",
-                FontSize = 12,
+                FontSize = 15,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = ThemeEngine.TextBrush,
                 VerticalAlignment = VerticalAlignment.Center
@@ -3230,7 +3244,7 @@ namespace GrouvyaDesktop.Views
             var focusClock = new TextBlock
             {
                 Text = FocusTimerService.FormatRemaining(),
-                FontSize = 16,
+                FontSize = 20,
                 FontWeight = FontWeights.Bold,
                 Foreground = ThemeEngine.AccentBrush,
                 HorizontalAlignment = HorizontalAlignment.Right
@@ -3274,7 +3288,7 @@ namespace GrouvyaDesktop.Views
                 Content = "Silence notifications (DND) while focusing",
                 IsChecked = ConfigService.Current.SyncDndWithPomodoro,
                 Foreground = ThemeEngine.TextSecondaryBrush,
-                FontSize = 11,
+                FontSize = 13.75,
                 Margin = new Thickness(0, 2, 0, 0)
             };
             chkDnd.Checked += (_, _) => { ConfigService.Current.SyncDndWithPomodoro = true; ConfigService.Save(); };
@@ -3292,7 +3306,7 @@ namespace GrouvyaDesktop.Views
             remHeader.Children.Add(new TextBlock
             {
                 Text = "Reminders",
-                FontSize = 12,
+                FontSize = 15,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = ThemeEngine.TextBrush,
                 VerticalAlignment = VerticalAlignment.Center
@@ -3320,7 +3334,7 @@ namespace GrouvyaDesktop.Views
                         Content = item.Title,
                         IsChecked = item.Done,
                         Foreground = item.Done ? ThemeEngine.TextSecondaryBrush : ThemeEngine.TextBrush,
-                        FontSize = 11.5
+                        FontSize = 14.375
                     };
                     chk.Checked += (_, _) => { item.Done = true; ConfigService.Save(); RebuildReminders(); };
                     chk.Unchecked += (_, _) => { item.Done = false; ConfigService.Save(); RebuildReminders(); };
@@ -3481,7 +3495,7 @@ namespace GrouvyaDesktop.Views
                 ts.Children.Add(new TextBlock
                 {
                     Text = string.IsNullOrWhiteSpace(item.Tooltip) ? Path.GetFileNameWithoutExtension(item.ExecutablePath) : item.Tooltip.Replace("\r", " ").Replace("\n", " "),
-                    FontSize = 9.5,
+                    FontSize = 11.875,
                     Foreground = ThemeEngine.TextSecondaryBrush,
                     TextTrimming = TextTrimming.CharacterEllipsis,
                     MaxWidth = 66,
@@ -3571,7 +3585,7 @@ namespace GrouvyaDesktop.Views
             {
                 Text = "Scanning removable drives & USB devices…",
                 Foreground = ThemeEngine.TextSecondaryBrush,
-                FontSize = 11.5,
+                FontSize = 14.375,
                 Margin = new Thickness(2, 4, 0, 8)
             });
             scroll.Content = content;
@@ -3608,7 +3622,7 @@ namespace GrouvyaDesktop.Views
                     content.Children.Add(new TextBlock
                     {
                         Text = $"Drives ({drives.Count})",
-                        FontSize = 11.5,
+                        FontSize = 14.375,
                         FontWeight = FontWeights.SemiBold,
                         Foreground = ThemeEngine.AccentBrush,
                         Margin = new Thickness(0, 2, 0, 4)
@@ -3641,7 +3655,7 @@ namespace GrouvyaDesktop.Views
                             sp.Children.Add(new TextBlock
                             {
                                 Text = d.SizeText,
-                                FontSize = 11,
+                                FontSize = 13.75,
                                 Foreground = ThemeEngine.TextSecondaryBrush,
                                 Margin = new Thickness(0, 2, 0, 4)
                             });
@@ -3691,7 +3705,7 @@ namespace GrouvyaDesktop.Views
                     content.Children.Add(new TextBlock
                     {
                         Text = $"Plugged-in USB Hardware ({usbDevices.Count})",
-                        FontSize = 11.5,
+                        FontSize = 14.375,
                         FontWeight = FontWeights.SemiBold,
                         Foreground = ThemeEngine.AccentBrush,
                         Margin = new Thickness(0, 8, 0, 4)
@@ -3723,14 +3737,14 @@ namespace GrouvyaDesktop.Views
                             {
                                 Text = dev.Name,
                                 FontWeight = FontWeights.SemiBold,
-                                FontSize = 12,
+                                FontSize = 15,
                                 Foreground = ThemeEngine.TextBrush,
                                 TextTrimming = TextTrimming.CharacterEllipsis
                             });
                             info.Children.Add(new TextBlock
                             {
                                 Text = dev.Category + (dev.IsRemovable ? " • Ejectable" : ""),
-                                FontSize = 10.5,
+                                FontSize = 13.125,
                                 Foreground = ThemeEngine.TextSecondaryBrush
                             });
                             Grid.SetColumn(info, 0);
@@ -3810,7 +3824,7 @@ namespace GrouvyaDesktop.Views
             var subText = new TextBlock
             {
                 Foreground = ThemeEngine.TextSecondaryBrush,
-                FontSize = 11.5,
+                FontSize = 14.375,
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 0, 0, 8)
             };
@@ -4020,7 +4034,7 @@ namespace GrouvyaDesktop.Views
                     BorderBrush = ThemeEngine.BorderBrush,
                     BorderThickness = new Thickness(1),
                     Cursor = System.Windows.Input.Cursors.Hand,
-                    FontSize = 11
+                    FontSize = 13.75
                 };
                 b.Click += (_, _) => onClick();
                 return b;
@@ -4062,7 +4076,7 @@ namespace GrouvyaDesktop.Views
                 };
                 var stack = new StackPanel();
                 var hdr = new Grid { Margin = new Thickness(0, 0, 0, 8) };
-                hdr.Children.Add(new TextBlock { Text = "Bluetooth pairing PIN", FontSize = 17, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextBrush });
+                hdr.Children.Add(new TextBlock { Text = "Bluetooth pairing PIN", FontSize = 21.25, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextBrush });
                 var closeX = EmptyStateCard.MakeIcon("fm-close.png", 12);
                 closeX.HorizontalAlignment = HorizontalAlignment.Right;
                 closeX.VerticalAlignment = VerticalAlignment.Center;
@@ -4075,7 +4089,7 @@ namespace GrouvyaDesktop.Views
                 {
                     Text = $"\"{deviceName}\" asks for a pairing PIN. Enter the PIN shown on the device (common defaults: 0000 or 1234).",
                     Foreground = ThemeEngine.TextSecondaryBrush,
-                    FontSize = 12.5,
+                    FontSize = 15.625,
                     TextWrapping = TextWrapping.Wrap,
                     Margin = new Thickness(0, 0, 0, 12)
                 });
@@ -4091,9 +4105,21 @@ namespace GrouvyaDesktop.Views
                 stack.Children.Add(pinBox);
                 var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
                 string? result = null;
-                var cancelBtn = new Button { Content = "Cancel", MinWidth = 96, Padding = new Thickness(14, 7, 14, 7), Margin = new Thickness(0, 0, 8, 0), Background = ThemeEngine.SurfaceBrush, Foreground = ThemeEngine.TextBrush, BorderBrush = ThemeEngine.BorderBrush, BorderThickness = new Thickness(1), Cursor = System.Windows.Input.Cursors.Hand, IsCancel = true };
+                var cancelBtn = new Button { MinWidth = 96, Padding = new Thickness(14, 7, 14, 7), Margin = new Thickness(0, 0, 8, 0), Background = ThemeEngine.SurfaceBrush, Foreground = ThemeEngine.TextBrush, BorderBrush = ThemeEngine.BorderBrush, BorderThickness = new Thickness(1), Cursor = System.Windows.Input.Cursors.Hand, IsCancel = true };
+                {
+                    var cSp = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
+                    var cImg = EmptyStateCard.MakeIcon("fm-close.png", 11); cImg.Margin = new Thickness(0, 0, 5, 0);
+                    cSp.Children.Add(cImg); cSp.Children.Add(new TextBlock { Text = "Cancel", VerticalAlignment = VerticalAlignment.Center });
+                    cancelBtn.Content = cSp;
+                }
                 cancelBtn.Click += (_, _) => { prompt.DialogResult = false; };
-                var okBtn = new Button { Content = "Pair", MinWidth = 96, Padding = new Thickness(14, 7, 14, 7), Background = ThemeEngine.AccentBrush, Foreground = ThemeEngine.ContrastOnAccentBrush, BorderBrush = ThemeEngine.AccentBrush, BorderThickness = new Thickness(1), FontWeight = FontWeights.SemiBold, Cursor = System.Windows.Input.Cursors.Hand, IsDefault = true };
+                var okBtn = new Button { MinWidth = 96, Padding = new Thickness(14, 7, 14, 7), Background = ThemeEngine.AccentBrush, Foreground = ThemeEngine.ContrastOnAccentBrush, BorderBrush = ThemeEngine.AccentBrush, BorderThickness = new Thickness(1), FontWeight = FontWeights.SemiBold, Cursor = System.Windows.Input.Cursors.Hand, IsDefault = true };
+                {
+                    var oSp = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
+                    var oImg = EmptyStateCard.MakeIcon("fm-bluetooth.png", 12); oImg.Margin = new Thickness(0, 0, 5, 0);
+                    oSp.Children.Add(oImg); oSp.Children.Add(new TextBlock { Text = "Pair", VerticalAlignment = VerticalAlignment.Center });
+                    okBtn.Content = oSp;
+                }
                 okBtn.Click += (_, _) => { result = pinBox.Text; prompt.DialogResult = true; };
                 buttons.Children.Add(cancelBtn);
                 buttons.Children.Add(okBtn);
@@ -4179,7 +4205,7 @@ namespace GrouvyaDesktop.Views
                     {
                         Text = hint,
                         Foreground = ThemeEngine.TextSecondaryBrush,
-                        FontSize = 11.5,
+                        FontSize = 14.375,
                         TextWrapping = TextWrapping.Wrap,
                         Margin = new Thickness(2, 0, 0, 4)
                     });
@@ -4200,7 +4226,7 @@ namespace GrouvyaDesktop.Views
                     {
                         Text = "Windows may be blocking app access to Bluetooth. " + accessIssue,
                         Foreground = ThemeEngine.TextSecondaryBrush,
-                        FontSize = 11.5,
+                        FontSize = 14.375,
                         TextWrapping = TextWrapping.Wrap,
                         Margin = new Thickness(2, 0, 0, 4)
                     });
@@ -4224,7 +4250,7 @@ namespace GrouvyaDesktop.Views
                    devicesHeader.Children.Add(new TextBlock
                    {
                        Text = enumerationsDone >= watcherTotal ? "Devices" : "Scanning for devices…",
-                       FontSize = 11,
+                       FontSize = 13.75,
                        FontWeight = FontWeights.SemiBold,
                        Foreground = ThemeEngine.TextSecondaryBrush,
                        VerticalAlignment = VerticalAlignment.Center
@@ -4264,7 +4290,7 @@ namespace GrouvyaDesktop.Views
                         nameStack.Children.Add(new TextBlock
                         {
                             Text = (captured.IsConnected ? "Connected" : (captured.IsPaired ? "Paired" : "Not paired")) + "  •  " + (captured.Kind == "LE" ? "Bluetooth LE" : "Bluetooth Classic") + (string.IsNullOrEmpty(captured.Source) ? "" : "  •  via " + captured.Source),
-                            FontSize = 10.5,
+                            FontSize = 13.125,
                             Foreground = captured.IsConnected ? ThemeEngine.AccentBrush : ThemeEngine.TextSecondaryBrush
                         });
                         rowGrid.Children.Add(nameStack);
@@ -4449,7 +4475,7 @@ namespace GrouvyaDesktop.Views
             var subText = new TextBlock
             {
                 Foreground = ThemeEngine.TextSecondaryBrush,
-                FontSize = 11.5,
+                FontSize = 14.375,
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 0, 0, 8)
             };
@@ -4520,12 +4546,12 @@ namespace GrouvyaDesktop.Views
                 listPanel.Children.Add(new TextBlock
                 {
                     Text = details,
-                    FontSize = 11,
+                    FontSize = 13.75,
                     Foreground = ThemeEngine.TextSecondaryBrush,
                     Margin = new Thickness(2, 8, 0, 4)
                 });
-                var diagIpVal = new TextBlock { Text = "Checking…", FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.AccentBrush, HorizontalAlignment = HorizontalAlignment.Right };
-                var diagPingVal = new TextBlock { Text = "Waiting…", FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextSecondaryBrush, HorizontalAlignment = HorizontalAlignment.Right };
+                var diagIpVal = new TextBlock { Text = "Checking…", FontSize = 15.625, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.AccentBrush, HorizontalAlignment = HorizontalAlignment.Right };
+                var diagPingVal = new TextBlock { Text = "Waiting…", FontSize = 15.625, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextSecondaryBrush, HorizontalAlignment = HorizontalAlignment.Right };
                 var diagBar = new Border { Height = 5, CornerRadius = new CornerRadius(2.5), Background = ThemeEngine.AccentBrush, HorizontalAlignment = HorizontalAlignment.Left, Width = 110 };
                 var diagTrack = new Border
                 {
@@ -4537,10 +4563,10 @@ namespace GrouvyaDesktop.Views
                 };
                 var diagCardStack = new StackPanel();
                 var diagIpRow = new Grid { Margin = new Thickness(0, 0, 0, 6) };
-                diagIpRow.Children.Add(new TextBlock { Text = "Public IP", FontSize = 12, Foreground = ThemeEngine.TextSecondaryBrush });
+                diagIpRow.Children.Add(new TextBlock { Text = "Public IP", FontSize = 15, Foreground = ThemeEngine.TextSecondaryBrush });
                 diagIpRow.Children.Add(diagIpVal);
                 var diagPingRow = new Grid();
-                diagPingRow.Children.Add(new TextBlock { Text = "Ping  /  1.1.1.1", FontSize = 12, Foreground = ThemeEngine.TextSecondaryBrush });
+                diagPingRow.Children.Add(new TextBlock { Text = "Ping  /  1.1.1.1", FontSize = 15, Foreground = ThemeEngine.TextSecondaryBrush });
                 diagPingRow.Children.Add(diagPingVal);
                 diagCardStack.Children.Add(diagIpRow);
                 diagCardStack.Children.Add(diagPingRow);
@@ -4620,7 +4646,7 @@ namespace GrouvyaDesktop.Views
                     {
                         Text = winRtAccessNote,
                         Foreground = ThemeEngine.TextSecondaryBrush,
-                        FontSize = 11.5,
+                        FontSize = 14.375,
                         TextWrapping = TextWrapping.Wrap,
                         Margin = new Thickness(2, 0, 0, 6)
                     });
@@ -4692,7 +4718,7 @@ namespace GrouvyaDesktop.Views
                     {
                         Text = radioHint,
                         Foreground = ThemeEngine.TextSecondaryBrush,
-                        FontSize = 11.5,
+                        FontSize = 14.375,
                         TextWrapping = TextWrapping.Wrap,
                         Margin = new Thickness(2, 0, 0, 4)
                     });
@@ -4708,7 +4734,7 @@ namespace GrouvyaDesktop.Views
                     {
                         Text = "The Wi-Fi radio is off. Turn it on to see networks.",
                         Foreground = ThemeEngine.TextSecondaryBrush,
-                        FontSize = 11.5,
+                        FontSize = 14.375,
                         TextWrapping = TextWrapping.Wrap
                     });
                     return;
@@ -4752,7 +4778,7 @@ namespace GrouvyaDesktop.Views
                     nameStack.Children.Add(new TextBlock
                     {
                         Text = captured.IsConnected ? "Connected" : (captured.HasProfile ? "Saved" : captured.AuthLabel),
-                        FontSize = 10.5,
+                        FontSize = 13.125,
                         Opacity = 0.8
                     });
                     rowGrid.Children.Add(nameStack);
@@ -4760,7 +4786,7 @@ namespace GrouvyaDesktop.Views
                     {
                         Text = (captured.SecurityEnabled ? "\U0001F512 " : "") + captured.SignalQuality + "%",
                         VerticalAlignment = VerticalAlignment.Center,
-                        FontSize = 11.5
+                        FontSize = 14.375
                     };
                     Grid.SetColumn(sig, 1);
                     rowGrid.Children.Add(sig);
@@ -4942,7 +4968,7 @@ namespace GrouvyaDesktop.Views
                     {
                         Text = winRtRadioHint,
                         Foreground = ThemeEngine.TextSecondaryBrush,
-                        FontSize = 11.5,
+                        FontSize = 14.375,
                         TextWrapping = TextWrapping.Wrap,
                         Margin = new Thickness(2, 0, 0, 4)
                     });
@@ -4957,7 +4983,7 @@ namespace GrouvyaDesktop.Views
                     {
                         Text = "The Wi-Fi radio is off. Turn it on to see networks.",
                         Foreground = ThemeEngine.TextSecondaryBrush,
-                        FontSize = 11.5,
+                        FontSize = 14.375,
                         TextWrapping = TextWrapping.Wrap
                     });
                     AddNicDetails();
@@ -4971,7 +4997,7 @@ namespace GrouvyaDesktop.Views
                 rescanRow.Children.Add(new TextBlock
                 {
                     Text = "Networks",
-                    FontSize = 11,
+                    FontSize = 13.75,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = ThemeEngine.TextSecondaryBrush,
                     VerticalAlignment = VerticalAlignment.Center
@@ -5017,7 +5043,7 @@ namespace GrouvyaDesktop.Views
                     nameStack.Children.Add(new TextBlock
                     {
                         Text = captured.IsConnected ? "Connected" : captured.AuthLabel,
-                        FontSize = 10.5,
+                        FontSize = 13.125,
                         Opacity = 0.8
                     });
                     rowGrid.Children.Add(nameStack);
@@ -5025,7 +5051,7 @@ namespace GrouvyaDesktop.Views
                     {
                         Text = (captured.SecurityEnabled ? "\U0001F512 " : "") + captured.SignalQuality + "%",
                         VerticalAlignment = VerticalAlignment.Center,
-                        FontSize = 11.5
+                        FontSize = 14.375
                     };
                     Grid.SetColumn(sig, 1);
                     rowGrid.Children.Add(sig);
@@ -5385,7 +5411,7 @@ namespace GrouvyaDesktop.Views
                     dText.Children.Add(new TextBlock
                     {
                         Text = dev.Name,
-                        FontSize = 12.5,
+                        FontSize = 15.625,
                         FontWeight = FontWeights.SemiBold,
                         Foreground = ThemeEngine.TextBrush,
                         TextTrimming = TextTrimming.CharacterEllipsis
@@ -5393,7 +5419,7 @@ namespace GrouvyaDesktop.Views
                     dText.Children.Add(new TextBlock
                     {
                         Text = devSub,
-                        FontSize = 10.5,
+                        FontSize = 13.125,
                         Foreground = ThemeEngine.TextSecondaryBrush
                     });
                     Grid.SetColumn(dText, 1);
@@ -5409,7 +5435,7 @@ namespace GrouvyaDesktop.Views
                     statusPill.Child = new TextBlock
                     {
                         Text = dev.IsDefault ? "Active" : "Select",
-                        FontSize = 10.5,
+                        FontSize = 13.125,
                         FontWeight = FontWeights.SemiBold,
                         Foreground = dev.IsDefault ? ThemeEngine.SuccessBrush : ThemeEngine.TextSecondaryBrush
                     };
@@ -5461,7 +5487,7 @@ namespace GrouvyaDesktop.Views
                 topRow.Children.Add(new TextBlock
                 {
                     Text = sess.DisplayName,
-                    FontSize = 12,
+                    FontSize = 15,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = ThemeEngine.TextBrush,
                     TextTrimming = TextTrimming.CharacterEllipsis
@@ -5493,7 +5519,7 @@ namespace GrouvyaDesktop.Views
                     TextAlignment = TextAlignment.Right,
                     VerticalAlignment = VerticalAlignment.Center,
                     Foreground = ThemeEngine.TextSecondaryBrush,
-                    FontSize = 11.5
+                    FontSize = 14.375
                 };
                 Grid.SetColumn(sPctLbl, 2);
 
@@ -5562,7 +5588,7 @@ namespace GrouvyaDesktop.Views
             headerGrid.Children.Add(new TextBlock
             {
                 Text = "Alt + Q",
-                FontSize = 11.5,
+                FontSize = 14.375,
                 Foreground = ThemeEngine.TextSecondaryBrush,
                 HorizontalAlignment = HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Center
@@ -5739,9 +5765,9 @@ namespace GrouvyaDesktop.Views
             });
             Grid.SetColumn(mixerBtn, 2);
 
-            volRow.Children.Add(new TextBlock { Text = "Volume", FontSize = 11.5, Foreground = ThemeEngine.TextSecondaryBrush, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
+            volRow.Children.Add(new TextBlock { Text = "Volume", FontSize = 14.375, Foreground = ThemeEngine.TextSecondaryBrush, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
             volRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var volPct = new TextBlock { Text = $"{vol}%", FontSize = 11, Width = 34, TextAlignment = TextAlignment.Right, Foreground = ThemeEngine.TextSecondaryBrush, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) };
+            var volPct = new TextBlock { Text = $"{vol}%", FontSize = 13.75, Width = 34, TextAlignment = TextAlignment.Right, Foreground = ThemeEngine.TextSecondaryBrush, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) };
             volSlider.ValueChanged += (_, args) => volPct.Text = $"{(int)Math.Round(args.NewValue)}%";
             Grid.SetColumn(volIconBtn, 0);
             Grid.SetColumn(volSlider, 1);
@@ -5752,11 +5778,11 @@ namespace GrouvyaDesktop.Views
             volRow.Children.Add(volSlider);
             volRow.Children.Add(volPct);
             volRow.Children.Add(mixerBtn);
-            stack.Children.Add(new TextBlock { Text = "Volume", FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextSecondaryBrush, Margin = new Thickness(2, 0, 0, 2) });
+            stack.Children.Add(new TextBlock { Text = "Volume", FontSize = 13.75, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextSecondaryBrush, Margin = new Thickness(2, 0, 0, 2) });
             stack.Children.Add(volRow);
 
             // Night Light Warmth / Screen Dimmer slider
-            stack.Children.Add(new TextBlock { Text = "Warmth", FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextSecondaryBrush, Margin = new Thickness(2, 0, 0, 2) });
+            stack.Children.Add(new TextBlock { Text = "Warmth", FontSize = 13.75, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextSecondaryBrush, Margin = new Thickness(2, 0, 0, 2) });
             var nlRow = new Grid { Margin = new Thickness(0, 0, 0, 8) };
             nlRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             nlRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -5769,7 +5795,7 @@ namespace GrouvyaDesktop.Views
             var nlPct = new TextBlock
             {
                 Text = $"{ConfigService.Current.NightLightPercent}%",
-                FontSize = 11,
+                FontSize = 13.75,
                 Width = 34,
                 TextAlignment = TextAlignment.Right,
                 Foreground = ThemeEngine.TextSecondaryBrush,
@@ -5811,7 +5837,7 @@ namespace GrouvyaDesktop.Views
             var gameBtn = new Button
             {
                 Content = MakeIconLabel(gameOn ? "Game Mode: ON" : "Game Mode", "fm-gamepad.png", 13, 5),
-                FontSize = 10.5,
+                FontSize = 13.125,
                 FontWeight = FontWeights.SemiBold,
                 Padding = new Thickness(8, 3, 8, 3),
                 Margin = new Thickness(0, 0, 4, 2),
@@ -5840,7 +5866,7 @@ namespace GrouvyaDesktop.Views
                 var r = new Grid { Margin = new Thickness(0, 2, 0, 2) };
                 r.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 r.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                r.Children.Add(new TextBlock { Text = label, FontSize = 12, FontWeight = FontWeights.Medium, Foreground = ThemeEngine.TextBrush, VerticalAlignment = VerticalAlignment.Center });
+                r.Children.Add(new TextBlock { Text = label, FontSize = 15, FontWeight = FontWeights.Medium, Foreground = ThemeEngine.TextBrush, VerticalAlignment = VerticalAlignment.Center });
                 var chk = new CheckBox { IsChecked = isOn, VerticalAlignment = VerticalAlignment.Center, Cursor = System.Windows.Input.Cursors.Hand };
                 chk.Click += (_, _) => onToggle();
                 Grid.SetColumn(chk, 1);
@@ -5887,7 +5913,7 @@ namespace GrouvyaDesktop.Views
                 var pBtn = new Button
                 {
                     Content = shortName,
-                    FontSize = 10.5,
+                    FontSize = 13.125,
                     FontWeight = plan.IsActive ? FontWeights.Bold : FontWeights.Normal,
                     Padding = new Thickness(7, 3, 7, 3),
                     Margin = new Thickness(0, 0, 4, 2),
@@ -5912,7 +5938,7 @@ namespace GrouvyaDesktop.Views
             dispRow.Children.Add(new TextBlock
             {
                 Text = "Display:",
-                FontSize = 10.5,
+                FontSize = 13.125,
                 Foreground = ThemeEngine.TextSecondaryBrush,
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 0, 6, 0)
@@ -5922,7 +5948,7 @@ namespace GrouvyaDesktop.Views
                 var dBtn = new Button
                 {
                     Content = lbl,
-                    FontSize = 10.5,
+                    FontSize = 13.125,
                     Padding = new Thickness(7, 2, 7, 2),
                     Margin = new Thickness(0, 0, 4, 0),
                     BorderThickness = new Thickness(1),
@@ -5993,7 +6019,7 @@ namespace GrouvyaDesktop.Views
             sp.Children.Add(new TextBlock
             {
                 Text = label,
-                FontSize = 11,
+                FontSize = 13.75,
                 FontWeight = FontWeights.SemiBold,
                 TextAlignment = TextAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis
@@ -6055,7 +6081,7 @@ namespace GrouvyaDesktop.Views
             dropZoneContent.Children.Add(new TextBlock
             {
                 Text = "Drop files here to hold across workspaces.\nDrag items below out into any app.",
-                FontSize = 11,
+                FontSize = 13.75,
                 Foreground = ThemeEngine.TextSecondaryBrush,
                 TextAlignment = TextAlignment.Center
             });
@@ -6126,7 +6152,7 @@ namespace GrouvyaDesktop.Views
                 var nameTb = new TextBlock
                 {
                     Text = Path.GetFileName(fileCopy) + szLabel,
-                    FontSize = 11.5,
+                    FontSize = 14.375,
                     Foreground = ThemeEngine.TextBrush,
                     TextTrimming = TextTrimming.CharacterEllipsis,
                     VerticalAlignment = VerticalAlignment.Center
@@ -6148,7 +6174,7 @@ namespace GrouvyaDesktop.Views
                 var shaBtn = new Button
                 {
                     Content = "#",
-                    FontSize = 10.5,
+                    FontSize = 13.125,
                     FontWeight = FontWeights.Bold,
                     Background = Brushes.Transparent,
                     Foreground = ThemeEngine.AccentBrush,
@@ -6285,8 +6311,8 @@ namespace GrouvyaDesktop.Views
             var tabRow = new StackPanel { Orientation = Orientation.Horizontal };
             var tabNotesLine = new Border { Height = 2.5, CornerRadius = new CornerRadius(1.5), Background = ThemeEngine.AccentBrush, Margin = new Thickness(0, 5, 0, 0) };
             var tabCheckLine = new Border { Height = 2.5, CornerRadius = new CornerRadius(1.5), Background = Brushes.Transparent, Margin = new Thickness(0, 5, 0, 0) };
-            var tabNotesLbl = new TextBlock { Text = "Notes", FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.AccentBrush };
-            var tabCheckLbl = new TextBlock { Text = "Checklist", FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextSecondaryBrush };
+            var tabNotesLbl = new TextBlock { Text = "Notes", FontSize = 16.25, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.AccentBrush };
+            var tabCheckLbl = new TextBlock { Text = "Checklist", FontSize = 16.25, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextSecondaryBrush };
             var tabNotesBtn = new Button { Background = Brushes.Transparent, BorderThickness = new Thickness(0), Padding = new Thickness(4, 2, 16, 0), Cursor = System.Windows.Input.Cursors.Hand, Content = new StackPanel { Children = { tabNotesLbl, tabNotesLine } } };
             var tabCheckBtn = new Button { Background = Brushes.Transparent, BorderThickness = new Thickness(0), Padding = new Thickness(4, 2, 16, 0), Cursor = System.Windows.Input.Cursors.Hand, Content = new StackPanel { Children = { tabCheckLbl, tabCheckLine } } };
             tabRow.Children.Add(tabNotesBtn);
@@ -6331,8 +6357,8 @@ namespace GrouvyaDesktop.Views
             stack.Children.Add(notesBox);
 
             var todoHeader = new Grid { Margin = new Thickness(2, 0, 2, 6) };
-            todoHeader.Children.Add(new TextBlock { Text = "Checklist", FontSize = 13.5, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextBrush });
-            var todoCountTb = new TextBlock { FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.SuccessBrush, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+            todoHeader.Children.Add(new TextBlock { Text = "Checklist", FontSize = 16.875, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextBrush });
+            var todoCountTb = new TextBlock { FontSize = 14.375, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.SuccessBrush, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
             todoHeader.Children.Add(todoCountTb);
             stack.Children.Add(todoHeader);
 
@@ -6498,14 +6524,14 @@ namespace GrouvyaDesktop.Views
             var hdrTitle = new TextBlock
             {
                 Text = "Quick Emoji Picker",
-                FontSize = 14.5,
+                FontSize = 18.125,
                 FontWeight = FontWeights.Bold,
                 Foreground = ThemeEngine.TextBrush,
                 VerticalAlignment = VerticalAlignment.Center
             };
             var lblCount = new TextBlock
             {
-                FontSize = 11,
+                FontSize = 13.75,
                 Foreground = ThemeEngine.TextSecondaryBrush,
                 VerticalAlignment = VerticalAlignment.Center
             };
@@ -6662,7 +6688,7 @@ namespace GrouvyaDesktop.Views
                 var catBtn = new Button
                 {
                     Content = shortLabel,
-                    FontSize = 10.5,
+                    FontSize = 13.125,
                     FontWeight = FontWeights.SemiBold,
                     Padding = new Thickness(8, 3, 8, 3),
                     Margin = new Thickness(0, 0, 4, 4),
@@ -6724,7 +6750,7 @@ namespace GrouvyaDesktop.Views
             stack.Children.Add(new TextBlock
             {
                 Text = FocusTimerService.IsBreak ? "BREAK SESSION" : "FOCUS SESSION",
-                FontSize = 11.5,
+                FontSize = 14.375,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = ThemeEngine.AccentBrush,
                 HorizontalAlignment = HorizontalAlignment.Center,
@@ -6736,7 +6762,7 @@ namespace GrouvyaDesktop.Views
             {
                 Text = TimeSpan.FromSeconds(Math.Max(0, FocusTimerService.RemainingSeconds)).ToString(@"mm\:ss"),
                 FontFamily = mono,
-                FontSize = 62,
+                FontSize = 77.5,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = ThemeEngine.TextBrush,
                 HorizontalAlignment = HorizontalAlignment.Center,
@@ -6772,7 +6798,7 @@ namespace GrouvyaDesktop.Views
             stack.Children.Add(ctrlRow);
 
             stack.Children.Add(new Border { Height = 1, Background = ThemeEngine.BorderBrush, Margin = new Thickness(0, 0, 0, 12) });
-            stack.Children.Add(new TextBlock { Text = "Session length", FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextSecondaryBrush, Margin = new Thickness(2, 0, 0, 6) });
+            stack.Children.Add(new TextBlock { Text = "Session length", FontSize = 14.375, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextSecondaryBrush, Margin = new Thickness(2, 0, 0, 6) });
             var lenRow = new UniformGrid { Columns = 3, Margin = new Thickness(0, 0, 0, 12) };
             foreach (var (lbl, w, brk) in new[] { ("25 / 5 min", 25, 5), ("50 / 10 min", 50, 10), ("15 min", 15, 3) })
             {
@@ -6783,7 +6809,7 @@ namespace GrouvyaDesktop.Views
             }
             stack.Children.Add(lenRow);
 
-            stack.Children.Add(new TextBlock { Text = "Ambient sound", FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextSecondaryBrush, Margin = new Thickness(2, 0, 0, 6) });
+            stack.Children.Add(new TextBlock { Text = "Ambient sound", FontSize = 14.375, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextSecondaryBrush, Margin = new Thickness(2, 0, 0, 6) });
             var ambRow = new UniformGrid { Columns = 4, Margin = new Thickness(0, 0, 0, 12) };
             foreach (var lbl in new[] { "Brown", "Pink", "Rain", "Off" })
             {
@@ -6874,7 +6900,7 @@ namespace GrouvyaDesktop.Views
             var items = NotificationService.GetNotifications().ToList();
             string notifFilter = "All";
             var filterRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 6) };
-            stack.Children.Add(new TextBlock { Text = "TODAY", FontSize = 10.5, FontWeight = FontWeights.Bold, Foreground = ThemeEngine.TextSecondaryBrush, Margin = new Thickness(2, 0, 0, 4) });
+            stack.Children.Add(new TextBlock { Text = "TODAY", FontSize = 13.125, FontWeight = FontWeights.Bold, Foreground = ThemeEngine.TextSecondaryBrush, Margin = new Thickness(2, 0, 0, 4) });
             var scroll = new ScrollViewer { MaxHeight = 400, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
             var list = new StackPanel();
 
@@ -6898,7 +6924,7 @@ namespace GrouvyaDesktop.Views
                     grpHeader.Children.Add(new TextBlock
                     {
                         Text = $"{grp.Key} ({grp.Count()})",
-                        FontSize = 11,
+                        FontSize = 13.75,
                         FontWeight = FontWeights.Bold,
                         Foreground = ThemeEngine.AccentBrush,
                         VerticalAlignment = VerticalAlignment.Center
@@ -6911,7 +6937,7 @@ namespace GrouvyaDesktop.Views
                         BtnNotifications_Click(this, new RoutedEventArgs());
                     });
                     clearAppBtn.Padding = new Thickness(6, 2, 6, 2);
-                    clearAppBtn.FontSize = 10;
+                    clearAppBtn.FontSize = 12.5;
                     clearAppBtn.HorizontalAlignment = HorizontalAlignment.Right;
                     grpHeader.Children.Add(clearAppBtn);
                     list.Children.Add(grpHeader);
@@ -6939,7 +6965,7 @@ namespace GrouvyaDesktop.Views
                         appBadge.Child = new TextBlock
                         {
                             Text = $"{n.AppName}  •  {n.Timestamp:HH:mm}",
-                            FontSize = 10,
+                            FontSize = 12.5,
                             Foreground = ThemeEngine.ContrastOnAccentBrush,
                             FontWeight = FontWeights.Bold
                         };
@@ -6953,7 +6979,7 @@ namespace GrouvyaDesktop.Views
                             ToolTip = "Copy Notification Text",
                             Background = Brushes.Transparent,
                             Foreground = ThemeEngine.AccentBrush,
-                            FontSize = 11,
+                            FontSize = 13.75,
                             BorderThickness = new Thickness(0),
                             Padding = new Thickness(6, 1, 6, 1),
                             Cursor = System.Windows.Input.Cursors.Hand
@@ -6990,7 +7016,7 @@ namespace GrouvyaDesktop.Views
                     sp.Children.Add(new TextBlock
                     {
                         Text = n.Title,
-                        FontSize = 12.5,
+                        FontSize = 15.625,
                         FontWeight = FontWeights.SemiBold,
                         Foreground = ThemeEngine.TextBrush,
                         TextWrapping = TextWrapping.Wrap,
@@ -7001,7 +7027,7 @@ namespace GrouvyaDesktop.Views
                         sp.Children.Add(new TextBlock
                         {
                             Text = n.Body,
-                            FontSize = 11.5,
+                            FontSize = 14.375,
                             Foreground = ThemeEngine.TextSecondaryBrush,
                             TextWrapping = TextWrapping.Wrap,
                             Margin = new Thickness(0, 2, 0, 0)
@@ -7041,7 +7067,7 @@ namespace GrouvyaDesktop.Views
                 var fb = MakeActionButton(capF, () => { notifFilter = capF; RefreshFilterStyles(); RenderNotifs(); });
                 fb.Padding = new Thickness(12, 4, 12, 4);
                 fb.Margin = new Thickness(0, 0, 6, 0);
-                fb.FontSize = 11.5;
+                fb.FontSize = 14.375;
                 fb.FontWeight = FontWeights.SemiBold;
                 filterButtons.Add((capF, fb));
                 filterRow.Children.Add(fb);
@@ -7093,7 +7119,7 @@ namespace GrouvyaDesktop.Views
             stack.Children.Add(new TextBlock
             {
                 Text = $"Smart DE v{ver?.Major}.{ver?.Minor}.{ver?.Build}  •  OS Uptime: {upText}",
-                FontSize = 11,
+                FontSize = 13.75,
                 Foreground = ThemeEngine.TextSecondaryBrush,
                 Margin = new Thickness(0, -4, 0, 8)
             });
@@ -7167,7 +7193,7 @@ namespace GrouvyaDesktop.Views
             row.Children.Add(new TextBlock
             {
                 Text = title,
-                FontSize = 14,
+                FontSize = 17.5,
                 FontWeight = FontWeights.Bold,
                 Foreground = ThemeEngine.TextBrush,
                 VerticalAlignment = VerticalAlignment.Center,

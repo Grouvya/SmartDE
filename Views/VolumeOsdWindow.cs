@@ -30,8 +30,8 @@ namespace GrouvyaDesktop.Views
             Width = 428;
             Height = 97;
 
-            _deviceLbl = new TextBlock { Text = "Speakers", FontSize = 14, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
-            _pctLbl = new TextBlock { FontSize = 15, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+            _deviceLbl = new TextBlock { Text = "Speakers", FontSize = 17.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+            _pctLbl = new TextBlock { FontSize = 18.75, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
             var topRow = new Grid { Margin = new Thickness(0, 0, 0, 14) };
             topRow.Children.Add(_deviceLbl);
             topRow.Children.Add(_pctLbl);

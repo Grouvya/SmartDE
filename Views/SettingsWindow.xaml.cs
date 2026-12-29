@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -110,8 +110,6 @@ namespace GrouvyaDesktop.Views
             }
             CmbDayTheme.SelectedItem = ConfigService.Current.DayThemeName;
             CmbNightTheme.SelectedItem = ConfigService.Current.NightThemeName;
-            if (ConfigService.Current.DesktopWallpaperType.Equals("Webpage", StringComparison.OrdinalIgnoreCase))
-                TxtWebWallpaperUrl.Text = ConfigService.Current.DesktopWallpaperSource;
             ChkSlideshow.IsChecked = ConfigService.Current.EnableWallpaperSlideshow;
             ChkSmartDesktopStacks.IsChecked = ConfigService.Current.UseSmartDesktopCategories;
             ChkDesktopWidgets.IsChecked = ConfigService.Current.ShowDesktopWidgets;
@@ -153,7 +151,12 @@ namespace GrouvyaDesktop.Views
                 BuildAccentButtons();
             });
             ThemeEngine.ThemeChanged += themeHandler;
-            Closed += (_, _) => ThemeEngine.ThemeChanged -= themeHandler;
+            Closed += (_, _) =>
+            {
+                ThemeEngine.ThemeChanged -= themeHandler;
+                _settingsSearchDebounce?.Stop();
+                _sliderSaveTimer.Stop();
+            };
         }
 
         private void BuildThemeButtons()
@@ -192,7 +195,7 @@ namespace GrouvyaDesktop.Views
                     });
                 }
                 sp.Children.Add(swatchRow);
-                sp.Children.Add(new TextBlock { Text = p.Name, FontSize = 12, Foreground = surfFg, VerticalAlignment = VerticalAlignment.Center });
+                sp.Children.Add(new TextBlock { Text = p.Name, FontSize = 15, Foreground = surfFg, VerticalAlignment = VerticalAlignment.Center });
                 btn.Content = sp;
 
                 string name = p.Name;
@@ -239,7 +242,7 @@ namespace GrouvyaDesktop.Views
                     BorderThickness = new Thickness(selected ? 1.5 : 0),
                     Margin = new Thickness(0, 0, 6, 0)
                 });
-                sp.Children.Add(new TextBlock { Text = kv.Key, FontSize = 11.5 });
+                sp.Children.Add(new TextBlock { Text = kv.Key, FontSize = 14.375 });
                 btn.Content = sp;
 
                 string hex = kv.Value;
@@ -266,7 +269,7 @@ namespace GrouvyaDesktop.Views
                 BorderThickness = new Thickness(1),
                 Margin = new Thickness(0, 0, 5, 0)
             });
-            sp.Children.Add(new TextBlock { Text = label, FontSize = 11, VerticalAlignment = VerticalAlignment.Center });
+            sp.Children.Add(new TextBlock { Text = label, FontSize = 13.75, VerticalAlignment = VerticalAlignment.Center });
             btn.Content = sp;
             btn.Background = ThemeEngine.SurfaceBrush;
             btn.Foreground = ThemeEngine.TextBrush;
@@ -337,9 +340,6 @@ namespace GrouvyaDesktop.Views
             LblDesktopWallpaper.Foreground = fg;
             TxtDesktopWallpaperStatus.Foreground = ThemeEngine.TextSecondaryBrush;
             ChkWallpaperMute.Foreground = fg;
-            TxtWebWallpaperUrl.Background = ThemeEngine.SurfaceBrush;
-            TxtWebWallpaperUrl.Foreground = fg;
-            TxtWebWallpaperUrl.BorderBrush = ThemeEngine.BorderBrush;
             ImgSettingsLogo.Source = ColorfulIconHelper.GetSettingsLogo();
             ImgAboutLogo.Source = ColorfulIconHelper.GetAppLogo();
             var authorPhoto = ColorfulIconHelper.GetAuthorPhoto();
@@ -495,7 +495,7 @@ namespace GrouvyaDesktop.Views
             UpdateColorSwatchButton(BtnPickAccent, "Accent", ConfigService.Current.AccentColor);
 
             foreach (var b in new[] { BtnClose, BtnAboutDonate, BtnAboutSite, BtnCheckUpdates,
-                BtnDesktopPic, BtnDesktopVideo, BtnApplyWebWallpaper, BtnReloadDesktopWallpaper, BtnClearDesktopWallpaper,
+                BtnDesktopPic, BtnDesktopVideo, BtnReloadDesktopWallpaper, BtnClearDesktopWallpaper,
                 BtnBrowsePicture, BtnUseWallpaper, BtnAutoAccent, BtnClearPicture,
                 BtnPickSlideshowFolder, BtnNextWallpaper,
                 BtnExportTheme, BtnImportTheme,
@@ -570,7 +570,7 @@ namespace GrouvyaDesktop.Views
                 Effect = new System.Windows.Media.Effects.DropShadowEffect { Color = Colors.Black, BlurRadius = 22, ShadowDepth = 6, Opacity = 0.45 }
             };
             var stack = new StackPanel();
-            stack.Children.Add(new TextBlock { Text = "Choose color", FontSize = 15, FontWeight = FontWeights.Bold, Foreground = ThemeEngine.TextBrush, Margin = new Thickness(0, 0, 0, 10) });
+            stack.Children.Add(new TextBlock { Text = "Choose color", FontSize = 18.75, FontWeight = FontWeights.Bold, Foreground = ThemeEngine.TextBrush, Margin = new Thickness(0, 0, 0, 10) });
 
             var inputRow = new Grid { Margin = new Thickness(0, 0, 0, 10) };
             inputRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -580,7 +580,7 @@ namespace GrouvyaDesktop.Views
             {
                 Text = initialHex,
                 FontFamily = new FontFamily("IBM Plex Mono, Cascadia Mono, Consolas"),
-                FontSize = 13,
+                FontSize = 16.25,
                 Padding = new Thickness(10, 6, 10, 6),
                 Background = ThemeEngine.InputBrush,
                 Foreground = ThemeEngine.TextBrush,
@@ -833,7 +833,6 @@ namespace GrouvyaDesktop.Views
 
                 ConfigService.Current.UseWindowsShellIntegration = enabled;
                 ConfigService.Save();
-                ServiceManager.WriteSharedConfig();
                 ApplyWindowsShellIntegrationControlState();
 
                 if (enabled)
@@ -877,7 +876,6 @@ namespace GrouvyaDesktop.Views
                 "Enable Smart DE desktop", MessageBoxButton.YesNo, MessageBoxImage.Question, origin: "Settings");
             if (answer != MessageBoxResult.Yes) return false;
 
-            ServiceManager.WriteSharedConfig();
             if (ServiceManager.IsAdministrator())
             {
                 if (install)
@@ -1160,7 +1158,6 @@ namespace GrouvyaDesktop.Views
                 return;
             }
 
-            ServiceManager.WriteSharedConfig();
             if (state == SmartDeServiceState.NotInstalled)
             {
                 RunServiceAction("--install-service", () =>
@@ -1440,7 +1437,7 @@ namespace GrouvyaDesktop.Views
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                row.Children.Add(new TextBlock { Text = captured.RequiresApproval ? $"Paused import · {captured.TimeHHmm}  →  {captured.Command}" : $"{captured.TimeHHmm}  →  {captured.Command}", FontSize = 11.5, Foreground = captured.RequiresApproval ? ThemeEngine.WarningBrush : ThemeEngine.TextBrush, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
+                row.Children.Add(new TextBlock { Text = captured.RequiresApproval ? $"Paused import · {captured.TimeHHmm}  →  {captured.Command}" : $"{captured.TimeHHmm}  →  {captured.Command}", FontSize = 14.375, Foreground = captured.RequiresApproval ? ThemeEngine.WarningBrush : ThemeEngine.TextBrush, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
                 if (captured.RequiresApproval)
                 {
                     var approve = new Button { Content = EmptyStateCard.MakeIconText("Review", "fm-preview.png", 11, 4), Padding = new Thickness(6, 2, 6, 2), Margin = new Thickness(3, 0, 3, 0), Background = ThemeEngine.SurfaceBrush, Foreground = ThemeEngine.AccentBrush, BorderBrush = ThemeEngine.BorderBrush, BorderThickness = new Thickness(1), Cursor = Cursors.Hand };
@@ -1487,7 +1484,7 @@ namespace GrouvyaDesktop.Views
                 var row = new Grid { Margin = new Thickness(0, 2, 0, 2) };
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                row.Children.Add(new TextBlock { Text = $"{kv.Key}  →  {kv.Value}", FontSize = 11.5, Foreground = ThemeEngine.TextBrush, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
+                row.Children.Add(new TextBlock { Text = $"{kv.Key}  →  {kv.Value}", FontSize = 14.375, Foreground = ThemeEngine.TextBrush, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
                 var del = new Button { Content = EmptyStateCard.MakeIcon("fm-trash.png", 11), Padding = new Thickness(6, 3, 6, 3), Background = ThemeEngine.SurfaceBrush, Foreground = ThemeEngine.TextBrush, BorderBrush = ThemeEngine.BorderBrush, BorderThickness = new Thickness(1), Cursor = Cursors.Hand, ToolTip = "Delete snippet" };
                 del.Click += (_, _) => { ConfigService.Current.TextSnippets.Remove(keyCopy); ConfigService.Save(); RenderTextSnippets(); };
                 Grid.SetColumn(del, 1);
@@ -1786,7 +1783,10 @@ namespace GrouvyaDesktop.Views
             ConfigService.Current.AutoHideDock = ChkAutoHideDock.IsChecked == true;
             ConfigService.Save();
             foreach (Window w in Application.Current.Windows)
+            {
                 if (w is DockWindow dw) dw.ApplyDockPreferences();
+                else if (w is SecondaryDockWindow sd) sd.ApplyDockPreferences();
+            }
         }
 
         private void CmbDockSize_Changed(object sender, SelectionChangedEventArgs e)
@@ -1795,7 +1795,10 @@ namespace GrouvyaDesktop.Views
             ConfigService.Current.DockIconSize = CmbDockSize.SelectedIndex == 0 ? 40 : (CmbDockSize.SelectedIndex == 2 ? 60 : 50);
             ConfigService.Save();
             foreach (Window w in Application.Current.Windows)
+            {
                 if (w is DockWindow dw) dw.ApplyDockPreferences();
+                else if (w is SecondaryDockWindow sd) sd.ApplyDockPreferences();
+            }
         }
 
         private void ChkDesktopWidgets_Changed(object sender, RoutedEventArgs e)
@@ -1834,7 +1837,7 @@ namespace GrouvyaDesktop.Views
                 {
                     Text = "No active tray icons detected.",
                     Foreground = ThemeEngine.TextSecondaryBrush,
-                    FontSize = 11.5,
+                    FontSize = 14.375,
                     Margin = new Thickness(4)
                 });
                 return;
@@ -1861,7 +1864,7 @@ namespace GrouvyaDesktop.Views
                 {
                     Text = item.Tooltip.Replace("\r", " ").Replace("\n", " — "),
                     Foreground = ThemeEngine.TextBrush,
-                    FontSize = 12,
+                    FontSize = 15,
                     VerticalAlignment = VerticalAlignment.Center,
                     TextTrimming = TextTrimming.CharacterEllipsis
                 };
@@ -1947,7 +1950,7 @@ namespace GrouvyaDesktop.Views
                 {
                     Text = $"{r.ProcessName}  →  {r.SnapZone}",
                     Foreground = ThemeEngine.TextBrush,
-                    FontSize = 12,
+                    FontSize = 15,
                     VerticalAlignment = VerticalAlignment.Center
                 };
                 Grid.SetColumn(lbl, 0);
@@ -2021,7 +2024,7 @@ namespace GrouvyaDesktop.Views
                 {
                     Text = desc,
                     Foreground = ThemeEngine.TextBrush,
-                    FontSize = 12,
+                    FontSize = 15,
                     VerticalAlignment = VerticalAlignment.Center
                 };
                 Grid.SetColumn(lbl, 0);
@@ -2084,7 +2087,7 @@ namespace GrouvyaDesktop.Views
                 {
                     Text = $">{s.Name}  [{s.Shell}]  {s.Command}",
                     Foreground = ThemeEngine.TextBrush,
-                    FontSize = 12,
+                    FontSize = 15,
                     TextTrimming = TextTrimming.CharacterEllipsis,
                     VerticalAlignment = VerticalAlignment.Center
                 };
@@ -2567,21 +2570,6 @@ namespace GrouvyaDesktop.Views
             }
         }
 
-        private void BtnApplyWebWallpaper_Click(object sender, RoutedEventArgs e)
-        {
-            string url = TxtWebWallpaperUrl.Text.Trim();
-            if (string.IsNullOrEmpty(url)) return;
-            ConfigService.Current.DesktopWallpaperType = "Webpage";
-            ConfigService.Current.DesktopWallpaperSource = url;
-            ConfigService.Current.SyncWindowsBackgroundWithTheme = false;
-            ConfigService.Save();
-            _initializing = true;
-            ChkSyncWindowsBgWithTheme.IsChecked = false;
-            _initializing = false;
-            UpdateDesktopWallpaperStatus();
-            DesktopWallpaperChanged?.Invoke();
-        }
-
         private void ChkWallpaperMute_Changed(object sender, RoutedEventArgs e)
         {
             if (_initializing) return;
@@ -2596,6 +2584,8 @@ namespace GrouvyaDesktop.Views
             ConfigService.Current.UseMonochromeIcons = ChkMonochromeIcons.IsChecked == true;
             ConfigService.Save();
             ColorfulIconHelper.ClearCache();
+            IconHelper.ClearCache();
+            ColorfulIconHelper.RefreshAllOpenWindowsMonochrome();
             ThemeEngine.SetTheme(ThemeEngine.CurrentTheme);
         }
 
@@ -2753,7 +2743,7 @@ namespace GrouvyaDesktop.Views
                 meta.Children.Add(new TextBlock
                 {
                     Text = item.Label,
-                    FontSize = 10.5,
+                    FontSize = 13.125,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = ThemeEngine.TextBrush,
                     TextTrimming = TextTrimming.CharacterEllipsis
@@ -2761,7 +2751,7 @@ namespace GrouvyaDesktop.Views
                 meta.Children.Add(new TextBlock
                 {
                     Text = bestFit ? $"{item.SizeHint} · Best fit" : item.SizeHint,
-                    FontSize = 9.5,
+                    FontSize = 11.875,
                     Foreground = bestFit ? ThemeEngine.SuccessBrush : ThemeEngine.TextSecondaryBrush
                 });
 
@@ -2799,7 +2789,7 @@ namespace GrouvyaDesktop.Views
                     Content = captured,
                     Padding = new Thickness(9, 4, 9, 4),
                     Margin = new Thickness(0, 0, 5, 5),
-                    FontSize = 11,
+                    FontSize = 13.75,
                     BorderThickness = new Thickness(1),
                     Background = selected ? ThemeEngine.AccentBrush : ThemeEngine.SurfaceBrush,
                     Foreground = selected ? ThemeEngine.ContrastOnAccentBrush : ThemeEngine.TextBrush,
@@ -2862,7 +2852,7 @@ namespace GrouvyaDesktop.Views
                 var label = new TextBlock
                 {
                     Text = string.IsNullOrWhiteSpace(fav.Name) ? $"{fav.Style} #{fav.Seed}" : fav.Name,
-                    FontSize = 10.5,
+                    FontSize = 13.125,
                     Foreground = ThemeEngine.TextBrush,
                     VerticalAlignment = VerticalAlignment.Center,
                     Margin = new Thickness(0, 0, 4, 0)
@@ -2870,7 +2860,7 @@ namespace GrouvyaDesktop.Views
                 var delBtn = new Button
                 {
                     Content = "×",
-                    FontSize = 10.5,
+                    FontSize = 13.125,
                     Padding = new Thickness(3, 0, 3, 0),
                     Background = Brushes.Transparent,
                     BorderThickness = new Thickness(0),
@@ -3174,7 +3164,6 @@ namespace GrouvyaDesktop.Views
             ConfigService.Current.DesktopWallpaperType = "None";
             ConfigService.Current.DesktopWallpaperSource = "";
             ConfigService.Save();
-            TxtWebWallpaperUrl.Text = "";
             UpdateDesktopWallpaperStatus();
             DesktopWallpaperChanged?.Invoke();
         }
@@ -3192,7 +3181,6 @@ namespace GrouvyaDesktop.Views
             _initializing = true;
             ChkSyncWindowsBgWithTheme.IsChecked = false;
             _initializing = false;
-            TxtWebWallpaperUrl.Text = "";
             UpdateDesktopWallpaperStatus();
             BuildBuiltInWallpapersGallery();
             DesktopWallpaperChanged?.Invoke();
@@ -3225,8 +3213,16 @@ namespace GrouvyaDesktop.Views
             };
             if (RunWithModalDialog(() => dlg.ShowDialog(this)) == true)
             {
-                ConfigService.ExportToFile(dlg.FileName);
-                NotificationService.AddToast("Smart DE", "Settings Exported", Path.GetFileName(dlg.FileName));
+                try
+                {
+                    ConfigService.ExportToFile(dlg.FileName);
+                    NotificationService.AddToast("Smart DE", "Settings Exported",
+                        "Run history, WSL startup commands and shared environment values were excluded.");
+                }
+                catch (Exception ex)
+                {
+                    NotificationService.AddToast("Smart DE", "Profile export failed", ex.Message);
+                }
             }
         }
 
@@ -3246,9 +3242,9 @@ namespace GrouvyaDesktop.Views
                 DesktopWallpaperChanged?.Invoke();
                 int pausedCommands = ConfigService.Current.CustomWidgets.Count(widget => widget.RequiresApproval) +
                                      ConfigService.Current.ScheduledTasks.Count(task => task.RequiresApproval);
-                NotificationService.AddToast("Smart DE", "Settings Imported", pausedCommands > 0
+                NotificationService.AddToast("Smart DE", "Settings Imported", (pausedCommands > 0
                     ? $"{Path.GetFileName(dlg.FileName)} · {pausedCommands} imported commands are paused for review."
-                    : Path.GetFileName(dlg.FileName));
+                    : Path.GetFileName(dlg.FileName)) + " Local WSL integration, startup commands and environment settings were kept.");
             }
         }
 
@@ -3281,12 +3277,7 @@ namespace GrouvyaDesktop.Views
 
         private void BtnRestartSmartDe_Click(object sender, RoutedEventArgs e)
         {
-            string? exe = Environment.ProcessPath;
-            if (!string.IsNullOrEmpty(exe))
-            {
-                Win32ShellService.Launch(exe, "--replace");
-                App.RequestShutdown();
-            }
+            if (System.Windows.Application.Current is App app) app.RestartDesktop();
         }
 
         private void SyncControlsFromConfig()

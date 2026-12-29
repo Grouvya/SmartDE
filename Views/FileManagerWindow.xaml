@@ -157,7 +157,7 @@
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <ContentPresenter ContentSource="Header" VerticalAlignment="Center"/>
-                                    <TextBlock x:Name="Arrow" Grid.Column="1" Text="›" FontSize="13" Margin="12,0,0,0"
+                                    <TextBlock x:Name="Arrow" Grid.Column="1" Text="›" FontSize="16.25" Margin="12,0,0,0"
                                                VerticalAlignment="Center" Visibility="Collapsed"/>
                                 </Grid>
                             </Border>
@@ -279,7 +279,7 @@
                                Width="20" Height="20" VerticalAlignment="Center" Margin="0,0,8,0"
                                RenderOptions.BitmapScalingMode="HighQuality" IsHitTestVisible="False"/>
                         <TextBlock x:Name="TxtTitle" Text="Smart DE Files"
-                                   FontSize="13.5" FontWeight="SemiBold"
+                                   FontSize="16.875" FontWeight="SemiBold"
                                    Foreground="{DynamicResource TextBrush}"
                                    VerticalAlignment="Center"
                                    IsHitTestVisible="False"/>
@@ -295,7 +295,7 @@
                                 <Image Source="pack://application:,,,/Assets/FileManager/fm-folder.png" Width="12" Height="12" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
                                 <TextBlock x:Name="TxtExplorerBadge"
                                            Text="Default Explorer: Off"
-                                           FontSize="11" FontWeight="SemiBold"
+                                           FontSize="13.75" FontWeight="SemiBold"
                                            Foreground="{DynamicResource TextSecondaryBrush}"/>
                             </StackPanel>
                         </Border>
@@ -309,7 +309,7 @@
                                 <Image Source="pack://application:,,,/Assets/FileManager/fm-git.png" Width="12" Height="12" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
                                 <TextBlock x:Name="TxtGitBranch"
                                            Text="main"
-                                           FontSize="11" FontWeight="SemiBold"
+                                           FontSize="13.75" FontWeight="SemiBold"
                                            Foreground="{DynamicResource TextBrush}"
                                            VerticalAlignment="Center"/>
                             </StackPanel>
@@ -327,7 +327,7 @@
                         </Button>
                         <Button x:Name="BtnTabPresets" DockPanel.Dock="Right"
                                 Style="{StaticResource FmBtn}"
-                                Padding="8,3" FontSize="11" Margin="4,0,4,0"
+                                Padding="8,3" FontSize="13.75" Margin="4,0,4,0"
                                 Click="BtnTabPresets_Click"
                                 ToolTip="Save or load Tab Workspace presets">
                             <StackPanel Orientation="Horizontal">
@@ -420,7 +420,7 @@
                                      Foreground="{DynamicResource TextBrush}"
                                      CaretBrush="{DynamicResource TextBrush}"
                                      BorderThickness="0"
-                                     FontSize="12.5"
+                                     FontSize="15.625"
                                      VerticalContentAlignment="Center"
                                      KeyDown="TxtAddress_KeyDown"
                                      LostFocus="TxtAddress_LostFocus"/>
@@ -471,13 +471,13 @@
                                      Foreground="{DynamicResource TextBrush}"
                                      CaretBrush="{DynamicResource TextBrush}"
                                      BorderThickness="0"
-                                     FontSize="12"
+                                     FontSize="15"
                                      VerticalContentAlignment="Center"
                                      TextChanged="TxtSearch_TextChanged"
                                      ToolTip="Filter current folder or search subfolders (Ctrl+F)"/>
                             <TextBlock x:Name="TxtSearchHint" Grid.Column="1"
                                        Text="Filter / Search..."
-                                       FontSize="12"
+                                       FontSize="15"
                                        Foreground="{DynamicResource TextSecondaryBrush}"
                                        VerticalAlignment="Center"
                                        IsHitTestVisible="False"/>
@@ -489,7 +489,7 @@
                             </Button>
                             <Button x:Name="BtnDeepSearch" Grid.Column="3"
                                     Style="{StaticResource FmBtn}" BorderThickness="1"
-                                    Padding="6,2" FontSize="10.5" Margin="4,0,0,0"
+                                    Padding="6,2" FontSize="13.125" Margin="4,0,0,0"
                                     Click="BtnDeepSearch_Click"
                                     ToolTip="Toggle recursive subfolder filename search">
                                 <StackPanel Orientation="Horizontal">
@@ -499,7 +499,7 @@
                             </Button>
                             <Button x:Name="BtnContentSearch" Grid.Column="4"
                                     Style="{StaticResource FmBtn}" BorderThickness="1"
-                                    Padding="6,2" FontSize="10.5" Margin="4,0,0,0"
+                                    Padding="6,2" FontSize="13.125" Margin="4,0,0,0"
                                     Click="BtnContentSearch_Click"
                                     ToolTip="Search inside text &amp; code files (Grep)">
                                 <StackPanel Orientation="Horizontal">
@@ -721,35 +721,35 @@
                         <StackPanel x:Name="SidebarPanel">
                             <StackPanel Orientation="Horizontal" Margin="8,0,0,6">
                                 <Image Source="pack://application:,,,/Assets/FileManager/fm-home.png" Width="12" Height="12" Margin="0,0,5,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
-                                <TextBlock Text="QUICK ACCESS" FontSize="10.5" FontWeight="Bold" VerticalAlignment="Center"
+                                <TextBlock Text="QUICK ACCESS" FontSize="13.125" FontWeight="Bold" VerticalAlignment="Center"
                                            Foreground="{DynamicResource TextSecondaryBrush}"/>
                             </StackPanel>
                             <StackPanel x:Name="QuickAccessPanel"/>
 
                             <StackPanel x:Name="BookmarksHeader" Orientation="Horizontal" Margin="8,12,0,6" Visibility="Collapsed">
                                 <Image Source="pack://application:,,,/Assets/FileManager/fm-star.png" Width="12" Height="12" Margin="0,0,5,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
-                                <TextBlock Text="PINNED QUICK ACCESS" FontSize="10.5" FontWeight="Bold" VerticalAlignment="Center"
+                                <TextBlock Text="PINNED QUICK ACCESS" FontSize="13.125" FontWeight="Bold" VerticalAlignment="Center"
                                            Foreground="{DynamicResource TextSecondaryBrush}"/>
                             </StackPanel>
                             <StackPanel x:Name="BookmarksPanel"/>
 
                             <StackPanel Orientation="Horizontal" Margin="8,12,0,6">
                                 <Image Source="pack://application:,,,/Assets/FileManager/fm-pc.png" Width="12" Height="12" Margin="0,0,5,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
-                                <TextBlock Text="THIS PC &amp; DRIVES" FontSize="10.5" FontWeight="Bold" VerticalAlignment="Center"
+                                <TextBlock Text="THIS PC &amp; DRIVES" FontSize="13.125" FontWeight="Bold" VerticalAlignment="Center"
                                            Foreground="{DynamicResource TextSecondaryBrush}"/>
                             </StackPanel>
                             <StackPanel x:Name="DrivesPanel"/>
 
                             <StackPanel Orientation="Horizontal" Margin="8,12,0,6">
                                 <Image Source="pack://application:,,,/Assets/FileManager/fm-tag.png" Width="12" Height="12" Margin="0,0,5,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
-                                <TextBlock Text="TAGS" FontSize="10.5" FontWeight="Bold" VerticalAlignment="Center"
+                                <TextBlock Text="TAGS" FontSize="13.125" FontWeight="Bold" VerticalAlignment="Center"
                                            Foreground="{DynamicResource TextSecondaryBrush}"/>
                             </StackPanel>
                             <StackPanel x:Name="TagsPanel"/>
 
                             <DockPanel Margin="8,12,4,6">
                                 <Button DockPanel.Dock="Right" Style="{StaticResource FmBtn}"
-                                        Padding="6,2" FontSize="10" Click="BtnAddSmartFilter_Click" ToolTip="Create a Saved Smart Search Filter">
+                                        Padding="6,2" FontSize="12.5" Click="BtnAddSmartFilter_Click" ToolTip="Create a Saved Smart Search Filter">
                                     <StackPanel Orientation="Horizontal">
                                         <Image Source="pack://application:,,,/Assets/FileManager/fm-filter.png" Width="11" Height="11" Margin="0,0,4,0" RenderOptions.BitmapScalingMode="HighQuality"/>
                                         <TextBlock Text="Filter" VerticalAlignment="Center"/>
@@ -757,7 +757,7 @@
                                 </Button>
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <Image Source="pack://application:,,,/Assets/FileManager/fm-filter.png" Width="12" Height="12" Margin="0,0,5,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
-                                    <TextBlock Text="SMART FILTERS" FontSize="10.5" FontWeight="Bold" VerticalAlignment="Center"
+                                    <TextBlock Text="SMART FILTERS" FontSize="13.125" FontWeight="Bold" VerticalAlignment="Center"
                                                Foreground="{DynamicResource TextSecondaryBrush}"/>
                                 </StackPanel>
                             </DockPanel>
@@ -765,7 +765,7 @@
 
                             <DockPanel Margin="8,12,4,6">
                                 <Button DockPanel.Dock="Right" Style="{StaticResource FmBtn}"
-                                        Padding="6,2" FontSize="10" Click="BtnConnectNetwork_Click" ToolTip="Connect to UNC Network Share (\\server\share)">
+                                        Padding="6,2" FontSize="12.5" Click="BtnConnectNetwork_Click" ToolTip="Connect to UNC Network Share (\\server\share)">
                                     <StackPanel Orientation="Horizontal">
                                         <Image Source="pack://application:,,,/Assets/FileManager/fm-network.png" Width="11" Height="11" Margin="0,0,4,0" RenderOptions.BitmapScalingMode="HighQuality"/>
                                         <TextBlock Text="UNC" VerticalAlignment="Center"/>
@@ -773,7 +773,7 @@
                                 </Button>
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <Image Source="pack://application:,,,/Assets/FileManager/fm-network.png" Width="12" Height="12" Margin="0,0,5,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
-                                    <TextBlock Text="NETWORK" FontSize="10.5" FontWeight="Bold" VerticalAlignment="Center"
+                                    <TextBlock Text="NETWORK" FontSize="13.125" FontWeight="Bold" VerticalAlignment="Center"
                                                Foreground="{DynamicResource TextSecondaryBrush}"/>
                                 </StackPanel>
                             </DockPanel>
@@ -781,7 +781,7 @@
 
                             <StackPanel Orientation="Horizontal" Margin="8,12,0,6">
                                 <Image Source="pack://application:,,,/Assets/FileManager/fm-folder.png" Width="12" Height="12" Margin="0,0,5,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
-                                <TextBlock Text="FOLDER TREE" FontSize="10.5" FontWeight="Bold" VerticalAlignment="Center"
+                                <TextBlock Text="FOLDER TREE" FontSize="13.125" FontWeight="Bold" VerticalAlignment="Center"
                                            Foreground="{DynamicResource TextSecondaryBrush}"/>
                             </StackPanel>
                             <TreeView x:Name="FolderTree"
@@ -864,27 +864,27 @@
                                                           ToolTip="Select item"/>
                                                 <Image Source="{Binding Icon}" Width="18" Height="18" Margin="0,0,8,0"
                                                        RenderOptions.BitmapScalingMode="HighQuality"/>
-                                                <TextBlock Text="{Binding FolderEmoji}" FontSize="13" Margin="0,0,5,0"
+                                                <TextBlock Text="{Binding FolderEmoji}" FontSize="16.25" Margin="0,0,5,0"
                                                            VerticalAlignment="Center"
                                                            Visibility="{Binding HasFolderEmoji, Converter={StaticResource BoolToVis}}"/>
                                                 <TextBlock Text="{Binding Name}" VerticalAlignment="Center"
-                                                           TextTrimming="CharacterEllipsis" FontSize="12.5"
+                                                           TextTrimming="CharacterEllipsis" FontSize="15.625"
                                                            Cursor="Hand"
                                                            MouseLeftButtonUp="FileText_MouseLeftButtonUp"
                                                            Visibility="{Binding IsNotRenaming, Converter={StaticResource BoolToVis}}"/>
                                                 <Border Visibility="{Binding HasTag, Converter={StaticResource BoolToVis}}"
                                                         Background="{Binding TagBrush}" CornerRadius="6"
                                                         Padding="5,1" Margin="6,0,0,0" VerticalAlignment="Center">
-                                                    <TextBlock Text="{Binding TagName}" FontSize="9.5" FontWeight="SemiBold" Foreground="White"/>
+                                                    <TextBlock Text="{Binding TagName}" FontSize="11.875" FontWeight="SemiBold" Foreground="White"/>
                                                 </Border>
                                                 <Border Visibility="{Binding HasGitStatus, Converter={StaticResource BoolToVis}}"
                                                         Background="{Binding GitStatusBrush}" CornerRadius="5"
                                                         Padding="4,1" Margin="5,0,0,0" VerticalAlignment="Center">
-                                                    <TextBlock Text="{Binding GitStatusText}" FontSize="9.5" FontWeight="Bold" Foreground="White"/>
+                                                    <TextBlock Text="{Binding GitStatusText}" FontSize="11.875" FontWeight="Bold" Foreground="White"/>
                                                 </Border>
                                                 <TextBox Text="{Binding RenameDraft, UpdateSourceTrigger=PropertyChanged}"
                                                          Visibility="{Binding IsRenaming, Converter={StaticResource BoolToVis}}"
-                                                         MinWidth="180" Padding="4,1" FontSize="12.5"
+                                                         MinWidth="180" Padding="4,1" FontSize="15.625"
                                                          Background="{DynamicResource BlendedBgBrush}"
                                                          Foreground="{DynamicResource TextBrush}"
                                                          CaretBrush="{DynamicResource TextBrush}"
@@ -899,14 +899,14 @@
                                 <GridViewColumn Header="Date Modified" Width="150">
                                     <GridViewColumn.CellTemplate>
                                         <DataTemplate>
-                                            <TextBlock Text="{Binding DateModifiedText}" FontSize="11.5" Opacity="0.82"/>
+                                            <TextBlock Text="{Binding DateModifiedText}" FontSize="14.375" Opacity="0.82"/>
                                         </DataTemplate>
                                     </GridViewColumn.CellTemplate>
                                 </GridViewColumn>
                                 <GridViewColumn Header="Type" Width="140">
                                     <GridViewColumn.CellTemplate>
                                         <DataTemplate>
-                                            <TextBlock Text="{Binding TypeText}" FontSize="11.5" Opacity="0.82"
+                                            <TextBlock Text="{Binding TypeText}" FontSize="14.375" Opacity="0.82"
                                                        TextTrimming="CharacterEllipsis"/>
                                         </DataTemplate>
                                     </GridViewColumn.CellTemplate>
@@ -914,7 +914,7 @@
                                 <GridViewColumn Header="Size" Width="95">
                                     <GridViewColumn.CellTemplate>
                                         <DataTemplate>
-                                            <TextBlock Text="{Binding SizeText}" FontSize="11.5" Opacity="0.85"
+                                            <TextBlock Text="{Binding SizeText}" FontSize="14.375" Opacity="0.85"
                                                        HorizontalAlignment="Right"/>
                                         </DataTemplate>
                                     </GridViewColumn.CellTemplate>
@@ -984,14 +984,14 @@
                                                Width="{Binding IconSize}" Height="{Binding IconSize}"
                                                Margin="0,2,0,6" Stretch="Uniform"
                                                RenderOptions.BitmapScalingMode="HighQuality"/>
-                                        <TextBlock Text="{Binding Name}" FontSize="11.5" TextAlignment="Center"
+                                        <TextBlock Text="{Binding Name}" FontSize="14.375" TextAlignment="Center"
                                                    TextWrapping="Wrap" MaxHeight="34" TextTrimming="CharacterEllipsis"
                                                    Cursor="Hand"
                                                    MouseLeftButtonUp="FileText_MouseLeftButtonUp"
                                                    Visibility="{Binding IsNotRenaming, Converter={StaticResource BoolToVis}}"/>
                                     <TextBox Text="{Binding RenameDraft, UpdateSourceTrigger=PropertyChanged}"
                                              Visibility="{Binding IsRenaming, Converter={StaticResource BoolToVis}}"
-                                             FontSize="11.5" Padding="3,1" TextAlignment="Center"
+                                             FontSize="14.375" Padding="3,1" TextAlignment="Center"
                                              Background="{DynamicResource BlendedBgBrush}"
                                              Foreground="{DynamicResource TextBrush}"
                                              CaretBrush="{DynamicResource TextBrush}"
@@ -999,7 +999,7 @@
                                              Loaded="InlineRenameBox_Loaded"
                                              KeyDown="InlineRenameBox_KeyDown"
                                              LostFocus="InlineRenameBox_LostFocus"/>
-                                    <TextBlock Text="{Binding SizeText}" FontSize="10" Opacity="0.72"
+                                    <TextBlock Text="{Binding SizeText}" FontSize="12.5" Opacity="0.72"
                                                TextAlignment="Center" Margin="0,2,0,0"/>
                                     </StackPanel>
                                 </Grid>
@@ -1014,11 +1014,11 @@
                                Width="56" Height="56" HorizontalAlignment="Center" Margin="0,0,0,8"
                                RenderOptions.BitmapScalingMode="HighQuality" Opacity="0.85"/>
                         <TextBlock x:Name="TxtEmptyState" Text="This folder is empty"
-                                   FontSize="15" FontWeight="SemiBold"
+                                   FontSize="18.75" FontWeight="SemiBold"
                                    HorizontalAlignment="Center"
                                    Foreground="{DynamicResource ThemeTextBrush}"/>
                         <TextBlock Text="Create a folder or paste files here."
-                                   FontSize="12" Margin="0,4,0,12"
+                                   FontSize="15" Margin="0,4,0,12"
                                    HorizontalAlignment="Center"
                                    Foreground="{DynamicResource TextSecondaryBrush}"/>
                         <Button Style="{StaticResource FmAccentBtn}"
@@ -1045,7 +1045,7 @@
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <Border Background="{DynamicResource AccentBrush}" CornerRadius="8" Padding="8,3" Margin="0,0,8,0">
                                 <TextBlock x:Name="TxtSelectionBarCount" Text="1 selected"
-                                           FontSize="11.5" FontWeight="SemiBold"
+                                           FontSize="14.375" FontWeight="SemiBold"
                                            Foreground="{DynamicResource ContrastOnAccentBrush}"/>
                             </Border>
                             <Button x:Name="BtnSelOpen" Style="{StaticResource FmBtn}" Padding="8,4" Margin="0,0,4,0" Click="BtnSelOpen_Click">
@@ -1109,21 +1109,21 @@
                                 BorderThickness="0,0,0,1" Padding="8,4">
                             <DockPanel>
                                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                                    <Button Style="{StaticResource FmBtn}" Padding="7,2" FontSize="11"
+                                    <Button Style="{StaticResource FmBtn}" Padding="7,2" FontSize="13.75"
                                             Margin="4,0,0,0" Click="BtnCompareSplit_Click" ToolTip="Compare &amp; Sync Left vs Right folders">
                                         <StackPanel Orientation="Horizontal">
                                             <Image Source="pack://application:,,,/Assets/FileManager/fm-sync.png" Width="12" Height="12" Margin="0,0,4,0" RenderOptions.BitmapScalingMode="HighQuality"/>
                                             <TextBlock Text="Compare" VerticalAlignment="Center"/>
                                         </StackPanel>
                                     </Button>
-                                    <Button Style="{StaticResource FmBtn}" Padding="7,2" FontSize="11"
+                                    <Button Style="{StaticResource FmBtn}" Padding="7,2" FontSize="13.75"
                                             Margin="4,0,0,0" Click="BtnCopyToSecondary_Click" ToolTip="Copy selected items from left pane here">
                                         <StackPanel Orientation="Horizontal">
                                             <Image Source="pack://application:,,,/Assets/FileManager/fm-copy.png" Width="12" Height="12" Margin="0,0,4,0" RenderOptions.BitmapScalingMode="HighQuality"/>
                                             <TextBlock Text="Copy" VerticalAlignment="Center"/>
                                         </StackPanel>
                                     </Button>
-                                    <Button Style="{StaticResource FmBtn}" Padding="7,2" FontSize="11"
+                                    <Button Style="{StaticResource FmBtn}" Padding="7,2" FontSize="13.75"
                                             Margin="4,0,0,0" Click="BtnMoveToSecondary_Click" ToolTip="Move selected items from left pane here">
                                         <StackPanel Orientation="Horizontal">
                                             <Image Source="pack://application:,,,/Assets/FileManager/fm-move.png" Width="12" Height="12" Margin="0,0,4,0" RenderOptions.BitmapScalingMode="HighQuality"/>
@@ -1140,7 +1140,7 @@
                                          Foreground="{DynamicResource TextBrush}"
                                          CaretBrush="{DynamicResource TextBrush}"
                                          BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
-                                         Padding="6,2" FontSize="11.5" VerticalContentAlignment="Center"
+                                         Padding="6,2" FontSize="14.375" VerticalContentAlignment="Center"
                                          KeyDown="TxtSecondaryPath_KeyDown"/>
                             </DockPanel>
                         </Border>
@@ -1179,10 +1179,10 @@
                             <ListView.ItemTemplate>
                                 <DataTemplate>
                                     <DockPanel>
-                                        <TextBlock DockPanel.Dock="Right" Text="{Binding SizeText}" FontSize="11" Opacity="0.75" VerticalAlignment="Center"/>
+                                        <TextBlock DockPanel.Dock="Right" Text="{Binding SizeText}" FontSize="13.75" Opacity="0.75" VerticalAlignment="Center"/>
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                             <Image Source="{Binding Icon}" Width="16" Height="16" Margin="0,0,7,0"/>
-                                            <TextBlock Text="{Binding Name}" FontSize="12" TextTrimming="CharacterEllipsis"/>
+                                            <TextBlock Text="{Binding Name}" FontSize="15" TextTrimming="CharacterEllipsis"/>
                                         </StackPanel>
                                     </DockPanel>
                                 </DataTemplate>
@@ -1201,7 +1201,7 @@
                         <StackPanel>
                             <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
                                 <Image Source="pack://application:,,,/Assets/FileManager/fm-preview.png" Width="12" Height="12" Margin="0,0,5,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
-                                <TextBlock Text="PREVIEW" FontSize="10.5" FontWeight="Bold" VerticalAlignment="Center"
+                                <TextBlock Text="PREVIEW" FontSize="13.125" FontWeight="Bold" VerticalAlignment="Center"
                                            Foreground="{DynamicResource TextSecondaryBrush}"/>
                             </StackPanel>
                             <Image x:Name="PreviewImage" MaxHeight="180" Stretch="Uniform"
@@ -1211,14 +1211,14 @@
                                               MaxHeight="150" Stretch="Uniform" Margin="0,0,0,6"/>
                                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
                                     <Button x:Name="BtnPreviewPlay" Style="{StaticResource FmBtn}"
-                                            Padding="10,3" FontSize="11.5" Margin="0,0,6,0" Click="BtnPreviewPlay_Click">
+                                            Padding="10,3" FontSize="14.375" Margin="0,0,6,0" Click="BtnPreviewPlay_Click">
                                         <StackPanel Orientation="Horizontal">
                                             <Image x:Name="IconPreviewPlay" Source="pack://application:,,,/Assets/FileManager/fm-play.png" Width="11" Height="11" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
                                             <TextBlock x:Name="TxtPreviewPlay" Text="Play" VerticalAlignment="Center"/>
                                         </StackPanel>
                                     </Button>
                                     <Button Style="{StaticResource FmBtn}"
-                                            Padding="10,3" FontSize="11.5" Click="BtnPreviewStop_Click">
+                                            Padding="10,3" FontSize="14.375" Click="BtnPreviewStop_Click">
                                         <StackPanel Orientation="Horizontal">
                                             <Image Source="pack://application:,,,/Assets/FileManager/fm-stop.png" Width="10" Height="10" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
                                             <TextBlock Text="Stop" VerticalAlignment="Center"/>
@@ -1230,17 +1230,17 @@
                                    Width="56" Height="56" HorizontalAlignment="Center" Margin="0,8,0,8"
                                    RenderOptions.BitmapScalingMode="HighQuality"/>
                             <TextBlock x:Name="PreviewName" Text="No item selected"
-                                       FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap"
+                                       FontSize="16.25" FontWeight="SemiBold" TextWrapping="Wrap"
                                        Foreground="{DynamicResource TextBrush}" Margin="0,0,0,6"/>
                             <TextBlock x:Name="PreviewMeta" Text=""
-                                       FontSize="11.5" TextWrapping="Wrap"
+                                       FontSize="14.375" TextWrapping="Wrap"
                                        Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,10"/>
                             <Border x:Name="PreviewTextBoxBorder" Visibility="Collapsed"
                                     Background="{DynamicResource BlendedBgBrush}"
                                     BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
                                     CornerRadius="8" Padding="8">
                                 <TextBlock x:Name="PreviewTextSnippet"
-                                           FontFamily="Consolas" FontSize="11"
+                                           FontFamily="Consolas" FontSize="13.75"
                                            TextWrapping="Wrap"
                                            Foreground="{DynamicResource TextBrush}"/>
                             </Border>
@@ -1262,23 +1262,23 @@
                 </Border.Effect>
                 <StackPanel>
                     <Grid Margin="0,0,0,6">
-                        <TextBlock x:Name="TxtTransferTitle" Text="Copying files" FontSize="15" FontWeight="Bold"
-                                   Foreground="{DynamicResource ThemeAccentBrush}" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="TxtTransferTitle" Text="Copying files" FontSize="18.75" FontWeight="Bold"
+                                   Foreground="{DynamicResource ThemeAccentTextBrush}" VerticalAlignment="Center"/>
                         <Button x:Name="BtnTransferCloseX" HorizontalAlignment="Right"
                                 Background="Transparent" BorderThickness="0"
                                 Cursor="Hand" Padding="4,2" Click="BtnTransferClose_Click" ToolTip="Close">
                             <Image Source="pack://application:,,,/Assets/FileManager/fm-close.png" Width="12" Height="12" RenderOptions.BitmapScalingMode="HighQuality"/>
                         </Button>
                     </Grid>
-                    <TextBlock x:Name="TxtTransferSub" Text="" FontSize="12.5" TextWrapping="Wrap"
+                    <TextBlock x:Name="TxtTransferSub" Text="" FontSize="15.625" TextWrapping="Wrap"
                                Foreground="{DynamicResource TextBrush}" Margin="0,0,0,10"/>
-                    <TextBlock x:Name="TxtTransferPct" Text="0%" FontSize="24" FontWeight="Bold"
-                               Foreground="{DynamicResource ThemeAccentBrush}" Margin="0,0,0,6"/>
+                    <TextBlock x:Name="TxtTransferPct" Text="0%" FontSize="30" FontWeight="Bold"
+                               Foreground="{DynamicResource ThemeAccentTextBrush}" Margin="0,0,0,6"/>
                     <ProgressBar x:Name="TransferProgressBar" Height="6" Minimum="0" Maximum="100"
-                                 Foreground="{DynamicResource ThemeAccentBrush}"
+                                 Foreground="{DynamicResource ThemeAccentTextBrush}"
                                  Background="{DynamicResource ThemeBorderBrush}"
                                  BorderThickness="0" Margin="0,0,0,8"/>
-                    <TextBlock x:Name="TxtTransferMeta" Text="" FontSize="11.5"
+                    <TextBlock x:Name="TxtTransferMeta" Text="" FontSize="14.375"
                                Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,12"/>
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                         <Button x:Name="BtnTransferCancel" Style="{StaticResource FmBtn}"
@@ -1315,28 +1315,28 @@
                     Padding="12,6">
                 <DockPanel>
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
-                        <Button Style="{StaticResource FmBtn}" Padding="9,3" FontSize="11.5"
+                        <Button Style="{StaticResource FmBtn}" Padding="9,3" FontSize="14.375"
                                 Margin="0,0,6,0" Click="BtnCompareSplit_Click" ToolTip="Compare &amp; sync left and right folders">
                             <StackPanel Orientation="Horizontal">
                                 <Image Source="pack://application:,,,/Assets/FileManager/fm-sync.png" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
                                 <TextBlock Text="Compare &amp; sync" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Button>
-                        <Button Style="{StaticResource FmBtn}" Padding="9,3" FontSize="11.5"
+                        <Button Style="{StaticResource FmBtn}" Padding="9,3" FontSize="14.375"
                                 Margin="0,0,6,0" Click="BtnInlineCopyTo_Click" ToolTip="Copy selected items to the other pane or a chosen folder">
                             <StackPanel Orientation="Horizontal">
                                 <Image Source="pack://application:,,,/Assets/FileManager/fm-copy.png" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
                                 <TextBlock Text="Copy" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Button>
-                        <Button Style="{StaticResource FmBtn}" Padding="9,3" FontSize="11.5"
+                        <Button Style="{StaticResource FmBtn}" Padding="9,3" FontSize="14.375"
                                 Margin="0,0,6,0" Click="BtnInlineMoveTo_Click" ToolTip="Move selected items to the other pane or a chosen folder">
                             <StackPanel Orientation="Horizontal">
                                 <Image Source="pack://application:,,,/Assets/FileManager/fm-move.png" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
                                 <TextBlock Text="Move" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Button>
-                        <Button Style="{StaticResource FmBtn}" Padding="9,3" FontSize="11.5"
+                        <Button Style="{StaticResource FmBtn}" Padding="9,3" FontSize="14.375"
                                 Click="BtnProps_Click" ToolTip="Properties (Alt+Enter)">
                             <StackPanel Orientation="Horizontal">
                                 <Image Source="pack://application:,,,/Assets/FileManager/fm-props.png" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
@@ -1346,19 +1346,19 @@
                     </StackPanel>
                     <StackPanel x:Name="ProgressPanel" DockPanel.Dock="Right" Orientation="Horizontal"
                                 VerticalAlignment="Center" Margin="10,0,0,0" Visibility="Collapsed">
-                        <TextBlock x:Name="TxtProgress" Text="Working..." FontSize="11"
+                        <TextBlock x:Name="TxtProgress" Text="Working..." FontSize="13.75"
                                    Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" Margin="0,0,6,0"/>
                         <ProgressBar x:Name="OpProgressBar" Width="90" Height="6" Minimum="0" Maximum="100"
                                      Foreground="{DynamicResource AccentBrush}" Background="{DynamicResource BlendedBgBrush}"
                                      BorderThickness="0" Margin="0,0,6,0"/>
-                        <Button x:Name="BtnPauseOp" Style="{StaticResource FmBtn}" Padding="6,1" FontSize="10.5"
+                        <Button x:Name="BtnPauseOp" Style="{StaticResource FmBtn}" Padding="6,1" FontSize="13.125"
                                 Margin="0,0,4,0" Click="BtnPauseOp_Click">
                             <StackPanel Orientation="Horizontal">
                                 <Image x:Name="IconPauseOp" Source="pack://application:,,,/Assets/FileManager/fm-pause.png" Width="10" Height="10" Margin="0,0,4,0" RenderOptions.BitmapScalingMode="HighQuality"/>
                                 <TextBlock x:Name="TxtPauseOp" Text="Pause" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Button>
-                        <Button Style="{StaticResource FmBtn}" Padding="6,1" FontSize="10.5"
+                        <Button Style="{StaticResource FmBtn}" Padding="6,1" FontSize="13.125"
                                 Click="BtnCancelOp_Click">
                             <StackPanel Orientation="Horizontal">
                                 <Image Source="pack://application:,,,/Assets/FileManager/fm-stop.png" Width="10" Height="10" Margin="0,0,4,0" RenderOptions.BitmapScalingMode="HighQuality"/>
@@ -1367,11 +1367,11 @@
                         </Button>
                     </StackPanel>
                     <TextBlock x:Name="TxtStatusRight" DockPanel.Dock="Right"
-                               Text="" FontSize="11.5"
+                               Text="" FontSize="14.375"
                                Foreground="{DynamicResource TextSecondaryBrush}"
                                VerticalAlignment="Center" Margin="8,0,0,0"/>
                     <TextBlock x:Name="TxtStatusLeft"
-                               Text="Ready" FontSize="11.5"
+                               Text="Ready" FontSize="14.375"
                                Foreground="{DynamicResource TextSecondaryBrush}"
                                VerticalAlignment="Center"/>
                 </DockPanel>

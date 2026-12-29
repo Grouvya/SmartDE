@@ -36,7 +36,7 @@
                     BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1" Padding="14,8"
                     MouseLeftButtonDown="HeaderStrip_MouseLeftButtonDown">
                 <Grid>
-                    <TextBlock x:Name="HeaderTitleText" Text="Live Cryptographic U2F Test" FontSize="14" FontWeight="SemiBold"
+                    <TextBlock x:Name="HeaderTitleText" Text="Live Cryptographic U2F Test" FontSize="17.5" FontWeight="SemiBold"
                                Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,36,0"/>
                     <Button HorizontalAlignment="Right"
                             Style="{DynamicResource FlipperChromeButton}" Click="CloseBtn_Click" ToolTip="Close">
@@ -51,9 +51,9 @@
             </Border>
             <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <StackPanel Margin="20">
-                    <TextBlock Text="Live Cryptographic Login Test" FontSize="17" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap" Margin="0,0,0,6"/>
+                    <TextBlock Text="Live Cryptographic Login Test" FontSize="21.25" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap" Margin="0,0,0,6"/>
                     <TextBlock Text="Sends a fresh 32-byte challenge to your Flipper Zero and verifies the ECDSA P-256 signature against your stored public key."
-                               TextWrapping="Wrap" FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,14"/>
+                               TextWrapping="Wrap" FontSize="15.625" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,14"/>
 
                     <Border x:Name="ResultCard"
                             CornerRadius="10" Padding="14,12"
@@ -62,10 +62,10 @@
                             BorderThickness="1"
                             Margin="0,0,0,14">
                         <StackPanel>
-                            <TextBlock x:Name="ResultTitle" Text="Waiting for Flipper Zero..." FontWeight="Bold" FontSize="14" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+                            <TextBlock x:Name="ResultTitle" Text="Waiting for Flipper Zero..." FontWeight="Bold" FontSize="17.5" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
                             <TextBlock x:Name="ResultDetail"
                                        Text="Press OK on your Flipper Zero when prompted..."
-                                       TextWrapping="Wrap" FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,6,0,0"/>
+                                       TextWrapping="Wrap" FontSize="15.625" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,6,0,0"/>
                             <ProgressBar x:Name="WaitProgress" Height="4" IsIndeterminate="True" Margin="0,12,0,0"
                                          Background="{DynamicResource DividerBrush}" Foreground="{DynamicResource FlipperOrangeBrush}"
                                          BorderThickness="0"/>

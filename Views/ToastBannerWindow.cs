@@ -141,7 +141,7 @@ namespace GrouvyaDesktop.Views
             var appLabel = new TextBlock
             {
                 Text = item.AppName,
-                FontSize = 11.5,
+                FontSize = 14.375,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = ThemeEngine.TextSecondaryBrush,
                 VerticalAlignment = VerticalAlignment.Center
@@ -151,7 +151,7 @@ namespace GrouvyaDesktop.Views
             var timeLabel = new TextBlock
             {
                 Text = item.Timestamp.ToString("HH:mm"),
-                FontSize = 11,
+                FontSize = 13.75,
                 Foreground = ThemeEngine.TextSecondaryBrush,
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 0, 10, 0)
@@ -186,7 +186,7 @@ namespace GrouvyaDesktop.Views
             titleRow.Children.Add(new TextBlock
             {
                 Text = item.Title,
-                FontSize = 14.5,
+                FontSize = 18.125,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = statusBrush,
                 TextWrapping = TextWrapping.Wrap,
@@ -200,7 +200,7 @@ namespace GrouvyaDesktop.Views
                 contentGrid.Children.Add(new TextBlock
                 {
                     Text = item.Body,
-                    FontSize = 12.5,
+                    FontSize = 15.625,
                     Foreground = ThemeEngine.TextBrush,
                     TextWrapping = TextWrapping.Wrap,
                     MaxHeight = 56,
@@ -214,7 +214,7 @@ namespace GrouvyaDesktop.Views
                 var actionBtn = new Button
                 {
                     Content = item.ActionLabel,
-                    FontSize = 11,
+                    FontSize = 13.75,
                     FontWeight = FontWeights.SemiBold,
                     Padding = new Thickness(10, 4, 10, 4),
                     Margin = new Thickness(0, 8, 0, 0),

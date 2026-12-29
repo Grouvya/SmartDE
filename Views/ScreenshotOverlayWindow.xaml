@@ -15,40 +15,63 @@
     <Canvas x:Name="OverlayCanvas">
         <Border x:Name="SelectionRect" BorderThickness="2" Visibility="Collapsed"/>
         <Border x:Name="RegionSizePill" Panel.ZIndex="98" CornerRadius="{DynamicResource PillCornerRadius}" Background="{DynamicResource ThemePanelBgBrush}" BorderBrush="{DynamicResource ThemeBorderBrush}" BorderThickness="1" Padding="9,4" Visibility="Collapsed">
-            <TextBlock x:Name="TxtRegionSize" FontSize="12" FontWeight="SemiBold"/>
+            <TextBlock x:Name="TxtRegionSize" FontSize="15" FontWeight="SemiBold"/>
         </Border>
         <Border x:Name="HintPill" CornerRadius="{DynamicResource PillCornerRadius}" Background="{DynamicResource ThemePanelBgBrush}" BorderBrush="{DynamicResource ThemeBorderBrush}" BorderThickness="1" Padding="14,7" Canvas.Top="18" Canvas.Left="18" Visibility="Collapsed">
             <TextBlock x:Name="TxtHint" Text="Drag to capture region  •  Press F for Full Screen  •  Esc to Cancel"
-                       Foreground="{DynamicResource ThemeTextBrush}" FontSize="12.5" FontWeight="SemiBold"/>
+                       Foreground="{DynamicResource ThemeTextBrush}" FontSize="15.625" FontWeight="SemiBold"/>
         </Border>
         <!-- Ember Mode Picker shown first before capture/recording -->
         <Border x:Name="ModePickerCard" Panel.ZIndex="100" CornerRadius="{DynamicResource CardCornerRadius}"
                 Background="{DynamicResource ThemePanelBgBrush}" BorderBrush="{DynamicResource ThemeBorderBrush}" BorderThickness="1.5"
                 Padding="20,16" Cursor="Arrow">
-            <StackPanel>
-                <TextBlock Text="What would you like to do?" FontSize="14.5" FontWeight="SemiBold"
+            <StackPanel MinWidth="360">
+                <TextBlock Text="What would you like to do?" FontSize="18.125" FontWeight="SemiBold"
                            Foreground="{DynamicResource ThemeTextBrush}" HorizontalAlignment="Center" Margin="0,0,0,12"/>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,12">
+                    <Image Source="pack://application:,,,/Assets/FileManager/fm-display-select.png" Width="15" Height="15" Margin="0,0,6,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                    <TextBlock Text="Screen:" FontSize="15" VerticalAlignment="Center"
+                               Foreground="{DynamicResource ThemeTextSecondaryBrush}" Margin="0,0,8,0"/>
+                    <ComboBox x:Name="CmbTargetScreen" Width="210" Padding="8,4" FontSize="15"
+                              ToolTip="Choose which display to capture or record (press F for full selected screen)"/>
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,12">
+                    <RadioButton x:Name="RbAreaRegion" GroupName="CapArea" IsChecked="True"
+                                 FontSize="15" Foreground="{DynamicResource ThemeTextBrush}" Margin="0,0,16,0" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal">
+                            <Image Source="pack://application:,,,/Assets/FileManager/fm-region-select.png" Width="13" Height="13" Margin="0,0,5,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <TextBlock Text="Select Region" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </RadioButton>
+                    <RadioButton x:Name="RbAreaFullScreen" GroupName="CapArea"
+                                 FontSize="15" Foreground="{DynamicResource ThemeTextBrush}" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal">
+                            <Image Source="pack://application:,,,/Assets/FileManager/fm-fullscreen.png" Width="13" Height="13" Margin="0,0,5,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <TextBlock Text="Full Selected Screen" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </RadioButton>
+                </StackPanel>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
                     <Button x:Name="BtnModeScreenshot" Click="BtnModeScreenshot_Click" Padding="16,10" Margin="0,0,10,0"
-                            BorderThickness="1" Cursor="Hand" ToolTip="Take a screenshot (region or press F for full screen)">
+                            BorderThickness="1" Cursor="Hand" ToolTip="Take a screenshot of the selected screen or region">
                         <StackPanel Orientation="Horizontal">
                             <Image Source="pack://application:,,,/Assets/FileManager/fm-pictures.png" Width="16" Height="16" Margin="0,0,8,0" RenderOptions.BitmapScalingMode="HighQuality"/>
-                            <TextBlock Text="Screenshot" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            <TextBlock Text="Screenshot" FontSize="16.25" FontWeight="SemiBold" VerticalAlignment="Center"/>
                         </StackPanel>
                     </Button>
                     <Button x:Name="BtnModeRecord" Click="BtnModeRecord_Click" Padding="16,10" Margin="0,0,10,0"
-                            BorderThickness="1" Cursor="Hand" ToolTip="Record screen with FFmpeg (region or press F for full screen)">
+                            BorderThickness="1" Cursor="Hand" ToolTip="Record the selected screen or region with FFmpeg">
                         <StackPanel Orientation="Horizontal">
                             <Image Source="pack://application:,,,/Assets/FileManager/fm-record.png" Width="16" Height="16" Margin="0,0,8,0" RenderOptions.BitmapScalingMode="HighQuality"/>
-                            <TextBlock Text="Record Screen" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            <TextBlock Text="Record Screen" FontSize="16.25" FontWeight="SemiBold" VerticalAlignment="Center"/>
                         </StackPanel>
                     </Button>
                     <Button x:Name="BtnModeCancel" Click="BtnModeCancel_Click" Padding="12,10" BorderThickness="1" Cursor="Hand" ToolTip="Cancel (Esc)">
                         <Image Source="pack://application:,,,/Assets/FileManager/fm-close.png" Width="13" Height="13" RenderOptions.BitmapScalingMode="HighQuality"/>
                     </Button>
                 </StackPanel>
-                <TextBlock Text="Tip: After choosing, press F for full screen or drag a region  •  Esc to cancel"
-                           FontSize="10.5" Foreground="{DynamicResource ThemeTextSecondaryBrush}"
+                <TextBlock Text="Tip: Choose your screen &amp; area above  •  In Region mode, press F for full screen  •  Esc to cancel"
+                           FontSize="13.125" Foreground="{DynamicResource ThemeTextSecondaryBrush}"
                            HorizontalAlignment="Center" Margin="0,10,0,0"/>
             </StackPanel>
         </Border>

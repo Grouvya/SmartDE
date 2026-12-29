@@ -26,12 +26,12 @@
                     <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
                         <Border x:Name="SwatchPreview" Width="44" Height="44" CornerRadius="9" BorderThickness="1" BorderBrush="{DynamicResource ThemeBorderBrush}" Margin="0,0,10,0"/>
                         <StackPanel VerticalAlignment="Center">
-                            <TextBlock x:Name="TxtHex" Text="#FFFFFF" FontFamily="{StaticResource MonoFont}" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource ThemeTextBrush}"/>
-                            <TextBlock x:Name="TxtRgb" Text="255, 255, 255" FontFamily="{StaticResource MonoFont}" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondaryBrush}"/>
+                            <TextBlock x:Name="TxtHex" Text="#FFFFFF" FontFamily="{StaticResource MonoFont}" FontSize="18.75" FontWeight="Bold" Foreground="{DynamicResource ThemeTextBrush}"/>
+                            <TextBlock x:Name="TxtRgb" Text="255, 255, 255" FontFamily="{StaticResource MonoFont}" FontSize="14.375" Foreground="{DynamicResource ThemeTextSecondaryBrush}"/>
                         </StackPanel>
                     </StackPanel>
-                    <TextBlock x:Name="TxtHsl" Text="hsl(0, 0%, 100%)" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="{DynamicResource ThemeTextSecondaryBrush}" Margin="0,0,0,6"/>
-                    <TextBlock x:Name="TxtRulerInfo" Text="Click: Copy HEX  •  Right-Click: RGB&#x0a;Ctrl + click: Set accent  •  Drag: Measure  •  Esc: Cancel" FontSize="10.5" Foreground="{DynamicResource ThemeSuccessBrush}"/>
+                    <TextBlock x:Name="TxtHsl" Text="hsl(0, 0%, 100%)" FontFamily="{StaticResource MonoFont}" FontSize="13.75" Foreground="{DynamicResource ThemeTextSecondaryBrush}" Margin="0,0,0,6"/>
+                    <TextBlock x:Name="TxtRulerInfo" Text="Click: Copy HEX  •  Right-Click: RGB&#x0a;Ctrl + click: Set accent  •  Drag: Measure  •  Esc: Cancel" FontSize="13.125" Foreground="{DynamicResource ThemeSuccessBrush}"/>
                 </StackPanel>
             </Border>
         </Canvas>

@@ -54,7 +54,7 @@ namespace GrouvyaDesktop.Views
             var hdrTitle = new TextBlock
             {
                 Text = "Keyboard Shortcuts & Gestures",
-                FontSize = 16,
+                FontSize = 20,
                 FontWeight = FontWeights.Bold,
                 Foreground = ThemeEngine.TextBrush,
                 VerticalAlignment = VerticalAlignment.Center
@@ -178,7 +178,7 @@ namespace GrouvyaDesktop.Views
             hdrRow.Children.Add(new TextBlock
             {
                 Text = title,
-                FontSize = 12,
+                FontSize = 15,
                 FontWeight = FontWeights.Bold,
                 Foreground = ThemeEngine.AccentBrush,
                 VerticalAlignment = VerticalAlignment.Center
@@ -189,8 +189,8 @@ namespace GrouvyaDesktop.Views
                 var row = new Grid { Margin = new Thickness(0, 2, 0, 2) };
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(110) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                row.Children.Add(new TextBlock { Text = k, FontFamily = (FontFamily)Application.Current.Resources["MonoFont"], FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextBrush });
-                var desc = new TextBlock { Text = d, FontSize = 11.5, Foreground = ThemeEngine.TextSecondaryBrush, TextWrapping = TextWrapping.Wrap };
+                row.Children.Add(new TextBlock { Text = k, FontFamily = (FontFamily)Application.Current.Resources["MonoFont"], FontSize = 13.75, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextBrush });
+                var desc = new TextBlock { Text = d, FontSize = 14.375, Foreground = ThemeEngine.TextSecondaryBrush, TextWrapping = TextWrapping.Wrap };
                 Grid.SetColumn(desc, 1);
                 row.Children.Add(desc);
                 parent.Children.Add(row);

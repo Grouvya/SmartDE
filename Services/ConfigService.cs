@@ -141,9 +141,9 @@ namespace GrouvyaDesktop.Services
                             File.Copy(ConfigPath, backupTmpPath, overwrite: true);
                             File.Move(backupTmpPath, LastKnownGoodBackupPath, overwrite: true);
                         }
-                        _skipBackupOnNextSave = false;
                         File.WriteAllText(tmpPath, json);
                         File.Move(tmpPath, ConfigPath, overwrite: true);
+                        _skipBackupOnNextSave = false;
                         LastSaveError = null;
                     }
                     finally
@@ -166,10 +166,13 @@ namespace GrouvyaDesktop.Services
 
         public static void ExportToFile(string path)
         {
-            string json;
+            System.Text.Json.Nodes.JsonObject profile;
             lock (_saveLock)
-                json = JsonSerializer.Serialize(Current, JsonOptions);
-            File.WriteAllText(path, json);
+                profile = JsonSerializer.SerializeToNode(Current, JsonOptions)!.AsObject();
+            profile.Remove(nameof(DesktopConfig.WslSharedEnvVars));
+            profile.Remove(nameof(DesktopConfig.WslStartupCommands));
+            profile.Remove(nameof(DesktopConfig.RunHistory));
+            File.WriteAllText(path, profile.ToJsonString(JsonOptions));
         }
 
         public static void ResetToDefaults()
@@ -220,11 +223,23 @@ namespace GrouvyaDesktop.Services
                 }
                 lock (_saveLock)
                 {
+                    // Startup commands and shared environment values are local trust decisions.
+                    imported.WslStartupCommands = Current.WslStartupCommands;
+                    imported.RunHistory = Current.RunHistory;
+                    imported.WslSharedEnvVars = Current.WslSharedEnvVars;
+                    imported.EnableWslDesktopIntegration = Current.EnableWslDesktopIntegration;
+                    var previous = Current;
+                    bool readOnly = IsReadOnlyDueToNewerVersion;
+                    bool skipBackup = _skipBackupOnNextSave;
                     IsReadOnlyDueToNewerVersion = false;
                     Current = imported;
+                    Save();
+                    if (LastSaveError == null) return true;
+                    Current = previous;
+                    IsReadOnlyDueToNewerVersion = readOnly;
+                    _skipBackupOnNextSave = skipBackup;
+                    return false;
                 }
-                Save();
-                return LastSaveError == null;
             }
             catch { return false; }
         }

@@ -55,6 +55,12 @@ namespace GrouvyaDesktop.Services
         private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
         [DllImport("user32.dll")]
+        private static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
+
+        [DllImport("user32.dll")]
+        private static extern void SwitchToThisWindow(IntPtr hWnd, [MarshalAs(UnmanagedType.Bool)] bool fAltTab);
+
+        [DllImport("user32.dll")]
         private static extern bool IsIconic(IntPtr hWnd);
 
         [DllImport("user32.dll")]
@@ -514,6 +520,14 @@ namespace GrouvyaDesktop.Services
             {
                 IntPtr hwnd = new WindowInteropHelper(window).Handle;
                 if (hwnd == IntPtr.Zero) return false;
+                var reg = new APPBARDATA
+                {
+                    cbSize = Marshal.SizeOf<APPBARDATA>(),
+                    hWnd = hwnd,
+                    uCallbackMessage = AppBarCallbackMessage,
+                    uEdge = edge
+                };
+                SHAppBarMessage(ABM_NEW, ref reg);
                 var abd = new APPBARDATA
                 {
                     cbSize = Marshal.SizeOf<APPBARDATA>(),
@@ -623,24 +637,64 @@ namespace GrouvyaDesktop.Services
             return result;
         }
 
-        public static void FocusOrToggleWindow(IntPtr hwnd)
+        /// <summary>True when a window belongs to Windows UAC or Credential UI
+        /// (consent.exe, CredentialUIBroker.exe, or Credential Dialog Xaml Host).
+        /// Windows UIPI prevents non-elevated shells from restoring or focusing these directly.</summary>
+        public static bool IsUacOrCredentialWindow(IntPtr hwnd, string? processName = null)
         {
-            if (hwnd == IntPtr.Zero) return;
+            if (!string.IsNullOrWhiteSpace(processName))
+            {
+                string pn = processName.Trim();
+                if (pn.Equals("consent", StringComparison.OrdinalIgnoreCase) ||
+                    pn.Equals("CredentialUIBroker", StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            if (hwnd == IntPtr.Zero) return false;
+            try
+            {
+                var cls = new StringBuilder(128);
+                if (GetClassName(hwnd, cls, cls.Capacity) > 0 &&
+                    cls.ToString().Equals("Credential Dialog Xaml Host", StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            catch { }
+            return false;
+        }
+
+        public static void FocusOrToggleWindow(IntPtr hwnd) => TryFocusOrToggleWindow(hwnd);
+
+        /// <summary>Attempts to restore/focus or minimize-toggle a window. Uses ShowWindowAsync
+        /// and SwitchToThisWindow as fallbacks when SetForegroundWindow is blocked. Returns false
+        /// if Windows UIPI/foreground-lock prevented restoring or focusing the window.</summary>
+        public static bool TryFocusOrToggleWindow(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero) return false;
             IntPtr fg = GetForegroundWindow();
             if (IsIconic(hwnd))
             {
-                // Restore minimized windows to their previous maximized state.
-                ShowWindow(hwnd, IsZoomed(hwnd) ? SW_MAXIMIZE : SW_RESTORE);
+                ShowWindow(hwnd, SW_RESTORE);
                 SetForegroundWindow(hwnd);
+                if (IsIconic(hwnd) || GetForegroundWindow() != hwnd)
+                {
+                    ShowWindowAsync(hwnd, SW_RESTORE);
+                    try { SwitchToThisWindow(hwnd, true); } catch { }
+                }
+                return !IsIconic(hwnd) && GetForegroundWindow() == hwnd;
             }
             else if (fg == hwnd)
             {
                 ShowWindow(hwnd, SW_MINIMIZE);
+                return true;
             }
             else
             {
                 ShowWindow(hwnd, SW_SHOW);
                 SetForegroundWindow(hwnd);
+                if (GetForegroundWindow() != hwnd)
+                {
+                    try { SwitchToThisWindow(hwnd, true); } catch { }
+                }
+                return GetForegroundWindow() == hwnd;
             }
         }
 
@@ -714,6 +768,11 @@ namespace GrouvyaDesktop.Services
             if (!IsWindowVisible(hwnd)) ShowWindow(hwnd, SW_SHOW);
             if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
             SetForegroundWindow(hwnd);
+            if (IsIconic(hwnd) || GetForegroundWindow() != hwnd)
+            {
+                ShowWindowAsync(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
+                try { SwitchToThisWindow(hwnd, true); } catch { }
+            }
         }
 
         public static IntPtr FindBestWindowForProcess(string processName, int preferredPid = 0)
@@ -1314,7 +1373,7 @@ namespace GrouvyaDesktop.Services
             // elevated launch of a built-in Windows shell resolve a planted
             // local executable from the caller's working directory.
             if (asAdmin)
-                target = ResolveTrustedWindowsCommandForElevation(target);
+                target = ResolveTrustedWindowsCommandForElevation(Environment.ExpandEnvironmentVariables(target).Trim().Trim('"'));
 
             if (target.StartsWith("smartde://", StringComparison.OrdinalIgnoreCase))
             {
@@ -1398,7 +1457,7 @@ namespace GrouvyaDesktop.Services
 
             // %ENVVAR% expansion for file-path targets (ShellExecute does
             // not reliably expand them; per-user installs love %LOCALAPPDATA%).
-            if (target.Contains('%'))
+            if (!asAdmin && target.Contains('%'))
             {
                 try { target = Environment.ExpandEnvironmentVariables(target); } catch { }
             }
@@ -1534,8 +1593,13 @@ namespace GrouvyaDesktop.Services
             if (systemCommand == null)
                 return target;
 
-            string systemPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), systemCommand);
-            return File.Exists(systemPath) ? systemPath : target;
+            // Keep the absolute path even when a component is missing.
+            return systemCommand switch
+            {
+                "powershell.exe" => Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", systemCommand),
+                "regedit.exe" => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), systemCommand),
+                _ => Path.Combine(Environment.SystemDirectory, systemCommand)
+            };
         }
 
         private static bool IsPackagedTarget(string target) =>
@@ -1788,7 +1852,7 @@ namespace GrouvyaDesktop.Services
                     Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GrouvyaDesktop");
                 Directory.CreateDirectory(dir);
                 File.AppendAllText(Path.Combine(dir, "app.log"),
-                    $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] Launch failed: '{target}' args='{arguments}': {detail}{Environment.NewLine}");
+                    $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] Launch failed: {detail}{Environment.NewLine}");
             }
             catch { }
         }

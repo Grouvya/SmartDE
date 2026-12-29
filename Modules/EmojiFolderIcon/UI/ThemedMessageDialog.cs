@@ -76,14 +76,14 @@ namespace EmojiFolderIcon.UI
             {
                 Text = "EMOJI FOLDER ICON",
                 FontFamily = new FontFamily("IBM Plex Mono, Cascadia Mono, Consolas"),
-                FontSize = 11,
+                FontSize = 13.75,
                 Foreground = sec,
                 VerticalAlignment = VerticalAlignment.Center
             });
             var closeGlyph = new TextBlock
             {
                 Text = "×",
-                FontSize = 18,
+                FontSize = 22.5,
                 Foreground = sec,
                 HorizontalAlignment = HorizontalAlignment.Right,
                 Cursor = Cursors.Hand
@@ -97,15 +97,53 @@ namespace EmojiFolderIcon.UI
             metaRow.Children.Add(closeGlyph);
             content.Children.Add(metaRow);
 
-            content.Children.Add(new TextBlock
+            var titleRow = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Margin = new Thickness(0, 0, 0, 10)
+            };
+            string statusData = isDanger
+                ? "M 12,4 A 8,8 0 1 0 12,20 A 8,8 0 1 0 12,4 M 12,8.5 V 12.8 M 12,16.1 V 16.3"
+                : icon == MessageBoxImage.Warning
+                    ? "M 12,4.2 L 20.5,19 H 3.5 Z M 12,9.8 V 13.4 M 12,16.4 V 16.6"
+                    : icon == MessageBoxImage.Question
+                        ? "M 12,4 A 8,8 0 1 0 12,20 A 8,8 0 1 0 12,4 M 9.8,9.8 C 9.8,8.4 10.8,7.6 12,7.6 C 13.3,7.6 14.3,8.5 14.3,9.7 C 14.3,11 12.2,11.3 12.2,13 M 12.2,16.1 V 16.3"
+                        : "M 12,4 A 8,8 0 1 0 12,20 A 8,8 0 1 0 12,4 M 12,11.2 V 16 M 12,8.1 V 8.3";
+            Brush statusStroke = isDanger
+                ? danger
+                : icon == MessageBoxImage.Warning
+                    ? new SolidColorBrush(Color.FromRgb(0xE3, 0xC9, 0x80))
+                    : icon == MessageBoxImage.Question
+                        ? new SolidColorBrush(Color.FromRgb(0x9E, 0xC8, 0xE1))
+                        : new SolidColorBrush(Color.FromRgb(0x88, 0xDD, 0xC1));
+            var statusCanvas = new Canvas { Width = 24, Height = 24 };
+            statusCanvas.Children.Add(new System.Windows.Shapes.Path
+            {
+                Data = Geometry.Parse(statusData),
+                Stroke = statusStroke,
+                StrokeThickness = 2.0,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+                StrokeLineJoin = PenLineJoin.Round
+            });
+            titleRow.Children.Add(new Viewbox
+            {
+                Width = 18,
+                Height = 18,
+                Margin = new Thickness(0, 1, 8, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = statusCanvas
+            });
+            titleRow.Children.Add(new TextBlock
             {
                 Text = string.IsNullOrWhiteSpace(title) ? "Emoji Folder Icon" : title,
-                FontSize = 18,
+                FontSize = 22.5,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = isDanger ? danger : fg,
                 TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(0, 0, 0, 10)
+                VerticalAlignment = VerticalAlignment.Center
             });
+            content.Children.Add(titleRow);
 
             content.Children.Add(new ScrollViewer
             {
@@ -114,8 +152,8 @@ namespace EmojiFolderIcon.UI
                 Content = new TextBlock
                 {
                     Text = message ?? "",
-                    FontSize = 13,
-                    LineHeight = 19,
+                    FontSize = 16.25,
+                    LineHeight = 23.75,
                     Foreground = sec,
                     TextWrapping = TextWrapping.Wrap
                 }
@@ -148,7 +186,7 @@ namespace EmojiFolderIcon.UI
                     MinWidth = 100,
                     Padding = new Thickness(16, 7, 16, 7),
                     Margin = new Thickness(i == 0 ? 0 : 8, 0, 0, 0),
-                    FontSize = 13,
+                    FontSize = 16.25,
                     FontWeight = primary ? FontWeights.SemiBold : FontWeights.Normal,
                     Cursor = Cursors.Hand,
                     Background = primary ? (isDanger ? danger : accent) : surf,

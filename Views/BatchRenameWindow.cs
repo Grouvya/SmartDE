@@ -86,7 +86,7 @@ namespace GrouvyaDesktop.Views
             };
             RenderOptions.SetBitmapScalingMode(titleIcon, BitmapScalingMode.HighQuality);
             titleRow.Children.Add(titleIcon);
-            _titleBlock = new TextBlock { Text = "Batch File Renamer (Drop files here)", FontSize = 15.5, FontWeight = FontWeights.Bold, Foreground = ThemeEngine.TextBrush, VerticalAlignment = VerticalAlignment.Center };
+            _titleBlock = new TextBlock { Text = "Batch File Renamer (Drop files here)", FontSize = 19.375, FontWeight = FontWeights.Bold, Foreground = ThemeEngine.TextBrush, VerticalAlignment = VerticalAlignment.Center };
             titleRow.Children.Add(_titleBlock);
             header.Children.Add(titleRow);
             _btnClose = new Button { Content = EmptyStateCard.MakeIcon("fm-close.png", 12), HorizontalAlignment = HorizontalAlignment.Right, Padding = new Thickness(8, 5, 8, 5), Background = ThemeEngine.SurfaceBrush, Foreground = ThemeEngine.TextBrush, BorderBrush = ThemeEngine.BorderBrush, BorderThickness = new Thickness(1), Cursor = Cursors.Hand, ToolTip = "Close" };
@@ -98,7 +98,7 @@ namespace GrouvyaDesktop.Views
             StackPanel LabeledBox(string caption, TextBox box)
             {
                 var p = new StackPanel { Margin = new Thickness(0, 0, 0, 8) };
-                p.Children.Add(new TextBlock { Text = caption, FontSize = 11.5, Foreground = ThemeEngine.TextSecondaryBrush, Margin = new Thickness(2, 0, 0, 3) });
+                p.Children.Add(new TextBlock { Text = caption, FontSize = 14.375, Foreground = ThemeEngine.TextSecondaryBrush, Margin = new Thickness(2, 0, 0, 3) });
                 p.Children.Add(box);
                 return p;
             }
@@ -185,7 +185,7 @@ namespace GrouvyaDesktop.Views
                 {
                     Children =
                     {
-                        new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(2, 0, 0, 8), Children = { EmptyStateCard.MakeIcon("fm-rules.png", 14), new TextBlock { Text = "Rename rules", FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextBrush, Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center } } },
+                        new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(2, 0, 0, 8), Children = { EmptyStateCard.MakeIcon("fm-rules.png", 14), new TextBlock { Text = "Rename rules", FontSize = 16.25, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextBrush, Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center } } },
                         controls
                     }
                 }
@@ -201,7 +201,7 @@ namespace GrouvyaDesktop.Views
             _previewTitle = new TextBlock
             {
                 Text = "Preview",
-                FontSize = 13,
+                FontSize = 16.25,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = ThemeEngine.TextBrush,
                 Margin = new Thickness(6, 0, 0, 0),
@@ -212,7 +212,7 @@ namespace GrouvyaDesktop.Views
             previewHdrRow.Children.Add(_previewTitle);
             previewGrid.Children.Add(previewHdrRow);
             _resultStripe = new Border { Width = 4, CornerRadius = new CornerRadius(2, 0, 0, 2), Background = ThemeEngine.SuccessBrush };
-            _resultText = new TextBlock { FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.SuccessBrush, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(14, 10, 14, 10) };
+            _resultText = new TextBlock { FontSize = 16.25, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.SuccessBrush, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(14, 10, 14, 10) };
             var resultInner = new Grid();
             resultInner.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             resultInner.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -236,9 +236,9 @@ namespace GrouvyaDesktop.Views
             colHeaders.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             colHeaders.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(26) });
             colHeaders.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            var hdrOrig = new TextBlock { Text = "Original name", FontSize = 11.5, FontWeight = FontWeights.SemiBold };
+            var hdrOrig = new TextBlock { Text = "Original name", FontSize = 14.375, FontWeight = FontWeights.SemiBold };
             hdrOrig.SetResourceReference(TextBlock.ForegroundProperty, "ThemeTextSecondaryBrush");
-            var hdrNew = new TextBlock { Text = "New name", FontSize = 11.5, FontWeight = FontWeights.SemiBold };
+            var hdrNew = new TextBlock { Text = "New name", FontSize = 14.375, FontWeight = FontWeights.SemiBold };
             hdrNew.SetResourceReference(TextBlock.ForegroundProperty, "ThemeTextSecondaryBrush");
             Grid.SetColumn(hdrNew, 2);
             colHeaders.Children.Add(hdrOrig);
@@ -264,7 +264,7 @@ namespace GrouvyaDesktop.Views
             var footer = new Grid { Margin = new Thickness(0, 10, 0, 0) };
             footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            _txtStatus = new TextBlock { Text = "Drop files or click Add Files...", FontSize = 11.5, Foreground = ThemeEngine.TextSecondaryBrush, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 10, 0) };
+            _txtStatus = new TextBlock { Text = "Drop files or click Add Files...", FontSize = 14.375, Foreground = ThemeEngine.TextSecondaryBrush, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 10, 0) };
             var btnRow = new WrapPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
             var undoSp = new StackPanel { Orientation = Orientation.Horizontal };
             var undoImg = EmptyStateCard.MakeIcon("fm-restore.png", 13);
@@ -503,15 +503,15 @@ namespace GrouvyaDesktop.Views
                 try { fileIcon = IconHelper.GetIconForPath(_files[i], false); } catch { }
                 if (fileIcon != null)
                     origWrap.Children.Add(new Image { Source = fileIcon, Width = 16, Height = 16, Margin = new Thickness(0, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center });
-                origWrap.Children.Add(new TextBlock { Text = origName, FontSize = 12.5, Foreground = ThemeEngine.TextBrush, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
+                origWrap.Children.Add(new TextBlock { Text = origName, FontSize = 15.625, Foreground = ThemeEngine.TextBrush, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
 
-                var arrowTb = new TextBlock { Text = "→", FontSize = 13, Foreground = ThemeEngine.TextSecondaryBrush, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+                var arrowTb = new TextBlock { Text = "→", FontSize = 16.25, Foreground = ThemeEngine.TextSecondaryBrush, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
                 Grid.SetColumn(arrowTb, 1);
 
                 var newTb = new TextBlock
                 {
                     Text = collides ? $"{nextName} (collision)" : nextName,
-                    FontSize = 12.5,
+                    FontSize = 15.625,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = collides ? ThemeEngine.DangerBrush : ThemeEngine.SuccessBrush,
                     TextTrimming = TextTrimming.CharacterEllipsis,

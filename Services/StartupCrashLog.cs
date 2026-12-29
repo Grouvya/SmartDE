@@ -60,7 +60,7 @@ namespace GrouvyaDesktop.Services
         /// started (double-click = no arguments).</summary>
         public static void WriteLaunch(string[] args)
         {
-            string argText = args == null || args.Length == 0 ? "(none)" : string.Join(" ", args);
+            string argText = args == null || args.Length == 0 ? "(none)" : $"{args.Length} omitted";
             Append("LAUNCH",
                 $"Smart DE process started (pid {Environment.ProcessId}, exe '{Environment.ProcessPath}', args: {argText})");
         }

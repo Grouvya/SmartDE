@@ -36,7 +36,7 @@
                     BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1" Padding="14,8"
                     MouseLeftButtonDown="HeaderStrip_MouseLeftButtonDown">
                 <Grid>
-                    <TextBlock x:Name="HeaderTitleText" Text="Register Flipper Zero" FontSize="14" FontWeight="SemiBold"
+                    <TextBlock x:Name="HeaderTitleText" Text="Register Flipper Zero" FontSize="17.5" FontWeight="SemiBold"
                                Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,36,0"/>
                     <Button HorizontalAlignment="Right"
                             Style="{DynamicResource FlipperChromeButton}" Click="CancelBtn_Click" ToolTip="Close">
@@ -51,13 +51,13 @@
             </Border>
             <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <StackPanel Margin="20">
-                    <TextBlock Text="Register Flipper Zero Key" FontSize="17" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap" Margin="0,0,0,6"/>
+                    <TextBlock Text="Register Flipper Zero Key" FontSize="21.25" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap" Margin="0,0,0,6"/>
                     <TextBlock Text="Only the FIDO U2F public key is stored on Windows. Your private key never leaves your Flipper Zero."
-                               TextWrapping="Wrap" FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,14"/>
+                               TextWrapping="Wrap" FontSize="15.625" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,14"/>
 
-                    <TextBlock Text="Device Label" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,6"/>
+                    <TextBlock Text="Device Label" FontSize="15.625" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,6"/>
                     <TextBox x:Name="LabelInput"
-                             Padding="10,8" FontSize="13"
+                             Padding="10,8" FontSize="16.25"
                              Background="{DynamicResource InputBgBrush}"
                              Foreground="{DynamicResource TextPrimaryBrush}"
                              BorderBrush="{DynamicResource CardBorderBrush}"
@@ -71,10 +71,10 @@
                             BorderThickness="1"
                             Margin="0,0,0,14">
                         <StackPanel>
-                            <TextBlock x:Name="StatusTitle" Text="Ready to Register" FontWeight="SemiBold" FontSize="13" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+                            <TextBlock x:Name="StatusTitle" Text="Ready to Register" FontWeight="SemiBold" FontSize="16.25" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
                             <TextBlock x:Name="StatusMessage"
                                        Text="Make sure Apps → USB → U2F is open on your Flipper Zero, then click Register and press OK on your Flipper."
-                                       TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,4,0,0"/>
+                                       TextWrapping="Wrap" FontSize="15" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,4,0,0"/>
                         </StackPanel>
                     </Border>
 

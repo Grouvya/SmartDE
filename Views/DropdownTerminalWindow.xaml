@@ -10,10 +10,22 @@
         MinWidth="720"
         MinHeight="420"
         Width="1100"
-        Height="620">
+        Height="620" PreviewKeyDown="TerminalWindow_PreviewKeyDown" PreviewTextInput="TerminalWindow_PreviewTextInput">
     <WindowChrome.WindowChrome>
         <WindowChrome CaptionHeight="0" ResizeBorderThickness="6" GlassFrameThickness="0" UseAeroCaptionButtons="False"/>
     </WindowChrome.WindowChrome>
+    <Window.Resources>
+        <Style x:Key="TerminalKeyboardFocusVisual" TargetType="{x:Type Control}">
+            <Setter Property="Control.Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type Control}">
+                        <Border BorderBrush="{DynamicResource ThemeAccentBrush}" BorderThickness="2"
+                                CornerRadius="5" Margin="-2" IsHitTestVisible="False"/>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
     <Border x:Name="RootBorder" CornerRadius="{DynamicResource CardCornerRadius}" BorderThickness="1" Padding="14" Margin="8">
         <Border.Effect>
             <DropShadowEffect Color="Black" BlurRadius="22" ShadowDepth="5" Opacity="0.45"/>
@@ -39,20 +51,22 @@
 
                 <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0">
                     <Image Source="pack://application:,,,/Assets/FileManager/fm-terminal.png" Width="20" Height="20" VerticalAlignment="Center" Margin="0,0,8,0" RenderOptions.BitmapScalingMode="HighQuality"/>
-                    <TextBlock x:Name="TxtHeader" Text="Terminal" FontSize="13.5" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                    <TextBlock x:Name="TxtHeader" Text="Terminal" FontSize="16.875" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,10,0"/>
                 </StackPanel>
 
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0">
                     <StackPanel x:Name="TabsBar" Orientation="Horizontal" VerticalAlignment="Center"/>
-                    <Button x:Name="BtnNewTab" Click="BtnNewTab_Click" FontSize="11.5" FontWeight="SemiBold"
-                            Padding="8,4" Margin="6,0,0,0" BorderThickness="1" Cursor="Hand" ToolTip="Open a new terminal tab in the current shell">
+                    <Button x:Name="BtnNewTab" Click="BtnNewTab_Click" FontSize="14.375" FontWeight="SemiBold"
+                            Padding="8,4" Margin="6,0,0,0" BorderThickness="1" Cursor="Hand" ToolTip="Open a new terminal tab in the current shell"
+                            FocusVisualStyle="{StaticResource TerminalKeyboardFocusVisual}">
                         <StackPanel Orientation="Horizontal">
                             <Image x:Name="IconTermNewTab" Width="12" Height="12" Margin="0,0,4,0" RenderOptions.BitmapScalingMode="HighQuality"/>
                             <TextBlock Text="New tab" VerticalAlignment="Center"/>
                         </StackPanel>
                     </Button>
-                    <Button x:Name="BtnNewTabMenu" Click="BtnNewTabMenu_Click" FontSize="10" FontWeight="SemiBold"
-                            Padding="5,4" Margin="2,0,0,0" BorderThickness="1" Cursor="Hand" ToolTip="Choose a shell for a new tab">
+                    <Button x:Name="BtnNewTabMenu" Click="BtnNewTabMenu_Click" FontSize="12.5" FontWeight="SemiBold"
+                            Padding="5,4" Margin="2,0,0,0" BorderThickness="1" Cursor="Hand" ToolTip="Choose a shell for a new tab"
+                            FocusVisualStyle="{StaticResource TerminalKeyboardFocusVisual}">
                         <TextBlock Text="▾" VerticalAlignment="Center"/>
                     </Button>
                 </StackPanel>
@@ -72,8 +86,17 @@
                             <TextBlock Text="Restart" VerticalAlignment="Center"/>
                         </StackPanel>
                     </Button>
+                    <Button x:Name="BtnCancelCommand" Click="BtnCancelCommand_Click" Padding="8,4" Margin="2,2" BorderThickness="1" Cursor="Hand"
+                            ToolTip="Cancel the active command (Ctrl+C)" IsEnabled="False">
+                        <StackPanel Orientation="Horizontal">
+                            <Image Source="pack://application:,,,/Assets/FileManager/fm-close.png" Width="12" Height="12" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <TextBlock Text="Stop" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+                    <TextBlock x:Name="TxtSessionStatus" Text="Ready" FontSize="13.125" VerticalAlignment="Center" Margin="6,0,8,0"
+                               Foreground="{DynamicResource ThemeTextSecondaryBrush}"/>
                     <Button x:Name="BtnOpenExternal" Click="BtnOpenExternal_Click" Padding="9,4" Margin="2,2" BorderThickness="1" Cursor="Hand"
-                            ToolTip="Open selected shell or WSL instance in a standalone Administrator window">
+                            ToolTip="Open selected shell or WSL instance in a standalone window">
                         <StackPanel Orientation="Horizontal">
                             <Image x:Name="IconTermOpen" Width="12" Height="12" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
                             <TextBlock Text="Open window" VerticalAlignment="Center"/>
@@ -95,6 +118,18 @@
                         <StackPanel Orientation="Horizontal">
                             <Image x:Name="IconTermHistory" Width="12" Height="12" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
                             <TextBlock Text="History" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="BtnFindOutput" Click="BtnFindOutput_Click" Padding="8,4" Margin="2,2" BorderThickness="1" Cursor="Hand" ToolTip="Find text in this terminal output (Ctrl+F)">
+                        <StackPanel Orientation="Horizontal">
+                            <Image Source="pack://application:,,,/Assets/FileManager/fm-search.png" Width="12" Height="12" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <TextBlock Text="Find" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="BtnPauseOutput" Click="BtnPauseOutput_Click" Padding="8,4" Margin="2,2" BorderThickness="1" Cursor="Hand" ToolTip="Pause visible output while continuing to buffer output">
+                        <StackPanel Orientation="Horizontal">
+                            <Image x:Name="IconPauseOutput" Width="12" Height="12" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <TextBlock x:Name="TxtPauseOutput" Text="Pause" VerticalAlignment="Center"/>
                         </StackPanel>
                     </Button>
                     <Button x:Name="BtnAiCommand" Click="BtnAiCommand_Click" Padding="8,4" Margin="2,2" BorderThickness="1" Cursor="Hand" ToolTip="Describe a task and draft a shell command locally with Ollama">
@@ -125,19 +160,19 @@
                     <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <Border x:Name="ShellSwitcherBorder" CornerRadius="8" BorderThickness="1" Padding="2" Margin="0,0,8,0">
                             <StackPanel Orientation="Horizontal">
-                                <Button x:Name="BtnShellPwsh" Click="BtnShellPwsh_Click" Padding="10,4" Margin="0,0,2,0" BorderThickness="0" Cursor="Hand">
+                                <Button x:Name="BtnShellPwsh" Click="BtnShellPwsh_Click" Padding="10,4" Margin="0,0,2,0" BorderThickness="0" Cursor="Hand" FocusVisualStyle="{StaticResource TerminalKeyboardFocusVisual}">
                                     <StackPanel Orientation="Horizontal">
                                         <Image x:Name="IconShellPwsh" Width="12" Height="12" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
                                         <TextBlock Text="PowerShell" VerticalAlignment="Center"/>
                                     </StackPanel>
                                 </Button>
-                                <Button x:Name="BtnShellCmd" Click="BtnShellCmd_Click" Padding="10,4" Margin="0,0,2,0" BorderThickness="0" Cursor="Hand">
+                                <Button x:Name="BtnShellCmd" Click="BtnShellCmd_Click" Padding="10,4" Margin="0,0,2,0" BorderThickness="0" Cursor="Hand" FocusVisualStyle="{StaticResource TerminalKeyboardFocusVisual}">
                                     <StackPanel Orientation="Horizontal">
                                         <Image x:Name="IconShellCmd" Width="12" Height="12" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
                                         <TextBlock Text="CMD" VerticalAlignment="Center"/>
                                     </StackPanel>
                                 </Button>
-                                <Button x:Name="BtnShellWsl" Click="BtnShellWsl_Click" Padding="10,4" BorderThickness="0" Cursor="Hand">
+                                <Button x:Name="BtnShellWsl" Click="BtnShellWsl_Click" Padding="10,4" BorderThickness="0" Cursor="Hand" FocusVisualStyle="{StaticResource TerminalKeyboardFocusVisual}">
                                     <StackPanel Orientation="Horizontal">
                                         <Image x:Name="IconShellWsl" Width="12" Height="12" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
                                         <TextBlock Text="WSL (Fish)" VerticalAlignment="Center"/>
@@ -154,11 +189,18 @@
                                 Padding="7,5" BorderThickness="1" Cursor="Hand" ToolTip="Refresh WSL Service &amp; Instances">
                             <Image Source="pack://application:,,,/Assets/FileManager/fm-sync.png" Width="12" Height="12" RenderOptions.BitmapScalingMode="HighQuality"/>
                         </Button>
-                        <Button x:Name="BtnFolderBookmarks" Click="BtnFolderBookmarks_Click" FontSize="11.5"
+                        <Button x:Name="BtnFolderBookmarks" Click="BtnFolderBookmarks_Click" FontSize="14.375"
                                 Padding="9,4" Margin="6,0,0,0" BorderThickness="1" Cursor="Hand" ToolTip="Quick cd to common folders">
                             <StackPanel Orientation="Horizontal">
                                 <Image x:Name="IconTermJump" Width="12" Height="12" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
                                 <TextBlock Text="Jump" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="BtnSetWorkingDirectory" Click="BtnSetWorkingDirectory_Click" FontSize="14.375"
+                                Padding="9,4" Margin="4,0,0,0" BorderThickness="1" Cursor="Hand" ToolTip="Choose a working folder for this tab">
+                            <StackPanel Orientation="Horizontal">
+                                <Image Source="pack://application:,,,/Assets/FileManager/fm-folder.png" Width="12" Height="12" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                <TextBlock Text="Working folder" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Button>
                     </WrapPanel>
@@ -185,12 +227,12 @@
                            VerticalAlignment="Center" Margin="0,0,8,0" RenderOptions.BitmapScalingMode="HighQuality"/>
                     <TextBlock x:Name="TxtAdminWarning" Grid.Column="1"
                                Text="WARNING: Terminal runs as Administrator. Commands have elevated system privileges."
-                               FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                               FontSize="14.375" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap"/>
                     <Button x:Name="BtnElevateNow" Grid.Column="2" Click="BtnElevateNow_Click"
                             Padding="9,3" Margin="8,0,0,0" BorderThickness="1" Cursor="Hand">
                         <StackPanel Orientation="Horizontal">
                             <Image Source="pack://application:,,,/Assets/FileManager/fm-shield.png" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
-                            <TextBlock Text="Elevate Session" VerticalAlignment="Center"/>
+                            <TextBlock Text="Open as Admin" VerticalAlignment="Center"/>
                         </StackPanel>
                     </Button>
                 </Grid>
@@ -199,8 +241,9 @@
             <!-- Output Console (Primary + Optional Split Pane) -->
             <Grid Grid.Row="3">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition x:Name="ColMain" Width="*"/>
                     <ColumnDefinition x:Name="ColSplit" Width="0"/>
+                    <ColumnDefinition x:Name="ColSplitPane" Width="0"/>
                 </Grid.ColumnDefinitions>
 
                 <Border x:Name="ConsoleBorder" Grid.Column="0" CornerRadius="{DynamicResource PillCornerRadius}" BorderThickness="1" Padding="10"
@@ -208,11 +251,20 @@
                     <ScrollViewer x:Name="OutputScroll" VerticalScrollBarVisibility="Auto">
                         <RichTextBox x:Name="TxtOutput"
                                      IsReadOnly="True"
-                                     IsDocumentEnabled="False"
+                                     IsDocumentEnabled="True"
                                      Background="Transparent"
                                      BorderThickness="0"
                                      FontFamily="{StaticResource MonoFont}"
-                                     FontSize="12.5">
+                                     FontSize="15.625" PreviewMouseLeftButtonDown="TxtOutput_RawMouseDown"
+                                     PreviewMouseLeftButtonUp="TxtOutput_RawMouseUp" PreviewMouseWheel="TxtOutput_RawMouseWheel"
+                                     KeyUp="TxtOutput_KeyUp" FocusVisualStyle="{StaticResource TerminalKeyboardFocusVisual}"
+                                     AutomationProperties.Name="Terminal output and selectable text">
+                            <RichTextBox.ContextMenu>
+                                <ContextMenu Opened="OutputContextMenu_Opened">
+                                    <MenuItem Header="Copy selection automatically" IsCheckable="True"
+                                              Click="MenuCopyOnSelection_Click"/>
+                                </ContextMenu>
+                            </RichTextBox.ContextMenu>
                             <RichTextBox.Resources>
                                 <Style TargetType="{x:Type Paragraph}">
                                     <Setter Property="Margin" Value="0"/>
@@ -223,20 +275,65 @@
                     </ScrollViewer>
                 </Border>
 
-                <Border x:Name="SplitConsoleBorder" Grid.Column="1" CornerRadius="{DynamicResource PillCornerRadius}" BorderThickness="1" Padding="10" Margin="8,0,0,0" Visibility="Collapsed">
+                <Border x:Name="InteractiveConsoleBorder" Grid.Column="0" CornerRadius="{DynamicResource PillCornerRadius}" BorderThickness="1" Padding="10"
+                        Visibility="Collapsed" Background="{DynamicResource ThemeInputBrush}">
+                    <TextBox x:Name="InteractiveOutput" IsReadOnly="True" AcceptsReturn="True" AcceptsTab="True"
+                             Background="Transparent" BorderThickness="0" FontFamily="{StaticResource MonoFont}" FontSize="15.625"
+                             Foreground="{DynamicResource ThemeTextBrush}" TextWrapping="NoWrap" VerticalScrollBarVisibility="Auto"
+                             HorizontalScrollBarVisibility="Auto" PreviewKeyDown="InteractiveOutput_KeyDown"
+                             PreviewTextInput="InteractiveOutput_PreviewTextInput" SizeChanged="InteractiveOutput_SizeChanged"
+                             PreviewMouseLeftButtonDown="InteractiveOutput_MouseDown" PreviewMouseLeftButtonUp="InteractiveOutput_MouseUp"
+                             PreviewMouseWheel="InteractiveOutput_MouseWheel"
+                             FocusVisualStyle="{StaticResource TerminalKeyboardFocusVisual}"
+                             AutomationProperties.Name="Embedded interactive terminal screen"/>
+                </Border>
+
+                <GridSplitter x:Name="TerminalGridSplitter" Grid.Column="1" Width="6" HorizontalAlignment="Stretch"
+                              VerticalAlignment="Stretch" Background="{DynamicResource ThemeBorderBrush}"
+                              ShowsPreview="True" Visibility="Collapsed" ToolTip="Drag to resize terminal panes"
+                              DragCompleted="TerminalGridSplitter_DragCompleted"/>
+
+                <Border x:Name="SplitConsoleBorder" Grid.Column="2" CornerRadius="{DynamicResource PillCornerRadius}" BorderThickness="1" Padding="10" Margin="8,0,0,0" Visibility="Collapsed">
                     <Grid>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="*"/>
                             <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
-                        <TextBlock x:Name="TxtSplitHeader" Text="Split Pane (CMD)" FontSize="11" FontWeight="Bold" Margin="0,0,0,4"/>
+                        <Grid Grid.Row="0" Margin="0,0,0,4">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="TxtSplitHeader" Text="Split Pane" FontSize="13.75" FontWeight="Bold" VerticalAlignment="Center"/>
+                            <ComboBox x:Name="CmbSplitShell" Grid.Column="1" Width="112" Margin="4,0" Padding="5,3"
+                                      SelectionChanged="CmbSplitShell_SelectionChanged" ToolTip="Shell for this tab's split pane"/>
+                            <ComboBox x:Name="CmbSplitDistro" Grid.Column="2" Width="138" Margin="4,0,0,0" Padding="5,3"
+                                      SelectionChanged="CmbSplitDistro_SelectionChanged" ToolTip="WSL distro for this split pane"/>
+                            <Button Grid.Column="3" Click="BtnSwapSplit_Click" Padding="6,3" Margin="3,0" ToolTip="Swap primary and split shells">
+                                <Image Source="pack://application:,,,/Assets/FileManager/fm-swap-panes.png" Width="13" Height="13" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            </Button>
+                            <Button Grid.Column="4" Click="BtnSplitToTab_Click" Padding="6,3" ToolTip="Move split shell into a new tab">
+                                <Image Source="pack://application:,,,/Assets/FileManager/fm-pop-tab.png" Width="13" Height="13" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            </Button>
+                            <Button Grid.Column="5" Click="BtnSplitFontDown_Click" Padding="5,3" Margin="3,0,0,0" ToolTip="Decrease split pane font size">
+                                <Image Source="pack://application:,,,/Assets/FileManager/fm-font-dec.png" Width="13" Height="13" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            </Button>
+                            <Button Grid.Column="6" Click="BtnSplitFontUp_Click" Padding="5,3" Margin="3,0,0,0" ToolTip="Increase split pane font size">
+                                <Image Source="pack://application:,,,/Assets/FileManager/fm-font-inc.png" Width="13" Height="13" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            </Button>
+                        </Grid>
                         <ScrollViewer x:Name="SplitOutputScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto">
                             <TextBox x:Name="TxtSplitOutput" IsReadOnly="True" Background="Transparent" BorderThickness="0"
-                                     FontFamily="{StaticResource MonoFont}" FontSize="12" TextWrapping="Wrap"/>
+                                     FontFamily="{StaticResource MonoFont}" FontSize="15" TextWrapping="Wrap"/>
                         </ScrollViewer>
                         <TextBox x:Name="TxtSplitCommand" Grid.Row="2" Background="Transparent" BorderThickness="0,1,0,0"
-                                 FontFamily="{StaticResource MonoFont}" FontSize="12" Padding="0,4,0,0"
+                                 FontFamily="{StaticResource MonoFont}" FontSize="15" Padding="0,4,0,0"
                                  KeyDown="TxtSplitCommand_KeyDown"/>
                     </Grid>
                 </Border>
@@ -247,19 +344,11 @@
                     Background="{DynamicResource ThemePanelBgBrush}" BorderBrush="{DynamicResource ThemeDangerBrush}"
                     BorderThickness="1" CornerRadius="9" Padding="14,10" Margin="0,0,0,8">
                 <DockPanel>
-                    <Button x:Name="BtnBannerRestart" DockPanel.Dock="Right"
-                            Click="BtnRestartSession_Click" Style="{StaticResource PrimaryButtonStyle}"
-                            Padding="14,6">
-                        <StackPanel Orientation="Horizontal">
-                            <Image x:Name="IconTermBannerRestart" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
-                            <TextBlock x:Name="TxtTermBannerRestart" Text="Restart" VerticalAlignment="Center"/>
-                        </StackPanel>
-                    </Button>
                     <StackPanel VerticalAlignment="Center">
                         <TextBlock x:Name="TxtSessionBannerTitle" Text="The shell session ended."
-                                   FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource ThemeDangerBrush}"/>
-                        <TextBlock x:Name="TxtSessionBannerSub" Text="Click Restart to start a fresh shell session."
-                                   FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondaryBrush}"/>
+                                   FontSize="16.875" FontWeight="SemiBold" Foreground="{DynamicResource ThemeDangerBrush}"/>
+                        <TextBlock x:Name="TxtSessionBannerSub" Text="Use Restart in the toolbar to start a fresh shell session."
+                                   FontSize="14.375" Foreground="{DynamicResource ThemeTextSecondaryBrush}"/>
                     </StackPanel>
                 </DockPanel>
             </Border>
@@ -272,34 +361,48 @@
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
-                    <TextBlock x:Name="TxtPrompt" Text="PS &gt;" FontFamily="{StaticResource MonoFont}" FontSize="12.5" FontWeight="Bold"
+                    <TextBlock x:Name="TxtPrompt" Text="PS &gt;" FontFamily="{StaticResource MonoFont}" FontSize="15.625" FontWeight="Bold"
                                VerticalAlignment="Center" Margin="0,0,8,0"/>
                     <TextBox x:Name="TxtCommand" Grid.Column="1" Background="Transparent" BorderThickness="0"
-                             FontFamily="{StaticResource MonoFont}" FontSize="13" VerticalAlignment="Center"
+                             FontFamily="{StaticResource MonoFont}" FontSize="16.25" VerticalAlignment="Center"
                              AcceptsReturn="False" TextWrapping="Wrap" MaxHeight="92" VerticalScrollBarVisibility="Auto"
                              AllowDrop="True" PreviewDragOver="Terminal_PreviewDragOver" Drop="Terminal_Drop"
-                             KeyDown="TxtCommand_KeyDown"/>
+                             KeyDown="TxtCommand_KeyDown" FocusVisualStyle="{StaticResource TerminalKeyboardFocusVisual}"/>
                     <PasswordBox x:Name="TxtPassword" Grid.Column="1" Background="Transparent" BorderThickness="0"
-                                 FontFamily="{StaticResource MonoFont}" FontSize="13" VerticalAlignment="Center"
+                                 FontFamily="{StaticResource MonoFont}" FontSize="16.25" VerticalAlignment="Center"
                                  Visibility="Collapsed" KeyDown="TxtPassword_KeyDown"/>
-                    <Button x:Name="BtnRun" Grid.Column="2" Click="BtnRun_Click" Padding="12,4" Margin="8,0,0,0" BorderThickness="0" Cursor="Hand">
-                        <StackPanel Orientation="Horizontal">
-                            <Image Source="pack://application:,,,/Assets/FileManager/fm-play.png" Width="12" Height="12" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
-                            <TextBlock Text="Send" VerticalAlignment="Center"/>
-                        </StackPanel>
-                    </Button>
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button x:Name="BtnRawInput" Click="BtnRawInput_Click" Padding="8,4" Margin="6,0,0,0" BorderThickness="1" Cursor="Hand"
+                                Visibility="Collapsed" ToolTip="Send keys directly to a running WSL terminal program (F7 toggles this mode)"
+                                AutomationProperties.Name="Interact with the running WSL terminal program">
+                            <StackPanel Orientation="Horizontal">
+                                <Image Source="pack://application:,,,/Assets/FileManager/fm-terminal-interact.png" Width="13" Height="13" Margin="0,0,5,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                <TextBlock x:Name="TxtRawInputLabel" Text="Interact" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="BtnCopyCommand" Click="BtnCopyCommand_Click" Padding="8,4" Margin="6,0,0,0" BorderThickness="1" Cursor="Hand" ToolTip="Copy the command text">
+                            <Image Source="pack://application:,,,/Assets/FileManager/fm-copy.png" Width="12" Height="12" RenderOptions.BitmapScalingMode="HighQuality"/>
+                        </Button>
+                        <Button x:Name="BtnRun" Grid.Column="2" Click="BtnRun_Click" Padding="12,4" Margin="5,0,0,0" BorderThickness="0" Cursor="Hand"
+                                ToolTip="Run the command in the active shell. Use run &lt;app&gt; or open &lt;path or URL&gt; for desktop apps and files.">
+                            <StackPanel Orientation="Horizontal">
+                                <Image Source="pack://application:,,,/Assets/FileManager/fm-play.png" Width="12" Height="12" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                <TextBlock Text="Run" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
 
                     <!-- Autocomplete Popup -->
                     <Popup x:Name="AutocompletePopup" PlacementTarget="{Binding ElementName=InputBorder}" Placement="Top"
                            VerticalOffset="-4" StaysOpen="False" AllowsTransparency="True">
                         <Border x:Name="AutocompleteBorder" CornerRadius="{DynamicResource ControlCornerRadius}" BorderThickness="1" Padding="6" MinWidth="380" MaxWidth="680" MaxHeight="260">
                             <DockPanel>
-                                <TextBlock DockPanel.Dock="Top" Text="SUGGESTIONS" FontSize="10.5" FontWeight="SemiBold"
-                                           Foreground="{DynamicResource ThemeAccentBrush}" Margin="6,2,6,4"/>
-                                <TextBlock DockPanel.Dock="Bottom" Text="Tab  Complete      Enter  Run" FontSize="10.5"
+                                <TextBlock DockPanel.Dock="Top" Text="SUGGESTIONS" FontSize="13.125" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource ThemeAccentTextBrush}" Margin="6,2,6,4"/>
+                                <TextBlock DockPanel.Dock="Bottom" Text="Tab  Complete      Enter  Run" FontSize="13.125"
                                            Foreground="{DynamicResource ThemeTextSecondaryBrush}" Margin="6,4,6,2"/>
                                 <ListBox x:Name="LstAutocomplete" BorderThickness="0" Background="Transparent"
-                                         FontFamily="{StaticResource MonoFont}" FontSize="12.5"
+                                         FontFamily="{StaticResource MonoFont}" FontSize="15.625"
                                          MouseDoubleClick="LstAutocomplete_MouseDoubleClick"
                                          PreviewKeyDown="LstAutocomplete_PreviewKeyDown"/>
                             </DockPanel>
@@ -309,24 +412,45 @@
                     <!-- History Search & Manager Popup -->
                     <Popup x:Name="HistoryPopup" PlacementTarget="{Binding ElementName=InputBorder}" Placement="Top"
                            VerticalOffset="-4" StaysOpen="False" AllowsTransparency="True">
-                        <Border x:Name="HistoryBorder" CornerRadius="{DynamicResource PillCornerRadius}" BorderThickness="1" Padding="10" Width="560" MaxHeight="320">
+                        <Border x:Name="HistoryBorder" CornerRadius="{DynamicResource PillCornerRadius}" BorderThickness="1" Padding="10" Width="650" MaxHeight="340">
                             <Grid>
                                 <Grid.RowDefinitions>
                                     <RowDefinition Height="Auto"/>
                                     <RowDefinition Height="*"/>
                                     <RowDefinition Height="Auto"/>
                                 </Grid.RowDefinitions>
-                                <TextBox x:Name="TxtHistorySearch" Grid.Row="0" Padding="8,5" Margin="0,0,0,6" BorderThickness="1"
-                                         FontFamily="{StaticResource MonoFont}" FontSize="12.5"
-                                         TextChanged="TxtHistorySearch_TextChanged" KeyDown="TxtHistorySearch_KeyDown"/>
-                                <ListBox x:Name="LstHistory" Grid.Row="1" BorderThickness="0" Background="Transparent" MaxHeight="210"
-                                         FontFamily="{StaticResource MonoFont}" FontSize="12"
-                                         MouseDoubleClick="LstHistory_MouseDoubleClick"/>
-                                <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                <Grid Grid.Row="0" Grid.Column="0" Margin="0,0,0,6">
+                                    <TextBox x:Name="TxtHistorySearch" Padding="26,5,8,5" BorderThickness="1"
+                                             FontFamily="{StaticResource MonoFont}" FontSize="15.625"
+                                             TextChanged="TxtHistorySearch_TextChanged" KeyDown="TxtHistorySearch_KeyDown"
+                                             FocusVisualStyle="{StaticResource TerminalKeyboardFocusVisual}"/>
+                                    <Image Source="pack://application:,,,/Assets/FileManager/fm-search.png" Width="12" Height="12"
+                                           Margin="8,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                           IsHitTestVisible="False" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                </Grid>
+                                <ComboBox x:Name="CmbHistoryFilter" Grid.Row="0" Grid.Column="1" Width="130" Margin="6,0,0,6" Padding="5,3"
+                                          SelectionChanged="CmbHistoryFilter_SelectionChanged" ToolTip="Filter history by tab, shell, or pinned commands">
+                                    <ComboBoxItem Content="All commands" IsSelected="True"/><ComboBoxItem Content="Pinned"/>
+                                    <ComboBoxItem Content="Current tab"/><ComboBoxItem Content="Current shell"/>
+                                </ComboBox>
+                                <ListBox x:Name="LstHistory" Grid.Row="1" Grid.ColumnSpan="2" BorderThickness="0" Background="Transparent" MaxHeight="230"
+                                         FontFamily="{StaticResource MonoFont}" FontSize="15"
+                                         DisplayMemberPath="Display" MouseDoubleClick="LstHistory_MouseDoubleClick"
+                                         SelectionChanged="LstHistory_SelectionChanged"/>
+                                <Grid Grid.Row="2" Grid.ColumnSpan="2" Margin="0,8,0,0">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <Button x:Name="BtnHistoryPin" Grid.Column="0" HorizontalAlignment="Left" Click="BtnHistoryPin_Click" Padding="9,4" BorderThickness="1" Cursor="Hand" ToolTip="Pin or unpin the selected command">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Image Source="pack://application:,,,/Assets/FileManager/fm-pin.png" Width="12" Height="12" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                            <TextBlock Text="Pin selected" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </Button>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
                                     <Button x:Name="BtnHistoryClear" Click="BtnHistoryClear_Click" Padding="9,4" Margin="0,0,8,0" BorderThickness="1" Cursor="Hand">
                                         <StackPanel Orientation="Horizontal">
                                             <Image Source="pack://application:,,,/Assets/FileManager/fm-trash.png" Width="12" Height="12" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
-                                            <TextBlock Text="Clear History" VerticalAlignment="Center"/>
+                                            <TextBlock Text="Clear unpinned" VerticalAlignment="Center"/>
                                         </StackPanel>
                                     </Button>
                                     <Button x:Name="BtnHistoryRun" Click="BtnHistoryRun_Click" Padding="10,4" BorderThickness="0" Cursor="Hand">
@@ -335,7 +459,57 @@
                                             <TextBlock Text="Run Selected" VerticalAlignment="Center"/>
                                         </StackPanel>
                                     </Button>
-                                </StackPanel>
+                                    </StackPanel>
+                                </Grid>
+                            </Grid>
+                        </Border>
+                    </Popup>
+
+                    <Popup x:Name="OutputFindPopup" PlacementTarget="{Binding ElementName=InputBorder}" Placement="Top"
+                           VerticalOffset="-4" StaysOpen="False" AllowsTransparency="True">
+                        <Border x:Name="OutputFindBorder" CornerRadius="{DynamicResource PillCornerRadius}" BorderThickness="1" Padding="9" Width="650" MaxHeight="280">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="*"/>
+                                </Grid.RowDefinitions>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <Grid Grid.Column="0" Margin="0,0,6,0">
+                                    <TextBox x:Name="TxtOutputFind" Padding="26,5,8,5" BorderThickness="1"
+                                             ToolTip="Search captured output across tabs" TextChanged="TxtOutputFind_TextChanged"
+                                             KeyDown="TxtOutputFind_KeyDown" FocusVisualStyle="{StaticResource TerminalKeyboardFocusVisual}"/>
+                                    <Image Source="pack://application:,,,/Assets/FileManager/fm-search.png" Width="12" Height="12"
+                                           Margin="8,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                           IsHitTestVisible="False" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                </Grid>
+                                <ComboBox x:Name="CmbOutputFindFilter" Grid.Column="1" Width="96" Margin="2,0,5,0" Padding="5,3"
+                                          SelectionChanged="CmbOutputFindFilter_SelectionChanged" ToolTip="Filter to errors or warnings">
+                                    <ComboBoxItem Content="All text" IsSelected="True"/><ComboBoxItem Content="Errors"/><ComboBoxItem Content="Warnings"/>
+                                </ComboBox>
+                                <TextBlock x:Name="TxtOutputFindCount" Grid.Column="2" VerticalAlignment="Center" Margin="2,0,8,0"
+                                           Foreground="{DynamicResource ThemeTextSecondaryBrush}" FontSize="13.75"/>
+                                <Button Grid.Column="3" Click="BtnOutputFindPrevious_Click" Padding="7,4" Margin="0,0,4,0" ToolTip="Previous match">
+                                    <Image Source="pack://application:,,,/Assets/FileManager/fm-arrow-up.png" Width="12" Height="12" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                </Button>
+                                <Button Grid.Column="4" Click="BtnOutputFindNext_Click" Padding="7,4" ToolTip="Next match">
+                                    <Image Source="pack://application:,,,/Assets/FileManager/fm-arrow-down.png" Width="12" Height="12" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                </Button>
+                                <Button Grid.Column="5" Click="BtnOutputFindCopyContext_Click" Padding="8,4" Margin="5,0,0,0" ToolTip="Copy the matching line and nearby context">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Image Source="pack://application:,,,/Assets/FileManager/fm-copy.png" Width="12" Height="12" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                        <TextBlock Text="Copy context" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Button>
+                                <ListBox x:Name="LstOutputFindResults" Grid.Row="1" Grid.ColumnSpan="6" Margin="0,8,0,0" MaxHeight="190"
+                                         BorderThickness="0" Background="Transparent" SelectionChanged="LstOutputFindResults_SelectionChanged"
+                                         DisplayMemberPath="Preview"/>
                             </Grid>
                         </Border>
                     </Popup>
@@ -349,13 +523,18 @@
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
                 <WrapPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock x:Name="LblFont" Text="Font:" FontSize="11" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                    <Image Source="pack://application:,,,/Assets/FileManager/fm-font.png" Width="13" Height="13" Margin="0,0,4,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                    <TextBlock x:Name="LblFont" Text="Font:" FontSize="13.75" VerticalAlignment="Center" Margin="0,0,5,0"/>
                     <ComboBox x:Name="CmbFontFamily" Width="132" Padding="5,2" Margin="0,0,5,0"
                               SelectionChanged="CmbFontFamily_SelectionChanged" ToolTip="Terminal Font Family"/>
-                    <Button x:Name="BtnFontDec" Click="BtnFontDec_Click" Content="A−" FontSize="11" FontWeight="SemiBold" Padding="6,2" Margin="0,0,2,0" BorderThickness="1" Cursor="Hand" ToolTip="Decrease Font Size"/>
+                    <Button x:Name="BtnFontDec" Click="BtnFontDec_Click" Padding="6,3" Margin="0,0,2,0" BorderThickness="1" Cursor="Hand" ToolTip="Decrease Font Size">
+                        <Image Source="pack://application:,,,/Assets/FileManager/fm-font-dec.png" Width="13" Height="13" RenderOptions.BitmapScalingMode="HighQuality"/>
+                    </Button>
                     <ComboBox x:Name="CmbFontSize" Width="56" Padding="5,2" Margin="0,0,2,0"
                               SelectionChanged="CmbFontSize_SelectionChanged" ToolTip="Terminal Font Size"/>
-                    <Button x:Name="BtnFontInc" Click="BtnFontInc_Click" Content="A+" FontSize="11" FontWeight="SemiBold" Padding="6,2" Margin="0,0,8,0" BorderThickness="1" Cursor="Hand" ToolTip="Increase Font Size"/>
+                    <Button x:Name="BtnFontInc" Click="BtnFontInc_Click" Padding="6,3" Margin="0,0,8,0" BorderThickness="1" Cursor="Hand" ToolTip="Increase Font Size">
+                        <Image Source="pack://application:,,,/Assets/FileManager/fm-font-inc.png" Width="13" Height="13" RenderOptions.BitmapScalingMode="HighQuality"/>
+                    </Button>
                     <Button x:Name="BtnTermTextColor" Click="BtnTermTextColor_Click" Padding="7,2" Margin="0,0,3,0" BorderThickness="1" Cursor="Hand" ToolTip="Change Terminal Text Colour"/>
                     <Button x:Name="BtnTermPromptColor" Click="BtnTermPromptColor_Click" Padding="7,2" Margin="0,0,3,0" BorderThickness="1" Cursor="Hand" ToolTip="Change Prompt &amp; Accent Colour"/>
                     <Button x:Name="BtnTermErrorColor" Click="BtnTermErrorColor_Click" Padding="7,2" Margin="0,0,3,0" BorderThickness="1" Cursor="Hand" ToolTip="Change Error Colour"/>
@@ -365,16 +544,24 @@
                             <TextBlock Text="Reset" VerticalAlignment="Center"/>
                         </StackPanel>
                     </Button>
-                    <TextBlock x:Name="LblTermScheme" Text="Scheme:" FontSize="11" VerticalAlignment="Center" Margin="2,0,4,0"/>
+                    <Image Source="pack://application:,,,/Assets/FileManager/fm-palette.png" Width="12" Height="12" Margin="2,0,3,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                    <TextBlock x:Name="LblTermScheme" Text="Scheme:" FontSize="13.75" VerticalAlignment="Center" Margin="0,0,4,0"/>
                     <ComboBox x:Name="CmbTermScheme" Width="116" Padding="5,2" Margin="0,0,6,0"
                               SelectionChanged="CmbTermScheme_SelectionChanged" ToolTip="Terminal Colour Scheme"/>
-                    <TextBlock x:Name="LblTermOpacity" Text="Opacity:" FontSize="11" VerticalAlignment="Center" Margin="2,0,4,0"/>
+                    <Image Source="pack://application:,,,/Assets/FileManager/fm-droplet.png" Width="12" Height="12" Margin="2,0,3,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                    <TextBlock x:Name="LblTermOpacity" Text="Opacity:" FontSize="13.75" VerticalAlignment="Center" Margin="0,0,4,0"/>
                     <Slider x:Name="SldTermOpacity" Width="72" Minimum="55" Maximum="100" VerticalAlignment="Center"
                             ValueChanged="SldTermOpacity_ValueChanged" ToolTip="Terminal Background Opacity (55–100%)"/>
                 </WrapPanel>
-                <TextBlock Grid.Column="1" Text="Ctrl+R History   Tab Complete   Enter Run"
-                           FontSize="11" Foreground="{DynamicResource ThemeTextSecondaryBrush}"
-                           VerticalAlignment="Center" Margin="10,0,2,0"/>
+                <Button x:Name="BtnShortcutHelp" Grid.Column="1" Click="BtnShortcutHelp_Click"
+                        FontSize="13.75" Padding="8,3" Margin="10,0,2,0" VerticalAlignment="Center"
+                        ToolTip="View terminal keyboard controls and accessibility notes"
+                        AutomationProperties.Name="Terminal keyboard shortcut help">
+                    <StackPanel Orientation="Horizontal">
+                        <Image Source="pack://application:,,,/Assets/FileManager/fm-keyboard-shortcuts.png" Width="13" Height="13" Margin="0,0,5,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                        <TextBlock Text="Keyboard shortcuts" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
             </Grid>
         </Grid>
     </Border>

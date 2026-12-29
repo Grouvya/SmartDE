@@ -98,14 +98,22 @@ public partial class MainWindow
             }
         }
         menu.Items.Add(new System.Windows.Controls.Separator());
-        var saveItem = new System.Windows.Controls.MenuItem { Header = "Save current as preset..." };
+        var saveItem = new System.Windows.Controls.MenuItem
+        {
+            Header = "Save current as preset...",
+            Icon = MakeEmberToolIcon("Save current preset", 13)
+        };
         saveItem.Click += (_, _) =>
         {
             try { SavePreset(); }
             catch (Exception ex) { ThemedMessageDialog.Show(ex.Message, "Emoji Folder Icon", MessageBoxButton.OK, MessageBoxImage.Error); }
         };
         menu.Items.Add(saveItem);
-        var manageItem = new System.Windows.Controls.MenuItem { Header = "Manage presets..." };
+        var manageItem = new System.Windows.Controls.MenuItem
+        {
+            Header = "Manage presets...",
+            Icon = MakeEmberToolIcon("Manage presets", 13)
+        };
         manageItem.Click += (_, _) => ManagePresets();
         menu.Items.Add(manageItem);
 
@@ -120,7 +128,7 @@ public partial class MainWindow
         var list = new StackPanel { Margin = new Thickness(20) };
         var ver = typeof(MainWindow).Assembly.GetName().Version;
         string verText = ver != null ? $"v{ver.Major}.{ver.Minor}.{ver.Build}" : "";
-        var titleTb = new TextBlock { Text = "Your creative toolkit", FontSize = 21, FontWeight = FontWeights.SemiBold };
+        var titleTb = new TextBlock { Text = "Your creative toolkit", FontSize = 26.25, FontWeight = FontWeights.SemiBold };
         titleTb.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
         list.Children.Add(titleTb);
         var subTb = new TextBlock { Text = $"Emoji Folder Icon {verText} — Save your favorites, preview your work, and manage your app.".Trim(), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 18) };
@@ -198,7 +206,7 @@ public partial class MainWindow
         footer.Children.Add(new TextBlock
         {
             Text = "Note: Default Folder, Drive, File, and Overlay icons (Shell Icons) may require restarting Explorer or signing out to refresh across all windows.",
-            TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0), FontSize = 11,
+            TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0), FontSize = 13.75,
             Foreground = (System.Windows.Media.Brush)FindResource("SecondaryTextBrush")
         });
 
@@ -338,10 +346,15 @@ public partial class MainWindow
             Margin = new Thickness(0, 0, 0, 12)
         };
         var content = new StackPanel();
-        var titleBlock = new TextBlock { Text = title, FontSize = 15, FontWeight = FontWeights.SemiBold };
+        var titleRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var groupIcon = MakeEmberToolIcon(title, 15);
+        groupIcon.Margin = new Thickness(0, 0, 7, 0);
+        titleRow.Children.Add(groupIcon);
+        var titleBlock = new TextBlock { Text = title, FontSize = 18.75, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
         titleBlock.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
-        content.Children.Add(titleBlock);
-        var descBlock = new TextBlock { Text = description, TextWrapping = TextWrapping.Wrap, FontSize = 11, Margin = new Thickness(0, 4, 0, 12) };
+        titleRow.Children.Add(titleBlock);
+        content.Children.Add(titleRow);
+        var descBlock = new TextBlock { Text = description, TextWrapping = TextWrapping.Wrap, FontSize = 13.75, Margin = new Thickness(0, 4, 0, 12) };
         descBlock.SetResourceReference(TextBlock.ForegroundProperty, "SecondaryTextBrush");
         content.Children.Add(descBlock);
         var actions = new WrapPanel();
@@ -417,7 +430,7 @@ public partial class MainWindow
         var titleBlock = new TextBlock
         {
             Text = title,
-            FontSize = 14,
+            FontSize = 17.5,
             FontWeight = FontWeights.SemiBold,
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
@@ -426,8 +439,19 @@ public partial class MainWindow
         Grid.SetColumn(titleBlock, 0);
         var closeBtn = new System.Windows.Controls.Button
         {
-            Content = "\uE8BB",
-            FontFamily = new System.Windows.Media.FontFamily("Segoe MDL2 Assets"),
+            Content = new System.Windows.Controls.Viewbox
+            {
+                Width = 11,
+                Height = 11,
+                Child = new System.Windows.Shapes.Path
+                {
+                    Data = Geometry.Parse("M 2,2 L 10,10 M 10,2 L 2,10"),
+                    Stroke = (System.Windows.Media.Brush)FindResource("TextBrush"),
+                    StrokeThickness = 1.8,
+                    StrokeStartLineCap = PenLineCap.Round,
+                    StrokeEndLineCap = PenLineCap.Round
+                }
+            },
             Style = (Style)FindResource("ChromeButtonStyle"),
             ToolTip = "Close"
         };
@@ -515,11 +539,121 @@ public partial class MainWindow
         dialog.Foreground = (System.Windows.Media.Brush)FindResource("TextBrush");
     }
 
+    private static System.Windows.Controls.Viewbox MakeEmberToolIcon(string label, double size = 13)
+    {
+        string lower = (label ?? "").ToLowerInvariant();
+        string data;
+        string strokeHex;
+        string fillHex;
+
+        if (lower.Contains("delete") || lower.Contains("remove"))
+        {
+            data = "M 4,7 H 20 M 9,7 V 4.8 C 9,4.3 9.4,4 10,4 H 14 C 14.6,4 15,4.3 15,4.8 V 7 M 6.5,7 L 7.4,19.2 C 7.5,19.9 8.1,20.5 8.8,20.5 H 15.2 C 15.9,20.5 16.5,19.9 16.6,19.2 L 17.5,7";
+            strokeHex = "#E88D8D"; fillHex = "#28E88D8D";
+        }
+        else if (lower.Contains("export"))
+        {
+            data = "M 12,15 V 4 M 8,8 L 12,4 L 16,8 M 5,15 V 19 C 5,19.6 5.4,20 6,20 H 18 C 18.6,20 19,19.6 19,19 V 15";
+            strokeHex = "#88DDC1"; fillHex = "#00000000";
+        }
+        else if (lower.Contains("import"))
+        {
+            data = "M 12,4 V 15 M 8,11 L 12,15 L 16,11 M 5,15 V 19 C 5,19.6 5.4,20 6,20 H 18 C 18.6,20 19,19.6 19,19 V 15";
+            strokeHex = "#9EC8E1"; fillHex = "#00000000";
+        }
+        else if (lower.Contains("save") || lower.Contains("update") || lower.Contains("add"))
+        {
+            data = "M 5,4.5 H 16.5 L 19.5,7.5 V 19.5 H 4.5 V 4.5 Z M 8,4.5 V 9.5 H 15 V 4.5 M 8,14 H 16 V 19.5 H 8 Z";
+            strokeHex = "#88DDC1"; fillHex = "#2488DDC1";
+        }
+        else if (lower.Contains("preset") || lower.Contains("pack"))
+        {
+            data = "M 12,3.5 L 14.5,8.8 L 20.3,9.5 L 16,13.6 L 17.1,19.3 L 12,16.5 L 6.9,19.3 L 8,13.6 L 3.7,9.5 L 9.5,8.8 Z";
+            strokeHex = "#E3C980"; fillHex = "#2CE3C980";
+        }
+        else if (lower.Contains("preview") || lower.Contains("review") || lower.Contains("appearance"))
+        {
+            data = "M 2.5,12 C 5.2,7.2 8.4,5.5 12,5.5 C 15.6,5.5 18.8,7.2 21.5,12 C 18.8,16.8 15.6,18.5 12,18.5 C 8.4,18.5 5.2,16.8 2.5,12 Z M 12,9 A 3,3 0 1 0 12,15 A 3,3 0 1 0 12,9";
+            strokeHex = "#9EC8E1"; fillHex = "#249EC8E1";
+        }
+        else if (lower.Contains("suggest") || lower.Contains("auto") || lower.Contains("rule"))
+        {
+            data = "M 12,3 L 13.8,8.2 L 19,10 L 13.8,11.8 L 12,17 L 10.2,11.8 L 5,10 L 10.2,8.2 Z M 18.5,15.5 L 19.3,17.7 L 21.5,18.5 L 19.3,19.3 L 18.5,21.5 L 17.7,19.3 L 15.5,18.5 L 17.7,17.7 Z";
+            strokeHex = "#FFAD75"; fillHex = "#2AFFAD75";
+        }
+        else if (lower.Contains("monogram") || lower.Contains("text"))
+        {
+            data = "M 5,6 H 19 M 12,6 V 19 M 8.5,19 H 15.5";
+            strokeHex = "#FFAD75"; fillHex = "#00000000";
+        }
+        else if (lower.Contains("move up") || lower.Contains("sort"))
+        {
+            data = "M 12,19 V 5 M 7,10 L 12,5 L 17,10";
+            strokeHex = "#88DDC1"; fillHex = "#00000000";
+        }
+        else if (lower.Contains("move down"))
+        {
+            data = "M 12,5 V 19 M 7,14 L 12,19 L 17,14";
+            strokeHex = "#E3C980"; fillHex = "#00000000";
+        }
+        else if (lower.Contains("restore") || lower.Contains("migrate") || lower.Contains("rename"))
+        {
+            data = "M 5.5,11 A 6.5,6.5 0 1 0 7.8,6.8 M 5,4 V 8 H 9";
+            strokeHex = "#E3C980"; fillHex = "#00000000";
+        }
+        else if (lower.Contains("folder") || lower.Contains("select") || lower.Contains("explorer"))
+        {
+            data = "M 3,7.5 C 3,6.4 3.9,5.5 5,5.5 L 9.5,5.5 L 11.4,7.8 L 19,7.8 C 20.1,7.8 21,8.7 21,9.8 L 21,17.5 C 21,18.6 20.1,19.5 19,19.5 L 5,19.5 C 3.9,19.5 3,18.6 3,17.5 Z";
+            strokeHex = "#FFAD75"; fillHex = "#2AFFAD75";
+        }
+        else if (lower.Contains("system") || lower.Contains("desktop"))
+        {
+            data = "M 3.5,5 H 20.5 V 15.5 H 3.5 Z M 8.5,19.5 H 15.5 M 12,15.5 V 19.5";
+            strokeHex = "#9EC8E1"; fillHex = "#249EC8E1";
+        }
+        else if (lower.Contains("setting") || lower.Contains("manage") || lower.Contains("apply"))
+        {
+            data = "M 12,8.5 A 3.5,3.5 0 1 0 12,15.5 A 3.5,3.5 0 1 0 12,8.5 M 12,3 V 5.5 M 12,18.5 V 21 M 3,12 H 5.5 M 18.5,12 H 21 M 5.6,5.6 L 7.4,7.4 M 16.6,16.6 L 18.4,18.4 M 18.4,5.6 L 16.6,7.4 M 7.4,16.6 L 5.6,18.4";
+            strokeHex = "#88DDC1"; fillHex = "#00000000";
+        }
+        else
+        {
+            data = "M 12,4 A 8,8 0 1 0 12,20 A 8,8 0 1 0 12,4 M 9.5,12 L 11.2,13.7 L 14.8,10.1";
+            strokeHex = "#9EC8E1"; fillHex = "#209EC8E1";
+        }
+
+        var path = new System.Windows.Shapes.Path
+        {
+            Data = Geometry.Parse(data),
+            Stroke = (System.Windows.Media.Brush)new BrushConverter().ConvertFromString(strokeHex)!,
+            Fill = fillHex == "#00000000" ? System.Windows.Media.Brushes.Transparent : (System.Windows.Media.Brush)new BrushConverter().ConvertFromString(fillHex)!,
+            StrokeThickness = 1.9,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            StrokeLineJoin = PenLineJoin.Round
+        };
+        var canvas = new Canvas { Width = 24, Height = 24 };
+        canvas.Children.Add(path);
+        return new System.Windows.Controls.Viewbox
+        {
+            Width = size,
+            Height = size,
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = canvas
+        };
+    }
+
     private void AddAction(Panel panel, string label, Action action)
     {
+        var content = new StackPanel { Orientation = Orientation.Horizontal };
+        var icon = MakeEmberToolIcon(label, 13);
+        icon.Margin = new Thickness(0, 0, 6, 0);
+        content.Children.Add(icon);
+        content.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center });
+
         var button = new System.Windows.Controls.Button
         {
-            Content = label, Padding = new Thickness(12, 7, 12, 7), Margin = new Thickness(0, 0, 7, 7),
+            Content = content, Padding = new Thickness(12, 7, 12, 7), Margin = new Thickness(0, 0, 7, 7),
             Style = (Style)FindResource("ActionButtonStyle")
         };
         button.Click += (_, _) =>
@@ -530,6 +664,16 @@ public partial class MainWindow
         panel.Children.Add(button);
     }
 
+    private static StackPanel MakeEmberButtonContent(string label, string? iconHint = null, double size = 13)
+    {
+        var sp = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var icon = MakeEmberToolIcon(iconHint ?? label, size);
+        icon.Margin = new Thickness(0, 0, 6, 0);
+        sp.Children.Add(icon);
+        sp.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center });
+        return sp;
+    }
+
     private string? AskName()
     {
         var dialog = CreateDialog("Preset name", 420, 210);
@@ -537,7 +681,7 @@ public partial class MainWindow
         panel.Children.Add(new TextBlock { Text = "Enter a unique preset name:", Margin = new Thickness(0, 0, 0, 8), Foreground = (System.Windows.Media.Brush)FindResource("TextBrush") });
         var text = new System.Windows.Controls.TextBox { MaxLength = 100, Height = 32, Style = (Style)FindResource("SearchBoxStyle") };
         panel.Children.Add(text);
-        var save = new System.Windows.Controls.Button { Content = "Save", Style = (Style)FindResource("AccentButtonStyle"), Margin = new Thickness(0, 12, 0, 0), IsDefault = true, Padding = new Thickness(14, 6, 14, 6), HorizontalAlignment = System.Windows.HorizontalAlignment.Right };
+        var save = new System.Windows.Controls.Button { Content = MakeEmberButtonContent("Save"), Style = (Style)FindResource("AccentButtonStyle"), Margin = new Thickness(0, 12, 0, 0), IsDefault = true, Padding = new Thickness(14, 6, 14, 6), HorizontalAlignment = System.Windows.HorizontalAlignment.Right };
         save.Click += (_, _) => { dialog.DialogResult = true; };
         panel.Children.Add(save);
         SetDialogBody(dialog, new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
@@ -953,7 +1097,6 @@ public partial class MainWindow
             _initializing = true;
             try
             {
-                ThemeSelector.SelectedItem = ThemeManager.Instance.GetThemeNames().Contains(_settings.Theme) ? _settings.Theme : "Light";
                 PortableIcons.IsChecked = _settings.PortableMode;
                 PreviewBackgroundSelector.SelectedIndex = _settings.BackgroundPreview switch { "White" => 1, "Black" => 2, _ => 0 };
                 if (_settings.SelectedEmoji != null && _allEmojiItems.Any(x => x.Emoji == _settings.SelectedEmoji))
@@ -1252,13 +1395,13 @@ public partial class MainWindow
         {
             var dlg = CreateDialog("Auto-assign", 520, 250);
             var st = new StackPanel { Margin = new Thickness(20) };
-            st.Children.Add(new TextBlock { Text = "No matching emoji found for this folder.", FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = (System.Windows.Media.Brush)FindResource("TextBrush"), Margin = new Thickness(0, 0, 0, 10) });
+            st.Children.Add(new TextBlock { Text = "No matching emoji found for this folder.", FontSize = 18.75, FontWeight = FontWeights.SemiBold, Foreground = (System.Windows.Media.Brush)FindResource("TextBrush"), Margin = new Thickness(0, 0, 0, 10) });
             st.Children.Add(new System.Windows.Controls.TextBox { Text = _selectedFolders[0], IsReadOnly = true, Background = (System.Windows.Media.Brush)FindResource("InputBackgroundBrush"), Foreground = (System.Windows.Media.Brush)FindResource("SecondaryTextBrush"), Padding = new Thickness(10, 6, 10, 6), Margin = new Thickness(0, 0, 0, 10) });
-            st.Children.Add(new TextBlock { Text = "Choose an emoji manually or add a matching rule.", FontSize = 12, Foreground = (System.Windows.Media.Brush)FindResource("SecondaryTextBrush"), Margin = new Thickness(0, 0, 0, 16) });
+            st.Children.Add(new TextBlock { Text = "Choose an emoji manually or add a matching rule.", FontSize = 15, Foreground = (System.Windows.Media.Brush)FindResource("SecondaryTextBrush"), Margin = new Thickness(0, 0, 0, 16) });
             var btnRow = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, HorizontalAlignment = System.Windows.HorizontalAlignment.Right };
-            var btnClose = new System.Windows.Controls.Button { Content = "Close", MinWidth = 90, Padding = new Thickness(14, 6, 14, 6), Margin = new Thickness(0, 0, 8, 0) };
+            var btnClose = new System.Windows.Controls.Button { Content = MakeEmberButtonContent("Close", "delete"), MinWidth = 90, Padding = new Thickness(14, 6, 14, 6), Margin = new Thickness(0, 0, 8, 0) };
             btnClose.Click += (_, _) => dlg.Close();
-            var btnChoose = new System.Windows.Controls.Button { Content = "Choose emoji", MinWidth = 120, Padding = new Thickness(14, 6, 14, 6), Background = (System.Windows.Media.Brush)FindResource("AccentBrush"), Foreground = (System.Windows.Media.Brush)FindResource("AccentTextBrush") };
+            var btnChoose = new System.Windows.Controls.Button { Content = MakeEmberButtonContent("Choose emoji", "suggest"), MinWidth = 120, Padding = new Thickness(14, 6, 14, 6), Background = (System.Windows.Media.Brush)FindResource("AccentBrush"), Foreground = (System.Windows.Media.Brush)FindResource("AccentTextBrush") };
             btnChoose.Click += (_, _) => { dlg.Close(); toolsDialog?.Close(); CategoryTabs.SelectedItem = "All"; TxtSearch.Focus(); };
             btnRow.Children.Add(btnClose);
             btnRow.Children.Add(btnChoose);
@@ -1289,7 +1432,7 @@ public partial class MainWindow
 
         panel.Children.Add(new TextBlock { Text = "Background hex color:", Margin = new Thickness(0, 0, 0, 4) });
         var bgRow = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, 10) };
-        var bgPick = new System.Windows.Controls.Button { Content = "Pick...", Style = (Style)FindResource("ActionButtonStyle"), Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(8, 0, 0, 0) };
+        var bgPick = new System.Windows.Controls.Button { Content = MakeEmberButtonContent("Pick...", "preview", 12), Style = (Style)FindResource("ActionButtonStyle"), Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(8, 0, 0, 0) };
         DockPanel.SetDock(bgPick, Dock.Right);
         var bgBox = new System.Windows.Controls.TextBox { Text = _selectedMonogram?.BackgroundHex ?? "#5066D8", MaxLength = 9, Height = 32, Style = (Style)FindResource("SearchBoxStyle") };
         bgPick.Click += (_, _) => { string? p = PickHexColor(bgBox.Text.Trim()); if (p != null) bgBox.Text = p; };
@@ -1299,7 +1442,7 @@ public partial class MainWindow
 
         panel.Children.Add(new TextBlock { Text = "Text hex color:", Margin = new Thickness(0, 0, 0, 4) });
         var fgRow = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, 10) };
-        var fgPick = new System.Windows.Controls.Button { Content = "Pick...", Style = (Style)FindResource("ActionButtonStyle"), Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(8, 0, 0, 0) };
+        var fgPick = new System.Windows.Controls.Button { Content = MakeEmberButtonContent("Pick...", "preview", 12), Style = (Style)FindResource("ActionButtonStyle"), Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(8, 0, 0, 0) };
         DockPanel.SetDock(fgPick, Dock.Right);
         var fgBox = new System.Windows.Controls.TextBox { Text = _selectedMonogram?.ForegroundHex ?? "#FFFFFF", MaxLength = 9, Height = 32, Style = (Style)FindResource("SearchBoxStyle") };
         fgPick.Click += (_, _) => { string? p = PickHexColor(fgBox.Text.Trim()); if (p != null) fgBox.Text = p; };
@@ -1325,7 +1468,7 @@ public partial class MainWindow
         };
         panel.Children.Add(fontBox);
 
-        var applyBtn = new System.Windows.Controls.Button { Content = "Use monogram icon", Style = (Style)FindResource("AccentButtonStyle"), IsDefault = true, Padding = new Thickness(14, 7, 14, 7), HorizontalAlignment = System.Windows.HorizontalAlignment.Right };
+        var applyBtn = new System.Windows.Controls.Button { Content = MakeEmberButtonContent("Use monogram icon", "monogram"), Style = (Style)FindResource("AccentButtonStyle"), IsDefault = true, Padding = new Thickness(14, 7, 14, 7), HorizontalAlignment = System.Windows.HorizontalAlignment.Right };
         applyBtn.Click += (_, _) =>
         {
             try

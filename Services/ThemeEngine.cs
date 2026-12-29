@@ -463,6 +463,8 @@ namespace GrouvyaDesktop.Services
                 res["ThemeBorderBrush"] = BorderBrush;
                 res["ThemeTextBrush"] = TextBrush;
                 res["ThemeTextSecondaryBrush"] = TextSecondaryBrush;
+                res["ThemeAccentTextBrush"] = AccentTextBrush;
+                res["ThemeTextShadowEffect"] = CreateThemeTextShadowEffect();
                 res["ThemeContrastOnAccentBrush"] = ContrastOnAccentBrush;
                 res["HoverChipBrush"] = HoverChipBrush;
                 res["ChipBrush"] = ChipBrush;
@@ -520,8 +522,7 @@ namespace GrouvyaDesktop.Services
         {
             get
             {
-                if (IsSystemHighContrast) return SystemBrush(SystemColors.HighlightColor);
-                return SystemBrush(IsLightTheme ? Color.FromRgb(0x29, 0x5B, 0x99) : Color.FromRgb(0x89, 0xBB, 0xFC));
+                return EnsureThemeTextBrush(IsLightTheme ? Color.FromRgb(0x29, 0x5B, 0x99) : Color.FromRgb(0x89, 0xBB, 0xFC));
             }
         }
 
@@ -556,8 +557,7 @@ namespace GrouvyaDesktop.Services
         {
             get
             {
-                if (IsSystemHighContrast) return SystemBrush(SystemColors.HighlightColor);
-                return SystemBrush(IsLightTheme ? Color.FromRgb(0x31, 0x58, 0x8B) : Color.FromRgb(0x92, 0xC7, 0xE8));
+                return EnsureThemeTextBrush(IsLightTheme ? Color.FromRgb(0x31, 0x58, 0x8B) : Color.FromRgb(0x92, 0xC7, 0xE8));
             }
         }
 
@@ -565,8 +565,7 @@ namespace GrouvyaDesktop.Services
         {
             get
             {
-                if (IsSystemHighContrast) return SystemBrush(SystemColors.HighlightColor);
-                return SystemBrush(IsLightTheme ? Color.FromRgb(0x64, 0x48, 0x96) : Color.FromRgb(0xC3, 0xAF, 0xF6));
+                return EnsureThemeTextBrush(IsLightTheme ? Color.FromRgb(0x64, 0x48, 0x96) : Color.FromRgb(0xC3, 0xAF, 0xF6));
             }
         }
 
@@ -1203,7 +1202,9 @@ namespace GrouvyaDesktop.Services
                 if (IsClassicRetroMode) return IsClassicRetroDark ? Brushes.White : Brushes.Black;
                 var bg = GetEffectiveBackgroundColor();
                 var pref = ParseColor(GetPalette().Text);
-                var c = EnsureContrastColor(bg, pref, isSecondary: false);
+                var c = UseCustomColors
+                    ? EnsureContrastColor(bg, pref)
+                    : SubtractFromBackground(bg);
                 var b = new SolidColorBrush(c);
                 b.Freeze();
                 return b;
@@ -1217,8 +1218,18 @@ namespace GrouvyaDesktop.Services
                 if (IsSystemHighContrast) return SystemBrush(SystemColors.WindowTextColor);
                 var bg = GetEffectiveBackgroundColor();
                 var pref = ParseColor(GetPalette().TextSecondary);
-                var c = EnsureContrastColor(bg, pref, isSecondary: true);
-                var b = new SolidColorBrush(c);
+                if (UseCustomColors)
+                {
+                    var customBrush = new SolidColorBrush(EnsureContrastColor(bg, pref));
+                    customBrush.Freeze();
+                    return customBrush;
+                }
+                var sub = SubtractFromBackground(bg);
+                var muted = Color.FromRgb(
+                    (byte)Math.Clamp((int)Math.Round(sub.R * 0.78 + bg.R * 0.22), 0, 255),
+                    (byte)Math.Clamp((int)Math.Round(sub.G * 0.78 + bg.G * 0.22), 0, 255),
+                    (byte)Math.Clamp((int)Math.Round(sub.B * 0.78 + bg.B * 0.22), 0, 255));
+                var b = new SolidColorBrush(EnsureContrastColor(bg, muted));
                 b.Freeze();
                 return b;
             }
@@ -1270,17 +1281,71 @@ namespace GrouvyaDesktop.Services
             return (l1 + 0.05) / (l2 + 0.05);
         }
 
-        private static Color EnsureContrastColor(Color bg, Color preferred, bool isSecondary)
+        /// <summary>Computes a background-aware text color by subtracting the background RGB
+        /// from 255 (complementary color). On mid-tone gray backgrounds where the pure complement
+        /// lacks contrast, pushes it toward white or black until WCAG AA (4.5:1) is reached.</summary>
+        public static Color SubtractFromBackground(Color bg, double minContrast = 4.5)
         {
-            bool bgIsLight = RelativeLuminance(bg) > 0.34;
-            if (!isSecondary)
-                return bgIsLight ? Color.FromRgb(0, 0, 0) : Color.FromRgb(255, 255, 255);
+            Color sub = Color.FromRgb(
+                (byte)(255 - bg.R),
+                (byte)(255 - bg.G),
+                (byte)(255 - bg.B));
+            if (ContrastRatio(bg, sub) >= minContrast)
+                return sub;
 
-            bool prefIsLight = RelativeLuminance(preferred) > 0.45;
-            if (bgIsLight != prefIsLight && ContrastRatio(bg, preferred) >= 3.8)
+            Color black = Color.FromRgb(0, 0, 0);
+            Color white = Color.FromRgb(255, 255, 255);
+            Color pole = ContrastRatio(bg, white) >= ContrastRatio(bg, black) ? white : black;
+
+            for (int step = 1; step <= 10; step++)
+            {
+                double t = step / 10.0;
+                var candidate = Color.FromRgb(
+                    (byte)Math.Clamp((int)Math.Round(sub.R + (pole.R - sub.R) * t), 0, 255),
+                    (byte)Math.Clamp((int)Math.Round(sub.G + (pole.G - sub.G) * t), 0, 255),
+                    (byte)Math.Clamp((int)Math.Round(sub.B + (pole.B - sub.B) * t), 0, 255));
+                if (ContrastRatio(bg, candidate) >= minContrast)
+                    return candidate;
+            }
+            return pole;
+        }
+
+        private static Color EnsureContrastColor(Color bg, Color preferred)
+        {
+            if (ContrastRatio(bg, preferred) >= 4.5)
                 return preferred;
+            return SubtractFromBackground(bg, 4.5);
+        }
 
-            return bgIsLight ? Color.FromRgb(39, 39, 42) : Color.FromRgb(176, 182, 200);
+        private static SolidColorBrush EnsureThemeTextBrush(Color preferred)
+        {
+            if (IsSystemHighContrast) return SystemBrush(SystemColors.WindowTextColor);
+            var brush = new SolidColorBrush(EnsureContrastColor(GetEffectiveBackgroundColor(), preferred));
+            brush.Freeze();
+            return brush;
+        }
+
+        /// <summary>Readable accent color for text and small glyphs on themed surfaces.</summary>
+        public static SolidColorBrush AccentTextBrush => EnsureThemeTextBrush(ParseColor(AccentHex));
+
+        private static System.Windows.Media.Effects.DropShadowEffect CreateThemeTextShadowEffect()
+        {
+            // A small opposite-value edge keeps text distinct over the app's
+            // translucent cards and wallpaper. System High Contrast owns its
+            // own rendering and must not be decorated with a shadow.
+            var effect = new System.Windows.Media.Effects.DropShadowEffect
+            {
+                Color = IsSystemHighContrast
+                    ? Colors.Transparent
+                    : RelativeLuminance(GetEffectiveBackgroundColor()) > 0.179
+                        ? Colors.White
+                        : Colors.Black,
+                BlurRadius = IsSystemHighContrast ? 0 : 1.6,
+                ShadowDepth = IsSystemHighContrast ? 0 : 0.7,
+                Opacity = IsSystemHighContrast ? 0 : 0.48
+            };
+            effect.Freeze();
+            return effect;
         }
         public static SolidColorBrush BorderBrush => IsSystemHighContrast ? SystemBrush(SystemColors.WindowTextColor) : IsClassicRetroMode ? (IsClassicRetroDark ? BrushFromHex("#E4E4E7") : Brushes.Black) : BrushFromHex(GetPalette().Border, 0.75);
         public static SolidColorBrush AccentBrush => IsSystemHighContrast ? SystemBrush(SystemColors.HighlightColor) : IsClassicRetroMode ? BrushFromHex("#74B9DA") : BrushFromHex(AccentHex);
@@ -1397,9 +1462,9 @@ namespace GrouvyaDesktop.Services
         }
 
         #endregion
-        public static SolidColorBrush SuccessBrush => IsSystemHighContrast ? SystemBrush(SystemColors.WindowTextColor) : BrushFromHex(GetPalette().Success);
-        public static SolidColorBrush DangerBrush => IsSystemHighContrast ? SystemBrush(SystemColors.WindowTextColor) : BrushFromHex(GetPalette().Danger);
-        public static SolidColorBrush WarningBrush => IsSystemHighContrast ? SystemBrush(SystemColors.WindowTextColor) : BrushFromHex(GetPalette().Warning);
+        public static SolidColorBrush SuccessBrush => EnsureThemeTextBrush(ParseColor(GetPalette().Success));
+        public static SolidColorBrush DangerBrush => EnsureThemeTextBrush(ParseColor(GetPalette().Danger));
+        public static SolidColorBrush WarningBrush => EnsureThemeTextBrush(ParseColor(GetPalette().Warning));
 
         public static Brush AccentOrThemeGradientBrush
         {

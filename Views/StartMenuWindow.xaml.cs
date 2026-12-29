@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
@@ -330,7 +330,7 @@ namespace GrouvyaDesktop.Views
                 };
                 RenderOptions.SetBitmapScalingMode(placeImg, BitmapScalingMode.HighQuality);
                 sp.Children.Add(placeImg);
-                sp.Children.Add(new TextBlock { Text = label, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
+                sp.Children.Add(new TextBlock { Text = label, FontSize = 15, VerticalAlignment = VerticalAlignment.Center });
                 btn.Content = sp;
                 btn.Click += (_, _) => { open(); Hide(); };
                 _placeButtons.Add(btn);
@@ -391,7 +391,7 @@ namespace GrouvyaDesktop.Views
                 sp.Children.Add(new TextBlock
                 {
                     Text = captured.Name,
-                    FontSize = 12,
+                    FontSize = 15,
                     VerticalAlignment = VerticalAlignment.Center,
                     TextTrimming = TextTrimming.CharacterEllipsis,
                     MaxWidth = 128
@@ -608,12 +608,14 @@ namespace GrouvyaDesktop.Views
             else if (_spotlightAction.IsKillProcess && !string.IsNullOrWhiteSpace(_spotlightAction.TargetProcessName))
             {
                 var procs = System.Diagnostics.Process.GetProcesses();
+                int selfPid = Environment.ProcessId;
                 try
                 {
                     foreach (var p in procs)
                     {
                         try
                         {
+                            if (p.Id == selfPid || p.Id == 0) continue;
                             if (p.ProcessName.Contains(_spotlightAction.TargetProcessName, StringComparison.OrdinalIgnoreCase))
                                 p.Kill(entireProcessTree: true);
                         }
@@ -774,7 +776,7 @@ namespace GrouvyaDesktop.Views
                 var chip = new Button
                 {
                     Content = cat,
-                    FontSize = 11,
+                    FontSize = 13.75,
                     FontWeight = active ? FontWeights.Bold : FontWeights.SemiBold,
                     Padding = new Thickness(9, 5, 9, 5),
                     Margin = new Thickness(0, 0, 0, 3),
@@ -912,7 +914,7 @@ namespace GrouvyaDesktop.Views
             var text = new TextBlock
             {
                 Text = label,
-                FontSize = isNotice ? 12 : 12,
+                FontSize = isNotice ? 15 : 15,
                 FontWeight = isNotice ? FontWeights.Normal : FontWeights.Bold,
                 Foreground = isNotice ? ThemeEngine.TextSecondaryBrush : ThemeEngine.AccentBrush,
                 TextWrapping = TextWrapping.Wrap,
@@ -980,7 +982,7 @@ namespace GrouvyaDesktop.Views
             {
                 Text = app.Name,
                 Foreground = ThemeEngine.TextBrush,
-                FontSize = 12,
+                FontSize = 15,
                 FontWeight = FontWeights.Medium,
                 TextAlignment = TextAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
@@ -1001,7 +1003,7 @@ namespace GrouvyaDesktop.Views
                     Text = badgeText,
                     Foreground = ThemeEngine.AccentBrush,
                     TextTrimming = TextTrimming.CharacterEllipsis,
-                    FontSize = 9.5,
+                    FontSize = 11.875,
                     FontWeight = FontWeights.Bold,
                     HorizontalAlignment = HorizontalAlignment.Center,
                     MaxWidth = 148,

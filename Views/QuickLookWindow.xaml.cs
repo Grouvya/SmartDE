@@ -58,7 +58,13 @@ namespace GrouvyaDesktop.Views
                     var card = new Border { Background = ThemeEngine.BlendedBgBrush, BorderBrush = ThemeEngine.AccentBrush, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(ThemeEngine.IsClassicRetroMode ? 0 : 12), Padding = new Thickness(12) };
                     var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
                     var tb = new TextBox { Width = 200, Padding = new Thickness(7, 4, 7, 4), Background = ThemeEngine.SurfaceBrush, Foreground = ThemeEngine.TextBrush, CaretBrush = ThemeEngine.TextBrush, BorderBrush = ThemeEngine.BorderBrush, Margin = new Thickness(0, 0, 6, 0) };
-                    var findBtn = new Button { Content = "Find Next", Padding = new Thickness(10, 4, 10, 4), Background = ThemeEngine.AccentBrush, Foreground = ThemeEngine.ContrastOnAccentBrush, BorderThickness = new Thickness(0) };
+                    var findBtn = new Button { Padding = new Thickness(10, 4, 10, 4), Background = ThemeEngine.AccentBrush, Foreground = ThemeEngine.ContrastOnAccentBrush, BorderThickness = new Thickness(0) };
+                    {
+                        var fSp = new StackPanel { Orientation = Orientation.Horizontal };
+                        var fImg = EmptyStateCard.MakeIcon("fm-search.png", 12); fImg.Margin = new Thickness(0, 0, 5, 0);
+                        fSp.Children.Add(fImg); fSp.Children.Add(new TextBlock { Text = "Find Next", VerticalAlignment = VerticalAlignment.Center });
+                        findBtn.Content = fSp;
+                    }
                     void DoFind()
                     {
                         string q = tb.Text;
@@ -175,9 +181,21 @@ namespace GrouvyaDesktop.Views
             var pb = new PasswordBox { Padding = new Thickness(8, 5, 8, 5), Background = ThemeEngine.SurfaceBrush, Foreground = ThemeEngine.TextBrush, BorderBrush = ThemeEngine.BorderBrush, Margin = new Thickness(0, 0, 0, 10) };
             sp.Children.Add(pb);
             var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-            var cancelBtn = new Button { Content = "Cancel", Padding = new Thickness(12, 5, 12, 5), Margin = new Thickness(0, 0, 6, 0), Background = ThemeEngine.SurfaceBrush, Foreground = ThemeEngine.TextBrush, BorderBrush = ThemeEngine.BorderBrush };
+            var cancelBtn = new Button { Padding = new Thickness(12, 5, 12, 5), Margin = new Thickness(0, 0, 6, 0), Background = ThemeEngine.SurfaceBrush, Foreground = ThemeEngine.TextBrush, BorderBrush = ThemeEngine.BorderBrush };
+            {
+                var cSp = new StackPanel { Orientation = Orientation.Horizontal };
+                var cImg = EmptyStateCard.MakeIcon("fm-close.png", 11); cImg.Margin = new Thickness(0, 0, 5, 0);
+                cSp.Children.Add(cImg); cSp.Children.Add(new TextBlock { Text = "Cancel", VerticalAlignment = VerticalAlignment.Center });
+                cancelBtn.Content = cSp;
+            }
             cancelBtn.Click += (_, _) => dlg.Close();
-            var okBtn = new Button { Content = isEncrypted ? "Decrypt" : "Encrypt", Padding = new Thickness(14, 5, 14, 5), Background = ThemeEngine.AccentBrush, Foreground = ThemeEngine.ContrastOnAccentBrush, BorderThickness = new Thickness(0) };
+            var okBtn = new Button { Padding = new Thickness(14, 5, 14, 5), Background = ThemeEngine.AccentBrush, Foreground = ThemeEngine.ContrastOnAccentBrush, BorderThickness = new Thickness(0) };
+            {
+                var oSp = new StackPanel { Orientation = Orientation.Horizontal };
+                var oImg = EmptyStateCard.MakeIcon(isEncrypted ? "fm-unlock.png" : "fm-lock.png", 11); oImg.Margin = new Thickness(0, 0, 5, 0);
+                oSp.Children.Add(oImg); oSp.Children.Add(new TextBlock { Text = isEncrypted ? "Decrypt" : "Encrypt", VerticalAlignment = VerticalAlignment.Center });
+                okBtn.Content = oSp;
+            }
             async void SubmitCrypto()
             {
                 string pass = pb.Password;
@@ -248,7 +266,10 @@ namespace GrouvyaDesktop.Views
             }
             catch { }
 
-            string url = $"http://{localIp}:{port}/{Uri.EscapeDataString(fileName)}";
+            string shareToken = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
+            string escapedName = Uri.EscapeDataString(fileName);
+            string expectedPath = $"/{shareToken}/{escapedName}";
+            string url = $"http://{localIp}:{port}{expectedPath}";
             var qrImg = QrCodeHelper.GenerateQr(url, 220);
             var token = cts.Token;
 
@@ -264,12 +285,27 @@ namespace GrouvyaDesktop.Views
                             try
                             {
                                 using (client)
-                                using (var stream = client.GetStream())
                                 {
+                                    client.ReceiveTimeout = 5000;
+                                    client.SendTimeout = 30000;
+                                    using var stream = client.GetStream();
                                     byte[] buf = new byte[2048];
-                                    _ = await stream.ReadAsync(buf, 0, buf.Length, token);
+                                    int read = await stream.ReadAsync(buf, 0, buf.Length, token);
+                                    if (read <= 0) return;
+                                    string req = System.Text.Encoding.ASCII.GetString(buf, 0, read);
+                                    string firstLine = req.Split('\r', '\n')[0];
+                                    string[] parts = firstLine.Split(' ');
+                                    if (parts.Length < 2 || !parts[0].Equals("GET", StringComparison.Ordinal) ||
+                                        !System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
+                                            System.Text.Encoding.UTF8.GetBytes(parts[1]),
+                                            System.Text.Encoding.UTF8.GetBytes(expectedPath)))
+                                    {
+                                        byte[] deny = System.Text.Encoding.ASCII.GetBytes("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                                        await stream.WriteAsync(deny, 0, deny.Length, token);
+                                        return;
+                                    }
                                     var fi = new FileInfo(filePath);
-                                    string header = $"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {fi.Length}\r\nContent-Disposition: attachment; filename=\"{safeHeaderFileName}\"\r\nConnection: close\r\n\r\n";
+                                    string header = $"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nX-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\nContent-Length: {fi.Length}\r\nContent-Disposition: attachment; filename=\"{safeHeaderFileName}\"\r\nConnection: close\r\n\r\n";
                                     byte[] hBytes = System.Text.Encoding.UTF8.GetBytes(header);
                                     await stream.WriteAsync(hBytes, 0, hBytes.Length, token);
                                     using var fs = File.OpenRead(filePath);
@@ -320,7 +356,7 @@ namespace GrouvyaDesktop.Views
                     Child = new Image { Source = qrImg, Width = 200, Height = 200 }
                 });
             }
-            sp.Children.Add(new TextBlock { Text = url, FontSize = 10.5, Foreground = ThemeEngine.TextSecondaryBrush, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, MaxWidth = 260, Margin = new Thickness(0, 8, 0, 10) });
+            sp.Children.Add(new TextBlock { Text = url, FontSize = 13.125, Foreground = ThemeEngine.TextSecondaryBrush, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, MaxWidth = 260, Margin = new Thickness(0, 8, 0, 10) });
             var closeBtn = new Button
             {
                 Content = "Stop Sharing & Close",
@@ -399,7 +435,7 @@ namespace GrouvyaDesktop.Views
                         bool subDir = Directory.Exists(entry);
                         var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(2, 3, 2, 3) };
                         row.Children.Add(new Image { Source = IconHelper.GetIconForPath(entry, subDir), Width = 18, Height = 18, Margin = new Thickness(0, 0, 8, 0) });
-                        row.Children.Add(new TextBlock { Text = Path.GetFileName(entry), Foreground = ThemeEngine.TextBrush, FontSize = 12.5 });
+                        row.Children.Add(new TextBlock { Text = Path.GetFileName(entry), Foreground = ThemeEngine.TextBrush, FontSize = 15.625 });
                         FolderPreviewList.Children.Add(row);
                     }
                     TxtMetaFooter.Text = $"Folder  •  Showing {entries.Count} items  •  {path}";
@@ -455,7 +491,7 @@ namespace GrouvyaDesktop.Views
                         _mediaPlaying = true;
                         IconMediaToggle.Source = EmptyStateCard.GetIcon("fm-pause.png");
                         TxtMediaToggle.Text = "Pause";
-                        IconMediaMute.Source = new BitmapImage(new Uri("pack://application:,,,/Assets/FileManager/fm-volume.png"));
+                        IconMediaMute.Source = EmptyStateCard.GetIcon("fm-volume.png");
                         TxtMediaMute.Text = "Mute";
                         footerBase = $"Media ({ext})  •  {sizeStr}";
                         TxtMetaFooter.Text = $"{footerBase}  •  SHA256: {shaPlaceholder}";
@@ -564,7 +600,7 @@ namespace GrouvyaDesktop.Views
         private void BtnMediaMute_Click(object sender, RoutedEventArgs e)
         {
             MediaPreview.IsMuted = !MediaPreview.IsMuted;
-            IconMediaMute.Source = new BitmapImage(new Uri(MediaPreview.IsMuted ? "pack://application:,,,/Assets/FileManager/fm-mute.png" : "pack://application:,,,/Assets/FileManager/fm-volume.png"));
+            IconMediaMute.Source = EmptyStateCard.GetIcon(MediaPreview.IsMuted ? "fm-mute.png" : "fm-volume.png");
             TxtMediaMute.Text = MediaPreview.IsMuted ? "Unmute" : "Mute";
         }
 

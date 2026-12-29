@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
@@ -14,17 +17,50 @@ namespace GrouvyaDesktop.Services
     public static class ColorfulIconHelper
     {
         private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, ImageSource> Cache = new(StringComparer.OrdinalIgnoreCase);
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, ImageSource> PackColorCache = new(StringComparer.OrdinalIgnoreCase);
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, ImageSource> PackMonoCache = new(StringComparer.OrdinalIgnoreCase);
+        private static readonly ConditionalWeakTable<ImageSource, ImageSource> MonoToColorMap = new();
+        private static readonly ConditionalWeakTable<ImageSource, object> KnownIconSources = new();
+        private static readonly object IconMarker = new();
+        private static bool _windowHandlerRegistered;
 
         static ColorfulIconHelper()
         {
             ThemeEngine.ThemeChanged += () => Cache.Clear();
+            EnsureWindowLoadedHandler();
+        }
+
+        private static void EnsureWindowLoadedHandler()
+        {
+            if (_windowHandlerRegistered) return;
+            _windowHandlerRegistered = true;
+            try
+            {
+                EventManager.RegisterClassHandler(
+                    typeof(Window),
+                    FrameworkElement.LoadedEvent,
+                    new RoutedEventHandler((sender, _) =>
+                    {
+                        if (IsMonochrome && sender is DependencyObject d)
+                            ApplyMonochromeModeToVisualTree(d);
+                    }));
+                EventManager.RegisterClassHandler(
+                    typeof(ContextMenu),
+                    ContextMenu.OpenedEvent,
+                    new RoutedEventHandler((sender, _) =>
+                    {
+                        if (IsMonochrome && sender is DependencyObject d)
+                            ApplyMonochromeModeToVisualTree(d);
+                    }));
+            }
+            catch { }
         }
 
         public static bool IsMonochrome => ConfigService.Current.UseMonochromeIcons;
 
         public static void ClearCache() => Cache.Clear();
 
-        private static ImageSource ToMonochromeIfNeeded(BitmapSource src)
+        public static ImageSource ToMonochromeIfNeeded(BitmapSource src)
         {
             if (!IsMonochrome) return src;
             try
@@ -50,11 +86,255 @@ namespace GrouvyaDesktop.Services
                 var wb = new WriteableBitmap(w, h, bgra.DpiX > 0 ? bgra.DpiX : 96, bgra.DpiY > 0 ? bgra.DpiY : 96, PixelFormats.Bgra32, null);
                 wb.WritePixels(new Int32Rect(0, 0, w, h), pixels, stride, 0);
                 wb.Freeze();
+                MonoToColorMap.AddOrUpdate(wb, src);
                 return wb;
             }
             catch
             {
                 return src;
+            }
+        }
+
+        /// <summary>Marks a dynamically extracted shell/app icon so Monochrome Icon Mode can
+        /// live-toggle it later without affecting wallpapers, photos, or preview thumbnails.
+        /// Converts immediately when Monochrome Icon Mode is already active.</summary>
+        public static ImageSource ToMonochromeOrTrack(BitmapSource src)
+        {
+            KnownIconSources.AddOrUpdate(src, IconMarker);
+            if (!IsMonochrome) return src;
+            var mono = ToMonochromeIfNeeded(src);
+            KnownIconSources.AddOrUpdate(mono, IconMarker);
+            return mono;
+        }
+
+        /// <summary>Loads an embedded pack:// icon URI and converts it to monochrome when
+        /// Monochrome Icon Mode is enabled. Both color and monochrome versions are cached.</summary>
+        public static ImageSource GetPackIcon(string packUri)
+        {
+            if (!PackColorCache.TryGetValue(packUri, out var colorSrc))
+            {
+                try
+                {
+                    var bi = new BitmapImage(new Uri(packUri));
+                    bi.Freeze();
+                    colorSrc = bi;
+                    PackColorCache[packUri] = colorSrc;
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine($"GetPackIcon failed for '{packUri}': {ex.Message}");
+                    return GetIcon("warning");
+                }
+            }
+            if (!IsMonochrome) return colorSrc;
+
+            if (PackMonoCache.TryGetValue(packUri, out var monoSrc))
+                return monoSrc;
+
+            if (colorSrc is BitmapSource bs)
+            {
+                monoSrc = ToMonochromeIfNeeded(bs);
+                PackMonoCache[packUri] = monoSrc;
+                return monoSrc;
+            }
+            return colorSrc;
+        }
+
+        private static bool IsConvertibleAssetUriString(string? s)
+        {
+            if (string.IsNullOrEmpty(s)) return false;
+            if (s.IndexOf("about-author.png", StringComparison.OrdinalIgnoreCase) >= 0) return false;
+            if (s.IndexOf("/Assets/FileManager/", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+            if (Uri.TryCreate(s, UriKind.Absolute, out var uri)
+                && uri.Scheme.Equals("pack", StringComparison.OrdinalIgnoreCase)
+                && s.IndexOf("/Assets/", StringComparison.OrdinalIgnoreCase) >= 0)
+                return true;
+            return false;
+        }
+
+        private static string? TryGetSourceUriString(ImageSource src)
+        {
+            if (src is BitmapImage bi)
+                return bi.UriSource?.OriginalString;
+            if (src is BitmapFrame bf)
+            {
+                string s = bf.ToString();
+                if (!string.IsNullOrEmpty(s) && s.IndexOf("/Assets/", StringComparison.OrdinalIgnoreCase) >= 0)
+                    return s;
+            }
+            return null;
+        }
+
+        /// <summary>Updates all open windows to reflect the current Monochrome Icon Mode setting,
+        /// converting static XAML pack:// asset icons and tracked shell/app icons to grayscale
+        /// or restoring their original color.</summary>
+        public static void RefreshAllOpenWindowsMonochrome()
+        {
+            var app = Application.Current;
+            if (app == null) return;
+            app.Dispatcher.Invoke(() =>
+            {
+                foreach (Window win in app.Windows)
+                {
+                    try { ApplyMonochromeModeToVisualTree(win); } catch { }
+                }
+            });
+        }
+
+        /// <summary>Walks a visual tree (including Popups, ContextMenus, and MenuItem icons) and
+        /// applies or reverts monochrome conversion on all Smart DE asset and shell/app icon Images.</summary>
+        public static void ApplyMonochromeModeToVisualTree(DependencyObject? root)
+        {
+            if (root == null) return;
+            bool mono = IsMonochrome;
+            var visited = new HashSet<object>(ReferenceEqualityComparer.Instance);
+            var stack = new Stack<DependencyObject>();
+            stack.Push(root);
+
+            while (stack.Count > 0)
+            {
+                var node = stack.Pop();
+                if (!visited.Add(node)) continue;
+
+                if (node is Image img && img.Source != null)
+                {
+                    if (mono)
+                    {
+                        string? rawUri = TryGetSourceUriString(img.Source);
+                        if (rawUri != null && IsConvertibleAssetUriString(rawUri))
+                        {
+                            string uri = Uri.TryCreate(rawUri, UriKind.Absolute, out var parsed)
+                                ? parsed.AbsoluteUri
+                                : $"pack://application:,,,{rawUri}";
+                            if (!PackColorCache.ContainsKey(uri))
+                                PackColorCache[uri] = img.Source;
+                            if (!PackMonoCache.TryGetValue(uri, out var monoSrc))
+                            {
+                                if (img.Source is BitmapSource bs)
+                                {
+                                    monoSrc = ToMonochromeIfNeeded(bs);
+                                    PackMonoCache[uri] = monoSrc;
+                                }
+                                else
+                                {
+                                    monoSrc = img.Source;
+                                }
+                            }
+                            if (!ReferenceEquals(img.Source, monoSrc))
+                                img.Source = monoSrc;
+                        }
+                        else if (KnownIconSources.TryGetValue(img.Source, out _) && !MonoToColorMap.TryGetValue(img.Source, out _) && img.Source is BitmapSource trackedBs)
+                        {
+                            var monoSrc = ToMonochromeIfNeeded(trackedBs);
+                            KnownIconSources.AddOrUpdate(monoSrc, IconMarker);
+                            if (!ReferenceEquals(img.Source, monoSrc))
+                                img.Source = monoSrc;
+                        }
+                    }
+                    else
+                    {
+                        if (MonoToColorMap.TryGetValue(img.Source, out var origColor) && !ReferenceEquals(img.Source, origColor))
+                            img.Source = origColor;
+                    }
+                }
+
+                if (node is FrameworkElement fe)
+                {
+                    if (fe.ContextMenu != null)
+                        stack.Push(fe.ContextMenu);
+                    if (fe.ToolTip is DependencyObject ttObj)
+                        stack.Push(ttObj);
+                }
+
+                if (node is Window win && win.Icon != null)
+                {
+                    if (mono)
+                    {
+                        string? rawUri = TryGetSourceUriString(win.Icon);
+                        if ((rawUri != null && IsConvertibleAssetUriString(rawUri))
+                            || (KnownIconSources.TryGetValue(win.Icon, out _) && !MonoToColorMap.TryGetValue(win.Icon, out _)))
+                        {
+                            if (win.Icon is BitmapSource winBs)
+                            {
+                                var monoIcon = ToMonochromeIfNeeded(winBs);
+                                KnownIconSources.AddOrUpdate(monoIcon, IconMarker);
+                                if (!ReferenceEquals(win.Icon, monoIcon))
+                                    win.Icon = monoIcon;
+                            }
+                        }
+                    }
+                    else if (MonoToColorMap.TryGetValue(win.Icon, out var origWinIcon) && !ReferenceEquals(win.Icon, origWinIcon))
+                    {
+                        win.Icon = origWinIcon;
+                    }
+                }
+
+                if (node is Popup popup && popup.Child != null)
+                    stack.Push(popup.Child);
+
+                if (node is TabControl tc)
+                {
+                    foreach (var item in tc.Items)
+                    {
+                        if (item is DependencyObject tabObj)
+                            stack.Push(tabObj);
+                    }
+                }
+
+                if (node is HeaderedContentControl hcc)
+                {
+                    if (hcc.Header is DependencyObject hdrObj)
+                        stack.Push(hdrObj);
+                    if (hcc.Content is DependencyObject hccContentObj)
+                        stack.Push(hccContentObj);
+                }
+                else if (node is ContentControl cc && cc.Content is DependencyObject contentObj)
+                {
+                    stack.Push(contentObj);
+                }
+
+                if (node is Decorator dec && dec.Child != null)
+                    stack.Push(dec.Child);
+
+                if (node is Panel panel)
+                {
+                    foreach (UIElement childEl in panel.Children)
+                    {
+                        if (childEl != null) stack.Push(childEl);
+                    }
+                }
+
+                if (node is MenuItem mi)
+                {
+                    if (mi.Icon is DependencyObject iconObj)
+                        stack.Push(iconObj);
+                    foreach (var item in mi.Items)
+                    {
+                        if (item is DependencyObject childObj)
+                            stack.Push(childObj);
+                    }
+                }
+
+                if (node is ContextMenu cm)
+                {
+                    foreach (var item in cm.Items)
+                    {
+                        if (item is DependencyObject childObj)
+                            stack.Push(childObj);
+                    }
+                }
+
+                int count = 0;
+                try { count = VisualTreeHelper.GetChildrenCount(node); } catch { }
+                for (int i = 0; i < count; i++)
+                {
+                    try
+                    {
+                        var child = VisualTreeHelper.GetChild(node, i);
+                        if (child != null) stack.Push(child);
+                    }
+                    catch { }
+                }
             }
         }
 
@@ -120,7 +400,7 @@ namespace GrouvyaDesktop.Services
                     bi.StreamSource = stream;
                     bi.EndInit();
                     bi.Freeze();
-                    var res = ToMonochromeIfNeeded(bi);
+                    var res = ToMonochromeOrTrack(bi);
                     Cache[key] = res;
                     return res;
                 }
@@ -138,7 +418,7 @@ namespace GrouvyaDesktop.Services
                     bi.UriSource = new Uri(pngPath, UriKind.Absolute);
                     bi.EndInit();
                     bi.Freeze();
-                    var res = ToMonochromeIfNeeded(bi);
+                    var res = ToMonochromeOrTrack(bi);
                     Cache[key] = res;
                     return res;
                 }
@@ -164,7 +444,7 @@ namespace GrouvyaDesktop.Services
                     bi.StreamSource = stream;
                     bi.EndInit();
                     bi.Freeze();
-                    var res = ToMonochromeIfNeeded(bi);
+                    var res = ToMonochromeOrTrack(bi);
                     Cache[key] = res;
                     return res;
                 }
@@ -190,7 +470,7 @@ namespace GrouvyaDesktop.Services
                     bi.StreamSource = stream;
                     bi.EndInit();
                     bi.Freeze();
-                    var res = ToMonochromeIfNeeded(bi);
+                    var res = ToMonochromeOrTrack(bi);
                     Cache[key] = res;
                     return res;
                 }
@@ -217,7 +497,7 @@ namespace GrouvyaDesktop.Services
                     bi.StreamSource = stream;
                     bi.EndInit();
                     bi.Freeze();
-                    var res = ToMonochromeIfNeeded(bi);
+                    var res = ToMonochromeOrTrack(bi);
                     Cache[key] = res;
                     return res;
                 }
@@ -244,7 +524,7 @@ namespace GrouvyaDesktop.Services
                     bi.StreamSource = stream;
                     bi.EndInit();
                     bi.Freeze();
-                    var res = ToMonochromeIfNeeded(bi);
+                    var res = ToMonochromeOrTrack(bi);
                     Cache[key] = res;
                     return res;
                 }
@@ -271,7 +551,7 @@ namespace GrouvyaDesktop.Services
                     bi.StreamSource = stream;
                     bi.EndInit();
                     bi.Freeze();
-                    var res = ToMonochromeIfNeeded(bi);
+                    var res = ToMonochromeOrTrack(bi);
                     Cache[key] = res;
                     return res;
                 }
@@ -289,7 +569,7 @@ namespace GrouvyaDesktop.Services
             try
             {
                 var bmp = EmojiFolderIconService.RenderEmojiIcon("😀", 64);
-                var res = ToMonochromeIfNeeded(bmp);
+                var res = ToMonochromeOrTrack(bmp);
                 Cache[key] = res;
                 return res;
             }

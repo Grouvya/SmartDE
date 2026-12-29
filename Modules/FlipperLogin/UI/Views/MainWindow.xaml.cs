@@ -641,7 +641,7 @@ public partial class MainWindow : Window
             {
                 Text = "No Flipper Zero keys registered yet. Plug in your Flipper Zero, open Apps → USB → U2F, and click Register Flipper.",
                 Margin = new Thickness(16, 16, 16, 16),
-                FontSize = 12.5,
+                FontSize = 15.625,
                 TextWrapping = TextWrapping.Wrap
             };
             empty.SetResourceReference(ForegroundProperty, "TextSecondaryBrush");
@@ -667,7 +667,7 @@ public partial class MainWindow : Window
             var icon = new TextBlock
             {
                 Text = "🔑",
-                FontSize = 16,
+                FontSize = 20,
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 0, 12, 0)
             };
@@ -675,12 +675,12 @@ public partial class MainWindow : Window
             grid.Children.Add(icon);
 
             var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
-            info.Children.Add(new TextBlock { Text = key.Label, FontSize = 13.5, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
+            info.Children.Add(new TextBlock { Text = key.Label, FontSize = 16.875, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
             string lastUsed = string.IsNullOrWhiteSpace(key.LastUsedAt) ? "Never" : key.LastUsedAt;
             var sub = new TextBlock
             {
                 Text = $"Account: {key.Username} · Uses: {key.Counter} · Last used: {lastUsed}",
-                FontSize = 12,
+                FontSize = 15,
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 2, 0, 0)
             };
@@ -694,7 +694,7 @@ public partial class MainWindow : Window
             var renameBtn = new System.Windows.Controls.Button
             {
                 Content = "✎",
-                FontSize = 14,
+                FontSize = 17.5,
                 ToolTip = "Rename this Flipper key",
                 Margin = new Thickness(0, 0, 6, 0),
                 Tag = key
@@ -707,7 +707,7 @@ public partial class MainWindow : Window
             var removeBtn = new System.Windows.Controls.Button
             {
                 Content = "🗑",
-                FontSize = 14,
+                FontSize = 17.5,
                 ToolTip = "Remove this Flipper key",
                 Tag = key
             };
@@ -757,7 +757,7 @@ public partial class MainWindow : Window
         {
             var hostResult = ThemedMessageDialog.Show(
                 this,
-                $"Administrator privileges are required to {actionName}. Restart Smart DE as Administrator now?",
+                $"Administrator privileges are required to {actionName}. Open a separate administrator window for Flipper Login and retry the action there?",
                 "Administrator Required", MessageBoxButton.YesNo, MessageBoxImage.Information);
             if (hostResult == MessageBoxResult.Yes)
                 HostAdminRestartRequested?.Invoke();
@@ -1557,17 +1557,17 @@ public partial class MainWindow : Window
         hdr.SetResourceReference(Border.BackgroundProperty, "HeaderBgBrush");
         hdr.SetResourceReference(Border.BorderBrushProperty, "DividerBrush");
         hdr.MouseLeftButtonDown += (_, ev) => { if (ev.ButtonState == System.Windows.Input.MouseButtonState.Pressed) try { dlg.DragMove(); } catch { } };
-        var hdrTitle = new TextBlock { Text = title, FontSize = 14, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+        var hdrTitle = new TextBlock { Text = title, FontSize = 17.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
         hdrTitle.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
         hdr.Child = hdrTitle;
         Grid.SetRow(hdr, 0);
         shell.Children.Add(hdr);
 
         var root = new StackPanel { Margin = new Thickness(18) };
-        var promptTb = new TextBlock { Text = prompt, Margin = new Thickness(0, 0, 0, 8), FontSize = 13, TextWrapping = TextWrapping.Wrap };
+        var promptTb = new TextBlock { Text = prompt, Margin = new Thickness(0, 0, 0, 8), FontSize = 16.25, TextWrapping = TextWrapping.Wrap };
         promptTb.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
         root.Children.Add(promptTb);
-        var tb = new System.Windows.Controls.TextBox { Text = initialValue, Padding = new Thickness(8, 6, 8, 6), FontSize = 13 };
+        var tb = new System.Windows.Controls.TextBox { Text = initialValue, Padding = new Thickness(8, 6, 8, 6), FontSize = 16.25 };
         tb.SetResourceReference(System.Windows.Controls.TextBox.BackgroundProperty, "InputBgBrush");
         tb.SetResourceReference(System.Windows.Controls.TextBox.ForegroundProperty, "TextPrimaryBrush");
         tb.SetResourceReference(System.Windows.Controls.TextBox.CaretBrushProperty, "TextPrimaryBrush");

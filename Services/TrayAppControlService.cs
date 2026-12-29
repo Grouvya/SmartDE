@@ -186,8 +186,9 @@ namespace GrouvyaDesktop.Services
             try
             {
                 if (!process.ProcessName.Equals(item.ProcessName, StringComparison.OrdinalIgnoreCase)) return false;
-                if (process.StartTime.ToUniversalTime().Ticks != item.ProcessStartTimeUtcTicks) return false;
-                string? executable = process.MainModule?.FileName;
+                var (executable, startTicks) = TrayIconService.QueryProcessPathAndStartTime(process);
+                if (startTicks <= 0) startTicks = 1;
+                if (startTicks != item.ProcessStartTimeUtcTicks) return false;
                 return !string.IsNullOrWhiteSpace(executable) &&
                        Path.GetFullPath(executable).Equals(Path.GetFullPath(item.ExecutablePath), StringComparison.OrdinalIgnoreCase);
             }
@@ -219,15 +220,7 @@ namespace GrouvyaDesktop.Services
 
         private static void Log(TrayAppItem item, string message)
         {
-            try
-            {
-                string dir = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GrouvyaDesktop");
-                Directory.CreateDirectory(dir);
-                File.AppendAllText(Path.Combine(dir, "app.log"),
-                    $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] TrayControl: '{item.Name}' (pid {item.ProcessId}) — {message}{Environment.NewLine}");
-            }
-            catch { }
+            AppLog.Write($"TrayControl: '{item.Name}' (pid {item.ProcessId}) — {message}");
         }
     }
 }

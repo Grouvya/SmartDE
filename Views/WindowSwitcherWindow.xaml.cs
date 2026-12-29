@@ -126,7 +126,7 @@ namespace GrouvyaDesktop.Views
                 {
                     Text = w.Title,
                     Foreground = ThemeEngine.TextBrush,
-                    FontSize = 11.5,
+                    FontSize = 14.375,
                     FontWeight = FontWeights.SemiBold,
                     TextTrimming = TextTrimming.CharacterEllipsis,
                     VerticalAlignment = VerticalAlignment.Center
@@ -204,7 +204,7 @@ namespace GrouvyaDesktop.Views
                 {
                     Text = "No open windows.",
                     Foreground = ThemeEngine.TextSecondaryBrush,
-                    FontSize = 14,
+                    FontSize = 17.5,
                     Margin = new Thickness(20)
                 });
             }

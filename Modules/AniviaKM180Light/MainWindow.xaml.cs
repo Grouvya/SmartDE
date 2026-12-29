@@ -245,7 +245,9 @@ public partial class MainWindow : Window
     {
         bool maximized = WindowState == WindowState.Maximized;
         if (TxtMaximizeIcon != null)
-            TxtMaximizeIcon.Text = maximized ? "\uE923" : "\uE922";
+            TxtMaximizeIcon.Data = System.Windows.Media.Geometry.Parse(maximized
+                ? "M 2,4.5 H 8.5 V 11 H 2 Z M 4,4.5 V 2.5 H 10.5 V 9 H 8.5"
+                : "M 2,2 H 10 V 10 H 2 Z");
 
         if (_hostTheme != null)
         {
@@ -485,9 +487,9 @@ public partial class MainWindow : Window
         // Ember #357/#359: show async scan progress card while enumerating keyboards.
         DevicesPanel.Children.Clear();
         var scanStack = new StackPanel { HorizontalAlignment = System.Windows.HorizontalAlignment.Center, Margin = new Thickness(16, 18, 16, 18) };
-        var scanTitle = new TextBlock { Text = showToast ? "Refreshing connected keyboards" : "Checking keyboards", FontSize = 14.5, FontWeight = FontWeights.SemiBold, HorizontalAlignment = System.Windows.HorizontalAlignment.Center };
+        var scanTitle = new TextBlock { Text = showToast ? "Refreshing connected keyboards" : "Checking keyboards", FontSize = 18.125, FontWeight = FontWeights.SemiBold, HorizontalAlignment = System.Windows.HorizontalAlignment.Center };
         scanTitle.SetResourceReference(TextBlock.ForegroundProperty, "PrimaryTextBrush");
-        var scanSub = new TextBlock { Text = "Reading the available keyboards…", FontSize = 12, HorizontalAlignment = System.Windows.HorizontalAlignment.Center, Margin = new Thickness(0, 4, 0, 10) };
+        var scanSub = new TextBlock { Text = "Reading the available keyboards…", FontSize = 15, HorizontalAlignment = System.Windows.HorizontalAlignment.Center, Margin = new Thickness(0, 4, 0, 10) };
         scanSub.SetResourceReference(TextBlock.ForegroundProperty, "SecondaryTextBrush");
         var scanBar = new System.Windows.Controls.ProgressBar { Width = 220, Height = 5, IsIndeterminate = true, BorderThickness = new Thickness(0) };
         scanBar.SetResourceReference(System.Windows.Controls.ProgressBar.ForegroundProperty, "AccentBrush");
@@ -511,9 +513,9 @@ public partial class MainWindow : Window
         if (_devices.Count == 0)
         {
             var emptyStack = new StackPanel { HorizontalAlignment = System.Windows.HorizontalAlignment.Center, Margin = new Thickness(16, 18, 16, 18) };
-            var emptyTitle = new TextBlock { Text = "Keyboard disconnected", FontSize = 15, FontWeight = FontWeights.SemiBold, HorizontalAlignment = System.Windows.HorizontalAlignment.Center };
+            var emptyTitle = new TextBlock { Text = "Keyboard disconnected", FontSize = 18.75, FontWeight = FontWeights.SemiBold, HorizontalAlignment = System.Windows.HorizontalAlignment.Center };
             emptyTitle.SetResourceReference(TextBlock.ForegroundProperty, "PrimaryTextBrush");
-            var emptySub = new TextBlock { Text = "Connect your KM180, then refresh the list.", FontSize = 12.5, HorizontalAlignment = System.Windows.HorizontalAlignment.Center, Margin = new Thickness(0, 4, 0, 12) };
+            var emptySub = new TextBlock { Text = "Connect your KM180, then refresh the list.", FontSize = 15.625, HorizontalAlignment = System.Windows.HorizontalAlignment.Center, Margin = new Thickness(0, 4, 0, 12) };
             emptySub.SetResourceReference(TextBlock.ForegroundProperty, "SecondaryTextBrush");
             var refreshKbBtn = new System.Windows.Controls.Button { Content = "Refresh keyboards", Padding = new Thickness(16, 7, 16, 7), HorizontalAlignment = System.Windows.HorizontalAlignment.Center, Cursor = System.Windows.Input.Cursors.Hand };
             refreshKbBtn.SetResourceReference(System.Windows.Controls.Button.BackgroundProperty, "AccentBrush");
@@ -545,7 +547,7 @@ public partial class MainWindow : Window
                 var titleTb = new TextBlock
                 {
                     Text = dev.DisplayName,
-                    FontSize = 13.5,
+                    FontSize = 16.875,
                     FontWeight = FontWeights.SemiBold,
                     TextWrapping = TextWrapping.Wrap
                 };
@@ -555,7 +557,7 @@ public partial class MainWindow : Window
                 var subTb = new TextBlock
                 {
                     Text = $"USB {dev.UsbId}  •  {dev.Transport}",
-                    FontSize = 11.5,
+                    FontSize = 14.375,
                     TextWrapping = TextWrapping.Wrap,
                     Margin = new Thickness(0, 2, 0, 0)
                 };
@@ -576,7 +578,7 @@ public partial class MainWindow : Window
                 var badgeTb = new TextBlock
                 {
                     Text = isOn ? "ON" : "OFF",
-                    FontSize = 11,
+                    FontSize = 13.75,
                     FontWeight = FontWeights.Bold
                 };
                 badgeTb.SetResourceReference(TextBlock.ForegroundProperty, isOn ? "SuccessTextBrush" : "SecondaryTextBrush");
@@ -655,7 +657,7 @@ public partial class MainWindow : Window
                     ShadowDepth = 0,
                     Opacity = 0.45
                 };
-            PowerIcon.Foreground = _hostTheme?.AccentTextBrush ?? new SolidColorBrush(Color.FromRgb(0x10, 0x12, 0x14));
+            PowerIcon.Stroke = _hostTheme?.AccentTextBrush ?? new SolidColorBrush(Color.FromRgb(0x10, 0x12, 0x14));
 
             StatusTitle.Text = "Backlight is ON";
             StatusSubtitle.Text = _devices.Count > 0
@@ -671,7 +673,7 @@ public partial class MainWindow : Window
             PowerButton.SetResourceReference(System.Windows.Controls.Control.BackgroundProperty, "MutedSurfaceBrush");
             PowerButton.SetResourceReference(System.Windows.Controls.Control.BorderBrushProperty, "CardBorderBrush");
             PowerButton.Effect = null;
-            PowerIcon.SetResourceReference(TextBlock.ForegroundProperty, "PrimaryTextBrush");
+            PowerIcon.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "PrimaryTextBrush");
 
             StatusTitle.Text = "Backlight is OFF";
             StatusSubtitle.Text = "Click the power button or Turn Light On";
@@ -939,7 +941,7 @@ public partial class MainWindow : Window
         hdr.SetResourceReference(Border.BackgroundProperty, "HeaderBgBrush");
         hdr.SetResourceReference(Border.BorderBrushProperty, "CardBorderBrush");
         hdr.MouseLeftButtonDown += (_, ev) => { if (ev.ButtonState == MouseButtonState.Pressed) try { dlg.DragMove(); } catch { } };
-        var hdrTitle = new TextBlock { Text = "About Anivia KM180 Light", FontSize = 14, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+        var hdrTitle = new TextBlock { Text = "About Anivia KM180 Light", FontSize = 17.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
         hdrTitle.SetResourceReference(TextBlock.ForegroundProperty, "PrimaryTextBrush");
         hdr.Child = hdrTitle;
         Grid.SetRow(hdr, 0);
@@ -949,7 +951,7 @@ public partial class MainWindow : Window
         var verTb = new TextBlock
         {
             Text = "Anivia KM180 Light v1.3.1 (Integrated in Smart DE)",
-            FontSize = 14,
+            FontSize = 17.5,
             FontWeight = FontWeights.Bold,
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 0, 0, 8)
@@ -960,7 +962,7 @@ public partial class MainWindow : Window
         var descTb = new TextBlock
         {
             Text = "Turns on and keeps on the keyboard backlight for the Anivia KM180 (and other Scroll Lock–backlit USB keyboards) without administrator privileges.\n\nShortcuts:\n  Ctrl+T  — Toggle Backlight\n  Ctrl+R / F5 — Refresh Keyboards\n  Esc / Ctrl+Q — Close Window",
-            FontSize = 12.5,
+            FontSize = 15.625,
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 0, 0, 16)
         };

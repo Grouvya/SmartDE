@@ -14,6 +14,11 @@
         <FontFamily x:Key="IconFont">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
         <services:AutomationNameConverter x:Key="AutomationNameConverter"/>
 
+        <!-- Inherited fallback for content that has no local font-size token. -->
+        <Style TargetType="Window">
+            <Setter Property="FontSize" Value="{StaticResource FontSizeDefault}"/>
+        </Style>
+
         <SolidColorBrush x:Key="ThemeAccentBrush" Color="#FFAD75"/>
         <SolidColorBrush x:Key="ThemeBgBrush" Color="#F5191B1E"/>
         <SolidColorBrush x:Key="ThemeInputBrush" Color="#F0101214"/>
@@ -31,12 +36,16 @@
 
         <!-- Default Background-Aware TextBlock -->
         <Style TargetType="TextBlock">
+            <Setter Property="FontSize" Value="{StaticResource FontSizeDefault}"/>
             <Setter Property="FontFamily" Value="{StaticResource UiFont}"/>
             <Setter Property="Foreground" Value="{DynamicResource ThemeTextBrush}"/>
+            <Setter Property="Effect" Value="{DynamicResource ThemeTextShadowEffect}"/>
         </Style>
 
         <!-- Modern Rounded Button with Fluent Hover Highlight -->
         <Style TargetType="Button">
+            <Setter Property="FontSize" Value="{StaticResource FontSizeDefault}"/>
+            <Setter Property="MinHeight" Value="34"/>
             <Setter Property="FontFamily" Value="{StaticResource UiFont}"/>
             <Setter Property="Foreground" Value="{DynamicResource ThemeTextBrush}"/>
             <Setter Property="AutomationProperties.Name" Value="{Binding RelativeSource={RelativeSource Self}, Converter={StaticResource AutomationNameConverter}}"/>
@@ -221,6 +230,8 @@
 
         <!-- Modern Toggle-Style CheckBox (Grid + wrapping TextBlock so labels never clip) -->
         <Style TargetType="CheckBox">
+            <Setter Property="FontSize" Value="{StaticResource FontSizeDefault}"/>
+            <Setter Property="MinHeight" Value="32"/>
             <Setter Property="FontFamily" Value="{StaticResource UiFont}"/>
             <Setter Property="Foreground" Value="{DynamicResource ThemeTextBrush}"/>
             <Setter Property="Cursor" Value="Hand"/>
@@ -240,7 +251,7 @@
                             </Border>
                             <ContentPresenter Grid.Column="1" VerticalAlignment="Center" RecognizesAccessKey="True">
                                 <ContentPresenter.Resources>
-                                    <Style TargetType="TextBlock">
+                                    <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
                                         <Setter Property="TextWrapping" Value="Wrap"/>
                                     </Style>
                                 </ContentPresenter.Resources>
@@ -315,6 +326,8 @@
 
         <!-- Modern Rounded TextBox -->
         <Style TargetType="TextBox">
+            <Setter Property="FontSize" Value="{StaticResource FontSizeDefault}"/>
+            <Setter Property="MinHeight" Value="34"/>
             <Setter Property="FontFamily" Value="{StaticResource UiFont}"/>
             <Setter Property="Foreground" Value="{DynamicResource ThemeTextBrush}"/>
             <Setter Property="CaretBrush" Value="{DynamicResource ThemeTextBrush}"/>
@@ -356,6 +369,7 @@
 
         <!-- Modern Glassmorphic ContextMenu & MenuItem -->
         <Style TargetType="ContextMenu">
+            <Setter Property="FontSize" Value="{StaticResource FontSizeDefault}"/>
             <Setter Property="FontFamily" Value="{StaticResource UiFont}"/>
             <Setter Property="Foreground" Value="{DynamicResource ThemeTextBrush}"/>
             <Setter Property="HasDropShadow" Value="True"/>
@@ -375,6 +389,8 @@
         </Style>
 
         <Style TargetType="MenuItem">
+            <Setter Property="FontSize" Value="{StaticResource FontSizeDefault}"/>
+            <Setter Property="MinHeight" Value="32"/>
             <Setter Property="FontFamily" Value="{StaticResource UiFont}"/>
             <Setter Property="Foreground" Value="{DynamicResource ThemeTextBrush}"/>
             <Setter Property="Padding" Value="10,6"/>
@@ -389,7 +405,7 @@
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <ContentPresenter ContentSource="Header" VerticalAlignment="Center" RecognizesAccessKey="True"/>
-                                    <TextBlock x:Name="Arrow" Grid.Column="1" Text="›" FontSize="13" Margin="12,0,0,0" VerticalAlignment="Center" Visibility="Collapsed"/>
+                                    <TextBlock x:Name="Arrow" Grid.Column="1" Text="›" FontSize="16.25" Margin="12,0,0,0" VerticalAlignment="Center" Visibility="Collapsed"/>
                                 </Grid>
                             </Border>
                             <Popup x:Name="PART_Popup" AllowsTransparency="True" Placement="Right" IsOpen="{TemplateBinding IsSubmenuOpen}" Focusable="False">
@@ -424,6 +440,8 @@
 
         <!-- Modern Glassmorphic ComboBox & ComboBoxItem -->
         <Style TargetType="ComboBoxItem">
+            <Setter Property="FontSize" Value="{StaticResource FontSizeDefault}"/>
+            <Setter Property="MinHeight" Value="32"/>
             <Setter Property="FontFamily" Value="{StaticResource UiFont}"/>
             <Setter Property="Foreground" Value="{DynamicResource ThemeTextBrush}"/>
             <Setter Property="Padding" Value="8,6"/>
@@ -452,6 +470,8 @@
         </Style>
 
         <Style TargetType="ComboBox">
+            <Setter Property="FontSize" Value="{StaticResource FontSizeDefault}"/>
+            <Setter Property="MinHeight" Value="34"/>
             <Setter Property="FontFamily" Value="{StaticResource UiFont}"/>
             <Setter Property="Foreground" Value="{DynamicResource ThemeTextBrush}"/>
             <Setter Property="AutomationProperties.Name" Value="{Binding RelativeSource={RelativeSource Self}, Converter={StaticResource AutomationNameConverter}}"/>
@@ -479,7 +499,7 @@
                                                         <ColumnDefinition Width="*"/>
                                                         <ColumnDefinition Width="Auto"/>
                                                     </Grid.ColumnDefinitions>
-                                                    <TextBlock Grid.Column="1" Text="▾" FontSize="11" Margin="8,0,0,0" VerticalAlignment="Center"
+                                                    <TextBlock Grid.Column="1" Text="▾" FontSize="13.75" Margin="8,0,0,0" VerticalAlignment="Center"
                                                                Foreground="{DynamicResource ThemeTextSecondaryBrush}"/>
                                                 </Grid>
                                             </Border>
@@ -494,7 +514,7 @@
                                               Margin="10,4,26,4"
                                               VerticalAlignment="Center">
                                 <ContentPresenter.Resources>
-                                    <Style TargetType="TextBlock">
+                                    <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
                                         <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
                                     </Style>
                                 </ContentPresenter.Resources>
@@ -549,12 +569,15 @@
 
         <!-- Theme-aware Calendar Day Buttons -->
         <Style TargetType="Calendar">
+            <Setter Property="FontSize" Value="{StaticResource FontSizeDefault}"/>
             <Setter Property="Foreground" Value="{DynamicResource ThemeTextBrush}"/>
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="BorderThickness" Value="0"/>
         </Style>
 
         <Style TargetType="CalendarDayButton">
+            <Setter Property="FontSize" Value="{StaticResource FontSizeDefault}"/>
+            <Setter Property="MinHeight" Value="32"/>
             <Setter Property="Foreground" Value="{DynamicResource ThemeTextBrush}"/>
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="Template">
@@ -584,6 +607,8 @@
 
         <!-- Ember PasswordBox (matches TextBox across all control states) -->
         <Style TargetType="PasswordBox">
+            <Setter Property="FontSize" Value="{StaticResource FontSizeDefault}"/>
+            <Setter Property="MinHeight" Value="34"/>
             <Setter Property="FontFamily" Value="{StaticResource UiFont}"/>
             <Setter Property="Foreground" Value="{DynamicResource ThemeTextBrush}"/>
             <Setter Property="CaretBrush" Value="{DynamicResource ThemeTextBrush}"/>
@@ -621,6 +646,8 @@
 
         <!-- Ember TabItem (all 7 control states: Default, Hover, Pressed, Selected, Focus, Disabled, Error) -->
         <Style TargetType="TabItem">
+            <Setter Property="FontSize" Value="{StaticResource FontSizeDefault}"/>
+            <Setter Property="MinHeight" Value="32"/>
             <Setter Property="FontFamily" Value="{StaticResource UiFont}"/>
             <Setter Property="FontSize" Value="13"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
@@ -670,6 +697,7 @@
 
         <!-- Global Sleek Rounded ToolTips -->
         <Style TargetType="ToolTip">
+            <Setter Property="FontSize" Value="{StaticResource FontSizeDefault}"/>
             <Setter Property="FontFamily" Value="{StaticResource UiFont}"/>
             <Setter Property="FontSize" Value="11.5"/>
             <Setter Property="Foreground" Value="{DynamicResource ThemeTextBrush}"/>

@@ -36,7 +36,7 @@
                     BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1" Padding="14,8"
                     MouseLeftButtonDown="HeaderStrip_MouseLeftButtonDown">
                 <Grid>
-                    <TextBlock x:Name="HeaderTitleText" Text="Windows Login Inspector &amp; Recovery" FontSize="14" FontWeight="SemiBold"
+                    <TextBlock x:Name="HeaderTitleText" Text="Windows Login Inspector &amp; Recovery" FontSize="17.5" FontWeight="SemiBold"
                                Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,36,0"/>
                     <Button HorizontalAlignment="Right"
                             Style="{DynamicResource FlipperChromeButton}" Click="Close_Click" ToolTip="Close">
@@ -57,16 +57,16 @@
                 </Grid.RowDefinitions>
 
                 <StackPanel Grid.Row="0" Margin="0,0,0,12">
-                    <TextBlock Text="Windows Credential Provider &amp; Recovery Info" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+                    <TextBlock Text="Windows Credential Provider &amp; Recovery Info" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
                     <TextBlock Text="Safe Mode automatically bypasses Standalone filtering. You can also run the emergency restore command below from an elevated terminal or Windows Recovery."
-                               TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,4,0,0"/>
+                               TextWrapping="Wrap" FontSize="15" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,4,0,0"/>
                 </StackPanel>
 
                 <TextBox x:Name="DiagnosticsBox"
                          Grid.Row="1"
                          IsReadOnly="True"
                          FontFamily="Cascadia Code, Consolas"
-                         FontSize="12"
+                         FontSize="15"
                          TextWrapping="Wrap"
                          VerticalScrollBarVisibility="Auto"
                          Padding="12"

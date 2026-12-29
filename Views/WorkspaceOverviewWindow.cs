@@ -76,7 +76,7 @@ namespace GrouvyaDesktop.Views
             titleRow.Children.Add(new TextBlock
             {
                 Text = "Workspace Overview",
-                FontSize = 16,
+                FontSize = 20,
                 FontWeight = FontWeights.Bold,
                 Foreground = ThemeEngine.TextBrush,
                 VerticalAlignment = VerticalAlignment.Center
@@ -146,7 +146,7 @@ namespace GrouvyaDesktop.Views
                             new TextBlock
                             {
                                 Text = active ? $"{lbl}  /  Active" : lbl,
-                                FontSize = 15,
+                                FontSize = 18.75,
                                 FontWeight = FontWeights.SemiBold,
                                 Foreground = active ? ThemeEngine.AccentBrush : ThemeEngine.TextBrush,
                                 VerticalAlignment = VerticalAlignment.Bottom
@@ -154,7 +154,7 @@ namespace GrouvyaDesktop.Views
                             new TextBlock
                             {
                                 Text = wsNum.ToString(),
-                                FontSize = 44,
+                                FontSize = 55,
                                 FontWeight = FontWeights.Bold,
                                 Foreground = active ? ThemeEngine.AccentBrush : ThemeEngine.TextSecondaryBrush,
                                 Opacity = active ? 0.35 : 0.18,
@@ -278,7 +278,7 @@ namespace GrouvyaDesktop.Views
                 var titleTb = new TextBlock
                 {
                     Text = captured.Title,
-                    FontSize = 11.5,
+                    FontSize = 14.375,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = ThemeEngine.TextBrush,
                     TextTrimming = TextTrimming.CharacterEllipsis

@@ -22,9 +22,10 @@ namespace GrouvyaDesktop.Services
             if (relativeOrFileName.Contains('\0'))
                 throw new InvalidDataException($"Archive entry contains null character: {relativeOrFileName}");
 
-            string normalizedRoot = Path.GetFullPath(rootDir)
-                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            string rootPrefix = normalizedRoot + Path.DirectorySeparatorChar;
+            string normalizedRoot = NormalizeRoot(rootDir);
+            string rootPrefix = normalizedRoot.EndsWith(Path.DirectorySeparatorChar)
+                ? normalizedRoot
+                : normalizedRoot + Path.DirectorySeparatorChar;
 
             string cleaned = relativeOrFileName
                 .Replace('/', Path.DirectorySeparatorChar)
@@ -34,10 +35,105 @@ namespace GrouvyaDesktop.Services
                 throw new InvalidDataException($"Archive entry uses a rooted or invalid path: {relativeOrFileName}");
 
             string fullDest = Path.GetFullPath(Path.Combine(normalizedRoot, cleaned));
-            if (!fullDest.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
+            if (fullDest.Equals(normalizedRoot, StringComparison.OrdinalIgnoreCase) ||
+                !fullDest.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException($"Archive entry escapes the target directory: {relativeOrFileName}");
 
             return fullDest;
+        }
+
+        /// <summary>
+        /// Creates a destination directory only after confirming that the
+        /// extraction root and every descendant component are ordinary
+        /// directories. Lexical Zip Slip checks alone do not stop a junction
+        /// inside the destination from redirecting an elevated extraction.
+        /// </summary>
+        public static void EnsureSafeDirectoryTree(string rootDir, string directoryPath)
+        {
+            string root = NormalizeRoot(rootDir);
+            string target = NormalizeRoot(directoryPath);
+            string rootPrefix = root.EndsWith(Path.DirectorySeparatorChar)
+                ? root
+                : root + Path.DirectorySeparatorChar;
+            if (!target.Equals(root, StringComparison.OrdinalIgnoreCase) &&
+                !target.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Archive destination directory escapes its extraction root.");
+
+            Directory.CreateDirectory(root);
+            RejectReparseDirectory(root);
+            if (target.Equals(root, StringComparison.OrdinalIgnoreCase)) return;
+
+            string relative = Path.GetRelativePath(root, target);
+            string current = root;
+            foreach (string segment in relative.Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (segment is "." or "..")
+                    throw new InvalidDataException("Archive destination contains an invalid path component.");
+                current = Path.Combine(current, segment);
+                Directory.CreateDirectory(current);
+                RejectReparseDirectory(current);
+            }
+        }
+
+        public static void EnsureSafeFileDestination(string filePath)
+        {
+            try
+            {
+                var attributes = File.GetAttributes(filePath);
+                if ((attributes & FileAttributes.ReparsePoint) != 0)
+                    throw new InvalidDataException("Refusing to overwrite a reparse-point archive destination file.");
+                if ((attributes & FileAttributes.Directory) != 0)
+                    throw new InvalidDataException("Archive output path collides with a directory.");
+            }
+            catch (FileNotFoundException) { }
+            catch (DirectoryNotFoundException) { }
+        }
+
+        private static void RejectReparseDirectory(string path)
+        {
+            if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidDataException($"Archive destination contains a reparse-point directory: {path}");
+        }
+
+        private static string NormalizeRoot(string path)
+        {
+            string full = Path.GetFullPath(path);
+            string volumeRoot = Path.GetPathRoot(full) ?? "";
+            if (full.Length > volumeRoot.Length)
+                full = full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            return full;
+        }
+
+        public static void ExtractNewFile(ZipArchiveEntry entry, string destination)
+        {
+            if (entry.Length < 0 || entry.Length > DefaultMaxTotalUncompressedBytes)
+                throw new InvalidDataException("Archive entry exceeds the extraction limit.");
+            using var source = entry.Open();
+            using var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            try
+            {
+                byte[] buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(81920);
+                try
+                {
+                    long remaining = entry.Length;
+                    int read;
+                    while ((read = source.Read(buffer)) != 0)
+                    {
+                        if (read > remaining) throw new InvalidDataException("Archive entry exceeds its declared size.");
+                        output.Write(buffer, 0, read);
+                        remaining -= read;
+                    }
+                    if (remaining != 0) throw new InvalidDataException("Incomplete archive entry.");
+                    output.Flush();
+                }
+                finally { System.Buffers.ArrayPool<byte>.Shared.Return(buffer, clearArray: true); }
+            }
+            catch
+            {
+                output.Dispose();
+                try { File.Delete(destination); } catch (IOException) { }
+                throw;
+            }
         }
 
         public static void SafeExtractToDirectory(
@@ -64,14 +160,15 @@ namespace GrouvyaDesktop.Services
                 if (!seen.Add(destFile))
                     throw new InvalidDataException($"Archive contains duplicate destination path: {entry.FullName}");
 
-                totalDeclaredBytes += Math.Max(0, entry.Length);
-                if (totalDeclaredBytes > maxTotalBytes)
+                long entryLength = Math.Max(0, entry.Length);
+                if (entryLength > maxTotalBytes - totalDeclaredBytes)
                     throw new InvalidDataException("Archive exceeds safe maximum uncompressed size limit.");
+                totalDeclaredBytes += entryLength;
 
                 planned.Add((entry, destFile));
             }
 
-            Directory.CreateDirectory(destinationDirectory);
+            EnsureSafeDirectoryTree(destinationDirectory, destinationDirectory);
             long totalWritten = 0;
             byte[] buffer = new byte[81920];
 
@@ -79,7 +176,8 @@ namespace GrouvyaDesktop.Services
             {
                 string? parent = Path.GetDirectoryName(destFile);
                 if (!string.IsNullOrEmpty(parent))
-                    Directory.CreateDirectory(parent);
+                    EnsureSafeDirectoryTree(destinationDirectory, parent);
+                EnsureSafeFileDestination(destFile);
 
                 using var src = entry.Open();
                 using var dst = new FileStream(

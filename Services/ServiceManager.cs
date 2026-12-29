@@ -5,22 +5,10 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
-using System.Text.Json;
+
 
 namespace GrouvyaDesktop.Services
 {
-    /// <summary>
-    /// Shared settings between the Smart DE UI process and the Smart DE watchdog
-    /// service process. The service runs as LocalSystem (Session 0), so it cannot
-    /// read the per-user config in %AppData%; the UI mirrors the two values the
-    /// service needs into %ProgramData%\GrouvyaDesktop\service.json.
-    /// </summary>
-    public class ServiceSharedConfig
-    {
-        public bool RestartOnCrash { get; set; } = true;
-        public string UiExePath { get; set; } = "";
-    }
-
     public enum SmartDeServiceState
     {
         NotInstalled,
@@ -47,10 +35,7 @@ namespace GrouvyaDesktop.Services
         public const string ServiceDescription =
             "Starts Smart DE when a user signs in and restarts the Smart DE shell if it crashes. The shell UI itself runs in the user session, never inside the service.";
 
-        public static string DataDir => Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "GrouvyaDesktop");
 
-        public static string SharedConfigPath => Path.Combine(DataDir, "service.json");
         private static string ServiceLogDirectory => Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "GrouvyaDesktopWatchdogLogs");
         public static string ServiceLogPath => Path.Combine(ServiceLogDirectory, "service.log");
@@ -256,49 +241,6 @@ namespace GrouvyaDesktop.Services
         }
 
         // ---------------------------------------------------------------
-        // Shared config (UI writes, service reads)
-        // ---------------------------------------------------------------
-
-        public static void WriteSharedConfig()
-        {
-            try
-            {
-                Directory.CreateDirectory(DataDir);
-                var cfg = new ServiceSharedConfig
-                {
-                    RestartOnCrash = true,
-                    UiExePath = Environment.ProcessPath ?? ""
-                };
-                string tempPath = SharedConfigPath + ".tmp";
-                try
-                {
-                    File.WriteAllText(tempPath,
-                        JsonSerializer.Serialize(cfg, new JsonSerializerOptions { WriteIndented = true }));
-                    File.Move(tempPath, SharedConfigPath, overwrite: true);
-                }
-                finally
-                {
-                    try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
-                }
-            }
-            catch (Exception ex) { Log($"WriteSharedConfig failed: {ex.Message}"); }
-        }
-
-        public static ServiceSharedConfig ReadSharedConfig()
-        {
-            try
-            {
-                if (File.Exists(SharedConfigPath))
-                {
-                    var cfg = JsonSerializer.Deserialize<ServiceSharedConfig>(File.ReadAllText(SharedConfigPath));
-                    if (cfg != null) return cfg;
-                }
-            }
-            catch { }
-            return new ServiceSharedConfig();
-        }
-
-        // ---------------------------------------------------------------
         // Elevation helper (used by Settings when not running as admin)
         // ---------------------------------------------------------------
 
@@ -311,14 +253,22 @@ namespace GrouvyaDesktop.Services
             try
             {
                 string? exe = Environment.ProcessPath;
-                if (string.IsNullOrEmpty(exe)) return false;
-                var psi = new ProcessStartInfo(exe, modeArg)
+                if (string.IsNullOrWhiteSpace(exe) || string.IsNullOrWhiteSpace(modeArg)) return false;
+                var psi = new ProcessStartInfo
                 {
+                    FileName = exe,
                     UseShellExecute = true,
                     Verb = "runas"
                 };
-                using var _ = Process.Start(psi);
-                return true;
+                psi.ArgumentList.Add(modeArg);
+                psi.ArgumentList.Add("--smartde-roaming-appdata");
+                psi.ArgumentList.Add(UserDataPaths.RoamingAppData);
+                psi.ArgumentList.Add("--smartde-local-appdata");
+                psi.ArgumentList.Add(UserDataPaths.LocalAppData);
+                psi.ArgumentList.Add("--smartde-user-profile");
+                psi.ArgumentList.Add(UserDataPaths.UserProfile);
+                using var elevated = Process.Start(psi);
+                return elevated != null;
             }
             catch { return false; } // UAC cancelled or denied
         }

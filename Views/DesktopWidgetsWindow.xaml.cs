@@ -15,6 +15,7 @@ namespace GrouvyaDesktop.Views
 {
     public partial class DesktopWidgetsWindow : Window
     {
+        private const double ReadabilityFontScale = 1.25;
         [DllImport("user32.dll")]
         private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
 
@@ -104,7 +105,7 @@ namespace GrouvyaDesktop.Views
 
             int noteIdx = Math.Clamp(ConfigService.Current.ActiveStickyNoteIndex, 0, 2);
             TxtStickyNote.Text = ConfigService.Current.StickyNotes[noteIdx];
-            TxtStickyNote.FontSize = Math.Clamp(ConfigService.Current.StickyNoteFontSize, 9, 24);
+            TxtStickyNote.FontSize = Math.Clamp(ConfigService.Current.StickyNoteFontSize, 9, 24) * ReadabilityFontScale;
             _loading = false;
 
             _positionSaveTimer.Tick += (_, _) =>
@@ -141,7 +142,14 @@ namespace GrouvyaDesktop.Views
             ApplyWidgetLayout();
             Action themeHandler = () => Dispatcher.BeginInvoke(ApplyTheme);
             ThemeEngine.ThemeChanged += themeHandler;
-            Closed += (_, _) => ThemeEngine.ThemeChanged -= themeHandler;
+            Closed += (_, _) =>
+            {
+                ThemeEngine.ThemeChanged -= themeHandler;
+                _swTimer?.Stop();
+                _widgetInfoTimer?.Stop();
+                _positionSaveTimer.Stop();
+                _stickySaveTimer.Stop();
+            };
 
             _swTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
             _swTimer.Tick += (_, _) =>
@@ -672,13 +680,13 @@ namespace GrouvyaDesktop.Views
                 foreach (var d in days)
                 {
                     var cell = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(1, 0, 1, 0) };
-                    cell.Children.Add(new TextBlock { Text = d.DateLabel.Length > 3 ? d.DateLabel[..3] : d.DateLabel, FontSize = 10, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextSecondaryBrush, HorizontalAlignment = HorizontalAlignment.Center });
+                    cell.Children.Add(new TextBlock { Text = d.DateLabel.Length > 3 ? d.DateLabel[..3] : d.DateLabel, FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextSecondaryBrush, HorizontalAlignment = HorizontalAlignment.Center });
                     var fIcon = EmptyStateCard.MakeIcon(EmptyStateCard.GetWeatherIconFile(d.Condition), 18);
                     fIcon.HorizontalAlignment = HorizontalAlignment.Center;
                     fIcon.Margin = new Thickness(0, 3, 0, 3);
                     cell.Children.Add(fIcon);
-                    cell.Children.Add(new TextBlock { Text = $"{WeatherService.ConvertTemp(d.MaxTempC):F0}°", FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextBrush, HorizontalAlignment = HorizontalAlignment.Center });
-                    cell.Children.Add(new TextBlock { Text = $"{WeatherService.ConvertTemp(d.MinTempC):F0}°", FontSize = 9.5, Foreground = ThemeEngine.TextSecondaryBrush, HorizontalAlignment = HorizontalAlignment.Center });
+                    cell.Children.Add(new TextBlock { Text = $"{WeatherService.ConvertTemp(d.MaxTempC):F0}°", FontSize = 14.375, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextBrush, HorizontalAlignment = HorizontalAlignment.Center });
+                    cell.Children.Add(new TextBlock { Text = $"{WeatherService.ConvertTemp(d.MinTempC):F0}°", FontSize = 11.875, Foreground = ThemeEngine.TextSecondaryBrush, HorizontalAlignment = HorizontalAlignment.Center });
                     WeatherForecastStrip.Children.Add(cell);
                 }
                 WeatherForecastStrip.Visibility = Visibility.Visible;
@@ -961,14 +969,14 @@ namespace GrouvyaDesktop.Views
         private void BtnNoteFontDec_Click(object sender, RoutedEventArgs e)
         {
             ConfigService.Current.StickyNoteFontSize = Math.Clamp(ConfigService.Current.StickyNoteFontSize - 1, 9, 24);
-            TxtStickyNote.FontSize = ConfigService.Current.StickyNoteFontSize;
+            TxtStickyNote.FontSize = ConfigService.Current.StickyNoteFontSize * ReadabilityFontScale;
             ConfigService.Save();
         }
 
         private void BtnNoteFontInc_Click(object sender, RoutedEventArgs e)
         {
             ConfigService.Current.StickyNoteFontSize = Math.Clamp(ConfigService.Current.StickyNoteFontSize + 1, 9, 24);
-            TxtStickyNote.FontSize = ConfigService.Current.StickyNoteFontSize;
+            TxtStickyNote.FontSize = ConfigService.Current.StickyNoteFontSize * ReadabilityFontScale;
             ConfigService.Save();
         }
 
@@ -1207,7 +1215,7 @@ namespace GrouvyaDesktop.Views
                 {
                     Content = todo.Text,
                     IsChecked = todo.Done,
-                    FontSize = 11,
+                    FontSize = 13.75,
                     Foreground = ThemeEngine.TextBrush,
                     Margin = new Thickness(2, 1, 2, 1),
                     ToolTip = "Mark task complete"
@@ -1234,7 +1242,7 @@ namespace GrouvyaDesktop.Views
                 remRow.Children.Add(remIcon);
                 remRow.Children.Add(new TextBlock
                 {
-                    Text = $"{reminder.Title} · {reminder.Date}", FontSize = 10.5, Foreground = ThemeEngine.TextSecondaryBrush,
+                    Text = $"{reminder.Title} · {reminder.Date}", FontSize = 13.125, Foreground = ThemeEngine.TextSecondaryBrush,
                     TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center
                 });
                 row.Children.Add(remRow);
@@ -1247,7 +1255,7 @@ namespace GrouvyaDesktop.Views
 
             if (todos.Count == 0 && reminders.Count == 0)
             {
-                TodayPanel.Children.Add(new TextBlock { Text = "Nothing queued. Add a task above.", FontSize = 10.5, Foreground = ThemeEngine.TextSecondaryBrush, Margin = new Thickness(2, 3, 2, 2) });
+                TodayPanel.Children.Add(new TextBlock { Text = "Nothing queued. Add a task above.", FontSize = 13.125, Foreground = ThemeEngine.TextSecondaryBrush, Margin = new Thickness(2, 3, 2, 2) });
             }
         }
 
@@ -1419,9 +1427,9 @@ namespace GrouvyaDesktop.Views
                 grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 var content = new StackPanel();
-                content.Children.Add(new TextBlock { Text = config.Title, FontSize = 10.5, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.AccentBrush });
-                content.Children.Add(new TextBlock { Text = $"{config.Shell} · every {config.RefreshSeconds}s", FontSize = 9, Foreground = ThemeEngine.TextSecondaryBrush });
-                content.Children.Add(new TextBlock { Text = output, FontSize = 11, Foreground = ThemeEngine.TextBrush, TextWrapping = TextWrapping.Wrap, MaxHeight = 64, TextTrimming = TextTrimming.CharacterEllipsis });
+                content.Children.Add(new TextBlock { Text = config.Title, FontSize = 13.125, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.AccentBrush });
+                content.Children.Add(new TextBlock { Text = $"{config.Shell} · every {config.RefreshSeconds}s", FontSize = 11.25, Foreground = ThemeEngine.TextSecondaryBrush });
+                content.Children.Add(new TextBlock { Text = output, FontSize = 13.75, Foreground = ThemeEngine.TextBrush, TextWrapping = TextWrapping.Wrap, MaxHeight = 64, TextTrimming = TextTrimming.CharacterEllipsis });
                 grid.Children.Add(content);
 
                 var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top };

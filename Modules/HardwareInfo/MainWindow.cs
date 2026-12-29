@@ -137,7 +137,7 @@ namespace HardwareInfoApp
         private Path _sidebarToggleIcon;
         private Button _chromeMinBtn;
         private Button _chromeMaxBtn;
-        private TextBlock _chromeMaxIcon;
+        private Path _chromeMaxIcon;
         private Button _chromeCloseBtn;
 
         private Grid _rootGrid;
@@ -448,7 +448,9 @@ namespace HardwareInfoApp
             }
             if (_chromeMaxIcon != null)
             {
-                _chromeMaxIcon.Text = max ? "\uE923" : "\uE922";
+                _chromeMaxIcon.Data = Geometry.Parse(max
+                    ? "M 2,4.5 H 8.5 V 11 H 2 Z M 4,4.5 V 2.5 H 10.5 V 9 H 8.5"
+                    : "M 2,2 H 10 V 10 H 2 Z");
             }
             UpdateResponsiveLayout(ActualWidth > 0 ? ActualWidth : Width);
         }
@@ -1189,7 +1191,7 @@ namespace HardwareInfoApp
             {
                 Text = Localization.T("BrandTitle"),
                 FontFamily = DisplayFont,
-                FontSize = 16,
+                FontSize = 20,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = TextPrimaryBrush
             };
@@ -1197,7 +1199,7 @@ namespace HardwareInfoApp
             _machineNameText = new TextBlock
             {
                 Text = Localization.T("PrivacyActive"),
-                FontSize = 11,
+                FontSize = 13.75,
                 Foreground = GreenColorBrush,
                 Margin = new Thickness(0, 1, 0, 0),
                 TextTrimming = TextTrimming.CharacterEllipsis
@@ -1227,8 +1229,8 @@ namespace HardwareInfoApp
                 Grid opHead = new Grid();
                 opHead.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 opHead.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                _opacityLabelText = new TextBlock { Text = Localization.T("OpacityLabel"), FontSize = 11, Foreground = TextSecondaryBrush };
-                _opacityValText = new TextBlock { Text = _glassOpacity + "%", FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = TextPrimaryBrush };
+                _opacityLabelText = new TextBlock { Text = Localization.T("OpacityLabel"), FontSize = 13.75, Foreground = TextSecondaryBrush };
+                _opacityValText = new TextBlock { Text = _glassOpacity + "%", FontSize = 13.75, FontWeight = FontWeights.SemiBold, Foreground = TextPrimaryBrush };
                 Grid.SetColumn(_opacityValText, 1);
                 opHead.Children.Add(_opacityLabelText);
                 opHead.Children.Add(_opacityValText);
@@ -1246,7 +1248,7 @@ namespace HardwareInfoApp
                 _opacitySlider.ValueChanged += OnOpacitySliderChanged;
                 appearPanel.Children.Add(_opacitySlider);
 
-                _accentLabelText = new TextBlock { Text = Localization.T("AccentLabel"), FontSize = 11, Foreground = TextSecondaryBrush, Margin = new Thickness(0, 0, 0, 5) };
+                _accentLabelText = new TextBlock { Text = Localization.T("AccentLabel"), FontSize = 13.75, Foreground = TextSecondaryBrush, Margin = new Thickness(0, 0, 0, 5) };
                 appearPanel.Children.Add(_accentLabelText);
 
                 StackPanel dotsRow = new StackPanel { Orientation = Orientation.Horizontal };
@@ -1293,20 +1295,20 @@ namespace HardwareInfoApp
                 Padding = new Thickness(10, 8, 10, 8)
             };
             StackPanel footerPanel = new StackPanel();
-            _statusText = new TextBlock { Text = Localization.T("Scanning"), FontSize = 10.5, Foreground = TextMutedBrush, Margin = new Thickness(0, 0, 0, 6), TextWrapping = TextWrapping.Wrap };
+            _statusText = new TextBlock { Text = Localization.T("Scanning"), FontSize = 13.125, Foreground = TextMutedBrush, Margin = new Thickness(0, 0, 0, 6), TextWrapping = TextWrapping.Wrap };
             footerPanel.Children.Add(_statusText);
             _footerDivider = new Border { Height = 1, Background = RowDividerBrush, Margin = new Thickness(0, 0, 0, 6) };
             footerPanel.Children.Add(_footerDivider);
-            _createdByText = new TextBlock { Text = Localization.T("CreatedBy"), FontSize = 11, Foreground = TextSecondaryBrush, TextWrapping = TextWrapping.Wrap };
+            _createdByText = new TextBlock { Text = Localization.T("CreatedBy"), FontSize = 13.75, Foreground = TextSecondaryBrush, TextWrapping = TextWrapping.Wrap };
             footerPanel.Children.Add(_createdByText);
 
             WrapPanel donateRow = new WrapPanel { Margin = new Thickness(0, 3, 0, 0) };
-            _supportLabelText = new TextBlock { Text = Localization.T("SupportLabel"), FontSize = 11, Foreground = TextMutedBrush };
+            _supportLabelText = new TextBlock { Text = Localization.T("SupportLabel"), FontSize = 13.75, Foreground = TextMutedBrush };
             donateRow.Children.Add(_supportLabelText);
             _donateLink = new TextBlock
             {
                 Text = "Revolut.Me",
-                FontSize = 11,
+                FontSize = 13.75,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = CyanColorBrush,
                 Cursor = Cursors.Hand,
@@ -1369,7 +1371,7 @@ namespace HardwareInfoApp
             {
                 Text = Localization.T("TitleOverview"),
                 FontFamily = DisplayFont,
-                FontSize = 20,
+                FontSize = 25,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = TextPrimaryBrush,
                 TextWrapping = TextWrapping.Wrap
@@ -1377,7 +1379,7 @@ namespace HardwareInfoApp
             _sectionSubtitle = new TextBlock
             {
                 Text = Localization.T("SubOverview"),
-                FontSize = 12,
+                FontSize = 15,
                 Foreground = TextMutedBrush,
                 Margin = new Thickness(0, 2, 0, 0),
                 TextWrapping = TextWrapping.Wrap
@@ -1450,14 +1452,14 @@ namespace HardwareInfoApp
             _searchPlaceholder = new TextBlock
             {
                 Text = Localization.T("SearchPlaceholder"),
-                FontSize = 12.5,
+                FontSize = 15.625,
                 Foreground = TextMutedBrush,
                 VerticalAlignment = VerticalAlignment.Center,
                 IsHitTestVisible = false
             };
             _searchBox = new TextBox
             {
-                FontSize = 12.5,
+                FontSize = 15.625,
                 Foreground = TextPrimaryBrush,
                 CaretBrush = AccentPrimaryBrush,
                 Background = Brushes.Transparent,
@@ -1569,7 +1571,7 @@ namespace HardwareInfoApp
                 {
                     Text = Localization.T("AppTitle"),
                     FontFamily = DisplayFont,
-                    FontSize = 13,
+                    FontSize = 16.25,
                     FontWeight = FontWeights.SemiBold,
                     VerticalAlignment = VerticalAlignment.Center
                 };
@@ -1600,7 +1602,16 @@ namespace HardwareInfoApp
                 _chromeMinBtn.Click += delegate { WindowState = WindowState.Minimized; };
                 rightChrome.Children.Add(_chromeMinBtn);
 
-                _chromeMaxIcon = new TextBlock { Text = "\uE922", FontFamily = IconFont, FontSize = 10 };
+                _chromeMaxIcon = new Path
+                {
+                    Width = 10,
+                    Height = 10,
+                    Stretch = Stretch.Uniform,
+                    Data = Geometry.Parse("M 2,2 H 10 V 10 H 2 Z"),
+                    Stroke = TextSecondaryBrush,
+                    StrokeThickness = 1.4,
+                    StrokeLineJoin = PenLineJoin.Round
+                };
                 _chromeMaxBtn = CreateCaptionButton(_chromeMaxIcon, "Maximize / Restore");
                 _chromeMaxBtn.Click += delegate
                 {
@@ -1732,6 +1743,20 @@ namespace HardwareInfoApp
                 case "\uE95E": data = "M 12,20 C 12,20 4,14.8 4,9.2 C 4,6.5 6.2,4.5 8.8,4.5 C 10.4,4.5 11.5,5.4 12,6.5 C 12.5,5.4 13.6,4.5 15.2,4.5 C 17.8,4.5 20,6.5 20,9.2 C 20,14.8 12,20 12,20 Z"; break; // Health
                 case "\uEC4A": data = "M 4.5,15 A 7.5,7.5 0 1 1 19.5,15 M 12,15 L 16,9.5"; break; // Benchmark
                 case "\uE770": data = "M 4,4.5 H 11 V 11 H 4 Z M 13,4.5 H 20 V 11 H 13 Z M 4,13 H 11 V 19.5 H 4 Z M 13,13 H 20 V 19.5 H 13 Z"; break; // OS
+                case "\uE701": data = "M 3.5,9.5 C 8.2,4.8 15.8,4.8 20.5,9.5 M 6.8,13 C 9.7,10.1 14.3,10.1 17.2,13 M 10,16.5 C 11.1,15.4 12.9,15.4 14,16.5 M 12,19.4 H 12.02"; break; // Wi-Fi / Ping
+                case "\uE706": data = "M 12,7.5 A 4.5,4.5 0 1 1 11.99,7.5 Z M 12,2.8 V 4.8 M 12,19.2 V 21.2 M 2.8,12 H 4.8 M 19.2,12 H 21.2 M 5.5,5.5 L 6.9,6.9 M 17.1,17.1 L 18.5,18.5 M 18.5,5.5 L 17.1,6.9 M 6.9,17.1 L 5.5,18.5"; break; // Brightness / Glass
+                case "\uE711": data = "M 6,6 L 18,18 M 18,6 L 6,18"; break; // Clear / Close
+                case "\uE72C": data = "M 19.5,12 A 7.5,7.5 0 1 1 17.1,6.5 M 19.5,4.5 V 9 H 15"; break; // Refresh
+                case "\uE72E": data = "M 6.5,11 H 17.5 V 20 H 6.5 Z M 8.5,11 V 8 A 3.5,3.5 0 0 1 15.5,8 V 11 M 12,14.5 V 16.5"; break; // Lock / Security / Privacy / BIOS
+                case "\uE74E": data = "M 5,4 H 16.5 L 19.5,7 V 20 H 4.5 V 4 Z M 8,4 V 9 H 15 V 4 M 8,14 H 16 V 20 H 8 Z"; break; // Export / Save
+                case "\uE768": data = "M 7,5.2 L 18.8,12 L 7,18.8 Z"; break; // Play / Run benchmark
+                case "\uE774": data = "M 12,3.5 A 8.5,8.5 0 1 1 11.99,3.5 Z M 3.8,12 H 20.2 M 12,3.5 C 8.8,7 8.8,17 12,20.5 M 12,3.5 C 15.2,7 15.2,17 12,20.5"; break; // Language / Globe
+                case "\uE7E8": data = "M 12,3.5 V 11.5 M 7.2,6.2 A 7.5,7.5 0 1 0 16.8,6.2"; break; // Power / Startup apps
+                case "\uE7FC": data = "M 5.5,8.5 H 18.5 C 20.5,8.5 21.8,10.2 21.5,12.2 L 20.8,16.5 C 20.5,18 19.2,19 17.8,18.8 L 15.5,16.2 H 8.5 L 6.2,18.8 C 4.8,19 3.5,18 3.2,16.5 L 2.5,12.2 C 2.2,10.2 3.5,8.5 5.5,8.5 Z M 7.5,12.5 H 10.5 M 9,11 V 14 M 15.5,12 H 15.52 M 17.2,13.5 H 17.22"; break; // Gaming / Gamepad
+                case "\uE83F": data = "M 3.5,8 H 18.5 V 16 H 3.5 Z M 20.5,10.5 V 13.5 M 6.2,10.6 H 13.2 V 13.4 H 6.2 Z"; break; // Battery / Power
+                case "\uE88E": data = "M 12,18.5 V 5.5 M 12,5.5 L 9.5,8.5 M 12,5.5 L 14.5,8.5 M 12,15 L 7.8,12 V 9.5 M 12,13.5 L 16.2,10.5 V 8 M 10.2,18.5 A 1.8,1.8 0 1 0 13.8,18.5 A 1.8,1.8 0 1 0 10.2,18.5"; break; // USB / Peripherals
+                case "\uE8A7": data = "M 4.5,7.5 H 16.5 V 19.5 H 4.5 Z M 11.5,4.5 H 19.5 V 12.5 M 11,13 L 19.5,4.5"; break; // Pop-out / Mini HUD
+                case "\uE8C8": data = "M 8.5,8.5 H 19 V 19.5 H 8.5 Z M 5.5,15.5 H 4.5 V 4.5 H 15.5 V 5.5"; break; // Copy
                 case "\uE721": data = "M 10.5,4 A 6.5,6.5 0 1 1 10.49,4 Z M 15.5,15.5 L 20.5,20.5"; break; // Search
                 default:       data = "M 12,4 A 8,8 0 1 1 11.99,4 Z M 12,8.5 V 12.5 M 12,15.5 H 12.02"; break; // Info fallback
             }
@@ -1788,7 +1813,7 @@ namespace HardwareInfoApp
             {
                 Text = Localization.T(labelKey),
                 Tag = labelKey,
-                FontSize = 12.5,
+                FontSize = 15.625,
                 Foreground = TextSecondaryBrush,
                 Margin = new Thickness(6, 0, 0, 0),
                 VerticalAlignment = VerticalAlignment.Center,
@@ -1997,9 +2022,9 @@ namespace HardwareInfoApp
             };
             StackPanel stack = new StackPanel();
             StackPanel body = new StackPanel { Margin = new Thickness(24, 20, 24, 18) };
-            body.Children.Add(new TextBlock { Text = "HARDWARE INFO", FontFamily = new FontFamily("IBM Plex Mono, Cascadia Mono, Consolas"), FontSize = 11, Foreground = TextSecondaryBrush, Margin = new Thickness(0, 0, 0, 10) });
-            body.Children.Add(new TextBlock { Text = title, FontSize = 18, FontWeight = FontWeights.SemiBold, Foreground = RedColorBrush, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10) });
-            body.Children.Add(new TextBlock { Text = message, FontSize = 13, Foreground = TextSecondaryBrush, TextWrapping = TextWrapping.Wrap });
+            body.Children.Add(new TextBlock { Text = "HARDWARE INFO", FontFamily = new FontFamily("IBM Plex Mono, Cascadia Mono, Consolas"), FontSize = 13.75, Foreground = TextSecondaryBrush, Margin = new Thickness(0, 0, 0, 10) });
+            body.Children.Add(new TextBlock { Text = title, FontSize = 22.5, FontWeight = FontWeights.SemiBold, Foreground = RedColorBrush, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10) });
+            body.Children.Add(new TextBlock { Text = message, FontSize = 16.25, Foreground = TextSecondaryBrush, TextWrapping = TextWrapping.Wrap });
             stack.Children.Add(body);
             stack.Children.Add(new Border { Height = 1, Background = RowDividerBrush, Margin = new Thickness(24, 0, 24, 0) });
             var okContent = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
@@ -2042,19 +2067,12 @@ namespace HardwareInfoApp
         private Button CreateIconButton(string glyph, string text, bool primary, Brush iconBrush)
         {
             StackPanel sp = new StackPanel { Orientation = Orientation.Horizontal };
-            TextBlock ico = new TextBlock
-            {
-                Text = glyph,
-                FontFamily = IconFont,
-                FontSize = 12,
-                Foreground = iconBrush,
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 5, 0)
-            };
+            Path ico = MakeEmberVector(glyph, iconBrush, 13);
+            ico.Margin = new Thickness(0, 0, 6, 0);
             TextBlock lbl = new TextBlock
             {
                 Text = text,
-                FontSize = 12,
+                FontSize = 15,
                 FontWeight = FontWeights.Medium,
                 VerticalAlignment = VerticalAlignment.Center
             };
@@ -2085,10 +2103,10 @@ namespace HardwareInfoApp
             object[] parts = btn.Tag as object[];
             if (parts != null && parts.Length == 2)
             {
-                TextBlock ico = parts[0] as TextBlock;
+                Path ico = parts[0] as Path;
                 TextBlock lbl = parts[1] as TextBlock;
                 if (lbl != null && text != null) lbl.Text = text;
-                if (ico != null && iconBrush != null) ico.Foreground = iconBrush;
+                if (ico != null && iconBrush != null) ico.Stroke = iconBrush;
             }
         }
 
@@ -2167,8 +2185,8 @@ namespace HardwareInfoApp
                     VerticalAlignment = VerticalAlignment.Center
                 }
             });
-                loadPanel.Children.Add(new TextBlock { Text = "Reading hardware inventory", FontSize = 18, FontWeight = FontWeights.SemiBold, Foreground = TextPrimaryBrush, HorizontalAlignment = HorizontalAlignment.Center });
-                loadPanel.Children.Add(new TextBlock { Text = "Collecting device details…", FontSize = 13, Foreground = TextSecondaryBrush, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 6, 0, 16) });
+                loadPanel.Children.Add(new TextBlock { Text = "Reading hardware inventory", FontSize = 22.5, FontWeight = FontWeights.SemiBold, Foreground = TextPrimaryBrush, HorizontalAlignment = HorizontalAlignment.Center });
+                loadPanel.Children.Add(new TextBlock { Text = "Collecting device details…", FontSize = 16.25, Foreground = TextSecondaryBrush, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 6, 0, 16) });
                 loadPanel.Children.Add(new ProgressBar { Width = 320, Height = 5, IsIndeterminate = true, Background = BarTrackBrush, Foreground = GreenColorBrush, BorderThickness = new Thickness(0) });
                 _contentHost.Children.Add(new Border { Background = GetCardBrush(false), BorderBrush = RowDividerBrush, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12), Padding = new Thickness(24), Child = loadPanel });
             }
@@ -2393,8 +2411,8 @@ namespace HardwareInfoApp
                     VerticalAlignment = VerticalAlignment.Center
                 }
             });
-                emptyPanel.Children.Add(new TextBlock { Text = "No matching specifications found", FontSize = 17, FontWeight = FontWeights.SemiBold, Foreground = TextPrimaryBrush, HorizontalAlignment = HorizontalAlignment.Center });
-                emptyPanel.Children.Add(new TextBlock { Text = "Try a component name such as CPU or Memory.", FontSize = 13, Foreground = TextSecondaryBrush, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 6, 0, 14) });
+                emptyPanel.Children.Add(new TextBlock { Text = "No matching specifications found", FontSize = 21.25, FontWeight = FontWeights.SemiBold, Foreground = TextPrimaryBrush, HorizontalAlignment = HorizontalAlignment.Center });
+                emptyPanel.Children.Add(new TextBlock { Text = "Try a component name such as CPU or Memory.", FontSize = 16.25, Foreground = TextSecondaryBrush, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 6, 0, 14) });
                 Button clearSearchBtn = CreateIconButton("\uE711", "Clear search", true, AccentForegroundBrush);
                 clearSearchBtn.HorizontalAlignment = HorizontalAlignment.Center;
                 clearSearchBtn.Click += delegate { _searchBox.Text = ""; };
@@ -2427,7 +2445,7 @@ namespace HardwareInfoApp
             {
                 Text = _snapshot.Os.Caption + " " + _snapshot.Os.DisplayVersion,
                 FontFamily = DisplayFont,
-                FontSize = 18.5,
+                FontSize = 23.125,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = TextPrimaryBrush,
                 TextWrapping = TextWrapping.Wrap
@@ -2436,7 +2454,7 @@ namespace HardwareInfoApp
             {
                 Text = string.Format("Build {0}  •  {1}  •  {2}: {3}",
                     _snapshot.Os.BuildNumber, _snapshot.Os.Architecture, Localization.T("LblUptime"), _snapshot.Os.Uptime),
-                FontSize = 12.5,
+                FontSize = 15.625,
                 Foreground = TextSecondaryBrush,
                 Margin = new Thickness(0, 4, 0, 12),
                 TextWrapping = TextWrapping.Wrap
@@ -2551,7 +2569,7 @@ namespace HardwareInfoApp
             body.Children.Add(new TextBlock
             {
                 Text = Localization.T("BenchHint"),
-                FontSize = 13,
+                FontSize = 16.25,
                 Foreground = TextSecondaryBrush,
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 0, 0, 14)
@@ -2584,7 +2602,7 @@ namespace HardwareInfoApp
                 body.Children.Add(new TextBlock
                 {
                     Text = "Last run  ·  " + _lastBenchmark.CompletedAt.ToString("g"),
-                    FontSize = 12,
+                    FontSize = 15,
                     Foreground = TextSecondaryBrush,
                     Margin = new Thickness(0, 10, 0, 0)
                 });
@@ -2613,12 +2631,12 @@ namespace HardwareInfoApp
                 rr.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(120) });
                 rr.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 rr.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(105) });
-                rr.Children.Add(new TextBlock { Text = rLbl, FontSize = 13, Foreground = TextSecondaryBrush, VerticalAlignment = VerticalAlignment.Center });
+                rr.Children.Add(new TextBlock { Text = rLbl, FontSize = 16.25, Foreground = TextSecondaryBrush, VerticalAlignment = VerticalAlignment.Center });
                 Border barTrack = new Border { Height = 8, CornerRadius = new CornerRadius(4), Background = BarTrackBrush, Margin = new Thickness(12, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
                 barTrack.Child = new Border { Height = 8, CornerRadius = new CornerRadius(4), Background = hasScores ? barBrush : RowDividerBrush, HorizontalAlignment = HorizontalAlignment.Left, Width = Math.Max(10, 420 * frac) };
                 Grid.SetColumn(barTrack, 1);
                 rr.Children.Add(barTrack);
-                TextBlock rt = new TextBlock { Text = valTxt, FontFamily = MonoFont, FontSize = 13.5, FontWeight = FontWeights.SemiBold, Foreground = TextPrimaryBrush, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+                TextBlock rt = new TextBlock { Text = valTxt, FontFamily = MonoFont, FontSize = 16.875, FontWeight = FontWeights.SemiBold, Foreground = TextPrimaryBrush, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
                 Grid.SetColumn(rt, 2);
                 rr.Children.Add(rt);
                 resBody.Children.Add(rr);
@@ -2639,9 +2657,9 @@ namespace HardwareInfoApp
                 Effect = CreateCardShadow()
             };
             StackPanel sp = new StackPanel();
-            sp.Children.Add(new TextBlock { Text = label, FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = accent, TextWrapping = TextWrapping.Wrap });
-            sp.Children.Add(new TextBlock { Text = bigVal, FontFamily = DisplayFont, FontSize = 24, FontWeight = FontWeights.Bold, Foreground = TextPrimaryBrush, Margin = new Thickness(0, 6, 0, 4), TextWrapping = TextWrapping.Wrap });
-            sp.Children.Add(new TextBlock { Text = sub, FontSize = 12, Foreground = TextSecondaryBrush, TextWrapping = TextWrapping.Wrap });
+            sp.Children.Add(new TextBlock { Text = label, FontSize = 13.75, FontWeight = FontWeights.SemiBold, Foreground = accent, TextWrapping = TextWrapping.Wrap });
+            sp.Children.Add(new TextBlock { Text = bigVal, FontFamily = DisplayFont, FontSize = 30, FontWeight = FontWeights.Bold, Foreground = TextPrimaryBrush, Margin = new Thickness(0, 6, 0, 4), TextWrapping = TextWrapping.Wrap });
+            sp.Children.Add(new TextBlock { Text = sub, FontSize = 15, Foreground = TextSecondaryBrush, TextWrapping = TextWrapping.Wrap });
             card.Child = sp;
             return card;
         }
@@ -2664,13 +2682,13 @@ namespace HardwareInfoApp
             Path statIco = MakeEmberVector(glyph, accent, 12);
             statIco.Margin = new Thickness(0, 0, 6, 0);
             head.Children.Add(statIco);
-            head.Children.Add(new TextBlock { Text = title, FontSize = 10.5, FontWeight = FontWeights.SemiBold, Foreground = accent, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
+            head.Children.Add(new TextBlock { Text = title, FontSize = 13.125, FontWeight = FontWeights.SemiBold, Foreground = accent, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
             sp.Children.Add(head);
 
-            valueText = new TextBlock { Text = "0%", FontFamily = DisplayFont, FontSize = compactValue ? 17 : 21, FontWeight = FontWeights.SemiBold, Foreground = TextPrimaryBrush, TextTrimming = TextTrimming.CharacterEllipsis };
+            valueText = new TextBlock { Text = "0%", FontFamily = DisplayFont, FontSize = compactValue ? 21.25 : 26.25, FontWeight = FontWeights.SemiBold, Foreground = TextPrimaryBrush, TextTrimming = TextTrimming.CharacterEllipsis };
             sp.Children.Add(valueText);
 
-            subText = new TextBlock { Text = "", FontSize = 11.5, Foreground = TextSecondaryBrush, Margin = new Thickness(0, 2, 0, 8), TextTrimming = TextTrimming.CharacterEllipsis };
+            subText = new TextBlock { Text = "", FontSize = 14.375, Foreground = TextSecondaryBrush, Margin = new Thickness(0, 2, 0, 8), TextTrimming = TextTrimming.CharacterEllipsis };
             sp.Children.Add(subText);
 
             Canvas graphCanvas = new Canvas { Height = 38, ClipToBounds = true };
@@ -2872,13 +2890,13 @@ namespace HardwareInfoApp
             Grid netHeaderRow = new Grid { Margin = new Thickness(2, 0, 2, 10) };
             netHeaderRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             netHeaderRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            netHeaderRow.Children.Add(new TextBlock { Text = "Network adapters & latency", FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = TextPrimaryBrush, VerticalAlignment = VerticalAlignment.Center });
+            netHeaderRow.Children.Add(new TextBlock { Text = "Network adapters & latency", FontSize = 17.5, FontWeight = FontWeights.SemiBold, Foreground = TextPrimaryBrush, VerticalAlignment = VerticalAlignment.Center });
             CheckBox netPrivacyToggle = new CheckBox
             {
                 Content = "Privacy mode",
                 IsChecked = _privacyMode,
                 Foreground = _privacyMode ? GreenColorBrush : TextSecondaryBrush,
-                FontSize = 12.5,
+                FontSize = 15.625,
                 VerticalAlignment = VerticalAlignment.Center,
                 Cursor = Cursors.Hand
             };
@@ -2892,7 +2910,7 @@ namespace HardwareInfoApp
             pingBody.Children.Add(new TextBlock
             {
                 Text = Localization.T("PingHint"),
-                FontSize = 12.5,
+                FontSize = 15.625,
                 Foreground = TextSecondaryBrush,
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 0, 0, 10)
@@ -2930,11 +2948,11 @@ namespace HardwareInfoApp
                     pRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(160) });
                     pRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                     pRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(96) });
-                    pRow.Children.Add(new TextBlock { Text = lbl + " (" + host + ")", Foreground = TextPrimaryBrush, FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center });
+                    pRow.Children.Add(new TextBlock { Text = lbl + " (" + host + ")", Foreground = TextPrimaryBrush, FontSize = 15.625, VerticalAlignment = VerticalAlignment.Center });
                     ProgressBar waitBar = new ProgressBar { Height = 5, IsIndeterminate = true, Margin = new Thickness(12, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center, Background = BarTrackBrush, Foreground = AccentPrimaryBrush, BorderThickness = new Thickness(0) };
                     Grid.SetColumn(waitBar, 1);
                     pRow.Children.Add(waitBar);
-                    TextBlock waitTxt = new TextBlock { Text = "Waiting", Foreground = TextSecondaryBrush, FontSize = 12.5, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+                    TextBlock waitTxt = new TextBlock { Text = "Waiting", Foreground = TextSecondaryBrush, FontSize = 15.625, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
                     Grid.SetColumn(waitTxt, 2);
                     pRow.Children.Add(waitTxt);
                     pingBody.Children.Add(pRow);
@@ -2948,13 +2966,13 @@ namespace HardwareInfoApp
                     pRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(160) });
                     pRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                     pRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(110) });
-                    pRow.Children.Add(new TextBlock { Text = r.Label + " (" + r.Host + ")", Foreground = TextPrimaryBrush, FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center });
+                    pRow.Children.Add(new TextBlock { Text = r.Label + " (" + r.Host + ")", Foreground = TextPrimaryBrush, FontSize = 15.625, VerticalAlignment = VerticalAlignment.Center });
                     double frac = r.Success ? Math.Clamp(r.RoundtripMs / 100.0, 0.08, 1.0) : 1.0;
                     Border bar = new Border { Height = 5, CornerRadius = new CornerRadius(2.5), Background = r.Success ? GreenColorBrush : RedColorBrush, HorizontalAlignment = HorizontalAlignment.Left, Width = 180 * frac };
                     Border track = new Border { Height = 5, CornerRadius = new CornerRadius(2.5), Background = BarTrackBrush, Margin = new Thickness(12, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center, Child = bar };
                     Grid.SetColumn(track, 1);
                     pRow.Children.Add(track);
-                    TextBlock valTxt = new TextBlock { Text = r.Success ? (r.RoundtripMs + " ms") : "Unreachable", Foreground = r.Success ? GreenColorBrush : RedColorBrush, FontSize = 12.5, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+                    TextBlock valTxt = new TextBlock { Text = r.Success ? (r.RoundtripMs + " ms") : "Unreachable", Foreground = r.Success ? GreenColorBrush : RedColorBrush, FontSize = 15.625, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
                     Grid.SetColumn(valTxt, 2);
                     pRow.Children.Add(valTxt);
                     pingBody.Children.Add(pRow);
@@ -2987,8 +3005,8 @@ namespace HardwareInfoApp
                         VerticalAlignment = VerticalAlignment.Center
                     }
                 });
-                emptyNet.Children.Add(new TextBlock { Text = "No network adapters found", FontSize = 18, FontWeight = FontWeights.SemiBold, Foreground = TextPrimaryBrush, HorizontalAlignment = HorizontalAlignment.Center });
-                emptyNet.Children.Add(new TextBlock { Text = "Check your device connection and refresh Hardware Info.", FontSize = 13, Foreground = TextSecondaryBrush, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 6, 0, 14) });
+                emptyNet.Children.Add(new TextBlock { Text = "No network adapters found", FontSize = 22.5, FontWeight = FontWeights.SemiBold, Foreground = TextPrimaryBrush, HorizontalAlignment = HorizontalAlignment.Center });
+                emptyNet.Children.Add(new TextBlock { Text = "Check your device connection and refresh Hardware Info.", FontSize = 16.25, Foreground = TextSecondaryBrush, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 6, 0, 14) });
                 Button refreshNet = CreateIconButton("\uE72C", "Refresh", true, AccentForegroundBrush);
                 refreshNet.HorizontalAlignment = HorizontalAlignment.Center;
                 refreshNet.Click += OnRefreshClick;
@@ -3059,7 +3077,7 @@ namespace HardwareInfoApp
                 CornerRadius = new CornerRadius(12),
                 Padding = new Thickness(10, 4, 10, 4),
                 Margin = new Thickness(0, 0, 8, 6),
-                Child = new TextBlock { Text = text, FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = accent }
+                Child = new TextBlock { Text = text, FontSize = 14.375, FontWeight = FontWeights.SemiBold, Foreground = accent }
             };
         }
 
@@ -3098,9 +3116,9 @@ namespace HardwareInfoApp
             grid.Children.Add(iconBadge);
 
             StackPanel sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            sp.Children.Add(new TextBlock { Text = category, FontSize = 10.5, FontWeight = FontWeights.SemiBold, Foreground = accent, Margin = new Thickness(0, 0, 0, 3) });
-            sp.Children.Add(new TextBlock { Text = primary, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = TextPrimaryBrush, TextTrimming = TextTrimming.CharacterEllipsis });
-            sp.Children.Add(new TextBlock { Text = secondary, FontSize = 12, Foreground = TextSecondaryBrush, Margin = new Thickness(0, 3, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis });
+            sp.Children.Add(new TextBlock { Text = category, FontSize = 13.125, FontWeight = FontWeights.SemiBold, Foreground = accent, Margin = new Thickness(0, 0, 0, 3) });
+            sp.Children.Add(new TextBlock { Text = primary, FontSize = 17.5, FontWeight = FontWeights.SemiBold, Foreground = TextPrimaryBrush, TextTrimming = TextTrimming.CharacterEllipsis });
+            sp.Children.Add(new TextBlock { Text = secondary, FontSize = 15, Foreground = TextSecondaryBrush, Margin = new Thickness(0, 3, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis });
             Grid.SetColumn(sp, 1);
             grid.Children.Add(sp);
 
@@ -3134,7 +3152,7 @@ namespace HardwareInfoApp
             Grid.SetColumn(iconBlock, 0);
             headerRow.Children.Add(iconBlock);
 
-            TextBlock titleBlock = new TextBlock { Text = title, FontFamily = DisplayFont, FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = TextPrimaryBrush, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
+            TextBlock titleBlock = new TextBlock { Text = title, FontFamily = DisplayFont, FontSize = 18.75, FontWeight = FontWeights.SemiBold, Foreground = TextPrimaryBrush, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
             Grid.SetColumn(titleBlock, 1);
             headerRow.Children.Add(titleBlock);
             outer.Children.Add(headerRow);
@@ -3158,7 +3176,7 @@ namespace HardwareInfoApp
             TextBlock lbl = new TextBlock
             {
                 Text = label,
-                FontSize = 12.5,
+                FontSize = 15.625,
                 Foreground = TextSecondaryBrush,
                 TextWrapping = TextWrapping.Wrap,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -3168,7 +3186,7 @@ namespace HardwareInfoApp
             TextBox val = new TextBox
             {
                 Text = string.IsNullOrEmpty(value) ? "N/A" : value,
-                FontSize = 13,
+                FontSize = 16.25,
                 FontFamily = monospace ? MonoFont : UiFont,
                 Foreground = TextPrimaryBrush,
                 Background = Brushes.Transparent,
@@ -3212,8 +3230,8 @@ namespace HardwareInfoApp
             Grid header = new Grid { Margin = new Thickness(0, 0, 0, 7) };
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            header.Children.Add(new TextBlock { Text = title, FontSize = 13, FontWeight = FontWeights.Medium, Foreground = TextPrimaryBrush, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 8, 0) });
-            TextBlock detailText = new TextBlock { Text = detail, FontSize = 12, Foreground = TextSecondaryBrush, VerticalAlignment = VerticalAlignment.Center };
+            header.Children.Add(new TextBlock { Text = title, FontSize = 16.25, FontWeight = FontWeights.Medium, Foreground = TextPrimaryBrush, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 8, 0) });
+            TextBlock detailText = new TextBlock { Text = detail, FontSize = 15, Foreground = TextSecondaryBrush, VerticalAlignment = VerticalAlignment.Center };
             Grid.SetColumn(detailText, 1);
             header.Children.Add(detailText);
             container.Children.Add(header);
@@ -3232,7 +3250,7 @@ namespace HardwareInfoApp
 
         private TextBlock CreateEmptyMessage(string msg)
         {
-            return new TextBlock { Text = msg, FontSize = 13.5, Foreground = TextSecondaryBrush, Margin = new Thickness(0, 8, 0, 8), TextWrapping = TextWrapping.Wrap };
+            return new TextBlock { Text = msg, FontSize = 16.875, Foreground = TextSecondaryBrush, Margin = new Thickness(0, 8, 0, 8), TextWrapping = TextWrapping.Wrap };
         }
 
         private DropShadowEffect CreateCardShadow()

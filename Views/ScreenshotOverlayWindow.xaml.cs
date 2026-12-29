@@ -60,6 +60,7 @@ namespace GrouvyaDesktop.Views
             ActionBar.Visibility = Visibility.Collapsed;
             HintPill.Visibility = Visibility.Collapsed;
             _recordMode = false;
+            PopulateScreenOptions();
             ModePickerCard.Visibility = Visibility.Visible;
             Cursor = Cursors.Arrow;
             foreach (var hd in _handles) OverlayCanvas.Children.Remove(hd);
@@ -88,21 +89,89 @@ namespace GrouvyaDesktop.Views
             Focus();
         }
 
-        private void BtnModeScreenshot_Click(object sender, RoutedEventArgs e)
+        private sealed record ScreenOption(string Label, System.Drawing.Rectangle Bounds)
+        {
+            public override string ToString() => Label;
+        }
+
+        private void PopulateScreenOptions()
+        {
+            int prevIdx = CmbTargetScreen.SelectedIndex;
+            CmbTargetScreen.Items.Clear();
+            CmbTargetScreen.Items.Add(new ScreenOption(
+                $"All Displays ({_screenBounds.Width} × {_screenBounds.Height})",
+                _screenBounds));
+            var screens = System.Windows.Forms.Screen.AllScreens;
+            for (int i = 0; i < screens.Length; i++)
+            {
+                var sc = screens[i];
+                string primaryTag = sc.Primary ? " · Primary" : "";
+                CmbTargetScreen.Items.Add(new ScreenOption(
+                    $"Display {i + 1}{primaryTag} ({sc.Bounds.Width} × {sc.Bounds.Height})",
+                    sc.Bounds));
+            }
+            CmbTargetScreen.SelectedIndex = prevIdx >= 0 && prevIdx < CmbTargetScreen.Items.Count ? prevIdx : 0;
+        }
+
+        private System.Drawing.Rectangle GetSelectedScreenBounds()
+        {
+            if (CmbTargetScreen.SelectedItem is ScreenOption opt && opt.Bounds.Width > 0 && opt.Bounds.Height > 0)
+                return opt.Bounds;
+            return _screenBounds;
+        }
+
+        private async void BtnModeScreenshot_Click(object sender, RoutedEventArgs e)
         {
             _recordMode = false;
+            var target = GetSelectedScreenBounds();
             ModePickerCard.Visibility = Visibility.Collapsed;
-            TxtHint.Text = "Drag to capture region  •  Press F for Full Screen Screenshot  •  Esc to Cancel";
+            if (RbAreaFullScreen.IsChecked == true)
+            {
+                try
+                {
+                    ActionBar.Visibility = Visibility.Collapsed;
+                    HintPill.Visibility = Visibility.Collapsed;
+                    Hide();
+                    await System.Threading.Tasks.Task.Delay(120);
+                    if (CaptureAndSave(target.Left, target.Top, target.Width, target.Height))
+                        NotificationService.AddToast("Screenshot", "Screen Saved", $"{target.Width} × {target.Height} px saved & copied.");
+                    else
+                        NotificationService.AddToast("Screenshot", "Capture Failed", "Could not save screenshot.");
+                }
+                catch (Exception ex)
+                {
+                    NotificationService.AddToast("Screenshot", "Capture Failed", ex.Message);
+                }
+                return;
+            }
+            TxtHint.Text = "Drag to capture region  •  Press F for Selected Screen Screenshot  •  Esc to Cancel";
             HintPill.Visibility = Visibility.Visible;
             Cursor = Cursors.Cross;
             Focus();
         }
 
-        private void BtnModeRecord_Click(object sender, RoutedEventArgs e)
+        private async void BtnModeRecord_Click(object sender, RoutedEventArgs e)
         {
             _recordMode = true;
+            var target = GetSelectedScreenBounds();
             ModePickerCard.Visibility = Visibility.Collapsed;
-            TxtHint.Text = "Drag to record region  •  Press F to Record Full Screen  •  Esc to Cancel";
+            if (RbAreaFullScreen.IsChecked == true)
+            {
+                try
+                {
+                    ActionBar.Visibility = Visibility.Collapsed;
+                    HintPill.Visibility = Visibility.Collapsed;
+                    Hide();
+                    await System.Threading.Tasks.Task.Delay(120);
+                    StartRecordingRegion(target.Left, target.Top, target.Width, target.Height);
+                }
+                catch (Exception ex)
+                {
+                    NotificationService.AddToast("Screen Recorder", "Record Failed", ex.Message);
+                }
+                return;
+            }
+            TxtHint.Text = "Drag to record region  •  Press F to Record Selected Screen  •  Esc to Cancel";
             HintPill.Visibility = Visibility.Visible;
             Cursor = Cursors.Cross;
             Focus();
@@ -128,13 +197,21 @@ namespace GrouvyaDesktop.Views
             else if (e.Key == Key.F)
             {
                 if (ModePickerCard.Visibility == Visibility.Visible) return;
+                var target = GetSelectedScreenBounds();
                 if (_recordMode)
                 {
-                    ActionBar.Visibility = Visibility.Collapsed;
-                    HintPill.Visibility = Visibility.Collapsed;
-                    Hide();
-                    await System.Threading.Tasks.Task.Delay(120);
-                    StartRecordingRegion(_screenBounds.Left, _screenBounds.Top, _screenBounds.Width, _screenBounds.Height);
+                    try
+                    {
+                        ActionBar.Visibility = Visibility.Collapsed;
+                        HintPill.Visibility = Visibility.Collapsed;
+                        Hide();
+                        await System.Threading.Tasks.Task.Delay(120);
+                        StartRecordingRegion(target.Left, target.Top, target.Width, target.Height);
+                    }
+                    catch (Exception ex)
+                    {
+                        NotificationService.AddToast("Screen Recorder", "Record Failed", ex.Message);
+                    }
                     return;
                 }
                 try
@@ -142,8 +219,8 @@ namespace GrouvyaDesktop.Views
                     ActionBar.Visibility = Visibility.Collapsed;
                     Hide();
                     await System.Threading.Tasks.Task.Delay(120);
-                    if (CaptureAndSave(_screenBounds.Left, _screenBounds.Top, _screenBounds.Width, _screenBounds.Height))
-                        NotificationService.AddToast("Screenshot", "Full Screen Saved", $"{_screenBounds.Width} × {_screenBounds.Height} px saved & copied.");
+                    if (CaptureAndSave(target.Left, target.Top, target.Width, target.Height))
+                        NotificationService.AddToast("Screenshot", "Screen Saved", $"{target.Width} × {target.Height} px saved & copied.");
                     else
                         NotificationService.AddToast("Screenshot", "Capture Failed", "Could not save full-screen screenshot.");
                 }
@@ -606,7 +683,7 @@ namespace GrouvyaDesktop.Views
                 {
                     Text = "Stop recording",
                     Foreground = System.Windows.Media.Brushes.White,
-                    FontSize = 13.5,
+                    FontSize = 16.875,
                     FontWeight = FontWeights.SemiBold,
                     VerticalAlignment = VerticalAlignment.Center
                 });
@@ -649,14 +726,14 @@ namespace GrouvyaDesktop.Views
             var pinIcon = EmptyStateCard.MakeIcon("fm-pin.png", 12);
             pinIcon.Margin = new Thickness(0, 0, 5, 0);
             pinHdrRow.Children.Add(pinIcon);
-            pinHdrRow.Children.Add(new TextBlock { Text = "Pinned screenshot", FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextSecondaryBrush, VerticalAlignment = VerticalAlignment.Center });
+            pinHdrRow.Children.Add(new TextBlock { Text = "Pinned screenshot", FontSize = 14.375, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextSecondaryBrush, VerticalAlignment = VerticalAlignment.Center });
             hdr.Children.Add(pinHdrRow);
             var hdrActions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
             var copyGlyph = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center, Cursor = Cursors.Hand };
             var copyImg = EmptyStateCard.MakeIcon("fm-copy.png", 11);
             copyImg.Margin = new Thickness(0, 0, 4, 0);
             copyGlyph.Children.Add(copyImg);
-            copyGlyph.Children.Add(new TextBlock { Text = "Copy", FontSize = 11, Foreground = ThemeEngine.AccentBrush, VerticalAlignment = VerticalAlignment.Center });
+            copyGlyph.Children.Add(new TextBlock { Text = "Copy", FontSize = 13.75, Foreground = ThemeEngine.AccentBrush, VerticalAlignment = VerticalAlignment.Center });
             copyGlyph.MouseLeftButtonUp += (_, _) => ClipboardService.CopyImageToClipboard(bmp);
             var closeGlyph = EmptyStateCard.MakeIcon("fm-close.png", 11);
             closeGlyph.VerticalAlignment = VerticalAlignment.Center;

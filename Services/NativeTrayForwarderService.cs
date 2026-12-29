@@ -291,6 +291,15 @@ namespace GrouvyaDesktop.Services
 
         private static bool TryWin11XamlTrayRightClick(TrayAppItem item, POINT clickPt, int minTopPx)
         {
+            // Never unhide Explorer's native taskbar (Shell_TrayWnd) to deliver a
+            // tray right-click: TryWin11XamlTrayRightClickCore posts directly to the
+            // hidden DesktopWindowContentBridge without disturbing taskbar visibility.
+            return TryWin11XamlTrayRightClickCore(item, clickPt, minTopPx, out _);
+        }
+
+        private static bool TryWin11XamlTrayRightClickCore(TrayAppItem item, POINT clickPt, int minTopPx, out IntPtr openedMenu)
+        {
+            openedMenu = IntPtr.Zero;
             var btn = FindWin11TrayButton(item, out IntPtr bridgeHwnd);
             if (btn == null) return false;
 
@@ -325,6 +334,7 @@ namespace GrouvyaDesktop.Services
             if (menuHwnd != IntPtr.Zero)
             {
                 RepositionMenuToCursor(menuHwnd, clickPt, minTopPx);
+                openedMenu = menuHwnd;
                 return true;
             }
 
@@ -345,6 +355,7 @@ namespace GrouvyaDesktop.Services
                 if (menuHwnd != IntPtr.Zero)
                 {
                     RepositionMenuToCursor(menuHwnd, clickPt, minTopPx);
+                    openedMenu = menuHwnd;
                     return true;
                 }
             }
@@ -356,14 +367,10 @@ namespace GrouvyaDesktop.Services
         {
             try
             {
-                if (button.Current.IsOffscreen) return false;
-                System.Windows.Point point = button.GetClickablePoint();
-
-                if (double.IsNaN(point.X) || double.IsNaN(point.Y) || double.IsInfinity(point.X) || double.IsInfinity(point.Y))
-                    return false;
+                if (!TryGetTrayButtonCenter(button, out POINT point)) return false;
 
                 bool hadCursor = GetCursorPos(out POINT original);
-                if (!SetCursorPos((int)Math.Round(point.X), (int)Math.Round(point.Y))) return false;
+                if (!SetCursorPos(point.X, point.Y)) return false;
                 Thread.Sleep(25);
                 var inputs = new INPUT[]
                 {
@@ -371,6 +378,7 @@ namespace GrouvyaDesktop.Services
                     new() { type = INPUT_MOUSE, U = new InputUnion { mi = new MOUSEINPUT { dwFlags = MOUSEEVENTF_RIGHTUP } } }
                 };
                 bool sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>()) == inputs.Length;
+                if (sent) Thread.Sleep(25);
                 if (hadCursor) SetCursorPos(original.X, original.Y);
                 return sent;
             }
@@ -385,13 +393,10 @@ namespace GrouvyaDesktop.Services
         {
             try
             {
-                if (button.Current.IsOffscreen) return false;
-                System.Windows.Point point = button.GetClickablePoint();
-                if (double.IsNaN(point.X) || double.IsNaN(point.Y) || double.IsInfinity(point.X) || double.IsInfinity(point.Y))
-                    return false;
+                if (!TryGetTrayButtonCenter(button, out POINT point)) return false;
 
                 bool hadCursor = GetCursorPos(out POINT original);
-                if (!SetCursorPos((int)Math.Round(point.X), (int)Math.Round(point.Y))) return false;
+                if (!SetCursorPos(point.X, point.Y)) return false;
                 Thread.Sleep(25);
                 var inputs = new INPUT[]
                 {
@@ -399,12 +404,46 @@ namespace GrouvyaDesktop.Services
                     new() { type = INPUT_MOUSE, U = new InputUnion { mi = new MOUSEINPUT { dwFlags = MOUSEEVENTF_LEFTUP } } }
                 };
                 bool sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>()) == inputs.Length;
+                if (sent) Thread.Sleep(25);
                 if (hadCursor) SetCursorPos(original.X, original.Y);
                 return sent;
             }
             catch (Exception ex)
             {
                 AppLog.Write($"NativeTrayForwarder: could not send Windows 11 tray left-click: {ex.GetType().Name}: {ex.Message}");
+                return false;
+            }
+        }
+
+        private static bool TryGetTrayButtonCenter(AutomationElement button, out POINT point)
+        {
+            point = default;
+            try
+            {
+                var current = button.Current;
+                if (current.IsOffscreen) return false;
+
+                // Some Windows 11 tray providers expose a valid visible bounds
+                // rectangle but throw NoClickablePointException for GetClickablePoint.
+                // The center of that rectangle is the same safe hit target used by
+                // the hidden-host path.
+                var bounds = current.BoundingRectangle;
+                if (bounds.IsEmpty || bounds.Width <= 0 || bounds.Height <= 0 ||
+                    double.IsNaN(bounds.Left) || double.IsNaN(bounds.Top) ||
+                    double.IsInfinity(bounds.Left) || double.IsInfinity(bounds.Top) ||
+                    double.IsInfinity(bounds.Width) || double.IsInfinity(bounds.Height))
+                    return false;
+
+                double x = bounds.Left + bounds.Width / 2;
+                double y = bounds.Top + bounds.Height / 2;
+                if (double.IsNaN(x) || double.IsNaN(y) || double.IsInfinity(x) || double.IsInfinity(y))
+                    return false;
+
+                point = new POINT { X = (int)Math.Round(x), Y = (int)Math.Round(y) };
+                return true;
+            }
+            catch
+            {
                 return false;
             }
         }
@@ -626,7 +665,7 @@ namespace GrouvyaDesktop.Services
             return bridges;
         }
 
-        private static AutomationElement? FindWin11TrayButton(TrayAppItem item, out IntPtr bridgeHwnd, bool openOverflowIfMissing = true)
+        private static AutomationElement? FindWin11TrayButton(TrayAppItem item, out IntPtr bridgeHwnd, bool openOverflowIfMissing = false)
         {
             bridgeHwnd = IntPtr.Zero;
             var needles = BuildMatchTokens(item);

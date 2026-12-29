@@ -18,5 +18,6 @@
   <ItemGroup>
     <Resource Include="App.ico" />
     <Resource Include="AppLogo.png" />
+    <EmbeddedResource Include="FolderPack\*.png" />
   </ItemGroup>
 </Project>

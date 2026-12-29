@@ -588,7 +588,7 @@ namespace GrouvyaDesktop.Views
                 Child = new TextBlock
                 {
                     Text = groupItems.Count.ToString(),
-                    FontSize = 9.5,
+                    FontSize = 11.875,
                     FontWeight = FontWeights.Bold,
                     Foreground = ThemeEngine.ContrastOnAccentBrush,
                     HorizontalAlignment = HorizontalAlignment.Center,
@@ -601,14 +601,14 @@ namespace GrouvyaDesktop.Views
             {
                 Text = category,
                 Foreground = Brushes.White,
-                FontSize = 11,
+                FontSize = 13.75,
                 FontWeight = FontWeights.SemiBold,
                 TextAlignment = TextAlignment.Center,
                 TextWrapping = TextWrapping.Wrap,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 // Deterministic two lines max (2 × 14px), then ellipsis — the full
                 // category name is always on the tile tooltip.
-                LineHeight = 14,
+                LineHeight = 17.5,
                 LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
                 MaxHeight = 28,
                 Margin = new Thickness(0, 4, 0, 0),
@@ -641,7 +641,7 @@ namespace GrouvyaDesktop.Views
             panel.Children.Add(new TextBlock
             {
                 Text = $"{category} ({groupItems.Count})",
-                FontSize = 13.5,
+                FontSize = 16.875,
                 FontWeight = FontWeights.Bold,
                 Foreground = ThemeEngine.TextBrush,
                 Margin = new Thickness(0, 0, 0, 8)
@@ -749,10 +749,12 @@ namespace GrouvyaDesktop.Views
             panel.Children.Add(scroll);
 
             _stackMenu = new QuickFlyoutWindow(panel, 300);
-            var pt = anchor.PointToScreen(new Point(0, 0));
             var source = PresentationSource.FromVisual(this);
             double scaleX = source?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
             double scaleY = source?.CompositionTarget?.TransformToDevice.M22 ?? 1.0;
+            var pt = PresentationSource.FromVisual(anchor) != null
+                ? anchor.PointToScreen(new Point(0, 0))
+                : new Point(Left * scaleX + 120, Top * scaleY + 120);
             _stackMenu.ShowAt((pt.X / scaleX) + 92, pt.Y / scaleY);
         }
 
@@ -812,11 +814,11 @@ namespace GrouvyaDesktop.Views
             {
                 Text = item.Name,
                 Foreground = Brushes.White,
-                FontSize = 11.5,
+                FontSize = 14.375,
                 TextAlignment = TextAlignment.Center,
                 TextWrapping = TextWrapping.Wrap,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                LineHeight = 15,
+                LineHeight = 18.75,
                 LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
                 MaxHeight = 30,
                 Effect = IconTextShadow
@@ -1282,9 +1284,21 @@ namespace GrouvyaDesktop.Views
             var tb = new TextBox { Text = oldName, Background = ThemeEngine.SurfaceBrush, Foreground = ThemeEngine.TextBrush, CaretBrush = ThemeEngine.TextBrush, BorderBrush = ThemeEngine.BorderBrush, Padding = new Thickness(6, 4, 6, 4) };
             sp.Children.Add(tb);
             var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
-            var btnCancel = new Button { Content = "Cancel", Padding = new Thickness(12, 4, 12, 4), Margin = new Thickness(0, 0, 8, 0), Background = ThemeEngine.SurfaceBrush, Foreground = ThemeEngine.TextBrush, BorderBrush = ThemeEngine.BorderBrush };
+            var btnCancel = new Button { Padding = new Thickness(12, 4, 12, 4), Margin = new Thickness(0, 0, 8, 0), Background = ThemeEngine.SurfaceBrush, Foreground = ThemeEngine.TextBrush, BorderBrush = ThemeEngine.BorderBrush };
+            {
+                var cSp = new StackPanel { Orientation = Orientation.Horizontal };
+                var cImg = EmptyStateCard.MakeIcon("fm-close.png", 11); cImg.Margin = new Thickness(0, 0, 5, 0);
+                cSp.Children.Add(cImg); cSp.Children.Add(new TextBlock { Text = "Cancel", VerticalAlignment = VerticalAlignment.Center });
+                btnCancel.Content = cSp;
+            }
             btnCancel.Click += (_, _) => win.Close();
-            var btnOk = new Button { Content = "Rename", Padding = new Thickness(12, 4, 12, 4), Background = ThemeEngine.AccentBrush, Foreground = ThemeEngine.ContrastOnAccentBrush, BorderThickness = new Thickness(0) };
+            var btnOk = new Button { Padding = new Thickness(12, 4, 12, 4), Background = ThemeEngine.AccentBrush, Foreground = ThemeEngine.ContrastOnAccentBrush, BorderThickness = new Thickness(0) };
+            {
+                var oSp = new StackPanel { Orientation = Orientation.Horizontal };
+                var oImg = EmptyStateCard.MakeIcon("fm-rename.png", 11); oImg.Margin = new Thickness(0, 0, 5, 0);
+                oSp.Children.Add(oImg); oSp.Children.Add(new TextBlock { Text = "Rename", VerticalAlignment = VerticalAlignment.Center });
+                btnOk.Content = oSp;
+            }
             void Commit()
             {
                 string next = tb.Text.Trim();
@@ -1454,7 +1468,7 @@ namespace GrouvyaDesktop.Views
             var box = new TextBox
             {
                 Text = fence.Title,
-                FontSize = 12.5,
+                FontSize = 15.625,
                 FontWeight = FontWeights.SemiBold,
                 Background = ThemeEngine.SurfaceBrush,
                 Foreground = ThemeEngine.TextBrush,
@@ -1531,7 +1545,7 @@ namespace GrouvyaDesktop.Views
             var titleText = new TextBlock
             {
                 Text = fence.Title,
-                FontSize = 12.5,
+                FontSize = 15.625,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = classic ? Brushes.Black : ThemeEngine.TextBrush,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -1549,7 +1563,7 @@ namespace GrouvyaDesktop.Views
                     BorderThickness = new Thickness(1.2),
                     Padding = new Thickness(6, 1, 6, 1),
                     Margin = new Thickness(0, 0, 6, 0),
-                    Child = new TextBlock { Text = memberItems.Count.ToString(), FontSize = 9.5, FontWeight = FontWeights.Bold, Foreground = ThemeEngine.TextBrush }
+                    Child = new TextBlock { Text = memberItems.Count.ToString(), FontSize = 11.875, FontWeight = FontWeights.Bold, Foreground = ThemeEngine.TextBrush }
                 });
                 foreach (var glyph in new[] { "○", "○", "✕" })
                 {
@@ -1562,7 +1576,7 @@ namespace GrouvyaDesktop.Views
                         BorderBrush = ThemeEngine.BorderBrush,
                         BorderThickness = new Thickness(1.2),
                         Margin = new Thickness(2, 0, 0, 0),
-                        Child = new TextBlock { Text = glyph, FontSize = 8, FontWeight = FontWeights.Bold, Foreground = ThemeEngine.TextBrush, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
+                        Child = new TextBlock { Text = glyph, FontSize = 10, FontWeight = FontWeights.Bold, Foreground = ThemeEngine.TextBrush, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
                     });
                 }
                 Grid.SetColumn(retroDots, 1);
@@ -1579,7 +1593,7 @@ namespace GrouvyaDesktop.Views
                     Child = new TextBlock
                     {
                         Text = memberItems.Count.ToString("D2"),
-                        FontSize = 10,
+                        FontSize = 12.5,
                         FontWeight = FontWeights.Bold,
                         Foreground = ThemeEngine.ContrastOnAccentBrush
                     }
@@ -1598,7 +1612,7 @@ namespace GrouvyaDesktop.Views
                 contentPanel.Children.Add(new TextBlock
                 {
                     Text = locked ? "" : "Drop icons here",
-                    FontSize = 11.5,
+                    FontSize = 14.375,
                     Foreground = ThemeEngine.TextSecondaryBrush,
                     Margin = new Thickness(8)
                 });
@@ -2045,26 +2059,10 @@ namespace GrouvyaDesktop.Views
                 NativeMenuExtraItem.Item("Creation Date", () => { ConfigService.Current.DesktopSortBy = "CreationDate"; ConfigService.Save(); RefreshIcons(); }, isChecked: ConfigService.Current.DesktopSortBy == "CreationDate")
             };
 
-            var presetsSub = WebWallpaperPresets.PresetNames.Select(presetName =>
-            {
-                string captured = presetName;
-                return NativeMenuExtraItem.Item(captured, () =>
-                {
-                    ConfigService.Current.DesktopWallpaperType = "Webpage";
-                    ConfigService.Current.DesktopWallpaperSource = $"preset:{captured}";
-                    ConfigService.Current.SyncWindowsBackgroundWithTheme = false;
-                    ConfigService.Save();
-                    DesktopWallpaperChanged?.Invoke();
-                });
-            }).ToList();
-
             var bgSub = new List<NativeMenuExtraItem>
             {
                 NativeMenuExtraItem.Item("Choose Picture...", () => PickDesktopBackground("Picture", "Images (*.png;*.jpg;*.jpeg;*.bmp;*.webp)|*.png;*.jpg;*.jpeg;*.bmp;*.webp|All Files (*.*)|*.*")),
                 NativeMenuExtraItem.Item("Choose Video...", () => PickDesktopBackground("Video", "Videos (*.mp4;*.webm;*.mkv;*.mov;*.wmv;*.avi)|*.mp4;*.webm;*.mkv;*.mov;*.wmv;*.avi|All Files (*.*)|*.*")),
-                NativeMenuExtraItem.Item("Choose HTML File...", () => PickDesktopBackground("Html", "HTML Files (*.html;*.htm)|*.html;*.htm|All Files (*.*)|*.*")),
-                NativeMenuExtraItem.Item("Enter Web URL...", () => PromptWebUrlBackground()),
-                NativeMenuExtraItem.Submenu("Live Canvas Presets", presetsSub),
                 NativeMenuExtraItem.Separator(),
                 NativeMenuExtraItem.Item("Clear / Default Windows Wallpaper", () =>
                 {
@@ -2237,31 +2235,6 @@ namespace GrouvyaDesktop.Views
             var miBgVid = new MenuItem { Header = "Choose Video...", Icon = EmptyStateCard.MakeIcon("fm-video.png") };
             miBgVid.Click += (_, _) => PickDesktopBackground("Video", "Videos (*.mp4;*.webm;*.mkv;*.mov;*.wmv;*.avi)|*.mp4;*.webm;*.mkv;*.mov;*.wmv;*.avi|All Files (*.*)|*.*");
             miBg.Items.Add(miBgVid);
-
-            var miBgHtml = new MenuItem { Header = "Choose HTML File...", Icon = EmptyStateCard.MakeIcon("fm-globe.png") };
-            miBgHtml.Click += (_, _) => PickDesktopBackground("Html", "HTML Files (*.html;*.htm)|*.html;*.htm|All Files (*.*)|*.*");
-            miBg.Items.Add(miBgHtml);
-
-            var miBgWeb = new MenuItem { Header = "Enter Web URL...", Icon = EmptyStateCard.MakeIcon("fm-globe.png") };
-            miBgWeb.Click += (_, _) => PromptWebUrlBackground();
-            miBg.Items.Add(miBgWeb);
-
-            var miPresets = new MenuItem { Header = "Live Canvas Presets", Icon = EmptyStateCard.MakeIcon("fm-wand.png") };
-            foreach (var presetName in WebWallpaperPresets.PresetNames)
-            {
-                string captured = presetName;
-                var miPreset = new MenuItem { Header = captured, Icon = EmptyStateCard.MakeIcon("fm-star.png") };
-                miPreset.Click += (_, _) =>
-                {
-                    ConfigService.Current.DesktopWallpaperType = "Webpage";
-                    ConfigService.Current.DesktopWallpaperSource = $"preset:{captured}";
-                    ConfigService.Current.SyncWindowsBackgroundWithTheme = false;
-                    ConfigService.Save();
-                    DesktopWallpaperChanged?.Invoke();
-                };
-                miPresets.Items.Add(miPreset);
-            }
-            miBg.Items.Add(miPresets);
 
             miBg.Items.Add(new Separator());
             var miBgClear = new MenuItem { Header = "Clear / Default Windows Wallpaper", Icon = EmptyStateCard.MakeIcon("fm-restore.png") };
@@ -2436,13 +2409,25 @@ namespace GrouvyaDesktop.Views
             };
             var root = new Border { Background = ThemeEngine.BlendedBgBrush, BorderBrush = ThemeEngine.BorderBrush, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(ThemeEngine.IsClassicRetroMode ? 0 : 14), Padding = new Thickness(16) };
             var sp = new StackPanel();
-            sp.Children.Add(new TextBlock { Text = $"{(decrypt ? "Decrypt" : "Encrypt")}: {Path.GetFileName(filePath)}", FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextBrush, Margin = new Thickness(0, 0, 0, 8) });
+            sp.Children.Add(new TextBlock { Text = $"{(decrypt ? "Decrypt" : "Encrypt")}: {Path.GetFileName(filePath)}", FontSize = 16.25, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextBrush, Margin = new Thickness(0, 0, 0, 8) });
             var pb = new PasswordBox { Background = ThemeEngine.SurfaceBrush, Foreground = ThemeEngine.TextBrush, BorderBrush = ThemeEngine.BorderBrush, Padding = new Thickness(8, 5, 8, 5), Margin = new Thickness(0, 0, 0, 10) };
             sp.Children.Add(pb);
             var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-            var btnCancel = new Button { Content = "Cancel", Padding = new Thickness(12, 5, 12, 5), Margin = new Thickness(0, 0, 6, 0), Background = ThemeEngine.SurfaceBrush, Foreground = ThemeEngine.TextBrush, BorderBrush = ThemeEngine.BorderBrush, BorderThickness = new Thickness(1), Cursor = Cursors.Hand };
+            var btnCancel = new Button { Padding = new Thickness(12, 5, 12, 5), Margin = new Thickness(0, 0, 6, 0), Background = ThemeEngine.SurfaceBrush, Foreground = ThemeEngine.TextBrush, BorderBrush = ThemeEngine.BorderBrush, BorderThickness = new Thickness(1), Cursor = Cursors.Hand };
+            {
+                var cSp = new StackPanel { Orientation = Orientation.Horizontal };
+                var cImg = EmptyStateCard.MakeIcon("fm-close.png", 11); cImg.Margin = new Thickness(0, 0, 5, 0);
+                cSp.Children.Add(cImg); cSp.Children.Add(new TextBlock { Text = "Cancel", VerticalAlignment = VerticalAlignment.Center });
+                btnCancel.Content = cSp;
+            }
             btnCancel.Click += (_, _) => win.Close();
-            var btnOk = new Button { Content = decrypt ? "Decrypt" : "Encrypt", Padding = new Thickness(14, 5, 14, 5), Background = ThemeEngine.AccentBrush, Foreground = ThemeEngine.ContrastOnAccentBrush, BorderBrush = ThemeEngine.AccentBrush, BorderThickness = new Thickness(1), Cursor = Cursors.Hand };
+            var btnOk = new Button { Padding = new Thickness(14, 5, 14, 5), Background = ThemeEngine.AccentBrush, Foreground = ThemeEngine.ContrastOnAccentBrush, BorderBrush = ThemeEngine.AccentBrush, BorderThickness = new Thickness(1), Cursor = Cursors.Hand };
+            {
+                var oSp = new StackPanel { Orientation = Orientation.Horizontal };
+                var oImg = EmptyStateCard.MakeIcon(decrypt ? "fm-unlock.png" : "fm-lock.png", 11); oImg.Margin = new Thickness(0, 0, 5, 0);
+                oSp.Children.Add(oImg); oSp.Children.Add(new TextBlock { Text = decrypt ? "Decrypt" : "Encrypt", VerticalAlignment = VerticalAlignment.Center });
+                btnOk.Content = oSp;
+            }
             btnOk.Click += async (_, _) =>
             {
                 string pwd = pb.Password;
@@ -2496,99 +2481,6 @@ namespace GrouvyaDesktop.Views
                 ConfigService.Save();
                 DesktopWallpaperChanged?.Invoke();
             }
-        }
-
-        private void PromptWebUrlBackground()
-        {
-            var win = new Window
-            {
-                Title = "Set Webpage Desktop Background",
-                Width = 440,
-                Height = 165,
-                WindowStartupLocation = WindowStartupLocation.CenterScreen,
-                WindowStyle = WindowStyle.None,
-                AllowsTransparency = true,
-                Background = Brushes.Transparent,
-                Topmost = true,
-                ShowInTaskbar = false
-            };
-
-            var root = new Border
-            {
-                Background = ThemeEngine.BlendedBgBrush,
-                BorderBrush = ThemeEngine.BorderBrush,
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(ThemeEngine.IsClassicRetroMode ? 0 : 14),
-                Padding = new Thickness(16)
-            };
-            var sp = new StackPanel();
-            sp.Children.Add(new TextBlock
-            {
-                Text = "Enter Webpage URL or Local HTML Path:",
-                FontSize = 13,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = ThemeEngine.TextBrush,
-                Margin = new Thickness(0, 0, 0, 8)
-            });
-            var tb = new TextBox
-            {
-                Text = ConfigService.Current.DesktopWallpaperType == "Webpage" ? ConfigService.Current.DesktopWallpaperSource : "https://",
-                Background = ThemeEngine.SurfaceBrush,
-                Foreground = ThemeEngine.TextBrush,
-                BorderBrush = ThemeEngine.BorderBrush,
-                Padding = new Thickness(8, 6, 8, 6),
-                Margin = new Thickness(0, 0, 0, 12)
-            };
-            sp.Children.Add(tb);
-
-            var btnRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-            var cancelBtn = new Button
-            {
-                Content = "Cancel",
-                Padding = new Thickness(12, 5, 12, 5),
-                Margin = new Thickness(0, 0, 8, 0),
-                Background = ThemeEngine.SurfaceBrush,
-                Foreground = ThemeEngine.TextBrush,
-                BorderBrush = ThemeEngine.BorderBrush,
-                Cursor = Cursors.Hand
-            };
-            cancelBtn.Click += (_, _) => win.Close();
-
-            var applyBtn = new Button
-            {
-                Content = "Apply",
-                Padding = new Thickness(14, 5, 14, 5),
-                Background = ThemeEngine.AccentBrush,
-                Foreground = ThemeEngine.ContrastOnAccentBrush,
-                BorderThickness = new Thickness(0),
-                Cursor = Cursors.Hand
-            };
-            applyBtn.Click += (_, _) =>
-            {
-                string url = tb.Text.Trim();
-                if (!string.IsNullOrEmpty(url))
-                {
-                    ConfigService.Current.DesktopWallpaperType = "Webpage";
-                    ConfigService.Current.DesktopWallpaperSource = url;
-                    ConfigService.Current.SyncWindowsBackgroundWithTheme = false;
-                    ConfigService.Save();
-                    DesktopWallpaperChanged?.Invoke();
-                }
-                win.Close();
-            };
-            tb.KeyDown += (_, ke) =>
-            {
-                if (ke.Key == Key.Enter) applyBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
-                else if (ke.Key == Key.Escape) win.Close();
-            };
-            btnRow.Children.Add(cancelBtn);
-            btnRow.Children.Add(applyBtn);
-            sp.Children.Add(btnRow);
-            root.Child = sp;
-            win.Content = root;
-            win.Show();
-            tb.Focus();
-            tb.SelectAll();
         }
 
         private void AddSortOption(MenuItem parent, string header, string sortKey)

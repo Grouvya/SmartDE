@@ -41,12 +41,12 @@
                     <Image Source="pack://application:,,,/Assets/FileManager/fm-sudo.png" Width="34" Height="34" RenderOptions.BitmapScalingMode="HighQuality"/>
                 </Border>
                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                    <TextBlock x:Name="TxtTitle" Text="WSL Sudo Authentication" FontSize="14.5" FontWeight="Bold" TextWrapping="Wrap"/>
+                    <TextBlock x:Name="TxtTitle" Text="WSL Sudo Authentication" FontSize="18.125" FontWeight="Bold" TextWrapping="Wrap"/>
                     <TextBlock x:Name="TxtSubtitle" Text="Administrator privileges (sudo) are required to run this Linux app."
-                               FontSize="11.5" Opacity="0.8" TextWrapping="Wrap"/>
+                               FontSize="14.375" Opacity="0.8" TextWrapping="Wrap"/>
                 </StackPanel>
                 <Border x:Name="DistroBadge" Grid.Column="2" CornerRadius="8" Padding="9,4" Margin="8,0,6,0" VerticalAlignment="Center" BorderThickness="1">
-                    <TextBlock x:Name="TxtDistro" Text="WSL" FontSize="11" FontWeight="Bold"/>
+                    <TextBlock x:Name="TxtDistro" Text="WSL" FontSize="13.75" FontWeight="Bold"/>
                 </Border>
                 <Button x:Name="BtnClose" Grid.Column="3" Click="BtnCancel_Click"
                         Padding="8,5" BorderThickness="1" Cursor="Hand" VerticalAlignment="Center" ToolTip="Cancel (Esc)">
@@ -57,8 +57,8 @@
             <!-- App & Command Info Card -->
             <Border x:Name="CmdCard" Grid.Row="1" CornerRadius="{DynamicResource PillCornerRadius}" BorderThickness="1" Padding="11,8" Margin="0,0,0,12">
                 <StackPanel>
-                    <TextBlock x:Name="TxtAppName" Text="Linux Application" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                    <TextBlock x:Name="TxtCommand" Text="sudo ..." FontFamily="{StaticResource MonoFont}" FontSize="11.5"
+                    <TextBlock x:Name="TxtAppName" Text="Linux Application" FontSize="16.25" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                    <TextBlock x:Name="TxtCommand" Text="sudo ..." FontFamily="{StaticResource MonoFont}" FontSize="14.375"
                                Opacity="0.82" Margin="0,3,0,0" TextWrapping="Wrap"/>
                 </StackPanel>
             </Border>
@@ -72,20 +72,20 @@
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
                     <TextBlock x:Name="TxtPromptLabel" Grid.Column="0" Text="[sudo] password:"
-                               FontFamily="{StaticResource MonoFont}" FontSize="12" FontWeight="SemiBold"
+                               FontFamily="{StaticResource MonoFont}" FontSize="15" FontWeight="SemiBold"
                                VerticalAlignment="Center" Margin="0,0,10,0"/>
                     <Grid Grid.Column="1" VerticalAlignment="Center">
                         <PasswordBox x:Name="PwdBox" Background="Transparent" BorderThickness="0"
-                                     FontFamily="{StaticResource MonoFont}" FontSize="13" VerticalContentAlignment="Center"
+                                     FontFamily="{StaticResource MonoFont}" FontSize="16.25" VerticalContentAlignment="Center"
                                      PasswordChar="●" KeyDown="PwdInput_KeyDown" PasswordChanged="PwdBox_PasswordChanged"/>
                         <TextBox x:Name="TxtVisiblePwd" Background="Transparent" BorderThickness="0" Padding="0"
-                                 FontFamily="{StaticResource MonoFont}" FontSize="13" VerticalContentAlignment="Center"
+                                 FontFamily="{StaticResource MonoFont}" FontSize="16.25" VerticalContentAlignment="Center"
                                  Visibility="Collapsed" KeyDown="PwdInput_KeyDown" TextChanged="TxtVisiblePwd_TextChanged"/>
                         <TextBlock x:Name="TxtPwdPlaceholder" Text="Enter WSL Linux password..."
-                                   FontSize="12" Opacity="0.5" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                                   FontSize="15" Opacity="0.5" VerticalAlignment="Center" IsHitTestVisible="False"/>
                     </Grid>
                     <Button x:Name="BtnToggleShow" Grid.Column="2" Click="BtnToggleShow_Click"
-                            FontSize="11" Padding="8,3" Margin="8,0,0,0" BorderThickness="1" Cursor="Hand"
+                            FontSize="13.75" Padding="8,3" Margin="8,0,0,0" BorderThickness="1" Cursor="Hand"
                             ToolTip="Show / hide password">
                         <StackPanel Orientation="Horizontal">
                             <Image x:Name="IconToggleShow" Source="pack://application:,,,/Assets/FileManager/fm-preview.png" Width="12" Height="12" Margin="0,0,4,0" RenderOptions.BitmapScalingMode="HighQuality"/>
@@ -96,7 +96,7 @@
             </Border>
 
             <!-- Status / Error Message -->
-            <TextBlock x:Name="TxtError" Grid.Row="3" Text="" FontSize="11.5" FontWeight="SemiBold"
+            <TextBlock x:Name="TxtError" Grid.Row="3" Text="" FontSize="14.375" FontWeight="SemiBold"
                        TextWrapping="Wrap" Margin="2,0,2,8" Visibility="Collapsed"/>
 
             <!-- Footer Actions -->
@@ -106,7 +106,7 @@
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
                 <TextBlock x:Name="TxtHint" Grid.Column="0" Text="Press Enter to authenticate • Esc to cancel"
-                           FontSize="11" Opacity="0.72" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,10,0"/>
+                           FontSize="13.75" Opacity="0.72" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,10,0"/>
                 <WrapPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
                     <Button x:Name="BtnCancel" Click="BtnCancel_Click"
                             Padding="12,7" Margin="0,0,8,0" BorderThickness="1" Cursor="Hand">

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Windows;
 using System.Windows.Threading;
@@ -12,8 +12,7 @@ namespace GrouvyaDesktop
         public static bool IsShuttingDown { get; private set; } = false;
 
         /// <summary>True when this UI instance was launched by the Smart DE
-        /// watchdog Windows service (it passes --from-service). A service-launched
-        /// UI leaves a marker on deliberate exit so the watchdog does not relaunch.</summary>
+        /// watchdog Windows service.</summary>
         public static bool LaunchedByService { get; private set; } = false;
         public static bool LaunchedInSafeRecoveryMode { get; private set; } = false;
 
@@ -28,8 +27,9 @@ namespace GrouvyaDesktop
         private static System.Threading.Mutex? _singleInstanceMutex;
         private static bool _isTestRun;
         private bool _isShellSession;
-        private bool _preserveTaskbarForElevatedRestart;
-        private bool _isElevatedRestart;
+
+
+        private System.Threading.EventWaitHandle? _flipperHelperMarker;
         private int _cleanedUp;
 
         private TopBarWindow? _topBar;
@@ -52,7 +52,6 @@ namespace GrouvyaDesktop
         private BatchRenameWindow? _batchRename;
         private CommandPaletteWindow? _commandPalette;
         private RunDialogWindow? _runDialog;
-        private WebWallpaperWindow? _webWallpaper;
         private FileManagerWindow? _fileManager;
         private readonly System.Collections.Generic.List<SecondaryBarWindow> _secondaryBars = new();
         private readonly System.Collections.Generic.List<SecondaryDockWindow> _secondaryDocks = new();
@@ -103,6 +102,22 @@ namespace GrouvyaDesktop
 
         private void OnStartupCore(StartupEventArgs e)
         {
+            if (e.Args is ["--flipper-admin"])
+            {
+                if (!ServiceManager.IsAdministrator()) { Shutdown(1); return; }
+                _flipperHelperMarker = new System.Threading.EventWaitHandle(false,
+                    System.Threading.EventResetMode.ManualReset, $@"Global\SmartDE_FlipperHelper_{Environment.ProcessId}");
+                base.OnStartup(e);
+                var backend = new global::FlipperLogin.Core.Services.FlipperLoginBackend();
+                var window = new global::FlipperLogin.App.Views.MainWindow(backend, startInTray: false, embeddedInHost: true)
+                {
+                    AllowHostClose = true
+                };
+                window.Closed += (_, _) => Shutdown();
+                window.OpenForHost();
+                return;
+            }
+
             if (Array.Exists(e.Args, a => a.Equals("--install-wsl-connector", StringComparison.OrdinalIgnoreCase)))
             {
                 ConfigService.Load();
@@ -163,31 +178,13 @@ namespace GrouvyaDesktop
             LaunchedByService = Array.Exists(e.Args, a => a.Equals("--from-service", StringComparison.OrdinalIgnoreCase));
             LaunchedInSafeRecoveryMode = Array.Exists(e.Args, a => a.Equals("--safe-recovery", StringComparison.OrdinalIgnoreCase));
 
-            if (isReplace)
-            {
-                int currentSessionId = System.Diagnostics.Process.GetCurrentProcess().SessionId;
-                foreach (var p in System.Diagnostics.Process.GetProcessesByName("GrouvyaDesktop"))
-                {
-                    try
-                    {
-                        if (p.Id != Environment.ProcessId && p.SessionId == currentSessionId)
-                        {
-                            p.Kill();
-                            p.WaitForExit(1500);
-                        }
-                    }
-                    catch { }
-                    finally { p.Dispose(); }
-                }
-            }
-
             if (!isSmoke)
             {
                 _singleInstanceMutex = new System.Threading.Mutex(true, @"Local\GrouvyaDesktop_SingleInstance_Mutex", out bool createdNew);
                 if (!createdNew)
                 {
                     bool acquired = false;
-                    try { acquired = _singleInstanceMutex.WaitOne(TimeSpan.FromMilliseconds(2500)); }
+                    try { acquired = _singleInstanceMutex.WaitOne(TimeSpan.FromMilliseconds(isReplace ? 15000 : 2500)); }
                     catch (System.Threading.AbandonedMutexException) { acquired = true; }
                     catch { acquired = false; }
 
@@ -264,9 +261,6 @@ namespace GrouvyaDesktop
                 // and the watchdog have been validated. Waiting until window
                 // creation below lets Explorer's taskbar flash during relaunch.
                 Win32ShellService.SetWindowsTaskbarVisible(false);
-                // Keep the watchdog pointed at the UI build currently running,
-                // including when Smart DE was updated in place.
-                ServiceManager.WriteSharedConfig();
             }
             GpuAccelerationService.InitializeOnStartup();
 
@@ -334,7 +328,6 @@ namespace GrouvyaDesktop
             StartWatchdogGuard();
 
             _desktop = new DesktopIconsWindow();
-            _webWallpaper = new WebWallpaperWindow();
             _widgets = new DesktopWidgetsWindow();
             _topBar = new TopBarWindow();
             _dock = new DockWindow();
@@ -632,7 +625,7 @@ namespace GrouvyaDesktop
                                 AppColorEmojiService.ContainsColorEmoji("\uE713"))
                                 throw new InvalidOperationException("AppColorEmojiService classification check failed!");
 
-                            var probeTb = new System.Windows.Controls.TextBlock { FontSize = 14 };
+                            var probeTb = new System.Windows.Controls.TextBlock { FontSize = 17.5 };
                             AppColorEmojiService.ApplyTextToTextBlock(probeTb, "🚀 Launch Smart DE");
                             if (!probeTb.Inlines.OfType<System.Windows.Documents.InlineUIContainer>().Any())
                                 throw new InvalidOperationException("AppColorEmojiService did not inject EmojiFolderIcon color Image inline!");
@@ -644,7 +637,7 @@ namespace GrouvyaDesktop
                             var probeBoxWin = new Window
                             {
                                 Width = 300, Height = 80, WindowStyle = WindowStyle.None, ShowInTaskbar = false,
-                                Opacity = 0.01, Content = new System.Windows.Controls.TextBox { Text = "Typing 🚀 🔥 ☀️", FontSize = 14 }
+                                Opacity = 0.01, Content = new System.Windows.Controls.TextBox { Text = "Typing 🚀 🔥 ☀️", FontSize = 17.5 }
                             };
                             probeBoxWin.Show();
                             probeBoxWin.UpdateLayout();
@@ -896,49 +889,29 @@ namespace GrouvyaDesktop
             }
         }
 
-        private void RestartAsAdministratorForFlipper()
+        public void RestartDesktop()
         {
-            string? exePath = Environment.ProcessPath;
-            if (string.IsNullOrWhiteSpace(exePath)) return;
+            if (IsShuttingDown || Environment.ProcessPath is not string exe) return;
             try
             {
-                var startInfo = new System.Diagnostics.ProcessStartInfo
-                {
-                    FileName = exePath,
-                    UseShellExecute = true,
-                    Verb = "runas"
-                };
-                startInfo.ArgumentList.Add("--replace");
-                if (LaunchedByService)
-                    startInfo.ArgumentList.Add("--from-service");
-                startInfo.ArgumentList.Add("--smartde-roaming-appdata");
-                startInfo.ArgumentList.Add(UserDataPaths.RoamingAppData);
-                startInfo.ArgumentList.Add("--smartde-local-appdata");
-                startInfo.ArgumentList.Add(UserDataPaths.LocalAppData);
-                startInfo.ArgumentList.Add("--smartde-user-profile");
-                startInfo.ArgumentList.Add(UserDataPaths.UserProfile);
-                using var elevated = System.Diagnostics.Process.Start(startInfo);
-                if (elevated == null) return;
+                using var replacement = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe,
+                    LaunchedByService ? "--replace --from-service" : "--replace") { UseShellExecute = false });
+                if (replacement == null) return;
 
-                // Confirm the elevated process did not fail immediately before we exit.
-                try { if (elevated.WaitForExit(150)) return; } catch { }
-
-                _isElevatedRestart = true;
-                _preserveTaskbarForElevatedRestart = IsDesktopReplacementActive();
                 IsShuttingDown = true;
                 Shutdown();
             }
-            catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223)
-            {
-                NotificationService.AddToast("Administrator Required", "Request cancelled", "Smart DE stayed open.");
-            }
             catch (Exception ex)
             {
-                Log($"Elevated restart failed: {ex}");
-                NotificationService.AddToast("Administrator Required", "Could not restart as administrator", ex.Message);
+                NotificationService.AddToast("Smart DE", "Restart failed", ex.Message);
             }
         }
 
+        private void RestartAsAdministratorForFlipper()
+        {
+            if (Environment.ProcessPath is string exe)
+                Win32ShellService.Launch(exe, "--flipper-admin", asAdmin: true, displayName: "Flipper Login");
+        }
         public void OpenFlipperLogin()
         {
             void Run()
@@ -1202,30 +1175,9 @@ namespace GrouvyaDesktop
         protected override void OnExit(ExitEventArgs e)
         {
             IsShuttingDown = true;
-            if (LaunchedByService && !_isElevatedRestart)
-            {
-                // Deliberate Exit of a service-launched UI: leave the exit
-                // marker so the watchdog service treats this as "user chose
-                // Exit" and does NOT relaunch the UI (it only restarts the UI
-                // after a crash / non-zero exit, and only resumes watching at
-                // the next logon/unlock). Since 19.8.4 the service is only
-                // an autostart mechanism — Smart DE is never the shell —
-                // so CleanupShell below restores the Windows taskbar after exit.
-
-                try
-                {
-                    string dir = Path.Combine(
-                        Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "GrouvyaDesktop");
-                    Directory.CreateDirectory(dir);
-                    int sessionId = System.Diagnostics.Process.GetCurrentProcess().SessionId;
-                    File.WriteAllText(Path.Combine(dir, $"ui-exit-{sessionId}.flag"),
-                        DateTime.UtcNow.Ticks.ToString());
-                }
-                catch { }
-            }
             CleanupShell();
             base.OnExit(e);
-            Environment.Exit(Environment.ExitCode);
+            Environment.Exit(Environment.ExitCode != 0 ? Environment.ExitCode : e.ApplicationExitCode);
         }
 
         private int _slideshowIndex = 0;
@@ -1284,16 +1236,6 @@ namespace GrouvyaDesktop
 
         private void ApplyAllDesktopWallpaper()
         {
-            if (ConfigService.Current.DesktopWallpaperType.Equals("Webpage", StringComparison.OrdinalIgnoreCase) &&
-                !string.IsNullOrWhiteSpace(ConfigService.Current.DesktopWallpaperSource))
-            {
-                _webWallpaper?.SetTargetScreen(ConfigService.Current.WallpaperMonitorIndex);
-                _webWallpaper?.LoadUrl(ConfigService.Current.DesktopWallpaperSource);
-            }
-            else
-            {
-                _webWallpaper?.StopAndHide();
-            }
             _desktop?.ApplyDesktopWallpaper();
         }
 
@@ -1314,7 +1256,6 @@ namespace GrouvyaDesktop
                 _topBar?.ApplyCompactMode();
                 _dock?.ApplyDockAppBar();
                 _desktop?.PositionToWorkArea();
-                _webWallpaper?.RefreshPosition();
                 RefreshSecondaryDisplaySurfaces();
                 if (ConfigService.Current.UseWindowsShellIntegration)
                 {
@@ -1457,7 +1398,6 @@ namespace GrouvyaDesktop
                 RunCleanupStep("shutdown bluetooth sessions", BluetoothWinRtService.Shutdown);
                 RunCleanupStep("stop notifications", NotificationService.Stop);
                 RunCleanupStep("detach clipboard", ClipboardService.Detach);
-                RunCleanupStep("stop wallpaper", () => RunBoundedUiCleanup(() => _webWallpaper?.StopAndHide(), () => { }));
                 RunCleanupStep("stop work area guard", WorkAreaGuardService.Stop);
                 RunCleanupStep("stop shell compatibility", ShellCompatService.Stop);
                 RunCleanupStep("stop Windows key hook", WinKeyBlockService.Stop);
@@ -1482,9 +1422,9 @@ namespace GrouvyaDesktop
                 try { WindowsShellSurfaceService.Stop(); } catch { }
                 // While desktop replacement is active, the watchdog owns recovery
                 // after a process exit. Restoring Explorer's taskbar here creates
-                // a visible flash during an elevated restart before the new UI
+                // a visible flash during a desktop restart before the new UI
                 // instance can reclaim the desktop.
-                if (!_preserveTaskbarForElevatedRestart && !IsDesktopReplacementActive())
+                if (!IsDesktopReplacementActive())
                     try { Win32ShellService.EnsureTaskbarRestored(); } catch { }
                 try { Log("Exit cleanup: Windows taskbar restored if Smart DE hid it."); } catch { }
                 try { _singleInstanceMutex?.ReleaseMutex(); } catch { }

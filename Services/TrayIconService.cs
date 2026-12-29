@@ -30,7 +30,7 @@ namespace GrouvyaDesktop.Services
 
         private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
 
-        private static (string? ExePath, long StartUtcTicks) QueryProcessPathAndStartTime(Process p)
+        internal static (string? ExePath, long StartUtcTicks) QueryProcessPathAndStartTime(Process p)
         {
             string? path = null;
             long startTicks = 0;
@@ -210,7 +210,7 @@ namespace GrouvyaDesktop.Services
                 bi.StreamSource = ms;
                 bi.EndInit();
                 bi.Freeze();
-                return bi;
+                return ColorfulIconHelper.ToMonochromeOrTrack(bi);
             }
             catch { return null; }
         }

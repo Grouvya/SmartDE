@@ -68,11 +68,11 @@
                         <Image Source="pack://application:,,,/FlipperLogin.UI;component/Assets/icon.png"
                                Width="22" Height="22" Margin="0,0,8,0" Stretch="Uniform"
                                RenderOptions.BitmapScalingMode="HighQuality"/>
-                        <TextBlock x:Name="HeaderTitleText" Text="Flipper Login" FontSize="15" FontWeight="Bold"
+                        <TextBlock x:Name="HeaderTitleText" Text="Flipper Login" FontSize="18.75" FontWeight="Bold"
                                    Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                         <Border x:Name="AdminBadge" CornerRadius="999" Padding="8,2" Margin="8,0,0,0"
                                 Background="{DynamicResource ReadyGreenSoftBrush}" Visibility="Collapsed" VerticalAlignment="Center">
-                            <TextBlock Text="Admin" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource ReadyGreenBrush}"/>
+                            <TextBlock Text="Admin" FontSize="13.125" FontWeight="Bold" Foreground="{DynamicResource ReadyGreenBrush}"/>
                         </Border>
                     </StackPanel>
 
@@ -219,7 +219,7 @@
                 <Border Grid.Column="0" Background="{DynamicResource HeaderBgBrush}"
                         BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,1,0" Padding="12,14">
                     <StackPanel x:Name="FlipperNavPanel">
-                        <TextBlock Text="FLIPPER LOGIN" FontSize="10.5" FontWeight="Bold"
+                        <TextBlock Text="FLIPPER LOGIN" FontSize="13.125" FontWeight="Bold"
                                    Foreground="{DynamicResource TextSecondaryBrush}" Margin="10,0,0,10"/>
                         <Button x:Name="NavSetupBtn" Tag="setup" Click="FlipperNav_Click"
                                 HorizontalContentAlignment="Left" Padding="12,9" Margin="0,0,0,3" Style="{DynamicResource SecondaryButton}">
@@ -315,12 +315,22 @@
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
                             <StackPanel Grid.Column="0" Margin="0,0,12,0">
-                                <TextBlock Text="{DynamicResource StrAdminNoticeTitle}" FontWeight="Bold" FontSize="13" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+                                <TextBlock Text="{DynamicResource StrAdminNoticeTitle}" FontWeight="Bold" FontSize="16.25" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
                                 <TextBlock Text="{DynamicResource StrAdminNoticeBody}"
-                                           TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,3,0,0"/>
+                                           TextWrapping="Wrap" FontSize="15" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,3,0,0"/>
                             </StackPanel>
-                            <Button Grid.Column="1" Content="{DynamicResource StrRestartAsAdmin}" Style="{DynamicResource FlipperAccentButton}"
-                                    VerticalAlignment="Center" Click="ElevateBtn_Click"/>
+                            <Button Grid.Column="1" Style="{DynamicResource FlipperAccentButton}"
+                                    VerticalAlignment="Center" Click="ElevateBtn_Click">
+                                <StackPanel Orientation="Horizontal">
+                                    <Viewbox Width="13" Height="13" Margin="0,0,6,0" VerticalAlignment="Center">
+                                        <Canvas Width="24" Height="24">
+                                            <Path Data="M 12,3 L 20,6.5 V 12.2 C 20,16.8 16.5,20.4 12,21.8 C 7.5,20.4 4,16.8 4,12.2 V 6.5 Z" Stroke="#14161A" StrokeThickness="2" StrokeLineJoin="Round"/>
+                                            <Path Data="M 9,12.4 L 11.2,14.6 L 15.6,9.8" Stroke="#14161A" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                                        </Canvas>
+                                    </Viewbox>
+                                    <TextBlock Text="{DynamicResource StrRestartAsAdmin}" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
                         </Grid>
                     </Border>
 
@@ -344,9 +354,9 @@
 
                                 <!-- Title & Subtitle -->
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,10,0">
-                                    <TextBlock x:Name="HeroTitle" Text="Flipper Zero" FontSize="18" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+                                    <TextBlock x:Name="HeroTitle" Text="Flipper Zero" FontSize="22.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
                                     <TextBlock x:Name="HeroSubtitle" Text="Looking for Flipper Zero via USB-C…"
-                                               FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                               FontSize="15.625" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,3,0,0"/>
                                     <ProgressBar x:Name="UsbLookupProgress" Height="4" Margin="0,8,0,0" IsIndeterminate="True"
                                                  Foreground="{DynamicResource FlipperOrangeBrush}" Background="{DynamicResource DividerBrush}"
                                                  BorderThickness="0" Visibility="Visible"/>
@@ -355,27 +365,27 @@
                                 <!-- Status Pill -->
                                 <Border x:Name="StatusPill" Grid.Column="2" CornerRadius="999" Padding="12,5" VerticalAlignment="Top"
                                         Background="{DynamicResource OfflineSoftBrush}">
-                                    <TextBlock x:Name="StatusPillText" Text="Disconnected" FontSize="11.5" FontWeight="Bold"
+                                    <TextBlock x:Name="StatusPillText" Text="Disconnected" FontSize="14.375" FontWeight="Bold"
                                                Foreground="{DynamicResource TextSecondaryBrush}"/>
                                 </Border>
                             </Grid>
 
                             <!-- Inline Apps -> USB -> U2F Guidance (Content-Aware WrapPanel) -->
                             <WrapPanel x:Name="UsbGuidancePanel" Orientation="Horizontal" Margin="0,12,0,0" Visibility="Collapsed" VerticalAlignment="Center">
-                                <TextBlock Text="On Flipper Zero:" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,4,8,4"/>
+                                <TextBlock Text="On Flipper Zero:" FontSize="15" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,4,8,4"/>
                                 <Border CornerRadius="6" Padding="8,2" Margin="0,3,0,3" Background="{DynamicResource KbdBgBrush}" BorderBrush="{DynamicResource KbdBorderBrush}" BorderThickness="1">
-                                    <TextBlock Text="Apps" FontSize="11.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                    <TextBlock Text="Apps" FontSize="14.375" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
                                 </Border>
                                 <TextBlock Text=" → " Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,3"/>
                                 <Border CornerRadius="6" Padding="8,2" Margin="0,3,0,3" Background="{DynamicResource KbdBgBrush}" BorderBrush="{DynamicResource KbdBorderBrush}" BorderThickness="1">
-                                    <TextBlock Text="USB" FontSize="11.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                    <TextBlock Text="USB" FontSize="14.375" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
                                 </Border>
                                 <TextBlock Text=" → " Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,3"/>
                                 <Border CornerRadius="6" Padding="8,2" Margin="0,3,10,3" Background="{DynamicResource KbdBgBrush}" BorderBrush="{DynamicResource KbdBorderBrush}" BorderThickness="1">
-                                    <TextBlock Text="U2F" FontSize="11.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                    <TextBlock Text="U2F" FontSize="14.375" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
                                 </Border>
                                 <Button x:Name="OpenU2fCliBtn" Style="{DynamicResource SecondaryButton}"
-                                        Padding="10,4" FontSize="12" Margin="0,2,0,2" Click="OpenU2fCliBtn_Click">
+                                        Padding="10,4" FontSize="15" Margin="0,2,0,2" Click="OpenU2fCliBtn_Click">
                                     <StackPanel Orientation="Horizontal">
                                         <Viewbox Width="12" Height="12" Margin="0,0,6,0">
                                             <Canvas Width="24" Height="24">
@@ -393,12 +403,12 @@
                     <Border x:Name="ReadinessCard" CornerRadius="12" Padding="14,12" Margin="0,0,0,16"
                             Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1">
                         <StackPanel>
-                            <TextBlock Text="Quick Setup Checklist" FontSize="13" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,6"/>
+                            <TextBlock Text="Quick Setup Checklist" FontSize="16.25" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,6"/>
                             <WrapPanel>
-                                <TextBlock x:Name="StepU2fText" Text="○ Open Apps → USB → U2F" FontSize="12" Margin="0,2,16,2"/>
-                                <TextBlock x:Name="StepKeyText" Text="○ Register Flipper Key" FontSize="12" Margin="0,2,16,2"/>
-                                <TextBlock x:Name="StepCredText" Text="○ Link Password / PIN" FontSize="12" Margin="0,2,16,2"/>
-                                <TextBlock x:Name="StepEnableText" Text="○ Enable &amp; Apply Windows Login" FontSize="12" Margin="0,2,0,2"/>
+                                <TextBlock x:Name="StepU2fText" Text="○ Open Apps → USB → U2F" FontSize="15" Margin="0,2,16,2"/>
+                                <TextBlock x:Name="StepKeyText" Text="○ Register Flipper Key" FontSize="15" Margin="0,2,16,2"/>
+                                <TextBlock x:Name="StepCredText" Text="○ Link Password / PIN" FontSize="15" Margin="0,2,16,2"/>
+                                <TextBlock x:Name="StepEnableText" Text="○ Enable &amp; Apply Windows Login" FontSize="15" Margin="0,2,0,2"/>
                             </WrapPanel>
                         </StackPanel>
                     </Border>
@@ -415,16 +425,35 @@
                         </Grid.ColumnDefinitions>
 
                         <StackPanel x:Name="KeysHeaderTextPanel" Grid.Row="0" Grid.Column="0" Margin="0,0,12,0">
-                            <TextBlock Text="{DynamicResource StrSectionKeysTitle}" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+                            <TextBlock Text="{DynamicResource StrSectionKeysTitle}" FontSize="18.75" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
                             <TextBlock Text="{DynamicResource StrSectionKeysSubtitle}"
-                                       TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,3,0,0"/>
+                                       TextWrapping="Wrap" FontSize="15" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,3,0,0"/>
                         </StackPanel>
 
                         <WrapPanel x:Name="KeysHeaderBtnPanel" Grid.Row="0" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right">
-                            <Button x:Name="TestLoginBtn" Content="{DynamicResource StrTestLoginBtn}" Style="{DynamicResource SecondaryButton}"
-                                    Margin="0,2,8,2" Click="TestLoginBtn_Click"/>
-                            <Button x:Name="RegisterBtn" Content="{DynamicResource StrRegisterBtn}" Style="{DynamicResource FlipperAccentButton}"
-                                    Margin="0,2,0,2" Click="RegisterBtn_Click"/>
+                            <Button x:Name="TestLoginBtn" Style="{DynamicResource SecondaryButton}"
+                                    Margin="0,2,8,2" Click="TestLoginBtn_Click">
+                                <StackPanel Orientation="Horizontal">
+                                    <Viewbox Width="13" Height="13" Margin="0,0,6,0" VerticalAlignment="Center">
+                                        <Canvas Width="24" Height="24">
+                                            <Path Data="M 7,5.5 L 18.5,12 L 7,18.5 Z" Stroke="#88DDC1" Fill="#2E88DDC1" StrokeThickness="1.9" StrokeLineJoin="Round"/>
+                                        </Canvas>
+                                    </Viewbox>
+                                    <TextBlock Text="{DynamicResource StrTestLoginBtn}" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="RegisterBtn" Style="{DynamicResource FlipperAccentButton}"
+                                    Margin="0,2,0,2" Click="RegisterBtn_Click">
+                                <StackPanel Orientation="Horizontal">
+                                    <Viewbox Width="13" Height="13" Margin="0,0,6,0" VerticalAlignment="Center">
+                                        <Canvas Width="24" Height="24">
+                                            <Ellipse Canvas.Left="4" Canvas.Top="8" Width="8" Height="8" Stroke="#14161A" StrokeThickness="2"/>
+                                            <Path Data="M 12,12 H 20 M 17,12 V 16 M 20,12 V 15" Stroke="#14161A" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                        </Canvas>
+                                    </Viewbox>
+                                    <TextBlock Text="{DynamicResource StrRegisterBtn}" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
                         </WrapPanel>
                     </Grid>
 
@@ -435,9 +464,9 @@
 
                     <!-- Section 2: Windows Login Integration -->
                     <StackPanel x:Name="IntegrationHeaderPanel" Margin="0,0,0,10">
-                        <TextBlock Text="{DynamicResource StrSectionIntegrationTitle}" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+                        <TextBlock Text="{DynamicResource StrSectionIntegrationTitle}" FontSize="18.75" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
                         <TextBlock Text="{DynamicResource StrSectionIntegrationSubtitle}"
-                                   TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,3,0,0"/>
+                                   TextWrapping="Wrap" FontSize="15" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,3,0,0"/>
                     </StackPanel>
 
                     <Border x:Name="IntegrationCardBorder" CornerRadius="12" Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" Margin="0,0,0,14">
@@ -454,9 +483,9 @@
                                     <RowDefinition Height="Auto"/>
                                 </Grid.RowDefinitions>
                                 <StackPanel Grid.Row="0" Grid.Column="0" Margin="0,0,12,0">
-                                    <TextBlock Text="Authentication Mode" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+                                    <TextBlock Text="Authentication Mode" FontSize="16.875" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
                                     <TextBlock x:Name="AuthModeSubtitle" Text="Press OK on Flipper Zero to unlock; Windows Password/PIN remains available as fallback."
-                                               FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                                               FontSize="15" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,2,0,0"/>
                                 </StackPanel>
                                 <ComboBox x:Name="AuthModeCombo" Grid.Row="0" Grid.Column="1" MinWidth="175" MaxWidth="210" VerticalAlignment="Center"
                                           SelectionChanged="AuthModeCombo_SelectionChanged">
@@ -475,9 +504,9 @@
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0" Margin="0,0,12,0">
-                                    <TextBlock Text="Windows Account Credential (DPAPI Vault)" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+                                    <TextBlock Text="Windows Account Credential (DPAPI Vault)" FontSize="16.875" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
                                     <TextBlock x:Name="VaultStatusSubtitle" Text="Not linked yet — required for Passwordless &amp; Standalone modes."
-                                               FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                                               FontSize="15" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,2,0,0"/>
                                 </StackPanel>
                                 <Button Grid.Column="1" x:Name="LinkAccountBtn" Style="{DynamicResource SecondaryButton}"
                                         VerticalAlignment="Center" Click="LinkAccountBtn_Click">
@@ -501,9 +530,9 @@
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0" Margin="0,0,12,0">
-                                    <TextBlock Text="Lock Screen on Unplug" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+                                    <TextBlock Text="Lock Screen on Unplug" FontSize="16.875" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
                                     <TextBlock x:Name="UnplugSubtitle" Text="Automatically locks Windows after unplugging your Flipper Zero (debounced)."
-                                               FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                                               FontSize="15" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,2,0,0"/>
                                 </StackPanel>
                                 <WrapPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right">
                                     <ComboBox x:Name="UnplugDebounceCombo" Width="84" Margin="0,2,10,2" VerticalAlignment="Center"
@@ -528,9 +557,9 @@
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0" Margin="0,0,12,0">
-                                    <TextBlock Text="One-Step Unlock (Auto-Prompt U2F)" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+                                    <TextBlock Text="One-Step Unlock (Auto-Prompt U2F)" FontSize="16.875" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
                                     <TextBlock Text="Automatically start U2F verification on the Lock Screen when Flipper Zero is already in U2F mode."
-                                               FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                                               FontSize="15" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,2,0,0"/>
                                 </StackPanel>
                                 <CheckBox Grid.Column="1" x:Name="AutoPromptU2fToggle" Style="{DynamicResource FlipperToggleSwitch}"
                                           Checked="AuthToggle_Changed" Unchecked="AuthToggle_Changed"/>
@@ -545,9 +574,9 @@
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0" Margin="0,0,12,0">
-                                    <TextBlock Text="Pause Unplug-Lock in Presentation Mode" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+                                    <TextBlock Text="Pause Unplug-Lock in Presentation Mode" FontSize="16.875" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
                                     <TextBlock Text="Skip automatic unplug-locking while a full-screen presentation or call is active."
-                                               FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                                               FontSize="15" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,2,0,0"/>
                                 </StackPanel>
                                 <CheckBox Grid.Column="1" x:Name="PauseInPresentationToggle" Style="{DynamicResource FlipperToggleSwitch}"
                                           Checked="PresentationToggle_Changed" Unchecked="PresentationToggle_Changed"/>
@@ -566,9 +595,9 @@
                                     <ColumnDefinition x:Name="BleControlsCol" Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <StackPanel x:Name="BleInfoPanel" Grid.Row="0" Grid.Column="0" Margin="0,0,12,0">
-                                    <TextBlock Text="Bluetooth LE Proximity Keep-Unlocked" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+                                    <TextBlock Text="Bluetooth LE Proximity Keep-Unlocked" FontSize="16.875" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
                                     <TextBlock x:Name="BleStatusText" Text="Keep Windows unlocked while your Flipper Zero is nearby over Bluetooth LE (requires Flipper BLE on)."
-                                               FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                                               FontSize="15" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,2,0,0"/>
                                 </StackPanel>
                                 <WrapPanel x:Name="BleControlsPanel" Grid.Row="0" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right">
                                     <Button x:Name="BleBindBtn" Style="{DynamicResource SecondaryButton}"
@@ -603,9 +632,9 @@
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0" Margin="0,0,12,0">
-                                    <TextBlock Text="{DynamicResource StrQuickLockHotkeyTitle}" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+                                    <TextBlock Text="{DynamicResource StrQuickLockHotkeyTitle}" FontSize="16.875" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
                                     <TextBlock Text="{DynamicResource StrQuickLockHotkeySubtitle}"
-                                               FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                                               FontSize="15" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,2,0,0"/>
                                 </StackPanel>
                                 <CheckBox Grid.Column="1" x:Name="QuickLockHotkeyToggle" Style="{DynamicResource FlipperToggleSwitch}"
                                           Checked="QuickLockHotkeyToggle_Changed" Unchecked="QuickLockHotkeyToggle_Changed"/>
@@ -622,12 +651,12 @@
                                 <StackPanel Grid.Column="0" Margin="0,0,12,0">
                                     <WrapPanel Orientation="Horizontal">
                                         <Border CornerRadius="999" Padding="8,2" Margin="0,0,8,2" Background="{DynamicResource FlipperOrangeSoftBrush}" VerticalAlignment="Center">
-                                            <TextBlock Text="Recommended" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource FlipperOrangeBrush}"/>
+                                            <TextBlock Text="Recommended" FontSize="13.75" FontWeight="Bold" Foreground="{DynamicResource FlipperOrangeBrush}"/>
                                         </Border>
-                                        <TextBlock Text="Windows Sign-in Screen (Logon)" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                                        <TextBlock Text="Windows Sign-in Screen (Logon)" FontSize="16.875" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" TextWrapping="Wrap"/>
                                     </WrapPanel>
                                     <TextBlock Text="Sign in to Windows after boot or sign-out with your Flipper Zero."
-                                               FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                               FontSize="15" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,3,0,0"/>
                                 </StackPanel>
                                 <CheckBox Grid.Column="1" x:Name="EnableLogonToggle" Style="{DynamicResource FlipperToggleSwitch}"
                                           Checked="AuthToggle_Changed" Unchecked="AuthToggle_Changed"/>
@@ -644,12 +673,12 @@
                                 <StackPanel Grid.Column="0" Margin="0,0,12,0">
                                     <WrapPanel Orientation="Horizontal">
                                         <Border CornerRadius="999" Padding="8,2" Margin="0,0,8,2" Background="{DynamicResource FlipperOrangeSoftBrush}" VerticalAlignment="Center">
-                                            <TextBlock Text="Recommended" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource FlipperOrangeBrush}"/>
+                                            <TextBlock Text="Recommended" FontSize="13.75" FontWeight="Bold" Foreground="{DynamicResource FlipperOrangeBrush}"/>
                                         </Border>
-                                        <TextBlock Text="Windows Lock Screen (Win+L Unlock)" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                                        <TextBlock Text="Windows Lock Screen (Win+L Unlock)" FontSize="16.875" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" TextWrapping="Wrap"/>
                                     </WrapPanel>
                                     <TextBlock Text="Unlock your locked Windows desktop with your Flipper Zero."
-                                               FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                               FontSize="15" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,3,0,0"/>
                                 </StackPanel>
                                 <CheckBox Grid.Column="1" x:Name="EnableUnlockToggle" Style="{DynamicResource FlipperToggleSwitch}"
                                           Checked="AuthToggle_Changed" Unchecked="AuthToggle_Changed"/>
@@ -664,9 +693,9 @@
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0" Margin="0,0,12,0">
-                                    <TextBlock Text="Admin Elevation Prompts (UAC / CredUI)" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+                                    <TextBlock Text="Admin Elevation Prompts (UAC / CredUI)" FontSize="16.875" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
                                     <TextBlock Text="Offer Flipper Login inside Windows UAC &amp; credential dialogs."
-                                               FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                                               FontSize="15" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,2,0,0"/>
                                 </StackPanel>
                                 <CheckBox Grid.Column="1" x:Name="EnableUacToggle" Style="{DynamicResource FlipperToggleSwitch}"
                                           Checked="AuthToggle_Changed" Unchecked="AuthToggle_Changed"/>
@@ -681,9 +710,9 @@
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0" Margin="0,0,12,0">
-                                    <TextBlock Text="Start with Windows (System Tray Companion)" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+                                    <TextBlock Text="Start with Windows (System Tray Companion)" FontSize="16.875" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
                                     <TextBlock Text="Keep live Flipper indicator and Lock-on-Unplug running in your taskbar tray."
-                                               FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                                               FontSize="15" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,2,0,0"/>
                                 </StackPanel>
                                 <CheckBox Grid.Column="1" x:Name="StartWithWindowsToggle" Style="{DynamicResource FlipperToggleSwitch}"
                                           Checked="StartWithWindowsToggle_Changed" Unchecked="StartWithWindowsToggle_Changed"/>
@@ -696,9 +725,9 @@
                     <Border x:Name="DiagnosticsInlineCard" Visibility="Collapsed" CornerRadius="12" Padding="18" Margin="0,0,0,16"
                             Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1">
                         <StackPanel>
-                            <TextBlock Text="Diagnostics" FontSize="18" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,6"/>
+                            <TextBlock Text="Diagnostics" FontSize="22.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,6"/>
                             <TextBlock Text="Inspect the Windows Login Credential Provider registration, service state, and event logs."
-                                       FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,0,0,14"/>
+                                       FontSize="15.625" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,0,0,14"/>
                             <WrapPanel>
                                 <Button Style="{DynamicResource FlipperAccentButton}" Margin="0,0,8,8" Click="Diagnostics_Click">
                                     <StackPanel Orientation="Horizontal">
@@ -738,9 +767,9 @@
                     <Border x:Name="BackupInlineCard" Visibility="Collapsed" CornerRadius="12" Padding="18" Margin="0,0,0,16"
                             Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1">
                         <StackPanel>
-                            <TextBlock Text="Backup &amp; recovery" FontSize="18" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,6"/>
+                            <TextBlock Text="Backup &amp; recovery" FontSize="22.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,6"/>
                             <TextBlock Text="Export or restore your registered Flipper keys and settings, or revert Windows login to its default provider."
-                                       FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,0,0,14"/>
+                                       FontSize="15.625" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,0,0,14"/>
                             <WrapPanel>
                                 <Button Style="{DynamicResource FlipperAccentButton}" Margin="0,0,8,8" Click="ExportBackup_Click">
                                     <StackPanel Orientation="Horizontal">
@@ -780,9 +809,9 @@
                     <Border x:Name="AppearanceInlineCard" Visibility="Collapsed" CornerRadius="12" Padding="18" Margin="0,0,0,16"
                             Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1">
                         <StackPanel>
-                            <TextBlock Text="Appearance" FontSize="18" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,6"/>
+                            <TextBlock Text="Appearance" FontSize="22.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,6"/>
                             <TextBlock Text="Choose the standalone Flipper Login palette (synced automatically when hosted inside Smart DE)."
-                                       FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,0,0,14"/>
+                                       FontSize="15.625" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,0,0,14"/>
                             <WrapPanel>
                                 <Button Tag="system" Style="{DynamicResource SecondaryButton}" Margin="0,0,8,8" Click="FlipperInlineTheme_Click">
                                     <StackPanel Orientation="Horizontal">
@@ -832,10 +861,28 @@
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
                     <TextBlock Text="{DynamicResource StrUnsavedChanges}" VerticalAlignment="Center" Margin="0,0,12,0"
-                               FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap"/>
+                               FontSize="15.625" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap"/>
                     <WrapPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
-                        <Button Content="{DynamicResource StrDiscard}" Style="{DynamicResource SecondaryButton}" Margin="0,2,8,2" Click="DiscardBtn_Click"/>
-                        <Button Content="{DynamicResource StrApplyChanges}" Style="{DynamicResource FlipperAccentButton}" Margin="0,2,0,2" Click="ApplyBtn_Click"/>
+                        <Button Style="{DynamicResource SecondaryButton}" Margin="0,2,8,2" Click="DiscardBtn_Click">
+                            <StackPanel Orientation="Horizontal">
+                                <Viewbox Width="13" Height="13" Margin="0,0,6,0" VerticalAlignment="Center">
+                                    <Canvas Width="24" Height="24">
+                                        <Path Data="M 5.5,11 A 6.5,6.5 0 1 0 7.8,6.8 M 5,4 V 8 H 9" Stroke="#E3C980" StrokeThickness="2" StrokeStartLineCap="Round" StrokeLineJoin="Round"/>
+                                    </Canvas>
+                                </Viewbox>
+                                <TextBlock Text="{DynamicResource StrDiscard}" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                        <Button Style="{DynamicResource FlipperAccentButton}" Margin="0,2,0,2" Click="ApplyBtn_Click">
+                            <StackPanel Orientation="Horizontal">
+                                <Viewbox Width="13" Height="13" Margin="0,0,6,0" VerticalAlignment="Center">
+                                    <Canvas Width="24" Height="24">
+                                        <Path Data="M 5,12.5 L 10,17.5 L 19,6.5" Stroke="#14161A" StrokeThickness="2.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                                    </Canvas>
+                                </Viewbox>
+                                <TextBlock Text="{DynamicResource StrApplyChanges}" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
                     </WrapPanel>
                 </Grid>
             </Border>

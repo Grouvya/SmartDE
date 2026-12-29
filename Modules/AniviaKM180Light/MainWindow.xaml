@@ -492,7 +492,7 @@
                                RenderOptions.BitmapScalingMode="HighQuality" />
                         <TextBlock x:Name="HeaderTitleText"
                                    Text="Anivia KM180 Light"
-                                   FontSize="14.5"
+                                   FontSize="18.125"
                                    FontWeight="Bold"
                                    Foreground="{DynamicResource HeaderForegroundBrush}"
                                    VerticalAlignment="Center"
@@ -528,7 +528,15 @@
                                 Margin="0,0,2,0"
                                 ToolTip="Maximize / Restore"
                                 Click="BtnMaximize_Click">
-                            <TextBlock x:Name="TxtMaximizeIcon" Text="&#xE922;" FontFamily="Segoe MDL2 Assets" FontSize="11.5" />
+                            <Viewbox Width="11" Height="11">
+                                <Canvas Width="12" Height="12">
+                                    <Path x:Name="TxtMaximizeIcon"
+                                          Data="M 2,2 H 10 V 10 H 2 Z"
+                                          Stroke="{DynamicResource PrimaryTextBrush}"
+                                          StrokeThickness="1.4"
+                                          StrokeLineJoin="Round" />
+                                </Canvas>
+                            </Viewbox>
                         </Button>
                         <Button x:Name="BtnClose"
                                 Style="{StaticResource HeaderIconButtonStyle}"
@@ -675,16 +683,21 @@
                                         </ControlTemplate.Triggers>
                                     </ControlTemplate>
                                 </Button.Template>
-                                <TextBlock x:Name="PowerIcon"
-                                           Text="&#xE7E8;"
-                                           FontFamily="Segoe MDL2 Assets"
-                                           FontSize="30"
-                                           Foreground="{DynamicResource PrimaryTextBrush}" />
+                                <Viewbox Width="32" Height="32">
+                                    <Canvas Width="24" Height="24">
+                                        <Path x:Name="PowerIcon"
+                                              Data="M 12,3.5 V 11.5 M 7.2,6.2 A 7.5,7.5 0 1 0 16.8,6.2"
+                                              Stroke="{DynamicResource PrimaryTextBrush}"
+                                              StrokeThickness="2.2"
+                                              StrokeStartLineCap="Round"
+                                              StrokeEndLineCap="Round" />
+                                    </Canvas>
+                                </Viewbox>
                             </Button>
 
                             <TextBlock x:Name="StatusTitle"
                                        Text="Backlight is OFF"
-                                       FontSize="20"
+                                       FontSize="25"
                                        FontWeight="Bold"
                                        HorizontalAlignment="Center"
                                        TextAlignment="Center"
@@ -693,7 +706,7 @@
 
                             <TextBlock x:Name="StatusSubtitle"
                                        Text="Click the power button or Turn Light On"
-                                       FontSize="12.5"
+                                       FontSize="15.625"
                                        Foreground="{DynamicResource SecondaryTextBrush}"
                                        HorizontalAlignment="Center"
                                        TextAlignment="Center"
@@ -740,13 +753,13 @@
                             </Canvas>
                         </Viewbox>
                         <TextBlock Text="Automation &amp; Windows Guard"
-                                   FontSize="14"
+                                   FontSize="17.5"
                                    FontWeight="SemiBold"
                                    TextWrapping="Wrap"
                                    VerticalAlignment="Center" />
                     </StackPanel>
                     <TextBlock Text="Keeps Scroll Lock lit if another app, game, or keypress turns it off."
-                               FontSize="12"
+                               FontSize="15"
                                Foreground="{DynamicResource SecondaryTextBrush}"
                                TextWrapping="Wrap"
                                Margin="4,0,0,10" />
@@ -764,9 +777,9 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0" Margin="0,0,12,0">
-                                    <TextBlock Text="Windows Guard (Keep Light On)" FontSize="13.5" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                    <TextBlock Text="Windows Guard (Keep Light On)" FontSize="16.875" FontWeight="SemiBold" TextWrapping="Wrap" />
                                     <TextBlock Text="Auto-restores the backlight immediately if Scroll Lock is reset"
-                                               FontSize="11.5"
+                                               FontSize="14.375"
                                                Foreground="{DynamicResource SecondaryTextBrush}"
                                                TextWrapping="Wrap"
                                                Margin="0,2,0,0" />
@@ -787,9 +800,9 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0" Margin="0,0,12,0">
-                                    <TextBlock Text="Keep Running in System Tray" FontSize="13.5" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                    <TextBlock Text="Keep Running in System Tray" FontSize="16.875" FontWeight="SemiBold" TextWrapping="Wrap" />
                                     <TextBlock Text="Closing this window minimizes to the notification area instead of exiting"
-                                               FontSize="11.5"
+                                               FontSize="14.375"
                                                Foreground="{DynamicResource SecondaryTextBrush}"
                                                TextWrapping="Wrap"
                                                Margin="0,2,0,0" />
@@ -810,10 +823,10 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0" Margin="0,0,12,0">
-                                    <TextBlock x:Name="AutostartTitle" Text="Turn On Automatically at Login" FontSize="13.5" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                    <TextBlock x:Name="AutostartTitle" Text="Turn On Automatically at Login" FontSize="16.875" FontWeight="SemiBold" TextWrapping="Wrap" />
                                     <TextBlock x:Name="AutostartDesc"
                                                Text="Adds a Windows Startup entry to light up your keyboard on sign-in"
-                                               FontSize="11.5"
+                                               FontSize="14.375"
                                                Foreground="{DynamicResource SecondaryTextBrush}"
                                                TextWrapping="Wrap"
                                                Margin="0,2,0,0" />
@@ -838,31 +851,49 @@
                                     <ColumnDefinition x:Name="IntervalControlsCol" Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <StackPanel x:Name="IntervalInfoPanel" Grid.Row="0" Grid.Column="0" Margin="0,0,12,0">
-                                    <TextBlock Text="Guard Check Interval (ms)" FontSize="13.5" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Viewbox Width="15" Height="15" Margin="0,0,6,0" VerticalAlignment="Center">
+                                            <Canvas Width="24" Height="24">
+                                                <Ellipse Canvas.Left="3" Canvas.Top="3" Width="18" Height="18" Stroke="#9EC8E1" Fill="#209EC8E1" StrokeThickness="1.9" />
+                                                <Path Data="M 12,7.5 V 12.2 L 15.5,14.2" Stroke="#FFAD75" StrokeThickness="1.9" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                            </Canvas>
+                                        </Viewbox>
+                                        <TextBlock Text="Guard Check Interval (ms)" FontSize="16.875" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                    </StackPanel>
                                     <TextBlock Text="How often to check if Scroll Lock was turned off (200–5000 ms)"
-                                               FontSize="11.5"
+                                               FontSize="14.375"
                                                Foreground="{DynamicResource SecondaryTextBrush}"
                                                TextWrapping="Wrap"
                                                Margin="0,2,0,0" />
                                 </StackPanel>
                                 <StackPanel x:Name="IntervalControlsPanel" Grid.Row="0" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <Button Content="−"
-                                            Style="{StaticResource IconButtonStyle}"
+                                    <Button Style="{StaticResource IconButtonStyle}"
                                             Width="28" Height="28"
-                                            FontSize="15" FontWeight="Bold"
-                                            Click="IntervalMinus_Click" />
+                                            ToolTip="Decrease interval"
+                                            Click="IntervalMinus_Click">
+                                        <Viewbox Width="11" Height="11">
+                                            <Canvas Width="12" Height="12">
+                                                <Path Data="M 2,6 H 10" Stroke="#9EC8E1" StrokeThickness="2.0" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                            </Canvas>
+                                        </Viewbox>
+                                    </Button>
                                     <TextBlock x:Name="IntervalLabel"
                                                Text="500 ms"
-                                               FontSize="13"
+                                               FontSize="16.25"
                                                FontWeight="SemiBold"
                                                MinWidth="58"
                                                TextAlignment="Center"
                                                VerticalAlignment="Center" />
-                                    <Button Content="+"
-                                            Style="{StaticResource IconButtonStyle}"
+                                    <Button Style="{StaticResource IconButtonStyle}"
                                             Width="28" Height="28"
-                                            FontSize="15" FontWeight="Bold"
-                                            Click="IntervalPlus_Click" />
+                                            ToolTip="Increase interval"
+                                            Click="IntervalPlus_Click">
+                                        <Viewbox Width="11" Height="11">
+                                            <Canvas Width="12" Height="12">
+                                                <Path Data="M 2,6 H 10 M 6,2 V 10" Stroke="#88DDC1" StrokeThickness="2.0" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                            </Canvas>
+                                        </Viewbox>
+                                    </Button>
                                 </StackPanel>
                             </Grid>
                         </StackPanel>
@@ -876,13 +907,13 @@
                             </Canvas>
                         </Viewbox>
                         <TextBlock Text="Connected Keyboards"
-                                   FontSize="14"
+                                   FontSize="17.5"
                                    FontWeight="SemiBold"
                                    TextWrapping="Wrap"
                                    VerticalAlignment="Center" />
                     </StackPanel>
                     <TextBlock Text="Windows synchronizes Scroll Lock across all connected keyboards."
-                               FontSize="12"
+                               FontSize="15"
                                Foreground="{DynamicResource SecondaryTextBrush}"
                                TextWrapping="Wrap"
                                Margin="4,0,0,10" />
@@ -912,7 +943,7 @@
                     IsHitTestVisible="False">
                 <TextBlock x:Name="ToastText"
                            Foreground="{DynamicResource ToastTextBrush}"
-                           FontSize="12.5"
+                           FontSize="15.625"
                            FontWeight="SemiBold"
                            TextWrapping="Wrap" />
             </Border>

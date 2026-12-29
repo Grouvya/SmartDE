@@ -29,7 +29,10 @@
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
-                <TextBlock x:Name="TxtTitle" Text="Today" FontSize="21" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0">
+                    <Image Source="pack://application:,,,/Assets/FileManager/fm-today.png" Width="22" Height="22" Margin="0,0,8,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                    <TextBlock x:Name="TxtTitle" Text="Today" FontSize="26.25" FontWeight="Bold" VerticalAlignment="Center"/>
+                </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button x:Name="BtnWidgetPin" Click="BtnWidgetPin_Click"
                             Padding="6,2" Margin="0,1,3,1" BorderThickness="1" Cursor="Hand" ToolTip="Lock widget position" AutomationProperties.Name="Lock widget position">
@@ -39,7 +42,7 @@
                             Padding="6,2" Margin="0,1,3,1" BorderThickness="1" Cursor="Hand" ToolTip="Toggle compact size" AutomationProperties.Name="Toggle compact widget size">
                         <Image Source="pack://application:,,,/Assets/FileManager/fm-collapse.png" Width="11" Height="11" RenderOptions.BitmapScalingMode="HighQuality"/>
                     </Button>
-                    <Button x:Name="BtnWidgetOptions" Click="BtnWidgetOptions_Click" FontSize="11.5" FontWeight="SemiBold"
+                    <Button x:Name="BtnWidgetOptions" Click="BtnWidgetOptions_Click" FontSize="14.375" FontWeight="SemiBold"
                             Padding="8,3" Margin="0,1,0,1" BorderThickness="1" Cursor="Hand" ToolTip="Customize widgets and docking" AutomationProperties.Name="Customize widgets and docking">
                         <StackPanel Orientation="Horizontal">
                             <Image x:Name="IconWidgetCustomize" Width="12" Height="12" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
@@ -57,8 +60,8 @@
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                 <Image x:Name="ImgWeatherIcon" Source="pack://application:,,,/Assets/FileManager/fm-partly-cloudy.png" Width="40" Height="40" VerticalAlignment="Center" Margin="2,0,12,0" RenderOptions.BitmapScalingMode="HighQuality"/>
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                    <TextBlock x:Name="TxtWeatherSummary" Text="Weather loading…" FontSize="17" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                                    <TextBlock x:Name="TxtWeatherDetail" Text="Set a city in Weather settings" FontSize="11" Opacity="0.72" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock x:Name="TxtWeatherSummary" Text="Weather loading…" FontSize="21.25" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock x:Name="TxtWeatherDetail" Text="Set a city in Weather settings" FontSize="13.75" Opacity="0.72" TextTrimming="CharacterEllipsis"/>
                                 </StackPanel>
                                 <Button x:Name="BtnWeatherRefresh" Grid.Column="2" Click="BtnWeatherRefresh_Click" Padding="5,4" Margin="4,0,0,0" BorderThickness="1" Cursor="Hand" ToolTip="Refresh weather" AutomationProperties.Name="Refresh weather">
                                     <Image Source="pack://application:,,,/Assets/FileManager/fm-sync.png" Width="12" Height="12" RenderOptions.BitmapScalingMode="HighQuality"/>
@@ -74,10 +77,10 @@
                             <StackPanel VerticalAlignment="Center">
                                 <StackPanel Orientation="Horizontal">
                                     <Image x:Name="IconWidgetFocus" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
-                                    <TextBlock Text="Focus" FontSize="12" FontWeight="SemiBold" Opacity="0.7" VerticalAlignment="Center"/>
+                                    <TextBlock Text="Focus" FontSize="15" FontWeight="SemiBold" Opacity="0.7" VerticalAlignment="Center"/>
                                 </StackPanel>
-                                <TextBlock x:Name="TxtTimer" Text="00:00" FontFamily="{StaticResource MonoFont}" FontSize="28" FontWeight="SemiBold"/>
-                                <TextBlock x:Name="TxtFocusStatus" Text="Stopwatch ready" FontSize="10.5" Opacity="0.72"/>
+                                <TextBlock x:Name="TxtTimer" Text="00:00" FontFamily="{StaticResource MonoFont}" FontSize="35" FontWeight="SemiBold"/>
+                                <TextBlock x:Name="TxtFocusStatus" Text="Stopwatch ready" FontSize="13.125" Opacity="0.72"/>
                             </StackPanel>
                             <WrapPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right">
                                 <Button x:Name="BtnTimerToggle" Click="BtnTimerToggle_Click"
@@ -88,14 +91,14 @@
                                         Padding="7,4" Margin="1" BorderThickness="1" Cursor="Hand" ToolTip="Reset timer" AutomationProperties.Name="Reset timer">
                                     <Image Source="pack://application:,,,/Assets/FileManager/fm-restore.png" Width="11" Height="11" RenderOptions.BitmapScalingMode="HighQuality"/>
                                 </Button>
-                                <Button x:Name="BtnTimerAdd5" Click="BtnTimerAdd5_Click" FontSize="10"
+                                <Button x:Name="BtnTimerAdd5" Click="BtnTimerAdd5_Click" FontSize="12.5"
                                         Padding="6,4" Margin="1" BorderThickness="1" Cursor="Hand" ToolTip="Add five minutes" AutomationProperties.Name="Add five minutes">
                                     <StackPanel Orientation="Horizontal">
                                         <Image Source="pack://application:,,,/Assets/FileManager/fm-plus.png" Width="10" Height="10" Margin="0,0,3,0" RenderOptions.BitmapScalingMode="HighQuality"/>
                                         <TextBlock Text="5m" VerticalAlignment="Center"/>
                                     </StackPanel>
                                 </Button>
-                                <Button x:Name="BtnPomodoro" Click="BtnPomodoro_Click" FontSize="10"
+                                <Button x:Name="BtnPomodoro" Click="BtnPomodoro_Click" FontSize="12.5"
                                         Padding="6,4" Margin="1" BorderThickness="1" Cursor="Hand" ToolTip="Start a 25 minute focus session" AutomationProperties.Name="Start Pomodoro focus session">
                                     <StackPanel Orientation="Horizontal">
                                         <Image Source="pack://application:,,,/Assets/FileManager/fm-tomato.png" Width="11" Height="11" Margin="0,0,3,0" RenderOptions.BitmapScalingMode="HighQuality"/>
@@ -110,7 +113,7 @@
                         <StackPanel>
                             <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
                                 <Image x:Name="IconWidgetTasks" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
-                                <TextBlock Text="Tasks" FontSize="12" FontWeight="SemiBold" Opacity="0.7" VerticalAlignment="Center"/>
+                                <TextBlock Text="Tasks" FontSize="15" FontWeight="SemiBold" Opacity="0.7" VerticalAlignment="Center"/>
                             </StackPanel>
                             <Grid Margin="0,0,0,4">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -131,25 +134,29 @@
                             <Grid x:Name="NoteHeaderRow" Margin="0,0,0,4">
                                 <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <Image x:Name="IconWidgetNotes" Width="13" Height="13" Margin="0,2,5,2" RenderOptions.BitmapScalingMode="HighQuality"/>
-                                    <TextBlock x:Name="LblNote" Text="Sticky notes" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,2,8,2"/>
-                                    <Button x:Name="BtnNote1" Click="BtnNoteTab_Click" Tag="0" Content="1" Padding="6,1" Margin="0,2,3,2" FontSize="10" BorderThickness="1" Cursor="Hand" ToolTip="Sticky note 1" AutomationProperties.Name="Sticky note 1"/>
-                                    <Button x:Name="BtnNote2" Click="BtnNoteTab_Click" Tag="1" Content="2" Padding="6,1" Margin="0,2,3,2" FontSize="10" BorderThickness="1" Cursor="Hand" ToolTip="Sticky note 2" AutomationProperties.Name="Sticky note 2"/>
-                                    <Button x:Name="BtnNote3" Click="BtnNoteTab_Click" Tag="2" Content="3" Padding="6,1" Margin="0,2,5,2" FontSize="10" BorderThickness="1" Cursor="Hand" ToolTip="Sticky note 3" AutomationProperties.Name="Sticky note 3"/>
-                                    <Button x:Name="BtnNoteFontDec" Click="BtnNoteFontDec_Click" Content="A-" Padding="4,1" Margin="0,2,2,2" FontSize="9.5" BorderThickness="1" Cursor="Hand" ToolTip="Smaller note font" AutomationProperties.Name="Smaller note font"/>
-                                    <Button x:Name="BtnNoteFontInc" Click="BtnNoteFontInc_Click" Content="A+" Padding="4,1" Margin="0,2,2,2" FontSize="9.5" BorderThickness="1" Cursor="Hand" ToolTip="Larger note font" AutomationProperties.Name="Larger note font"/>
-                                    <Button x:Name="BtnNoteCopy" Click="BtnNoteCopy_Click" Padding="5,2" Margin="0,2,2,2" FontSize="9.5" BorderThickness="1" Cursor="Hand" ToolTip="Copy note text" AutomationProperties.Name="Copy note text">
+                                    <TextBlock x:Name="LblNote" Text="Sticky notes" FontSize="14.375" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,2,8,2"/>
+                                    <Button x:Name="BtnNote1" Click="BtnNoteTab_Click" Tag="0" Content="1" Padding="6,1" Margin="0,2,3,2" FontSize="12.5" BorderThickness="1" Cursor="Hand" ToolTip="Sticky note 1" AutomationProperties.Name="Sticky note 1"/>
+                                    <Button x:Name="BtnNote2" Click="BtnNoteTab_Click" Tag="1" Content="2" Padding="6,1" Margin="0,2,3,2" FontSize="12.5" BorderThickness="1" Cursor="Hand" ToolTip="Sticky note 2" AutomationProperties.Name="Sticky note 2"/>
+                                    <Button x:Name="BtnNote3" Click="BtnNoteTab_Click" Tag="2" Content="3" Padding="6,1" Margin="0,2,5,2" FontSize="12.5" BorderThickness="1" Cursor="Hand" ToolTip="Sticky note 3" AutomationProperties.Name="Sticky note 3"/>
+                                    <Button x:Name="BtnNoteFontDec" Click="BtnNoteFontDec_Click" Padding="4,2" Margin="0,2,2,2" BorderThickness="1" Cursor="Hand" ToolTip="Smaller note font" AutomationProperties.Name="Smaller note font">
+                                        <Image Source="pack://application:,,,/Assets/FileManager/fm-font-dec.png" Width="11" Height="11" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                    </Button>
+                                    <Button x:Name="BtnNoteFontInc" Click="BtnNoteFontInc_Click" Padding="4,2" Margin="0,2,2,2" BorderThickness="1" Cursor="Hand" ToolTip="Larger note font" AutomationProperties.Name="Larger note font">
+                                        <Image Source="pack://application:,,,/Assets/FileManager/fm-font-inc.png" Width="11" Height="11" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                    </Button>
+                                    <Button x:Name="BtnNoteCopy" Click="BtnNoteCopy_Click" Padding="5,2" Margin="0,2,2,2" FontSize="11.875" BorderThickness="1" Cursor="Hand" ToolTip="Copy note text" AutomationProperties.Name="Copy note text">
                                         <StackPanel Orientation="Horizontal">
                                             <Image Source="pack://application:,,,/Assets/FileManager/fm-copy.png" Width="10" Height="10" Margin="0,0,3,0" RenderOptions.BitmapScalingMode="HighQuality"/>
                                             <TextBlock Text="Copy" VerticalAlignment="Center"/>
                                         </StackPanel>
                                     </Button>
-                                    <Button x:Name="BtnNoteSaveMd" Click="BtnNoteSaveMd_Click" Padding="5,2" Margin="0,2,2,2" FontSize="9.5" BorderThickness="1" Cursor="Hand" ToolTip="Export note to Markdown" AutomationProperties.Name="Export note to Markdown">
+                                    <Button x:Name="BtnNoteSaveMd" Click="BtnNoteSaveMd_Click" Padding="5,2" Margin="0,2,2,2" FontSize="11.875" BorderThickness="1" Cursor="Hand" ToolTip="Export note to Markdown" AutomationProperties.Name="Export note to Markdown">
                                         <StackPanel Orientation="Horizontal">
                                             <Image Source="pack://application:,,,/Assets/FileManager/fm-save.png" Width="10" Height="10" Margin="0,0,3,0" RenderOptions.BitmapScalingMode="HighQuality"/>
                                             <TextBlock Text="Save .md" VerticalAlignment="Center"/>
                                         </StackPanel>
                                     </Button>
-                                    <Button x:Name="BtnNoteClear" Click="BtnNoteClear_Click" Padding="5,2" Margin="0,2,6,2" FontSize="9.5" BorderThickness="1" Cursor="Hand" ToolTip="Clear current note" AutomationProperties.Name="Clear current note">
+                                    <Button x:Name="BtnNoteClear" Click="BtnNoteClear_Click" Padding="5,2" Margin="0,2,6,2" FontSize="11.875" BorderThickness="1" Cursor="Hand" ToolTip="Clear current note" AutomationProperties.Name="Clear current note">
                                         <StackPanel Orientation="Horizontal">
                                             <Image Source="pack://application:,,,/Assets/FileManager/fm-trash.png" Width="10" Height="10" Margin="0,0,3,0" RenderOptions.BitmapScalingMode="HighQuality"/>
                                             <TextBlock Text="Clear" VerticalAlignment="Center"/>
@@ -162,8 +169,8 @@
                                 <Grid>
                                     <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                                     <TextBox x:Name="TxtStickyNote" Grid.Row="0" Background="Transparent" BorderThickness="0" AcceptsReturn="True" TextWrapping="Wrap"
-                                             VerticalScrollBarVisibility="Auto" FontSize="12.5" TextChanged="TxtStickyNote_TextChanged" AutomationProperties.Name="Sticky note text"/>
-                                    <TextBlock x:Name="TxtNoteStats" Grid.Row="1" Text="0 words · 0 chars" FontSize="10" HorizontalAlignment="Right" Margin="0,4,0,0" Opacity="0.7"/>
+                                             VerticalScrollBarVisibility="Auto" FontSize="15.625" TextChanged="TxtStickyNote_TextChanged" AutomationProperties.Name="Sticky note text"/>
+                                    <TextBlock x:Name="TxtNoteStats" Grid.Row="1" Text="0 words · 0 chars" FontSize="12.5" HorizontalAlignment="Right" Margin="0,4,0,0" Opacity="0.7"/>
                                 </Grid>
                             </Border>
                         </StackPanel>
@@ -175,9 +182,9 @@
                             <StackPanel VerticalAlignment="Center">
                                 <StackPanel Orientation="Horizontal">
                                     <Image x:Name="IconWidgetMedia" Width="12" Height="12" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
-                                    <TextBlock x:Name="LblMediaHeader" Text="Now Playing" FontSize="10" FontWeight="SemiBold" Opacity="0.7" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="LblMediaHeader" Text="Now Playing" FontSize="12.5" FontWeight="SemiBold" Opacity="0.7" VerticalAlignment="Center"/>
                                 </StackPanel>
-                                <TextBlock x:Name="TxtMediaTrack" Text="No media playing" FontSize="11.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                <TextBlock x:Name="TxtMediaTrack" Text="No media playing" FontSize="14.375" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
                             </StackPanel>
                             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0,0,0">
                                 <Button x:Name="BtnWPrev" Click="BtnWPrev_Click" Padding="5,4" Margin="1,0" BorderThickness="0" Cursor="Hand" ToolTip="Previous track" AutomationProperties.Name="Previous track">
@@ -196,26 +203,26 @@
                     <Border x:Name="StatsStrip" CornerRadius="{DynamicResource SectionCardCornerRadius}" BorderThickness="1" Padding="8,6" Margin="0,0,0,7">
                         <StackPanel>
                             <Grid>
-                                <TextBlock x:Name="TxtWidgetDate" Text="Today" FontSize="11" VerticalAlignment="Center"/>
-                                <TextBlock x:Name="TxtWidgetStats" Text="CPU 0%  RAM 0%" FontFamily="{StaticResource MonoFont}" FontSize="11" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="TxtWidgetDate" Text="Today" FontSize="13.75" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="TxtWidgetStats" Text="CPU 0%  RAM 0%" FontFamily="{StaticResource MonoFont}" FontSize="13.75" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                             </Grid>
                             <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
                                 <Image Source="pack://application:,,,/Assets/FileManager/fm-globe.png" Width="11" Height="11" Margin="0,0,5,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
                                 <TextBlock x:Name="TxtWorldClock" Text="ZRH --:--  •  LON --:--  •  NYC --:--  •  TYO --:--"
-                                           FontFamily="{StaticResource MonoFont}" FontSize="10" Opacity="0.78" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                                           FontFamily="{StaticResource MonoFont}" FontSize="12.5" Opacity="0.78" TextWrapping="Wrap" VerticalAlignment="Center"/>
                             </StackPanel>
                             <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
                                 <Image Source="pack://application:,,,/Assets/FileManager/fm-network.png" Width="11" Height="11" Margin="0,0,5,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
                                 <TextBlock x:Name="TxtWidgetNetPing" Text="↓ 0.0 Mbps  ↑ 0.0 Mbps  •  Ping -- ms"
-                                           FontFamily="{StaticResource MonoFont}" FontSize="10" Opacity="0.78" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                                           FontFamily="{StaticResource MonoFont}" FontSize="12.5" Opacity="0.78" TextWrapping="Wrap" VerticalAlignment="Center"/>
                             </StackPanel>
                             <Grid x:Name="MiniCalcRow" Margin="0,5,0,0">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                 <Image Grid.Column="0" Source="pack://application:,,,/Assets/FileManager/fm-calc.png" Width="14" Height="14" Margin="0,0,5,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
-                                <TextBox x:Name="TxtMiniCalc" Grid.Column="1" Padding="5,2" FontFamily="{StaticResource MonoFont}" FontSize="11"
+                                <TextBox x:Name="TxtMiniCalc" Grid.Column="1" Padding="5,2" FontFamily="{StaticResource MonoFont}" FontSize="13.75"
                                          TextChanged="TxtMiniCalc_TextChanged" ToolTip="Quick math or conversion (e.g. 1280*0.75, 50 eur to usd)" AutomationProperties.Name="Quick calculator"/>
                                 <Button x:Name="BtnMiniCalcResult" Grid.Column="2" Click="BtnMiniCalcResult_Click" Content="=" Padding="8,2" Margin="4,0,0,0"
-                                        FontFamily="{StaticResource MonoFont}" FontSize="11" BorderThickness="1" Cursor="Hand" ToolTip="Copy result" AutomationProperties.Name="Copy calculator result"/>
+                                        FontFamily="{StaticResource MonoFont}" FontSize="13.75" BorderThickness="1" Cursor="Hand" ToolTip="Copy result" AutomationProperties.Name="Copy calculator result"/>
                             </Grid>
                         </StackPanel>
                     </Border>
@@ -224,10 +231,10 @@
                         <StackPanel>
                             <StackPanel Orientation="Horizontal">
                                 <Image x:Name="IconWidgetHardware" Width="12" Height="12" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
-                                <TextBlock Text="Hardware snapshot" FontSize="10" FontWeight="SemiBold" Opacity="0.7" VerticalAlignment="Center"/>
+                                <TextBlock Text="Hardware snapshot" FontSize="12.5" FontWeight="SemiBold" Opacity="0.7" VerticalAlignment="Center"/>
                             </StackPanel>
-                            <TextBlock x:Name="TxtHardwareSummary" Text="GPU --%  •  RAM -- / -- GB" FontFamily="{StaticResource MonoFont}" FontSize="10.5" Margin="0,2,0,0"/>
-                            <TextBlock x:Name="TxtHardwareDetail" Text="Updated when the panel opens" FontSize="10" Opacity="0.72" TextTrimming="CharacterEllipsis"/>
+                            <TextBlock x:Name="TxtHardwareSummary" Text="GPU --%  •  RAM -- / -- GB" FontFamily="{StaticResource MonoFont}" FontSize="13.125" Margin="0,2,0,0"/>
+                            <TextBlock x:Name="TxtHardwareDetail" Text="Updated when the panel opens" FontSize="12.5" Opacity="0.72" TextTrimming="CharacterEllipsis"/>
                         </StackPanel>
                     </Border>
 
@@ -235,9 +242,9 @@
                         <StackPanel>
                             <StackPanel Orientation="Horizontal">
                                 <Image x:Name="IconWidgetStorage" Width="12" Height="12" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
-                                <TextBlock Text="Storage" FontSize="10" FontWeight="SemiBold" Opacity="0.7" VerticalAlignment="Center"/>
+                                <TextBlock Text="Storage" FontSize="12.5" FontWeight="SemiBold" Opacity="0.7" VerticalAlignment="Center"/>
                             </StackPanel>
-                            <TextBlock x:Name="TxtStorageSummary" Text="Checking ready drives…" FontSize="10.5" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                            <TextBlock x:Name="TxtStorageSummary" Text="Checking ready drives…" FontSize="13.125" TextWrapping="Wrap" Margin="0,2,0,0"/>
                         </StackPanel>
                     </Border>
 
@@ -245,10 +252,10 @@
                         <StackPanel>
                             <StackPanel Orientation="Horizontal">
                                 <Image x:Name="IconWidgetBattery" Width="12" Height="12" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
-                                <TextBlock Text="Battery" FontSize="10" FontWeight="SemiBold" Opacity="0.7" VerticalAlignment="Center"/>
+                                <TextBlock Text="Battery" FontSize="12.5" FontWeight="SemiBold" Opacity="0.7" VerticalAlignment="Center"/>
                             </StackPanel>
-                            <TextBlock x:Name="TxtBatterySummary" Text="Battery status unavailable" FontSize="10.5" Margin="0,2,0,0"/>
-                            <TextBlock x:Name="TxtBatteryDetail" Text="" FontSize="10" Opacity="0.72"/>
+                            <TextBlock x:Name="TxtBatterySummary" Text="Battery status unavailable" FontSize="13.125" Margin="0,2,0,0"/>
+                            <TextBlock x:Name="TxtBatteryDetail" Text="" FontSize="12.5" Opacity="0.72"/>
                         </StackPanel>
                     </Border>
 
@@ -258,9 +265,9 @@
                             <StackPanel VerticalAlignment="Center">
                                 <StackPanel Orientation="Horizontal">
                                     <Image x:Name="IconWidgetWorkspace" Width="12" Height="12" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
-                                    <TextBlock Text="Workspace" FontSize="10" FontWeight="SemiBold" Opacity="0.7" VerticalAlignment="Center"/>
+                                    <TextBlock Text="Workspace" FontSize="12.5" FontWeight="SemiBold" Opacity="0.7" VerticalAlignment="Center"/>
                                 </StackPanel>
-                                <TextBlock x:Name="TxtWorkspaceSummary" Text="Workspace 1" FontSize="11.5" FontWeight="SemiBold"/>
+                                <TextBlock x:Name="TxtWorkspaceSummary" Text="Workspace 1" FontSize="14.375" FontWeight="SemiBold"/>
                             </StackPanel>
                             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                 <Button x:Name="BtnWorkspacePrev" Click="BtnWorkspacePrev_Click" Padding="7,4" Margin="1" BorderThickness="1" Cursor="Hand" ToolTip="Previous workspace" AutomationProperties.Name="Previous workspace">
@@ -277,7 +284,7 @@
                         <Grid Margin="0,0,0,4">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <Image Source="pack://application:,,,/Assets/FileManager/fm-terminal.png" Width="12" Height="12" Margin="0,0,5,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
-                                <TextBlock x:Name="LblCustomWidgets" Text="Custom command widgets" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="LblCustomWidgets" Text="Custom command widgets" FontSize="14.375" FontWeight="SemiBold" VerticalAlignment="Center"/>
                             </StackPanel>
                             <Button x:Name="BtnRefreshCustomWidgets" Click="BtnRefreshCustomWidgets_Click" Padding="6,3" BorderThickness="1" Cursor="Hand" HorizontalAlignment="Right" ToolTip="Refresh due custom widgets now" AutomationProperties.Name="Refresh custom widgets">
                                 <Image Source="pack://application:,,,/Assets/FileManager/fm-sync.png" Width="11" Height="11" RenderOptions.BitmapScalingMode="HighQuality"/>
@@ -296,12 +303,12 @@
                             <ComboBox x:Name="CmbWidgetShell" Grid.Column="0" SelectedIndex="0" Padding="4,2" ToolTip="Command shell" AutomationProperties.Name="Custom widget shell">
                                 <ComboBoxItem Content="PowerShell"/><ComboBoxItem Content="Command Prompt"/>
                             </ComboBox>
-                            <TextBlock Grid.Column="1" Text="Refresh" VerticalAlignment="Center" FontSize="10" Margin="7,0,4,0"/>
+                            <TextBlock Grid.Column="1" Text="Refresh" VerticalAlignment="Center" FontSize="12.5" Margin="7,0,4,0"/>
                             <ComboBox x:Name="CmbWidgetInterval" Grid.Column="2" SelectedIndex="0" Width="68" Padding="4,2" ToolTip="Refresh interval in seconds" AutomationProperties.Name="Custom widget refresh interval">
                                 <ComboBoxItem Content="10 sec" Tag="10"/><ComboBoxItem Content="30 sec" Tag="30"/><ComboBoxItem Content="60 sec" Tag="60"/><ComboBoxItem Content="5 min" Tag="300"/>
                             </ComboBox>
                         </Grid>
-                        <TextBlock Text="Commands run as your current Windows user. Output is capped and timed out." FontSize="9.5" Opacity="0.68" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                        <TextBlock Text="Commands run as your current Windows user. Output is capped and timed out." FontSize="11.875" Opacity="0.68" TextWrapping="Wrap" Margin="0,0,0,4"/>
                         <ScrollViewer MaxHeight="180" VerticalScrollBarVisibility="Auto">
                             <StackPanel x:Name="CustomWidgetsPanel"/>
                         </ScrollViewer>
@@ -313,8 +320,14 @@
                 <Border x:Name="WidgetOptionsBorder" Width="330" MaxHeight="540" Padding="10" CornerRadius="{DynamicResource SectionCardCornerRadius}" BorderThickness="1">
                     <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="520">
                         <StackPanel>
-                            <TextBlock Text="Customize dashboard" FontSize="13" FontWeight="Bold" Margin="2,0,0,5"/>
-                            <TextBlock Text="Dock panel" FontSize="10" Opacity="0.7" Margin="2,3,0,2"/>
+                            <StackPanel Orientation="Horizontal" Margin="2,0,0,5">
+                                <Image Source="pack://application:,,,/Assets/FileManager/fm-sliders.png" Width="13" Height="13" Margin="0,0,6,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                <TextBlock Text="Customize dashboard" FontSize="16.25" FontWeight="Bold" VerticalAlignment="Center"/>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Margin="2,3,0,2">
+                                <Image Source="pack://application:,,,/Assets/FileManager/fm-window-layout.png" Width="11" Height="11" Margin="0,0,5,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                <TextBlock Text="Dock panel" FontSize="12.5" Opacity="0.7" VerticalAlignment="Center"/>
+                            </StackPanel>
                             <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
                                 <Button x:Name="BtnDockLeft" Click="BtnDockLeft_Click" Padding="7,3" Margin="1" AutomationProperties.Name="Dock widgets to left side">
                                     <StackPanel Orientation="Horizontal">
@@ -335,14 +348,22 @@
                                     </StackPanel>
                                 </Button>
                             </StackPanel>
-                            <CheckBox x:Name="ChkWidgetIconPhobic" Content="Keep desktop icons and fences clear" Margin="3,1,0,6"
+                            <CheckBox x:Name="ChkWidgetIconPhobic" Margin="3,1,0,6"
                                       ToolTip="Reserve a lane for a side-docked widget panel so desktop icons and fences stay visible."
-                                      AutomationProperties.Name="Keep desktop icons and fences clear" Checked="ChkWidgetIconPhobic_Changed" Unchecked="ChkWidgetIconPhobic_Changed"/>
-                            <TextBlock Text="Network probe" FontSize="10" Opacity="0.7" Margin="2,3,0,2"/>
+                                      AutomationProperties.Name="Keep desktop icons and fences clear" Checked="ChkWidgetIconPhobic_Changed" Unchecked="ChkWidgetIconPhobic_Changed">
+                                <StackPanel Orientation="Horizontal">
+                                    <Image Source="pack://application:,,,/Assets/FileManager/fm-desktop-icons.png" Width="12" Height="12" Margin="0,0,5,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                    <TextBlock Text="Keep desktop icons and fences clear" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </CheckBox>
+                            <StackPanel Orientation="Horizontal" Margin="2,3,0,2">
+                                <Image Source="pack://application:,,,/Assets/FileManager/fm-network.png" Width="11" Height="11" Margin="0,0,5,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                <TextBlock Text="Network probe" FontSize="12.5" Opacity="0.7" VerticalAlignment="Center"/>
+                            </StackPanel>
                             <Grid Margin="0,0,0,5">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                 <TextBox x:Name="TxtWidgetPingTarget" Grid.Column="0" Padding="5,3" ToolTip="Host to ping (blank disables ping)" AutomationProperties.Name="Network ping target"/>
-                                <TextBlock Grid.Column="1" Text="Every" VerticalAlignment="Center" FontSize="10" Margin="6,0,4,0"/>
+                                <TextBlock Grid.Column="1" Text="Every" VerticalAlignment="Center" FontSize="12.5" Margin="6,0,4,0"/>
                                 <ComboBox x:Name="CmbWidgetPingInterval" Grid.Column="2" Width="76" Padding="4,2" ToolTip="Ping interval" AutomationProperties.Name="Network ping interval">
                                     <ComboBoxItem Content="10 sec" Tag="10"/><ComboBoxItem Content="30 sec" Tag="30"/><ComboBoxItem Content="60 sec" Tag="60"/><ComboBoxItem Content="5 min" Tag="300"/>
                                 </ComboBox>
@@ -353,7 +374,10 @@
                                     </StackPanel>
                                 </Button>
                             </Grid>
-                            <TextBlock Text="Saved layouts" FontSize="10" Opacity="0.7" Margin="2,3,0,2"/>
+                            <StackPanel Orientation="Horizontal" Margin="2,3,0,2">
+                                <Image Source="pack://application:,,,/Assets/FileManager/fm-layers.png" Width="11" Height="11" Margin="0,0,5,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                <TextBlock Text="Saved layouts" FontSize="12.5" Opacity="0.7" VerticalAlignment="Center"/>
+                            </StackPanel>
                             <Grid Margin="0,0,0,5">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                 <ComboBox x:Name="CmbWidgetLayouts" Grid.Column="0" Padding="4,2" ToolTip="Saved widget layouts" AutomationProperties.Name="Saved widget layouts"/>
@@ -380,7 +404,10 @@
                                     </StackPanel>
                                 </Button>
                             </Grid>
-                            <TextBlock Text="Show and arrange widgets" FontSize="10" Opacity="0.7" Margin="2,3,0,2"/>
+                            <StackPanel Orientation="Horizontal" Margin="2,3,0,2">
+                                <Image Source="pack://application:,,,/Assets/FileManager/fm-widgets.png" Width="11" Height="11" Margin="0,0,5,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                <TextBlock Text="Show and arrange widgets" FontSize="12.5" Opacity="0.7" VerticalAlignment="Center"/>
+                            </StackPanel>
                             <StackPanel x:Name="WidgetOptionsList"/>
                             <Button Click="BtnResetWidgetLayout_Click" HorizontalAlignment="Left" Padding="7,3" Margin="0,7,0,0" AutomationProperties.Name="Reset dashboard layout">
                                 <StackPanel Orientation="Horizontal">

@@ -588,21 +588,14 @@
                                Width="40" Height="40" Margin="0,0,10,0"
                                RenderOptions.BitmapScalingMode="HighQuality" AutomationProperties.Name="App icon"/>
                         <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                            <TextBlock x:Name="TxtWindowTitle" Text="Emoji Folder Icon" FontSize="17" FontWeight="SemiBold"
+                            <TextBlock x:Name="TxtWindowTitle" Text="Emoji Folder Icon" FontSize="21.25" FontWeight="SemiBold"
                                        Foreground="{DynamicResource TextBrush}" TextTrimming="CharacterEllipsis"/>
-                            <TextBlock x:Name="TxtWindowSubtitle" Text="A little personality for every folder" FontSize="11"
+                            <TextBlock x:Name="TxtWindowSubtitle" Text="A little personality for every folder" FontSize="13.75"
                                        Foreground="{DynamicResource SecondaryTextBrush}" TextTrimming="CharacterEllipsis"/>
                         </StackPanel>
                     </Grid>
                     <WrapPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right"
                                WindowChrome.IsHitTestVisibleInChrome="True">
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,8,2">
-                            <TextBlock x:Name="LblTheme" Text="Theme" Foreground="{DynamicResource SecondaryTextBrush}"
-                                       FontSize="11.5" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                            <ComboBox x:Name="ThemeSelector" Width="138" MinHeight="30"
-                                      SelectionChanged="ThemeSelector_SelectionChanged" AutomationProperties.Name="Theme"
-                                      WindowChrome.IsHitTestVisibleInChrome="True"/>
-                        </StackPanel>
                         <Button Click="BtnTools_Click" Margin="0,2,8,2" Style="{StaticResource ActionButtonStyle}"
                                 MinHeight="30" Padding="11,5" AutomationProperties.Name="Tools"
                                 WindowChrome.IsHitTestVisibleInChrome="True">
@@ -659,7 +652,7 @@
                 <Border Grid.Column="0" Background="{DynamicResource InputBackgroundBrush}"
                         BorderBrush="{DynamicResource OutlineBrush}" BorderThickness="0,0,1,0" Padding="12,14">
                     <StackPanel x:Name="EmojiNavPanel">
-                        <TextBlock Text="EMOJI FOLDER ICON" FontSize="10.5" FontWeight="Bold"
+                        <TextBlock Text="EMOJI FOLDER ICON" FontSize="13.125" FontWeight="Bold"
                                    Foreground="{DynamicResource SecondaryTextBrush}" Margin="10,0,0,10"/>
                         <Button x:Name="NavEmojiGalleryBtn" Tag="gallery" Click="EmojiNav_Click"
                                 HorizontalContentAlignment="Left" Padding="12,8" Margin="0,0,0,3" Style="{StaticResource ActionButtonStyle}">
@@ -778,7 +771,7 @@
                     <Grid x:Name="WorkArea" MinHeight="{Binding ViewportHeight, ElementName=MainScroll}" Margin="16,0">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="*" MinHeight="250"/>
+                        <RowDefinition Height="*" MinHeight="180"/>
                         <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
 
@@ -800,8 +793,8 @@
                                                Foreground="{DynamicResource AccentTextBrush}" FontWeight="Bold"/>
                                 </Border>
                                 <StackPanel VerticalAlignment="Center">
-                                    <TextBlock Text="Choose an icon" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}"/>
-                                    <TextBlock Text="Pick an emoji or use your own image below" FontSize="11"
+                                    <TextBlock Text="Choose an icon" FontSize="18.75" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}"/>
+                                    <TextBlock Text="Pick an emoji or use your own image below" FontSize="13.75"
                                                Foreground="{DynamicResource SecondaryTextBrush}" TextWrapping="Wrap"/>
                                 </StackPanel>
                             </StackPanel>
@@ -868,8 +861,16 @@
                                         <ColumnDefinition Width="*"/>
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0">
-                                        <TextBlock Text="Emoji gallery" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center"/>
-                                        <TextBlock x:Name="EmojiCount" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}" Margin="8,1,0,0" VerticalAlignment="Center"/>
+                                        <Viewbox Width="15" Height="15" Margin="0,0,6,0" VerticalAlignment="Center">
+                                            <Canvas Width="24" Height="24">
+                                                <Ellipse Canvas.Left="3" Canvas.Top="3" Width="18" Height="18" Stroke="#FFAD75" Fill="#28FFAD75" StrokeThickness="1.9"/>
+                                                <Ellipse Canvas.Left="8" Canvas.Top="8.8" Width="2.4" Height="2.4" Fill="#FFE0B5"/>
+                                                <Ellipse Canvas.Left="13.6" Canvas.Top="8.8" Width="2.4" Height="2.4" Fill="#FFE0B5"/>
+                                                <Path Data="M 8,14 C 9.2,16.4 14.8,16.4 16,14" Stroke="#88DDC1" StrokeThickness="1.9" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                            </Canvas>
+                                        </Viewbox>
+                                        <TextBlock Text="Emoji gallery" FontSize="17.5" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="EmojiCount" FontSize="13.75" Foreground="{DynamicResource SecondaryTextBrush}" Margin="8,1,0,0" VerticalAlignment="Center"/>
                                     </StackPanel>
                                     <WrapPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                                         <ComboBox x:Name="SkinToneSelector" Width="96" MinHeight="28" Margin="0,2,6,2" SelectedIndex="0"
@@ -962,7 +963,7 @@
                                                 <TextBlock x:Name="TxtOnlineColorLabel" Text="Color: #5066D8" VerticalAlignment="Center"/>
                                             </StackPanel>
                                         </Button>
-                                        <TextBlock x:Name="TxtOnlineStatus" VerticalAlignment="Center" FontSize="11" Margin="0,0,0,4"
+                                        <TextBlock x:Name="TxtOnlineStatus" VerticalAlignment="Center" FontSize="13.75" Margin="0,0,0,4"
                                                    Foreground="{DynamicResource SecondaryTextBrush}" TextWrapping="Wrap"/>
                                     </WrapPanel>
                                     <ProgressBar x:Name="OnlineSearchProgress" Height="4" IsIndeterminate="True" Visibility="Collapsed"
@@ -970,15 +971,15 @@
                                 </StackPanel>
 
                                 <Grid Grid.Row="2">
-                                    <ListBox x:Name="EmojiGrid" Background="Transparent" BorderThickness="0" Padding="0"
-                                             ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                    <ListBox x:Name="EmojiGrid" Height="236" MaxHeight="256" Background="Transparent" BorderThickness="0" Padding="0,0,4,0"
+                                             ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Visible"
                                              ScrollViewer.CanContentScroll="False" ScrollViewer.ScrollChanged="EmojiGrid_ScrollChanged"
                                              ItemContainerStyle="{StaticResource EmojiItemStyle}"
                                              SelectionChanged="EmojiGrid_SelectionChanged" AutomationProperties.Name="Emoji gallery">
                                         <ListBox.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ListBox.ItemsPanel>
                                         <ListBox.ItemTemplate>
                                             <DataTemplate>
-                                                <Image Source="{Binding ColorfulImage}" Width="52" Height="52" Stretch="Uniform"
+                                                <Image Source="{Binding ColorfulImage}" Width="46" Height="46" Stretch="Uniform"
                                                        RenderOptions.BitmapScalingMode="HighQuality" SnapsToDevicePixels="True"/>
                                             </DataTemplate>
                                         </ListBox.ItemTemplate>
@@ -994,7 +995,7 @@
                                                 </Style.Triggers>
                                             </Style>
                                         </StackPanel.Style>
-                                        <TextBlock Text="No icons found" FontSize="14" FontWeight="SemiBold" TextAlignment="Center"
+                                        <TextBlock Text="No icons found" FontSize="17.5" FontWeight="SemiBold" TextAlignment="Center"
                                                    Foreground="{DynamicResource TextBrush}"/>
                                         <TextBlock Text="Try another database or a broader search." TextAlignment="Center" Margin="0,5,0,10"
                                                    Foreground="{DynamicResource SecondaryTextBrush}"/>
@@ -1038,7 +1039,7 @@
                                         </StackPanel>
                                     </Button>
                                     <TextBlock x:Name="TxtOnlinePageInfo" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                               FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}" Margin="10,0" TextTrimming="CharacterEllipsis"/>
+                                               FontSize="13.75" Foreground="{DynamicResource SecondaryTextBrush}" Margin="10,0" TextTrimming="CharacterEllipsis"/>
                                 </DockPanel>
                             </Grid>
                         </Border>
@@ -1052,12 +1053,20 @@
                                     <RowDefinition Height="Auto"/>
                                 </Grid.RowDefinitions>
                                 <DockPanel LastChildFill="True" Margin="0,0,0,6">
-                                    <TextBlock x:Name="TxtIconName" DockPanel.Dock="Right" FontSize="11" MaxWidth="130"
+                                    <TextBlock x:Name="TxtIconName" DockPanel.Dock="Right" FontSize="13.75" MaxWidth="130"
                                                VerticalAlignment="Center" TextAlignment="Right" TextTrimming="CharacterEllipsis"
                                                Foreground="{DynamicResource SecondaryTextBrush}"
                                                ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
                                                AutomationProperties.Name="Selected icon name"/>
-                                    <TextBlock Text="Live preview" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}"/>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Viewbox Width="15" Height="15" Margin="0,0,6,0" VerticalAlignment="Center">
+                                            <Canvas Width="24" Height="24">
+                                                <Path Data="M 2.5,12 C 5.2,7.2 8.4,5.5 12,5.5 C 15.6,5.5 18.8,7.2 21.5,12 C 18.8,16.8 15.6,18.5 12,18.5 C 8.4,18.5 5.2,16.8 2.5,12 Z" Stroke="#88DDC1" Fill="#2488DDC1" StrokeThickness="1.9" StrokeLineJoin="Round"/>
+                                                <Ellipse Canvas.Left="9" Canvas.Top="9" Width="6" Height="6" Stroke="#FFAD75" Fill="#44FFAD75" StrokeThickness="1.8"/>
+                                            </Canvas>
+                                        </Viewbox>
+                                        <TextBlock Text="Live preview" FontSize="17.5" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center"/>
+                                    </StackPanel>
                                 </DockPanel>
                                 <StackPanel x:Name="PreviewStack" Grid.Row="1" VerticalAlignment="Center" Margin="0,4">
                                     <Border x:Name="PreviewBackground" Width="144" Height="144" Background="{StaticResource TransparencyBrush}"
@@ -1076,11 +1085,21 @@
                                         </Grid>
                                     </Border>
                                     <WrapPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,10,0,0">
-                                        <CheckBox x:Name="ChkFolderBadge" Content="Folder badge" VerticalAlignment="Center"
+                                        <CheckBox x:Name="ChkFolderBadge" VerticalAlignment="Center"
                                                   Foreground="{DynamicResource TextBrush}" Margin="0,2,8,4"
                                                   Checked="FolderBadgeChanged" Unchecked="FolderBadgeChanged"
                                                   AutomationProperties.Name="Folder badge overlay"
-                                                  ToolTip="Overlay the icon onto a folder silhouette"/>
+                                                  ToolTip="Overlay the icon onto a folder silhouette">
+                                            <StackPanel Orientation="Horizontal">
+                                                <Viewbox Width="13" Height="13" Margin="0,0,5,0" VerticalAlignment="Center">
+                                                    <Canvas Width="24" Height="24">
+                                                        <Path Data="M 3,7.5 C 3,6.4 3.9,5.5 5,5.5 L 9.5,5.5 L 11.4,7.8 L 19,7.8 C 20.1,7.8 21,8.7 21,9.8 L 21,17.5 C 21,18.6 20.1,19.5 19,19.5 L 5,19.5 C 3.9,19.5 3,18.6 3,17.5 Z" Stroke="#E3C980" Fill="#2EE3C980" StrokeThickness="1.8" StrokeLineJoin="Round"/>
+                                                        <Ellipse Canvas.Left="13.5" Canvas.Top="11.5" Width="4.8" Height="4.8" Fill="#88DDC1"/>
+                                                    </Canvas>
+                                                </Viewbox>
+                                                <TextBlock Text="Folder badge" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                        </CheckBox>
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,0,4">
                                             <ComboBox x:Name="BadgeColorSelector" Width="82" MinHeight="26" SelectedIndex="0"
                                                       SelectionChanged="FolderBadgeChanged" AutomationProperties.Name="Folder badge color">
@@ -1091,12 +1110,19 @@
                                                 <ComboBoxItem Content="Purple" Tag="#8A63D2"/>
                                                 <ComboBoxItem Content="Slate" Tag="#6B7A90"/>
                                             </ComboBox>
-                                            <Button x:Name="BtnCustomBadgeColor" Content="#" Click="BtnCustomBadgeColor_Click"
-                                                    Style="{StaticResource ActionButtonStyle}" Padding="8,2" MinHeight="26" Margin="4,0,0,0"
-                                                    ToolTip="Enter custom hex color for folder badge" AutomationProperties.Name="Custom badge color"/>
+                                            <Button x:Name="BtnCustomBadgeColor" Click="BtnCustomBadgeColor_Click"
+                                                    Style="{StaticResource ActionButtonStyle}" Padding="7,2" MinHeight="26" Margin="4,0,0,0"
+                                                    ToolTip="Enter custom hex color for folder badge" AutomationProperties.Name="Custom badge color">
+                                                <Viewbox Width="13" Height="13" VerticalAlignment="Center">
+                                                    <Canvas Width="24" Height="24">
+                                                        <Path Data="M 19,5 L 15.5,8.5 M 16.5,4.2 L 19.8,7.5 C 20.5,8.2 20.5,9.3 19.8,10 L 17.5,12.3 L 11.7,6.5 L 14,4.2 C 14.7,3.5 15.8,3.5 16.5,4.2 Z" Stroke="#FFAD75" Fill="#2AFFAD75" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeLineJoin="Round"/>
+                                                        <Path Data="M 12.6,7.4 L 5.6,14.4 L 4.5,19.5 L 9.6,18.4 L 16.6,11.4" Stroke="#88DDC1" Fill="#2488DDC1" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                                                    </Canvas>
+                                                </Viewbox>
+                                            </Button>
                                         </StackPanel>
                                     </WrapPanel>
-                                    <TextBlock x:Name="TxtPreview" Text="Icon preview" FontSize="11" TextAlignment="Center"
+                                    <TextBlock x:Name="TxtPreview" Text="Icon preview" FontSize="13.75" TextAlignment="Center"
                                                Foreground="{DynamicResource SecondaryTextBrush}" TextTrimming="CharacterEllipsis" Margin="0,4,0,0">
                                         <TextBlock.Style>
                                             <Style TargetType="TextBlock">
@@ -1125,19 +1151,29 @@
                                                             <Ellipse Canvas.Left="9.6" Canvas.Top="7.6" Width="4.8" Height="4.8" Fill="#FFAD75"/>
                                                         </Canvas>
                                                     </Viewbox>
-                                                    <TextBlock Text="DESTINATION" FontSize="9.5" FontWeight="SemiBold" Foreground="{DynamicResource SecondaryTextBrush}" VerticalAlignment="Center"/>
+                                                    <TextBlock Text="DESTINATION" FontSize="11.875" FontWeight="SemiBold" Foreground="{DynamicResource SecondaryTextBrush}" VerticalAlignment="Center"/>
                                                 </StackPanel>
-                                                <TextBlock x:Name="TxtSelectedFolder" Text="No folder selected" FontSize="11.5" Margin="0,3,0,0"
+                                                <TextBlock x:Name="TxtSelectedFolder" Text="No folder selected" FontSize="14.375" Margin="0,3,0,0"
                                                            Foreground="{DynamicResource TextBrush}" TextTrimming="CharacterEllipsis"/>
-                                                <TextBlock x:Name="TxtFolderStatus" Text="" FontSize="10" Margin="0,2,0,0"
+                                                <TextBlock x:Name="TxtFolderStatus" Text="" FontSize="12.5" Margin="0,2,0,0"
                                                            Foreground="{DynamicResource SecondaryTextBrush}" TextWrapping="Wrap"/>
                                             </StackPanel>
                                         </DockPanel>
-                                        <CheckBox x:Name="ChkCompareCurrent" Content="Compare current icon" FontSize="10.5" Margin="0,6,0,0"
+                                        <CheckBox x:Name="ChkCompareCurrent" FontSize="13.125" Margin="0,6,0,0"
                                                   Visibility="Collapsed" Foreground="{DynamicResource SecondaryTextBrush}"
                                                   Checked="ChkCompareCurrent_Changed" Unchecked="ChkCompareCurrent_Changed"
                                                   AutomationProperties.Name="Compare current folder icon"
-                                                  ToolTip="Toggle between the current folder icon and the new preview"/>
+                                                  ToolTip="Toggle between the current folder icon and the new preview">
+                                            <StackPanel Orientation="Horizontal">
+                                                <Viewbox Width="12" Height="12" Margin="0,0,5,0" VerticalAlignment="Center">
+                                                    <Canvas Width="24" Height="24">
+                                                        <Rectangle Canvas.Left="3" Canvas.Top="5" Width="18" Height="14" RadiusX="2.5" RadiusY="2.5" Stroke="#9EC8E1" Fill="#1E9EC8E1" StrokeThickness="1.8"/>
+                                                        <Path Data="M 12,3 V 21" Stroke="#FFAD75" StrokeThickness="1.9" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                                    </Canvas>
+                                                </Viewbox>
+                                                <TextBlock Text="Compare current icon" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                        </CheckBox>
                                     </StackPanel>
                                 </Border>
                             </Grid>
@@ -1170,7 +1206,7 @@
                                                 <Path Data="M 3.5,6.5 H 9.5 L 11.5,8.5 H 20.5 V 18.5 H 3.5 Z" Stroke="#FFAD75" Fill="#2AE3C980" StrokeThickness="2" StrokeLineJoin="Round"/>
                                             </Canvas>
                                         </Viewbox>
-                                        <TextBlock Text="2   Choose folders" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center"/>
+                                        <TextBlock Text="2   Choose folders" FontSize="16.25" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center"/>
                                     </StackPanel>
                                     <WrapPanel Orientation="Horizontal" Margin="0,0,0,6">
                                         <Button x:Name="BtnSelectFolder" Click="BtnSelectFolder_Click"
@@ -1236,16 +1272,38 @@
                                         </StackPanel>
                                     </Grid>
                                     <WrapPanel Margin="0,8,0,0">
-                                        <CheckBox x:Name="PortableIcons" Content="Store icon inside each folder"
+                                        <CheckBox x:Name="PortableIcons"
                                                   Margin="0,2,14,2" Foreground="{DynamicResource TextBrush}"
                                                   Checked="PortableIconsChanged" Unchecked="PortableIconsChanged"
                                                   AutomationProperties.Name="Store icon inside each folder"
-                                                  ToolTip="Keeps the icon with the folder when it moves."/>
-                                        <CheckBox x:Name="ChkIncludeSubfolders" Content="Include subfolders"
+                                                  ToolTip="Keeps the icon with the folder when it moves.">
+                                            <StackPanel Orientation="Horizontal">
+                                                <Viewbox Width="13" Height="13" Margin="0,0,5,0" VerticalAlignment="Center">
+                                                    <Canvas Width="24" Height="24">
+                                                        <Path Data="M 3,7.5 C 3,6.4 3.9,5.5 5,5.5 L 9.5,5.5 L 11.4,7.8 L 19,7.8 C 20.1,7.8 21,8.7 21,9.8 L 21,17.5 C 21,18.6 20.1,19.5 19,19.5 L 5,19.5 C 3.9,19.5 3,18.6 3,17.5 Z" Stroke="#88DDC1" Fill="#2488DDC1" StrokeThickness="1.8" StrokeLineJoin="Round"/>
+                                                        <Path Data="M 12,11 V 16 M 9.6,13.6 L 12,16 L 14.4,13.6" Stroke="#FFAD75" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                                                    </Canvas>
+                                                </Viewbox>
+                                                <TextBlock Text="Store icon inside each folder" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                        </CheckBox>
+                                        <CheckBox x:Name="ChkIncludeSubfolders"
                                                   Margin="0,2,0,2" Foreground="{DynamicResource TextBrush}"
                                                   Checked="IncludeSubfoldersChanged" Unchecked="IncludeSubfoldersChanged"
                                                   AutomationProperties.Name="Include subfolders"
-                                                  ToolTip="Also apply, restore, or refresh all subfolders inside the selected folders."/>
+                                                  ToolTip="Also apply, restore, or refresh all subfolders inside the selected folders.">
+                                            <StackPanel Orientation="Horizontal">
+                                                <Viewbox Width="13" Height="13" Margin="0,0,5,0" VerticalAlignment="Center">
+                                                    <Canvas Width="24" Height="24">
+                                                        <Path Data="M 5,4 V 16.5 C 5,17.3 5.7,18 6.5,18 H 10" Stroke="#9EC8E1" StrokeThickness="1.9" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                                        <Path Data="M 5,10 H 10" Stroke="#9EC8E1" StrokeThickness="1.9" StrokeStartLineCap="Round"/>
+                                                        <Rectangle Canvas.Left="10.5" Canvas.Top="7.5" Width="9.5" Height="5" RadiusX="1.5" RadiusY="1.5" Stroke="#FFAD75" Fill="#2AFFAD75" StrokeThickness="1.6"/>
+                                                        <Rectangle Canvas.Left="10.5" Canvas.Top="15.5" Width="9.5" Height="5" RadiusX="1.5" RadiusY="1.5" Stroke="#88DDC1" Fill="#2A88DDC1" StrokeThickness="1.6"/>
+                                                    </Canvas>
+                                                </Viewbox>
+                                                <TextBlock Text="Include subfolders" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                        </CheckBox>
                                     </WrapPanel>
                                 </StackPanel>
 
@@ -1258,7 +1316,7 @@
                                                 <Path Data="M 6.5,16.5 L 10.5,12 L 13.5,15 L 16,12.5 L 18.5,16.5" Stroke="#88DDC1" StrokeThickness="1.9" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
                                             </Canvas>
                                         </Viewbox>
-                                        <TextBlock Text="Or use your own image" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center"/>
+                                        <TextBlock Text="Or use your own image" FontSize="16.25" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center"/>
                                     </StackPanel>
                                     <DockPanel LastChildFill="True" Margin="0,0,0,6">
                                         <Button x:Name="BtnSelectImage" DockPanel.Dock="Left" Click="BtnSelectImage_Click"
@@ -1297,7 +1355,7 @@
                                                     <Path Data="M 4,4 H 20 V 20 H 4 Z" Stroke="#9EC8E1" StrokeThickness="1.9" StrokeLineJoin="Round" Fill="Transparent"/>
                                                 </Canvas>
                                             </Viewbox>
-                                            <TextBlock Text="Background" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource SecondaryTextBrush}"/>
+                                            <TextBlock Text="Background" VerticalAlignment="Center" FontSize="15" Foreground="{DynamicResource SecondaryTextBrush}"/>
                                         </StackPanel>
                                         <ComboBox x:Name="BackgroundSelector" Width="160" MinHeight="28" SelectedIndex="0" Margin="0,0,0,4"
                                                   IsEnabled="False" SelectionChanged="BackgroundSelector_SelectionChanged"
@@ -1462,10 +1520,21 @@
                                                         <TextBlock Text="Rotate 90°" VerticalAlignment="Center"/>
                                                     </StackPanel>
                                                 </Button>
-                                                <CheckBox x:Name="ChkFlipHorizontal" Content="Flip H" VerticalAlignment="Center"
+                                                <CheckBox x:Name="ChkFlipHorizontal" VerticalAlignment="Center"
                                                           Foreground="{DynamicResource TextBrush}" Margin="0,0,8,4"
                                                           Checked="ImageOptionsChanged" Unchecked="ImageOptionsChanged"
-                                                          AutomationProperties.Name="Flip image horizontally"/>
+                                                          AutomationProperties.Name="Flip image horizontally">
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <Viewbox Width="13" Height="13" Margin="0,0,5,0" VerticalAlignment="Center">
+                                                            <Canvas Width="24" Height="24">
+                                                                <Path Data="M 12,3.5 V 20.5" Stroke="#9EC8E1" StrokeThickness="1.8" StrokeDashArray="2,2" StrokeStartLineCap="Round"/>
+                                                                <Path Data="M 9,7 L 4,12 L 9,17 Z" Stroke="#FFAD75" Fill="#40FFAD75" StrokeThickness="1.6" StrokeLineJoin="Round"/>
+                                                                <Path Data="M 15,7 L 20,12 L 15,17 Z" Stroke="#88DDC1" Fill="#4088DDC1" StrokeThickness="1.6" StrokeLineJoin="Round"/>
+                                                            </Canvas>
+                                                        </Viewbox>
+                                                        <TextBlock Text="Flip H" VerticalAlignment="Center"/>
+                                                    </StackPanel>
+                                                </CheckBox>
                                                 <Button x:Name="BtnResetImageEdits" Click="BtnResetImageEdits_Click"
                                                         Style="{StaticResource ActionButtonStyle}" Padding="10,5" MinHeight="28" Margin="0,0,6,4"
                                                         AutomationProperties.Name="Reset image edits">
@@ -1517,7 +1586,7 @@
                                                     </Viewbox>
                                                     <TextBlock Text="3   Apply your icon" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center"/>
                                                 </StackPanel>
-                                                <TextBlock x:Name="TxtActionHint" Text="Choose a folder to continue" FontSize="11"
+                                                <TextBlock x:Name="TxtActionHint" Text="Choose a folder to continue" FontSize="13.75"
                                                            Foreground="{DynamicResource SecondaryTextBrush}" TextWrapping="Wrap"/>
                                                 <ProgressBar x:Name="BatchApplyProgress" Height="5" Minimum="0" Maximum="100" Margin="0,6,0,0"
                                                              Foreground="{DynamicResource AccentBrush}" Background="{DynamicResource OutlineBrush}"
@@ -1591,7 +1660,7 @@
                                         <TextBlock Text="Donate" VerticalAlignment="Center"/>
                                     </StackPanel>
                                 </Button>
-                                <TextBlock VerticalAlignment="Center" FontSize="11.5" Foreground="{DynamicResource SecondaryTextBrush}" TextWrapping="Wrap">
+                                <TextBlock VerticalAlignment="Center" FontSize="14.375" Foreground="{DynamicResource SecondaryTextBrush}" TextWrapping="Wrap">
                                     <Run Text="Created with "/><Run Text="❤️" Foreground="#E54262"/><Run Text=" by "/><Hyperlink NavigateUri="https://grouvya.site/" RequestNavigate="CreatorLink_RequestNavigate" Foreground="{DynamicResource TextBrush}">Grouvya!</Hyperlink>
                                 </TextBlock>
                             </DockPanel>

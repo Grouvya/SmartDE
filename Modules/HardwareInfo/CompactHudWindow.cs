@@ -54,10 +54,14 @@ namespace HardwareInfoApp
         private TextBlock _gpuText;
         private TextBlock _ramText;
         private TextBlock _netText;
+        private System.Windows.Shapes.Path _cpuIcon;
+        private System.Windows.Shapes.Path _gpuIcon;
+        private System.Windows.Shapes.Path _ramIcon;
+        private System.Windows.Shapes.Path _netIcon;
         private Button _expandBtn;
-        private TextBlock _expandIcon;
+        private System.Windows.Shapes.Path _expandIcon;
         private Button _closeBtn;
-        private TextBlock _closeIcon;
+        private System.Windows.Shapes.Path _closeIcon;
 
         public CompactHudWindow(Brush accent, int opacityPercent, Action onExpand, bool embeddedInHost = false)
         {
@@ -265,15 +269,20 @@ namespace HardwareInfoApp
                 _ramText.Foreground = theme.SuccessBrush ?? new SolidColorBrush(Color.FromRgb(0x88, 0xDD, 0xC1));
                 _netText.Foreground = theme.TextBrush ?? Brushes.White;
 
+                if (_cpuIcon != null) _cpuIcon.Stroke = _cpuText.Foreground;
+                if (_gpuIcon != null) _gpuIcon.Stroke = _gpuText.Foreground;
+                if (_ramIcon != null) _ramIcon.Stroke = _ramText.Foreground;
+                if (_netIcon != null) _netIcon.Stroke = _netText.Foreground;
+
                 _expandBtn.Background = theme.MutedSurfaceBrush ?? theme.SurfaceBrush;
                 _expandBtn.BorderBrush = theme.OutlineBrush;
-                _expandIcon.Foreground = theme.TextBrush ?? Brushes.White;
+                _expandIcon.Stroke = theme.TextBrush ?? Brushes.White;
 
                 if (_closeBtn != null && _closeIcon != null)
                 {
                     _closeBtn.Background = theme.MutedSurfaceBrush ?? theme.SurfaceBrush;
                     _closeBtn.BorderBrush = theme.OutlineBrush;
-                    _closeIcon.Foreground = theme.SecondaryTextBrush ?? theme.TextBrush;
+                    _closeIcon.Stroke = theme.SecondaryTextBrush ?? theme.TextBrush;
                 }
             }
             else
@@ -289,9 +298,13 @@ namespace HardwareInfoApp
                 _gpuText.Foreground = new SolidColorBrush(Color.FromRgb(167, 139, 250));
                 _ramText.Foreground = new SolidColorBrush(Color.FromRgb(52, 211, 153));
                 _netText.Foreground = new SolidColorBrush(Color.FromRgb(248, 250, 252));
+                if (_cpuIcon != null) _cpuIcon.Stroke = _cpuText.Foreground;
+                if (_gpuIcon != null) _gpuIcon.Stroke = _gpuText.Foreground;
+                if (_ramIcon != null) _ramIcon.Stroke = _ramText.Foreground;
+                if (_netIcon != null) _netIcon.Stroke = _netText.Foreground;
                 _expandBtn.Background = new SolidColorBrush(Color.FromArgb(65, 255, 255, 255));
                 _expandBtn.BorderBrush = new SolidColorBrush(Color.FromArgb(115, 255, 255, 255));
-                _expandIcon.Foreground = Brushes.White;
+                _expandIcon.Stroke = Brushes.White;
             }
         }
 
@@ -334,44 +347,68 @@ namespace HardwareInfoApp
                 VerticalAlignment = VerticalAlignment.Center
             };
 
+            static System.Windows.Shapes.Path MakeHudIcon(string data, double size = 12) => new System.Windows.Shapes.Path
+            {
+                Width = size,
+                Height = size,
+                Stretch = Stretch.Uniform,
+                Data = Geometry.Parse(data),
+                Stroke = Brushes.White,
+                StrokeThickness = 1.9,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+                StrokeLineJoin = PenLineJoin.Round,
+                Fill = Brushes.Transparent,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 4, 0)
+            };
+
+            _cpuIcon = MakeHudIcon("M 7,7 H 17 V 17 H 7 Z M 10,3 V 7 M 14,3 V 7 M 10,17 V 21 M 14,17 V 21 M 3,10 H 7 M 3,14 H 7 M 17,10 H 21 M 17,14 H 21", 12);
             _cpuText = new TextBlock
             {
                 Text = "CPU 0.0%",
                 FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI"),
-                FontSize = 12.5,
+                FontSize = 15.625,
                 FontWeight = FontWeights.SemiBold,
                 Margin = new Thickness(0, 0, 12, 0),
                 VerticalAlignment = VerticalAlignment.Center
             };
+            _gpuIcon = MakeHudIcon("M 3,6.5 H 21 V 16.5 H 3 Z M 8,20 H 16 M 12,16.5 V 20", 12);
             _gpuText = new TextBlock
             {
                 Text = "GPU 0%",
                 FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI"),
-                FontSize = 12.5,
+                FontSize = 15.625,
                 FontWeight = FontWeights.SemiBold,
                 Margin = new Thickness(0, 0, 12, 0),
                 VerticalAlignment = VerticalAlignment.Center
             };
+            _ramIcon = MakeHudIcon("M 3,7.5 H 21 V 15.5 H 3 Z M 6.5,15.5 V 18.5 M 10,15.5 V 18.5 M 14,15.5 V 18.5 M 17.5,15.5 V 18.5", 12);
             _ramText = new TextBlock
             {
                 Text = "RAM 0%",
                 FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI"),
-                FontSize = 12.5,
+                FontSize = 15.625,
                 FontWeight = FontWeights.SemiBold,
                 Margin = new Thickness(0, 0, 12, 0),
                 VerticalAlignment = VerticalAlignment.Center
             };
+            _netIcon = MakeHudIcon("M 12,3.5 A 8.5,8.5 0 1 1 11.99,3.5 Z M 3.8,12 H 20.2 M 12,3.5 C 9.2,7 9.2,17 12,20.5", 12);
             _netText = new TextBlock
             {
                 Text = "↓ 0 B/s",
                 FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI"),
-                FontSize = 12,
+                FontSize = 15,
                 FontWeight = FontWeights.Medium,
                 VerticalAlignment = VerticalAlignment.Center
             };
+            metrics.Children.Add(_cpuIcon);
             metrics.Children.Add(_cpuText);
+            metrics.Children.Add(_gpuIcon);
             metrics.Children.Add(_gpuText);
+            metrics.Children.Add(_ramIcon);
             metrics.Children.Add(_ramText);
+            metrics.Children.Add(_netIcon);
             metrics.Children.Add(_netText);
             dragArea.Child = metrics;
             Grid.SetColumn(dragArea, 0);
@@ -383,24 +420,16 @@ namespace HardwareInfoApp
                 VerticalAlignment = VerticalAlignment.Center
             };
 
-            _expandIcon = new TextBlock
-            {
-                Text = "\uE740",
-                FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
-                FontSize = 12.5
-            };
+            _expandIcon = MakeHudIcon("M 4,9 V 4 H 9 M 20,9 V 4 H 15 M 4,15 V 20 H 9 M 20,15 V 20 H 15", 12);
+            _expandIcon.Margin = new Thickness(0);
             _expandBtn = CreateHudButton(_expandIcon, "Expand Hardware Info");
             _expandBtn.Click += delegate { TriggerExpand(); };
             buttons.Children.Add(_expandBtn);
 
             if (_embeddedInHost)
             {
-                _closeIcon = new TextBlock
-                {
-                    Text = "\uE711",
-                    FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
-                    FontSize = 11
-                };
+                _closeIcon = MakeHudIcon("M 6,6 L 18,18 M 18,6 L 6,18", 11);
+                _closeIcon.Margin = new Thickness(0);
                 _closeBtn = CreateHudButton(_closeIcon, "Close Mini HUD");
                 _closeBtn.Margin = new Thickness(6, 0, 0, 0);
                 _closeBtn.Click += delegate

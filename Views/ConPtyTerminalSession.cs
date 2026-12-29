@@ -1,0 +1,387 @@
+using Microsoft.Win32.SafeHandles;
+using System.ComponentModel;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+
+namespace GrouvyaDesktop.Views;
+
+/// <summary>Small ConPTY process wrapper used for embedded full-screen programs.</summary>
+internal sealed class ConPtyTerminalSession : IDisposable
+{
+    private const uint ExtendedStartupInfoPresent = 0x00080000;
+    private const nuint ProcThreadAttributePseudoConsole = 0x00020016;
+    private const uint WaitTimeout = 0x00000102;
+    private readonly SafeFileHandle _input;
+    private readonly SafeFileHandle _output;
+    private readonly SafeFileHandle _process;
+    private readonly IntPtr _pseudoConsole;
+    private readonly FileStream _inputStream;
+    private readonly FileStream _outputStream;
+    private int _disposed;
+
+    public bool HasExited => WaitForSingleObject(_process, 0) != WaitTimeout;
+    public Stream Output => _outputStream;
+
+    private ConPtyTerminalSession(SafeFileHandle input, SafeFileHandle output, SafeFileHandle process, IntPtr pseudoConsole)
+    {
+        _input = input;
+        _output = output;
+        _process = process;
+        _pseudoConsole = pseudoConsole;
+        _inputStream = new FileStream(input, FileAccess.Write, 4096, isAsync: false);
+        _outputStream = new FileStream(output, FileAccess.Read, 4096, isAsync: false);
+    }
+
+    public static ConPtyTerminalSession Start(string executable, string arguments, string workingDirectory, short columns = 100, short rows = 28)
+    {
+        SafeFileHandle inputRead = null!, inputWrite = null!, outputRead = null!, outputWrite = null!;
+        IntPtr pseudoConsole = IntPtr.Zero;
+        IntPtr attributeList = IntPtr.Zero;
+        IntPtr pseudoConsoleValue = IntPtr.Zero;
+        SafeFileHandle? processHandle = null;
+        try
+        {
+            if (!CreatePipe(out inputRead, out inputWrite, IntPtr.Zero, 0)) throw new Win32Exception(Marshal.GetLastWin32Error());
+            if (!CreatePipe(out outputRead, out outputWrite, IntPtr.Zero, 0)) throw new Win32Exception(Marshal.GetLastWin32Error());
+
+            int hr = CreatePseudoConsole(new Coord(columns, rows), inputRead, outputWrite, 0, out pseudoConsole);
+            inputRead.Dispose();
+            outputWrite.Dispose();
+            if (hr < 0) Marshal.ThrowExceptionForHR(hr);
+
+            IntPtr attributeBytes = IntPtr.Zero;
+            InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref attributeBytes);
+            if (attributeBytes == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
+            attributeList = Marshal.AllocHGlobal(attributeBytes);
+            if (!InitializeProcThreadAttributeList(attributeList, 1, 0, ref attributeBytes)) throw new Win32Exception(Marshal.GetLastWin32Error());
+
+            pseudoConsoleValue = Marshal.AllocHGlobal(IntPtr.Size);
+            Marshal.WriteIntPtr(pseudoConsoleValue, pseudoConsole);
+            if (!UpdateProcThreadAttribute(attributeList, 0, (IntPtr)ProcThreadAttributePseudoConsole, pseudoConsoleValue,
+                    (IntPtr)IntPtr.Size, IntPtr.Zero, IntPtr.Zero))
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+
+            var startup = new StartupInfoEx { StartupInfo = new StartupInfo { Cb = Marshal.SizeOf<StartupInfoEx>() }, AttributeList = attributeList };
+            var commandLine = new StringBuilder(QuoteArg(executable) + (string.IsNullOrWhiteSpace(arguments) ? "" : " " + arguments));
+            if (!CreateProcess(executable, commandLine, IntPtr.Zero, IntPtr.Zero, false, ExtendedStartupInfoPresent,
+                    IntPtr.Zero, string.IsNullOrWhiteSpace(workingDirectory) ? null : workingDirectory,
+                    ref startup, out var info))
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+
+            CloseHandle(info.Thread);
+            processHandle = new SafeFileHandle(info.Process, ownsHandle: true);
+            var result = new ConPtyTerminalSession(inputWrite, outputRead, processHandle, pseudoConsole);
+            inputWrite = null!;
+            outputRead = null!;
+            processHandle = null;
+            pseudoConsole = IntPtr.Zero;
+            return result;
+        }
+        catch
+        {
+            inputRead?.Dispose(); inputWrite?.Dispose(); outputRead?.Dispose(); outputWrite?.Dispose(); processHandle?.Dispose();
+            if (pseudoConsole != IntPtr.Zero) ClosePseudoConsole(pseudoConsole);
+            throw;
+        }
+        finally
+        {
+            if (attributeList != IntPtr.Zero)
+            {
+                DeleteProcThreadAttributeList(attributeList);
+                Marshal.FreeHGlobal(attributeList);
+            }
+            if (pseudoConsoleValue != IntPtr.Zero) Marshal.FreeHGlobal(pseudoConsoleValue);
+        }
+    }
+
+    public void Write(string text)
+    {
+        if (Volatile.Read(ref _disposed) != 0) return;
+        byte[] bytes = Encoding.UTF8.GetBytes(text);
+        _inputStream.Write(bytes, 0, bytes.Length);
+        _inputStream.Flush();
+    }
+
+    public void Resize(short columns, short rows)
+    {
+        if (Volatile.Read(ref _disposed) == 0 && _pseudoConsole != IntPtr.Zero)
+        {
+            int hr = ResizePseudoConsole(_pseudoConsole, new Coord((short)Math.Clamp((int)columns, 20, 240), (short)Math.Clamp((int)rows, 8, 80)));
+            if (hr < 0) Marshal.ThrowExceptionForHR(hr);
+        }
+    }
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        try { _inputStream.Dispose(); } catch { }
+        try { if (!HasExited) TerminateProcess(_process, 1); } catch { }
+        try { _outputStream.Dispose(); } catch { }
+        try { ClosePseudoConsole(_pseudoConsole); } catch { }
+        try { _process.Dispose(); } catch { }
+    }
+
+    private static string QuoteArg(string value)
+    {
+        if (string.IsNullOrEmpty(value)) return "\"\"";
+        if (!value.Any(char.IsWhiteSpace) && !value.Contains('"')) return value;
+        var result = new StringBuilder("\"");
+        int slashes = 0;
+        foreach (char c in value)
+        {
+            if (c == '\\') { slashes++; continue; }
+            if (c == '"') result.Append('\\', slashes * 2 + 1);
+            else result.Append('\\', slashes);
+            result.Append(c);
+            slashes = 0;
+        }
+        result.Append('\\', slashes * 2).Append('"');
+        return result.ToString();
+    }
+
+    [StructLayout(LayoutKind.Sequential)] private readonly struct Coord(short x, short y) { public readonly short X = x; public readonly short Y = y; }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct StartupInfo
+    {
+        public int Cb; public string? Reserved; public string? Desktop; public string? Title;
+        public int X; public int Y; public int XSize; public int YSize; public int XCountChars; public int YCountChars;
+        public int FillAttribute; public int Flags; public short ShowWindow; public short Reserved2Size;
+        public IntPtr Reserved2; public IntPtr StdInput; public IntPtr StdOutput; public IntPtr StdError;
+    }
+    [StructLayout(LayoutKind.Sequential)] private struct StartupInfoEx { public StartupInfo StartupInfo; public IntPtr AttributeList; }
+    [StructLayout(LayoutKind.Sequential)] private struct ProcessInfo { public IntPtr Process; public IntPtr Thread; public uint ProcessId; public uint ThreadId; }
+
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool CreatePipe(out SafeFileHandle read, out SafeFileHandle write, IntPtr attributes, uint size);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern int CreatePseudoConsole(Coord size, SafeFileHandle input, SafeFileHandle output, uint flags, out IntPtr pseudoConsole);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern int ResizePseudoConsole(IntPtr pseudoConsole, Coord size);
+    [DllImport("kernel32.dll")] private static extern void ClosePseudoConsole(IntPtr pseudoConsole);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool InitializeProcThreadAttributeList(IntPtr list, int count, int flags, ref IntPtr size);
+    [DllImport("kernel32.dll")] private static extern void DeleteProcThreadAttributeList(IntPtr list);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool UpdateProcThreadAttribute(IntPtr list, uint flags, IntPtr attribute, IntPtr value, IntPtr size, IntPtr previous, IntPtr returnSize);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, EntryPoint = "CreateProcessW")]
+    private static extern bool CreateProcess(string applicationName, StringBuilder commandLine, IntPtr processAttributes, IntPtr threadAttributes,
+        bool inheritHandles, uint flags, IntPtr environment, string? currentDirectory, ref StartupInfoEx startupInfo, out ProcessInfo processInfo);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool CloseHandle(IntPtr handle);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern uint WaitForSingleObject(SafeFileHandle handle, uint milliseconds);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool TerminateProcess(SafeFileHandle process, uint exitCode);
+}
+
+/// <summary>Basic VT screen buffer for ConPTY output, including cursor motion and alternate-screen mode.</summary>
+internal sealed class VirtualTerminalScreen
+{
+    private char[,] _cells;
+    private char[,]? _primary;
+    private int _columns;
+    private int _rows;
+    private int _x, _y, _savedX, _savedY;
+    private bool _escape, _csi, _osc, _oscEscape, _privateMode, _bracketedPaste;
+    private bool _mouseTracking, _sgrMouse, _applicationCursorKeys;
+    private readonly StringBuilder _control = new();
+    private readonly object _sync = new();
+
+    public bool MouseTracking { get { lock (_sync) return _mouseTracking; } }
+    public bool SgrMouse { get { lock (_sync) return _sgrMouse; } }
+    public bool BracketedPaste { get { lock (_sync) return _bracketedPaste; } }
+    public bool ApplicationCursorKeys { get { lock (_sync) return _applicationCursorKeys; } }
+
+    public VirtualTerminalScreen(int columns = 100, int rows = 28)
+    {
+        _columns = Math.Clamp(columns, 20, 240);
+        _rows = Math.Clamp(rows, 8, 80);
+        _cells = NewBuffer();
+    }
+
+    private char[,] NewBuffer()
+    {
+        var buffer = new char[_rows, _columns];
+        for (int y = 0; y < _rows; y++) for (int x = 0; x < _columns; x++) buffer[y, x] = ' ';
+        return buffer;
+    }
+
+    public void Feed(string input)
+    {
+        lock (_sync)
+        {
+            foreach (char c in input)
+            {
+                if (_osc)
+                {
+                    if (c == '\x07' || (_oscEscape && c == '\\')) { _osc = false; _oscEscape = false; }
+                    else _oscEscape = c == '\x1b';
+                    continue;
+                }
+                if (_escape)
+                {
+                    if (!_csi && c == '[') { _csi = true; _privateMode = false; _control.Clear(); continue; }
+                    if (!_csi && c == ']') { _escape = false; _osc = true; _oscEscape = false; continue; }
+                    if (!_csi)
+                    {
+                        _escape = false;
+                        if (c == '7') { _savedX = _x; _savedY = _y; }
+                        else if (c == '8') { _x = _savedX; _y = _savedY; }
+                        else if (c == 'D') Index();
+                        else if (c == 'M') ReverseIndex();
+                        else if (c == 'E') { _x = 0; Index(); }
+                        else if (c == 'c') Reset();
+                        continue;
+                    }
+                    if (_control.Length == 0 && c == '?') { _privateMode = true; continue; }
+                    if (c is >= '@' and <= '~') { ApplyCsi(c); _escape = false; _csi = false; _control.Clear(); }
+                    else if (_control.Length < 80) _control.Append(c);
+                    continue;
+                }
+                if (c == '\x1b') { _escape = true; continue; }
+                if (c == '\r') { _x = 0; continue; }
+                if (c == '\n') { Index(); continue; }
+                if (c == '\b') { _x = Math.Max(0, _x - 1); continue; }
+                if (c == '\t') { _x = Math.Min(_columns - 1, (_x / 8 + 1) * 8); continue; }
+                if (c < ' ') continue;
+                _cells[_y, _x] = c;
+                _x++;
+                if (_x >= _columns) { _x = 0; Index(); }
+            }
+        }
+    }
+
+    public void Resize(int columns, int rows)
+    {
+        lock (_sync)
+        {
+            columns = Math.Clamp(columns, 20, 240);
+            rows = Math.Clamp(rows, 8, 80);
+            if (columns == _columns && rows == _rows) return;
+            var resized = new char[rows, columns];
+            for (int y = 0; y < rows; y++)
+                for (int x = 0; x < columns; x++)
+                    resized[y, x] = y < _rows && x < _columns ? _cells[y, x] : ' ';
+            _cells = resized;
+            _columns = columns;
+            _rows = rows;
+            _x = Math.Min(_x, columns - 1);
+            _y = Math.Min(_y, rows - 1);
+        }
+    }
+
+    public string Render()
+    {
+        lock (_sync)
+        {
+            var output = new StringBuilder((_columns + 1) * _rows);
+            for (int y = 0; y < _rows; y++)
+            {
+                int last = _columns - 1;
+                while (last >= 0 && _cells[y, last] == ' ') last--;
+                for (int x = 0; x <= last; x++) output.Append(_cells[y, x]);
+                if (y < _rows - 1) output.Append('\n');
+            }
+            return output.ToString();
+        }
+    }
+
+    private void ApplyCsi(char final)
+    {
+        string raw = _control.ToString();
+        int[] p = raw.Split(';').Select(s => int.TryParse(s, out int value) ? value : 0).ToArray();
+        int n = p.Length > 0 && p[0] > 0 ? p[0] : 1;
+        switch (final)
+        {
+            case 'A': _y = Math.Max(0, _y - n); break;
+            case 'B': _y = Math.Min(_rows - 1, _y + n); break;
+            case 'C': _x = Math.Min(_columns - 1, _x + n); break;
+            case 'D': _x = Math.Max(0, _x - n); break;
+            case 'E': _y = Math.Min(_rows - 1, _y + n); _x = 0; break;
+            case 'F': _y = Math.Max(0, _y - n); _x = 0; break;
+            case 'G': _x = Math.Clamp(n - 1, 0, _columns - 1); break;
+            case 'H': case 'f': _y = Math.Clamp((p.Length > 0 ? Math.Max(1, p[0]) : 1) - 1, 0, _rows - 1); _x = Math.Clamp((p.Length > 1 ? Math.Max(1, p[1]) : 1) - 1, 0, _columns - 1); break;
+            case 'J': EraseDisplay(p.Length > 0 ? p[0] : 0); break;
+            case 'K': EraseLine(p.Length > 0 ? p[0] : 0); break;
+            case 's': _savedX = _x; _savedY = _y; break;
+            case 'u': _x = _savedX; _y = _savedY; break;
+            case 'S': for (int i = 0; i < n; i++) ScrollUp(); break;
+            case 'T': for (int i = 0; i < n; i++) ScrollDown(); break;
+            case '@': InsertChars(n); break;
+            case 'P': DeleteChars(n); break;
+            case 'X': for (int i = 0; i < n && _x + i < _columns; i++) _cells[_y, _x + i] = ' '; break;
+            case 'h': case 'l': if (_privateMode) ApplyPrivateMode(final == 'h', p); break;
+        }
+    }
+
+    private void ApplyPrivateMode(bool enabled, IEnumerable<int> modes)
+    {
+        foreach (int mode in modes)
+        {
+            if (mode == 1) _applicationCursorKeys = enabled;
+            else if (mode is 47 or 1047 or 1049)
+            {
+                if (enabled && _primary == null) { _primary = _cells; _cells = NewBuffer(); _x = _y = 0; }
+                else if (!enabled && _primary != null) { _cells = _primary; _primary = null; _x = _y = 0; }
+            }
+            else if (mode is 1000 or 1002 or 1003) _mouseTracking = enabled;
+            else if (mode == 1006) _sgrMouse = enabled;
+            else if (mode == 2004) _bracketedPaste = enabled;
+        }
+    }
+
+    private void EraseDisplay(int mode)
+    {
+        if (mode == 2 || mode == 3) { _cells = NewBuffer(); _x = _y = 0; return; }
+        if (mode == 0)
+        {
+            EraseLine(0);
+            for (int y = _y + 1; y < _rows; y++) for (int x = 0; x < _columns; x++) _cells[y, x] = ' ';
+        }
+        else if (mode == 1)
+        {
+            for (int y = 0; y < _y; y++) for (int x = 0; x < _columns; x++) _cells[y, x] = ' ';
+            EraseLine(1);
+        }
+    }
+
+    private void EraseLine(int mode)
+    {
+        int start = mode == 1 ? 0 : _x;
+        int end = mode == 0 ? _columns : mode == 1 ? _x + 1 : _columns;
+        if (mode == 2) start = 0;
+        for (int x = start; x < end; x++) _cells[_y, x] = ' ';
+    }
+
+    private void InsertChars(int count)
+    {
+        for (int x = _columns - 1; x >= _x + count; x--) _cells[_y, x] = _cells[_y, x - count];
+        for (int x = _x; x < Math.Min(_columns, _x + count); x++) _cells[_y, x] = ' ';
+    }
+
+    private void DeleteChars(int count)
+    {
+        for (int x = _x; x < _columns - count; x++) _cells[_y, x] = _cells[_y, x + count];
+        for (int x = Math.Max(_x, _columns - count); x < _columns; x++) _cells[_y, x] = ' ';
+    }
+
+    private void Index()
+    {
+        if (_y < _rows - 1) _y++;
+        else ScrollUp();
+    }
+    private void ReverseIndex()
+    {
+        if (_y > 0) _y--;
+        else ScrollDown();
+    }
+    private void ScrollUp()
+    {
+        for (int y = 0; y < _rows - 1; y++) for (int x = 0; x < _columns; x++) _cells[y, x] = _cells[y + 1, x];
+        for (int x = 0; x < _columns; x++) _cells[_rows - 1, x] = ' ';
+    }
+    private void ScrollDown()
+    {
+        for (int y = _rows - 1; y > 0; y--) for (int x = 0; x < _columns; x++) _cells[y, x] = _cells[y - 1, x];
+        for (int x = 0; x < _columns; x++) _cells[0, x] = ' ';
+    }
+    private void Reset()
+    {
+        _cells = NewBuffer(); _primary = null; _x = _y = _savedX = _savedY = 0;
+        _mouseTracking = _sgrMouse = _bracketedPaste = _applicationCursorKeys = false;
+    }
+}

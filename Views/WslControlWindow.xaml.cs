@@ -369,7 +369,7 @@ namespace GrouvyaDesktop.Views
             else
             {
                 foreach (var cj in cronJobs)
-                    CronPanel.Children.Add(new TextBlock { Text = cj, Foreground = ThemeEngine.TextBrush, FontSize = 11.5 });
+                    CronPanel.Children.Add(new TextBlock { Text = cj, Foreground = ThemeEngine.TextBrush, FontSize = 14.375 });
             }
 
             var procs = await procsTask;
@@ -408,7 +408,7 @@ namespace GrouvyaDesktop.Views
                     {
                         Text = $"[{pid}] {comm}  (CPU {cpu}% | MEM {mem}%)",
                         Foreground = ThemeEngine.TextBrush,
-                        FontSize = 11.5,
+                        FontSize = 14.375,
                         VerticalAlignment = VerticalAlignment.Center
                     });
                     ProcessesPanel.Children.Add(row);
@@ -442,7 +442,7 @@ namespace GrouvyaDesktop.Views
                 ContainersPanel.Children.Add(new TextBlock
                 {
                     Text = $"{runningCount} running   ·   {stoppedCount} stopped",
-                    FontSize = 11.5,
+                    FontSize = 14.375,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = ThemeEngine.SuccessBrush,
                     Margin = new Thickness(0, 0, 0, 8)
@@ -455,7 +455,7 @@ namespace GrouvyaDesktop.Views
                 string[] hdrs = { "Container", "Engine", "State", "Action" };
                 for (int hi = 0; hi < hdrs.Length; hi++)
                 {
-                    var h = new TextBlock { Text = hdrs[hi], FontSize = 11, Foreground = ThemeEngine.TextSecondaryBrush, FontWeight = FontWeights.SemiBold };
+                    var h = new TextBlock { Text = hdrs[hi], FontSize = 13.75, Foreground = ThemeEngine.TextSecondaryBrush, FontWeight = FontWeights.SemiBold };
                     Grid.SetColumn(h, hi);
                     colHdr.Children.Add(h);
                 }
@@ -470,9 +470,9 @@ namespace GrouvyaDesktop.Views
                     row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.2, GridUnitType.Star) });
                     row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(86) });
 
-                    var nmTb = new TextBlock { Text = name, Foreground = ThemeEngine.TextBrush, FontSize = 12.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
-                    var engTb = new TextBlock { Text = eng, Foreground = ThemeEngine.TextSecondaryBrush, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center };
-                    var stTb = new TextBlock { Text = running ? $"●  {status}" : status, Foreground = running ? ThemeEngine.SuccessBrush : ThemeEngine.TextSecondaryBrush, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+                    var nmTb = new TextBlock { Text = name, Foreground = ThemeEngine.TextBrush, FontSize = 15.625, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+                    var engTb = new TextBlock { Text = eng, Foreground = ThemeEngine.TextSecondaryBrush, FontSize = 14.375, VerticalAlignment = VerticalAlignment.Center };
+                    var stTb = new TextBlock { Text = running ? $"●  {status}" : status, Foreground = running ? ThemeEngine.SuccessBrush : ThemeEngine.TextSecondaryBrush, FontSize = 14.375, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
                     var btnAct = new Button
                     {
                         Content = running ? "Stop" : "Start",
@@ -577,7 +577,7 @@ namespace GrouvyaDesktop.Views
                     {
                         Text = $"{unit} ({state})",
                         Foreground = ThemeEngine.TextBrush,
-                        FontSize = 11.5,
+                        FontSize = 14.375,
                         VerticalAlignment = VerticalAlignment.Center
                     });
                     ServicesPanel.Children.Add(row);
@@ -622,7 +622,7 @@ namespace GrouvyaDesktop.Views
                     {
                         Text = $"[{busId}] {dev} ({state})",
                         Foreground = ThemeEngine.TextBrush,
-                        FontSize = 11.5,
+                        FontSize = 14.375,
                         VerticalAlignment = VerticalAlignment.Center,
                         TextTrimming = TextTrimming.CharacterEllipsis
                     });
@@ -807,7 +807,7 @@ namespace GrouvyaDesktop.Views
                 };
                 DockPanel.SetDock(btnDel, Dock.Right);
                 row.Children.Add(btnDel);
-                row.Children.Add(new TextBlock { Text = entry, Foreground = ThemeEngine.TextBrush, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center });
+                row.Children.Add(new TextBlock { Text = entry, Foreground = ThemeEngine.TextBrush, FontSize = 14.375, VerticalAlignment = VerticalAlignment.Center });
                 StartupPanel.Children.Add(row);
             }
 
@@ -840,7 +840,7 @@ namespace GrouvyaDesktop.Views
                 };
                 DockPanel.SetDock(btnDel, Dock.Right);
                 row.Children.Add(btnDel);
-                row.Children.Add(new TextBlock { Text = $"{kv.Key}={kv.Value}", Foreground = ThemeEngine.TextBrush, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center });
+                row.Children.Add(new TextBlock { Text = $"{kv.Key}={kv.Value}", Foreground = ThemeEngine.TextBrush, FontSize = 14.375, VerticalAlignment = VerticalAlignment.Center });
                 EnvPanel.Children.Add(row);
             }
         }
@@ -862,7 +862,7 @@ namespace GrouvyaDesktop.Views
                 {
                     Children =
                     {
-                        new TextBlock { Text = $"Installing {d}…", FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextBrush },
+                        new TextBlock { Text = $"Installing {d}…", FontSize = 16.25, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextBrush },
                         new ProgressBar { Height = 5, IsIndeterminate = true, Margin = new Thickness(0, 8, 0, 0), Background = ThemeEngine.BorderBrush, Foreground = ThemeEngine.AccentBrush }
                     }
                 }

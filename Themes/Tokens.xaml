@@ -36,9 +36,10 @@
     <CornerRadius x:Key="ControlCornerRadius">7</CornerRadius>
 
     <!-- Text sizes: caption / body / title -->
-    <sys:Double x:Key="FontSizeCaption">11</sys:Double>
-    <sys:Double x:Key="FontSizeBody">13</sys:Double>
-    <sys:Double x:Key="FontSizeTitle">16</sys:Double>
+    <sys:Double x:Key="FontSizeDefault">15</sys:Double>
+    <sys:Double x:Key="FontSizeCaption">13.75</sys:Double>
+    <sys:Double x:Key="FontSizeBody">16.25</sys:Double>
+    <sys:Double x:Key="FontSizeTitle">20</sys:Double>
 
     <!-- Motion scale (19.9.0): the one shared duration set. Code reads the
          same values via UiAnimationHelper constants; both are gated by
@@ -52,6 +53,8 @@
     <SolidColorBrush x:Key="ChipBrush" Color="#12FAF7EF"/>
     <SolidColorBrush x:Key="ScrimBrush" Color="#A60D0F11"/>
     <SolidColorBrush x:Key="ThemeTextSecondaryBrush" Color="#B6B8B8"/>
+    <SolidColorBrush x:Key="ThemeAccentTextBrush" Color="#FFFFFF"/>
+    <DropShadowEffect x:Key="ThemeTextShadowEffect" Color="#000000" BlurRadius="1.6" ShadowDepth="0.7" Opacity="0.48"/>
     <SolidColorBrush x:Key="ThemeContrastOnAccentBrush" Color="#101214"/>
     <SolidColorBrush x:Key="ThemeSuccessBrush" Color="#88DDC1"/>
     <SolidColorBrush x:Key="ThemeDangerBrush" Color="#FF938F"/>

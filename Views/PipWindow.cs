@@ -80,7 +80,7 @@ namespace GrouvyaDesktop.Views
             _titleTb = new TextBlock
             {
                 Text = $"PiP • {Title}",
-                FontSize = 11,
+                FontSize = 13.75,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = ThemeEngine.TextBrush,
                 TextTrimming = TextTrimming.CharacterEllipsis,
@@ -95,7 +95,7 @@ namespace GrouvyaDesktop.Views
             _opBtn = new Button
             {
                 Content = "100%",
-                FontSize = 9.5,
+                FontSize = 11.875,
                 Height = 20,
                 Padding = new Thickness(5, 0, 5, 0),
                 Margin = new Thickness(4, 0, 2, 0),
@@ -118,7 +118,7 @@ namespace GrouvyaDesktop.Views
             _sizeBtn = new Button
             {
                 Content = "M",
-                FontSize = 9.5,
+                FontSize = 11.875,
                 Width = 20,
                 Height = 20,
                 Padding = new Thickness(0),

@@ -771,46 +771,105 @@ for d in dirs:
 
         public static string StripElevationWrapper(string execCommand)
         {
-            if (string.IsNullOrWhiteSpace(execCommand)) return "";
-            string s = execCommand.Trim();
+            return TryPrepareWslExec(execCommand, out string safeCommand, out _) ? safeCommand : "";
+        }
 
-            // Strip leading pkexec / sudo / gksudo / kdesudo / gksu tokens & flags
-            string[] prefixes = { "pkexec ", "sudo ", "gksudo ", "kdesudo ", "gksu " };
-            bool stripped;
-            do
+        private static bool TryPrepareWslExec(string execCommand, out string safeCommand, out bool requestsSudo)
+        {
+            safeCommand = "";
+            requestsSudo = false;
+            if (string.IsNullOrWhiteSpace(execCommand) || execCommand.Length > 32768) return false;
+
+            var args = new List<string>();
+            var token = new StringBuilder();
+            char quote = '\0';
+            bool escaped = false;
+            bool tokenStarted = false;
+            foreach (char c in execCommand)
             {
-                stripped = false;
-                foreach (var pfx in prefixes)
+                if (c == '\0' || (char.IsControl(c) && c is not '\t')) return false;
+                if (escaped)
                 {
-                    if (s.StartsWith(pfx, StringComparison.OrdinalIgnoreCase))
+                    token.Append(c);
+                    escaped = false;
+                    tokenStarted = true;
+                }
+                else if (c == '\\')
+                {
+                    escaped = true;
+                    tokenStarted = true;
+                }
+                else if (quote != '\0')
+                {
+                    if (c == quote) quote = '\0';
+                    else token.Append(c);
+                }
+                else if (c is '\'' or '"')
+                {
+                    quote = c;
+                    tokenStarted = true;
+                }
+                else if (char.IsWhiteSpace(c))
+                {
+                    if (tokenStarted)
                     {
-                        s = s.Substring(pfx.Length).TrimStart();
-                        while (s.StartsWith("-"))
-                        {
-                            int sp = s.IndexOf(' ');
-                            if (sp < 0) { s = ""; break; }
-                            s = s.Substring(sp + 1).TrimStart();
-                        }
-                        stripped = true;
+                        args.Add(token.ToString());
+                        token.Clear();
+                        tokenStarted = false;
+                        if (args.Count > 128) return false;
                     }
                 }
-            } while (stripped);
-
-            // Convert wrapper scripts like synaptic-pkexec / gparted-pkexec to their underlying command
-            var parts = s.Split(new[] { ' ', '\t' }, 2, StringSplitOptions.RemoveEmptyEntries);
-            if (parts.Length >= 1)
-            {
-                string cmd = parts[0];
-                string rest = parts.Length > 1 ? " " + parts[1] : "";
-                if (cmd.EndsWith("-pkexec", StringComparison.OrdinalIgnoreCase))
+                else
                 {
-                    string baseCmd = cmd.Substring(0, cmd.Length - "-pkexec".Length);
-                    if (!string.IsNullOrWhiteSpace(baseCmd))
-                        return baseCmd + rest;
+                    token.Append(c);
+                    tokenStarted = true;
                 }
+                if (token.Length > 8192) return false;
             }
-            return s;
+            if (escaped || quote != '\0') return false;
+            if (tokenStarted) args.Add(token.ToString());
+            if (args.Count == 0 || args.Count > 128 || args.Any(string.IsNullOrWhiteSpace)) return false;
+
+            static string BaseCommand(string value) =>
+                Path.GetFileName(value.Replace('\\', '/')).Trim().ToLowerInvariant();
+
+            string first = BaseCommand(args[0]);
+            if (first is "sudo" or "pkexec" or "gksudo" or "kdesudo" or "gksu")
+            {
+                requestsSudo = true;
+                args.RemoveAt(0);
+                var valueOptions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    "-u", "--user", "-g", "--group", "-p", "--prompt", "-c", "--close-from",
+                    "-r", "--role", "-t", "--type", "-T", "--command-timeout"
+                };
+                while (args.Count > 0 && args[0].StartsWith("-", StringComparison.Ordinal))
+                {
+                    string option = args[0];
+                    args.RemoveAt(0);
+                    if (option == "--") break;
+                    if (valueOptions.Contains(option))
+                    {
+                        if (args.Count == 0) return false;
+                        args.RemoveAt(0);
+                    }
+                }
+                if (args.Count == 0) return false;
+            }
+            else if (first.EndsWith("-pkexec", StringComparison.OrdinalIgnoreCase))
+            {
+                requestsSudo = true;
+                string baseCommand = args[0][..^"-pkexec".Length];
+                if (string.IsNullOrWhiteSpace(baseCommand)) return false;
+                args[0] = baseCommand;
+            }
+
+            safeCommand = string.Join(" ", args.Select(QuotePosixArgument));
+            return safeCommand.Length > 0;
         }
+
+        private static string QuotePosixArgument(string value) =>
+            "'" + value.Replace("'", "'\\''") + "'";
 
         public static (bool Success, string Error) VerifySudoPassword(string distro, string password)
         {
@@ -871,7 +930,7 @@ for d in dirs:
                 return "LIBGL_ALWAYS_SOFTWARE=1 ";
             string? adapter = GpuAccelerationService.GetPreferredWslMesaAdapterName();
             return !string.IsNullOrWhiteSpace(adapter)
-                ? $"MESA_D3D12_DEFAULT_ADAPTER_NAME={adapter} "
+                ? $"MESA_D3D12_DEFAULT_ADAPTER_NAME={QuotePosixArgument(adapter)} "
                 : "";
         }
 
@@ -917,7 +976,11 @@ for d in dirs:
                 EnsureServiceRunning();
                 string wslExe = GetWslExePath();
                 string innerCmd = StripElevationWrapper(execCommand);
-                if (string.IsNullOrWhiteSpace(innerCmd)) innerCmd = execCommand;
+                if (string.IsNullOrWhiteSpace(innerCmd))
+                {
+                    AppLog.Write($"LaunchWslAppWithSudo refused invalid WSL Exec command for '{distro}'.");
+                    return;
+                }
 
                 if (isTerminal)
                 {
@@ -977,7 +1040,7 @@ for d in dirs:
             }
             catch (Exception ex)
             {
-                AppLog.Write($"LaunchWslAppWithSudo failed ({distro}): {execCommand} -> {ex.Message}");
+                AppLog.Write($"WSL administrator launch failed ({ex.GetType().Name}, 0x{ex.HResult:X8}).");
             }
         }
 
@@ -986,30 +1049,38 @@ for d in dirs:
             try
             {
                 EnsureServiceRunning();
+                if (!TryPrepareWslExec(execCommand, out string safeCommand, out bool hasElevationWrapper))
+                {
+                    AppLog.Write($"LaunchWslApp refused malformed or oversized WSL Exec command for '{displayName ?? distro}'.");
+                    NotificationService.AddToast("WSL App", "Invalid app command", "The WSL desktop entry contains malformed or unsupported command text.");
+                    return;
+                }
                 string targetDistro = !string.IsNullOrWhiteSpace(distro)
                     ? distro
                     : (GetDistros().FirstOrDefault(d => d.IsDefault)?.Name ?? "Ubuntu");
 
-                if (forceSudo || RequiresSudo(execCommand))
+                if (forceSudo || hasElevationWrapper || RequiresSudo(safeCommand))
                 {
                     var dispatcher = System.Windows.Application.Current?.Dispatcher;
-                    if (dispatcher != null)
+                    if (dispatcher == null)
                     {
-                        dispatcher.BeginInvoke(() =>
-                        {
-                            try
-                            {
-                                var prompt = new Views.WslSudoPromptWindow(targetDistro, execCommand, isTerminal, displayName);
-                                prompt.Show();
-                                prompt.Activate();
-                            }
-                            catch (Exception ex)
-                            {
-                                AppLog.Write($"WslSudoPromptWindow failed: {ex.Message}");
-                            }
-                        });
+                        AppLog.Write($"LaunchWslApp refused elevation-required command without a UI dispatcher for '{displayName ?? distro}'.");
                         return;
                     }
+                    dispatcher.BeginInvoke(() =>
+                    {
+                        try
+                        {
+                            var prompt = new Views.WslSudoPromptWindow(targetDistro, safeCommand, isTerminal, displayName);
+                            prompt.Show();
+                            prompt.Activate();
+                        }
+                        catch (Exception ex)
+                        {
+                            AppLog.Write($"WslSudoPromptWindow failed: {ex.Message}");
+                        }
+                    });
+                    return;
                 }
 
                 string wslExe = GetWslExePath();
@@ -1019,7 +1090,7 @@ for d in dirs:
                     var psi = new ProcessStartInfo
                     {
                         FileName = wslExe,
-                        Arguments = $"{distroArg}--cd ~ -- bash -lc {QuoteWinArg($"{execCommand}; exec bash")}",
+                        Arguments = $"{distroArg}--cd ~ -- bash -lc {QuoteWinArg($"{safeCommand}; exec bash")}",
                         UseShellExecute = true
                     };
                     using var _ = Process.Start(psi);
@@ -1034,8 +1105,8 @@ for d in dirs:
                     string envPrefix = $"{gpuEnv}XDG_CURRENT_DESKTOP=SmartDE _JAVA_AWT_WM_NONREPARENTING=1 ";
                     string shellScript =
                         $"if command -v smartde-wsl-connector >/dev/null 2>&1; then " +
-                        $"exec {gpuEnv}smartde-wsl-connector launch {execCommand} </dev/null >/dev/null 2>&1; " +
-                        $"else exec {envPrefix}{execCommand} </dev/null >/dev/null 2>&1; fi";
+                        $"exec {gpuEnv}smartde-wsl-connector launch {safeCommand} </dev/null >/dev/null 2>&1; " +
+                        $"else exec {envPrefix}{safeCommand} </dev/null >/dev/null 2>&1; fi";
 
                     var psi = new ProcessStartInfo
                     {
@@ -1059,7 +1130,7 @@ for d in dirs:
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"LaunchWslApp failed ({distro}): {execCommand} -> {ex.Message}");
+                Debug.WriteLine($"WSL launch failed ({ex.GetType().Name}, 0x{ex.HResult:X8}).");
             }
         }
 
@@ -1243,7 +1314,16 @@ for d in dirs:
 
                 string installCmd =
                     $"if command -v dpkg >/dev/null 2>&1; then " +
-                    $"dpkg -i '{safeDeb}' || (apt-get update && apt-get install -f -y); " +
+                    $"i=0; while :; do " +
+                    $"dpkg_out=$(dpkg -i '{safeDeb}' 2>&1); dpkg_rc=$?; " +
+                    $"if [ $dpkg_rc -eq 0 ]; then echo \"$dpkg_out\"; exit 0; fi; " +
+                    $"case \"$dpkg_out\" in " +
+                    $"*'/var/lib/dpkg/lock-frontend'*|*'dpkg frontend lock'*) " +
+                    $"i=$((i+1)); if [ $i -lt 30 ]; then sleep 4; continue; fi; " +
+                    $"echo \"$dpkg_out\" >&2; exit $dpkg_rc ;; " +
+                    $"*) echo \"$dpkg_out\" >&2; " +
+                    $"apt-get -o DPkg::Lock::Timeout=15 update && apt-get -o DPkg::Lock::Timeout=15 install -f -y; exit $? ;; " +
+                    $"esac; done; " +
                     $"elif command -v rpm >/dev/null 2>&1; then " +
                     $"rpm -Uvh --force '{safeRpm}' || (command -v dnf >/dev/null 2>&1 && dnf install -y '{safeRpm}'); " +
                     $"else echo 'Unsupported package manager'; exit 2; fi";
@@ -1264,16 +1344,25 @@ for d in dirs:
                 psi.ArgumentList.Add("sh");
                 psi.ArgumentList.Add("-c");
                 psi.ArgumentList.Add(installCmd);
-                var (exited, exitCode, stdout, stderr) = RunProcessCapture(psi, 30000);
+                // A running distro may still be completing first-boot apt setup, which
+                // can legitimately hold dpkg's lock for over a minute. Wait up to two
+                // minutes for that owner instead of removing lock files or giving up
+                // before a normal package transaction has time to finish.
+                var (exited, exitCode, stdout, stderr) = RunProcessCapture(psi, 120000);
 
-                if (exited && exitCode == 0)
+                bool connectorPresent = exited && exitCode == 0 && IsConnectorInstalled(distro);
+                if (connectorPresent)
                 {
                     AppLog.Write($"WslConnector: installed in '{distro}' (exit={exitCode}).");
                     ForceWslDefaultDesktopEnvironment(distro);
                     SyncThemeToWsl(distro);
                     return (true, $"Installed Smart DE WSL Connector in {distro}.");
                 }
-                string err = !exited ? "Timed out installing connector." : (string.IsNullOrWhiteSpace(stderr) ? stdout : stderr);
+                string err = !exited
+                    ? "Timed out installing connector."
+                    : exitCode == 0
+                        ? "The package command completed, but smartde-wsl-connector was not found afterward. Check the package path and distro install log."
+                        : (string.IsNullOrWhiteSpace(stderr) ? stdout : stderr);
                 AppLog.Write($"WslConnector: install failed in '{distro}' (exit={exitCode}): {err.Trim()}");
                 return (false, $"Install failed (exit {exitCode}): {err.Trim()}");
             }
