@@ -106,11 +106,17 @@ begin
   WizardForm.RunList.Color := SurfaceColor;
   WizardForm.RunList.Font.Color := CreamColor;
 
-  { Custom Ember icons for Select Folder & Start Menu pages }
-  ExtractTemporaryFile('installer-folder.bmp');
-  WizardForm.SelectDirBitmapImage.Bitmap.LoadFromFile(ExpandConstant('{tmp}\installer-folder.bmp'));
-  ExtractTemporaryFile('installer-startmenu.bmp');
-  WizardForm.SelectGroupBitmapImage.Bitmap.LoadFromFile(ExpandConstant('{tmp}\installer-startmenu.bmp'));
+  { Custom Ember icons for Select Folder & Start Menu pages (guarded so load can never crash) }
+  try
+    ExtractTemporaryFile('installer-folder.bmp');
+    WizardForm.SelectDirBitmapImage.Bitmap.LoadFromFile(ExpandConstant('{tmp}\installer-folder.bmp'));
+  except
+  end;
+  try
+    ExtractTemporaryFile('installer-startmenu.bmp');
+    WizardForm.SelectGroupBitmapImage.Bitmap.LoadFromFile(ExpandConstant('{tmp}\installer-startmenu.bmp'));
+  except
+  end;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -134,7 +140,7 @@ begin
     end;
 
     { 2. Force-close any leftover GrouvyaDesktop.exe process }
-    Exec('taskkill.exe', '/F /T /IM GrouvyaDesktop.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM GrouvyaDesktop.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
     Sleep(450);
 
     { 3. Remove previous executable and retry briefly if a lock is releasing }
