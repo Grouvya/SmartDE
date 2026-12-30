@@ -176,6 +176,7 @@ internal sealed class VirtualTerminalScreen
     private int _columns;
     private int _rows;
     private int _x, _y, _savedX, _savedY;
+    private int _primaryX, _primaryY, _primarySavedX, _primarySavedY;
     private int _scrollTop, _scrollBottom;
     private bool _escape, _csi, _osc, _oscEscape, _dcs, _dcsEscape, _charsetSelect, _privateMode, _bracketedPaste;
     private bool _decGraphics, _mouseTracking, _sgrMouse, _applicationCursorKeys;
@@ -284,11 +285,22 @@ internal sealed class VirtualTerminalScreen
             columns = Math.Clamp(columns, 20, 240);
             rows = Math.Clamp(rows, 8, 80);
             if (columns == _columns && rows == _rows) return;
-            var resized = new char[rows, columns];
-            for (int y = 0; y < rows; y++)
-                for (int x = 0; x < columns; x++)
-                    resized[y, x] = y < _rows && x < _columns ? _cells[y, x] : ' ';
-            _cells = resized;
+            char[,] ResizeBuffer(char[,] source)
+            {
+                var resized = new char[rows, columns];
+                for (int y = 0; y < rows; y++)
+                    for (int x = 0; x < columns; x++)
+                        resized[y, x] = y < _rows && x < _columns ? source[y, x] : ' ';
+                return resized;
+            }
+            _cells = ResizeBuffer(_cells);
+            if (_primary != null) _primary = ResizeBuffer(_primary);
+            _savedX = Math.Min(_savedX, columns - 1);
+            _savedY = Math.Min(_savedY, rows - 1);
+            _primaryX = Math.Min(_primaryX, columns - 1);
+            _primaryY = Math.Min(_primaryY, rows - 1);
+            _primarySavedX = Math.Min(_primarySavedX, columns - 1);
+            _primarySavedY = Math.Min(_primarySavedY, rows - 1);
             _columns = columns;
             _rows = rows;
             _scrollTop = 0;
@@ -343,7 +355,8 @@ internal sealed class VirtualTerminalScreen
     {
         string raw = _control.ToString();
         int[] p = raw.Split(';').Select(s => int.TryParse(s, out int value) ? value : 0).ToArray();
-        int n = p.Length > 0 && p[0] > 0 ? p[0] : 1;
+        // Movement and edit counts beyond the screen cannot change the result.
+        int n = Math.Clamp(p[0], 1, final is 'L' or 'M' or 'S' or 'T' ? _rows : Math.Max(_columns, _rows));
         switch (final)
         {
             case 'A': _y = Math.Max(0, _y - n); break;
@@ -384,8 +397,22 @@ internal sealed class VirtualTerminalScreen
             if (mode == 1) _applicationCursorKeys = enabled;
             else if (mode is 47 or 1047 or 1049)
             {
-                if (enabled && _primary == null) { _primary = _cells; _cells = NewBuffer(); _x = _y = 0; _scrollTop = 0; _scrollBottom = _rows - 1; }
-                else if (!enabled && _primary != null) { _cells = _primary; _primary = null; _x = _y = 0; _scrollTop = 0; _scrollBottom = _rows - 1; }
+                if (enabled == (_primary != null)) continue;
+                if (enabled)
+                {
+                    _primary = _cells;
+                    (_primaryX, _primaryY, _primarySavedX, _primarySavedY) = (_x, _y, _savedX, _savedY);
+                    _cells = NewBuffer();
+                    _x = _y = _savedX = _savedY = 0;
+                }
+                else
+                {
+                    _cells = _primary!;
+                    _primary = null;
+                    (_x, _y, _savedX, _savedY) = (_primaryX, _primaryY, _primarySavedX, _primarySavedY);
+                }
+                _scrollTop = 0;
+                _scrollBottom = _rows - 1;
             }
             else if (mode is 1000 or 1002 or 1003) _mouseTracking = enabled;
             else if (mode == 1006) _sgrMouse = enabled;
@@ -395,7 +422,7 @@ internal sealed class VirtualTerminalScreen
 
     private void EraseDisplay(int mode)
     {
-        if (mode == 2 || mode == 3) { _cells = NewBuffer(); _x = _y = 0; return; }
+        if (mode == 2) { _cells = NewBuffer(); return; }
         if (mode == 0)
         {
             EraseLine(0);

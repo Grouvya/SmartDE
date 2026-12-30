@@ -267,8 +267,7 @@ namespace GrouvyaDesktop.Views
             catch { }
 
             string shareToken = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
-            string escapedName = Uri.EscapeDataString(fileName);
-            string expectedPath = $"/{shareToken}/{escapedName}";
+            string expectedPath = $"/{shareToken}/download";
             string url = $"http://{localIp}:{port}{expectedPath}";
             var qrImg = QrCodeHelper.GenerateQr(url, 220);
             var token = cts.Token;

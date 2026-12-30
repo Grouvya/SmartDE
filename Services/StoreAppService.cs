@@ -153,6 +153,8 @@ namespace GrouvyaDesktop.Services
                 string familyName = segments[0] + "_" + segments[^1];
 
                 string? fallback = null;
+                string? primary = null;
+                string executable = System.IO.Path.GetFileNameWithoutExtension(normalized);
                 foreach (var app in apps)
                 {
                     string target = app.TargetPath ?? "";
@@ -162,17 +164,53 @@ namespace GrouvyaDesktop.Services
                     if (bang <= 0) continue;
                     if (!candidate.Substring(0, bang).Equals(familyName, StringComparison.OrdinalIgnoreCase)) continue;
                     string appId = candidate.Substring(bang + 1);
-                    if (appId.Equals("App", StringComparison.OrdinalIgnoreCase))
+                    if (appId.Equals(executable, StringComparison.OrdinalIgnoreCase))
                     {
                         aumid = candidate;
                         return true;
                     }
+                    if (appId.Equals("App", StringComparison.OrdinalIgnoreCase)) primary = candidate;
                     fallback ??= candidate;
                 }
+                if (primary != null) { aumid = primary; return true; }
                 if (fallback != null) { aumid = fallback; return true; }
             }
             catch { }
             return false;
+        }
+
+        // A running packaged process can be a worker rather than its registered
+        // launcher. Ask Windows for the current user's entries on a cache miss.
+        internal static async Task<string?> FindRegisteredLauncherAsync(string path)
+        {
+            try
+            {
+                const string marker = "\\WindowsApps\\";
+                int offset = path.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
+                if (offset < 0) return null;
+                string package = path[(offset + marker.Length)..].Split('\\')[0];
+                var segments = package.Split('_');
+                if (segments.Length != 5 || !Version.TryParse(segments[1], out _)) return null;
+                string family = segments[0] + "_" + segments[^1];
+                string executable = System.IO.Path.GetFileNameWithoutExtension(path);
+                var manager = new Windows.Management.Deployment.PackageManager();
+                var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var installed in manager.FindPackagesForUser("", family))
+                {
+                    if (installed.IsFramework || installed.IsResourcePackage) continue;
+                    foreach (var entry in await installed.GetAppListEntriesAsync())
+                    {
+                        string id = entry.AppUserModelId;
+                        if (!id.StartsWith(family + "!", StringComparison.OrdinalIgnoreCase)) continue;
+                        if (id.Equals(family + "!" + executable, StringComparison.OrdinalIgnoreCase)) return id;
+                        ids.Add(id);
+                    }
+                }
+                foreach (string id in ids)
+                    if (ids.Count == 1 || id.Equals(family + "!App", StringComparison.OrdinalIgnoreCase)) return id;
+            }
+            catch (Exception ex) { AppLog.Write($"Store launcher lookup failed: {ex.GetType().Name}"); }
+            return null;
         }
 
         private static List<AppEntry> EnumerateAppsFolder()

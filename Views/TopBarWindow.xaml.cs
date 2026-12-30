@@ -82,7 +82,7 @@ namespace GrouvyaDesktop.Views
             // glyph's gentle pulse (both no-ops visually beyond this).
             RefreshWorkspaceIndicator(animate: false);
             UiAnimationHelper.StartGentlePulse(TxtWeather);
-            Action themeHandler = () => Dispatcher.BeginInvoke(() =>
+            Action themeHandler = ThemeEngine.QueueRefresh(this, () =>
             {
                 ApplyTheme();
                 ThemeEngine.ApplyGlassBackdrop(this, rounded: false);
@@ -3155,6 +3155,7 @@ namespace GrouvyaDesktop.Views
                         inlineQrImg.Source = qr;
                         inlineQr.Visibility = Visibility.Visible;
                     }
+                    else NotificationService.AddToast("QR Generator", "Text too long", QrCodeHelper.LengthHint);
                 });
                 qrBtn.Padding = new Thickness(8, 3, 8, 3);
                 actions.Children.Add(qrBtn);
@@ -3863,8 +3864,9 @@ namespace GrouvyaDesktop.Views
             BluetoothWinRtService.WatcherSession? session = null;
             string? accessIssue = null;
             bool inquiryRunning = false;
-            var resolveAttempted = new HashSet<ulong>();
-            var addrEntries = new Dictionary<ulong, string>();
+            var resolveAttempted = new HashSet<(string Kind, ulong Address)>();
+            int discoveryGeneration = 0;
+            static string AddressKey(string kind, ulong address) => $"{kind}:{address:X12}";
 
             // 19.8.6: discovery merging. Watcher sightings arrive with a
             // DeviceInformation and key the dictionary by its Id;
@@ -3873,6 +3875,8 @@ namespace GrouvyaDesktop.Views
             // place once the address resolves to a DeviceInformation.
             void UpsertDevice(BtDevice dev)
             {
+                if (dev.Address != 0 && dev.Info != null)
+                    devices.Remove(AddressKey(dev.Kind, dev.Address));
                 if (devices.TryGetValue(dev.Id, out var existing))
                 {
                     existing.Name = string.IsNullOrWhiteSpace(dev.Name) ? existing.Name : dev.Name;
@@ -3891,20 +3895,28 @@ namespace GrouvyaDesktop.Views
                         _ = System.Threading.Tasks.Task.Run(async () =>
                         {
                             await BluetoothWinRtService.RefreshConnectionStateAsync(dev);
-                            _ = Dispatcher.BeginInvoke(() => { if (panelAlive) Render(); });
+                            _ = Dispatcher.BeginInvoke(() =>
+                            {
+                                if (!panelAlive || !devices.TryGetValue(dev.Id, out var current) || current != dev) return;
+                                if (dev.Address != 0) devices.Remove(AddressKey(dev.Kind, dev.Address));
+                                Render();
+                            });
                         });
                     }
                 }
             }
 
-            void AddAddressEntry(ulong address, string name, string kind, string source, bool isPaired = false)
+            bool AddAddressEntry(ulong address, string name, string kind, string source, bool isPaired = false)
             {
-                string key = (kind == "LE" ? "adv:" : "inq:") + address.ToString("X12");
+                if (address == 0 || devices.Values.Any(d => d.Kind == kind && d.Address == address && d.Info != null))
+                    return false;
+                string key = AddressKey(kind, address);
                 if (devices.TryGetValue(key, out var existing))
                 {
+                    if (existing.Name == name && (!isPaired || existing.IsPaired)) return false;
                     if (!string.IsNullOrWhiteSpace(name)) existing.Name = name;
-                    existing.IsPaired = isPaired;
-                    return;
+                    existing.IsPaired |= isPaired;
+                    return true;
                 }
                 devices[key] = new BtDevice
                 {
@@ -3916,21 +3928,21 @@ namespace GrouvyaDesktop.Views
                     Address = address,
                     Info = null!
                 };
-                addrEntries[address] = key;
                 BluetoothWinRtService.LogDiscovery($"Discovery: '{name}' ({kind}) found via {source} (address-only entry; resolving its DeviceInformation in the background).");
+                return true;
             }
 
             async System.Threading.Tasks.Task<BtDevice?> EnsureResolvedAsync(BtDevice dev)
             {
                 if (dev.Info != null) return dev;
+                int generation = discoveryGeneration;
                 var resolved = dev.Kind == "LE"
                     ? await BluetoothWinRtService.ResolveLeAsync(dev.Address, dev.Name, dev.Source)
                     : await BluetoothWinRtService.ResolveClassicAsync(dev.Address, dev.Name, dev.Source);
-                if (resolved == null) return null;
+                if (resolved == null || generation != discoveryGeneration || !panelAlive) return null;
                 if (panelAlive)
                 {
                     devices.Remove(dev.Id);
-                    addrEntries.Remove(dev.Address);
                     UpsertDevice(resolved);
                 }
                 return resolved;
@@ -3938,14 +3950,14 @@ namespace GrouvyaDesktop.Views
 
             async System.Threading.Tasks.Task ResolveInBackgroundAsync(ulong address, string name, string kind, string source)
             {
-                if (!resolveAttempted.Add(address)) return;
+                if (!resolveAttempted.Add((kind, address))) return;
+                int generation = discoveryGeneration;
                 var resolved = kind == "LE"
                     ? await BluetoothWinRtService.ResolveLeAsync(address, name, source)
                     : await BluetoothWinRtService.ResolveClassicAsync(address, name, source);
                 _ = Dispatcher.BeginInvoke(() =>
                 {
-                    if (!panelAlive || resolved == null) return;
-                    if (addrEntries.TryGetValue(address, out var oldKey)) { devices.Remove(oldKey); addrEntries.Remove(address); }
+                    if (!panelAlive || generation != discoveryGeneration || resolved == null) return;
                     UpsertDevice(resolved);
                     Render();
                 });
@@ -3953,8 +3965,9 @@ namespace GrouvyaDesktop.Views
 
             async System.Threading.Tasks.Task RunInquiryAsync()
             {
-                if (inquiryRunning) return;
+                if (inquiryRunning || !RadioOn()) return;
                 inquiryRunning = true;
+                int generation = discoveryGeneration;
                 try
                 {
                     // Classic Win32 inquiry (bluetoothapis): no WinRT
@@ -3962,13 +3975,13 @@ namespace GrouvyaDesktop.Views
                     // devices (phones etc.). BLOCKS for ~7 s, so it
                     // runs off the UI thread.
                     var found = await System.Threading.Tasks.Task.Run(() => BluetoothService.ScanNearby(6));
-                    if (!panelAlive) return;
+                    if (!panelAlive || generation != discoveryGeneration) return;
                     BluetoothWinRtService.LogDiscovery($"Classic inquiry finished: {found.Count} device(s) returned.");
                     foreach (var d in found)
                     {
                         if (string.IsNullOrWhiteSpace(d.Name)) continue;
-                        AddAddressEntry(d.Address, d.Name, "Classic", "Classic inquiry", d.Authenticated);
-                        _ = ResolveInBackgroundAsync(d.Address, d.Name, "Classic", "Classic inquiry");
+                        if (AddAddressEntry(d.Address, d.Name, "Classic", "Classic inquiry", d.Authenticated))
+                            _ = ResolveInBackgroundAsync(d.Address, d.Name, "Classic", "Classic inquiry");
                     }
                     Render();
                 }
@@ -3976,41 +3989,49 @@ namespace GrouvyaDesktop.Views
                 {
                     BluetoothWinRtService.LogDiscovery($"Classic inquiry failed: {ex.Message}");
                 }
-                finally { inquiryRunning = false; }
+                finally
+                {
+                    inquiryRunning = false;
+                    if (RadioOn() && generation != discoveryGeneration) _ = RunInquiryAsync();
+                }
             }
 
             void StartSession()
             {
                 try
                 {
-                    session = new BluetoothWinRtService.WatcherSession();
+                    var active = session = new BluetoothWinRtService.WatcherSession();
                     session.DeviceSeen += dev => Dispatcher.BeginInvoke(() =>
                     {
-                        if (!panelAlive) return;
+                        if (!panelAlive || session != active) return;
                         UpsertDevice(dev);
                         Render();
                     });
                     session.DeviceGone += id => Dispatcher.BeginInvoke(() =>
                     {
-                        if (!panelAlive) return;
-                        if (devices.Remove(id)) Render();
+                        if (!panelAlive || session != active) return;
+                        if (devices.Remove(id, out var removed))
+                        {
+                            resolveAttempted.Remove((removed.Kind, removed.Address));
+                            Render();
+                        }
                     });
                     session.EnumerationDone += () => Dispatcher.BeginInvoke(() =>
                     {
-                        if (!panelAlive) return;
+                        if (!panelAlive || session != active) return;
                         enumerationsDone++;
                         Render();
                     });
                     session.AdvertisementSeen += (addr, name) => Dispatcher.BeginInvoke(() =>
                     {
-                        if (!panelAlive) return;
-                        AddAddressEntry(addr, name, "LE", "LE advertisement");
+                        if (!panelAlive || session != active) return;
+                        if (!AddAddressEntry(addr, name, "LE", "LE advertisement")) return;
                         _ = ResolveInBackgroundAsync(addr, name, "LE", "LE advertisement");
                         Render();
                     });
                     session.AccessIssue += detail => Dispatcher.BeginInvoke(() =>
                     {
-                        if (!panelAlive) return;
+                        if (!panelAlive || session != active) return;
                         accessIssue = detail;
                         Render();
                     });
@@ -4019,22 +4040,55 @@ namespace GrouvyaDesktop.Views
                 catch (Exception)
                 {
                     hint = "Bluetooth discovery could not be started on this PC.";
+                    session?.Dispose();
                     session = null;
                 }
             }
 
-            void Rescan()
+            bool RadioOn() => panelAlive && btRadio?.State == Windows.Devices.Radios.RadioState.On;
+
+            void SyncDiscovery(bool restart = false)
             {
+                bool on = RadioOn();
+                if (!restart && on == (session != null)) return;
+                ++discoveryGeneration;
+                var previous = session;
+                session = null;
+                try { previous?.Dispose(); } catch { }
                 devices.Clear();
-                addrEntries.Clear();
                 resolveAttempted.Clear();
                 enumerationsDone = 0;
                 accessIssue = null;
-                try { session?.Restart(); } catch { }
+                if (!on) return;
+                StartSession();
                 _ = RunInquiryAsync();
-                Render();
             }
 
+            void RadioChanged(Windows.Devices.Radios.Radio sender, object args)
+            {
+                Dispatcher.BeginInvoke(() =>
+                {
+                    if (!panelAlive || sender != btRadio) return;
+                    SyncDiscovery();
+                    Render();
+                });
+            }
+
+            void ObserveRadio(Windows.Devices.Radios.Radio? radio)
+            {
+                if (!panelAlive) return;
+                if (btRadio != null) btRadio.StateChanged -= RadioChanged;
+                btRadio = radio;
+                radioLoaded = true;
+                if (btRadio != null) btRadio.StateChanged += RadioChanged;
+                SyncDiscovery();
+            }
+
+            void Rescan()
+            {
+                SyncDiscovery(restart: true);
+                Render();
+            }
 
             Button MakeSmallButton(string text, Action onClick)
             {
@@ -4195,7 +4249,7 @@ namespace GrouvyaDesktop.Views
                         {
                             string res = await BluetoothWinRtService.SetBluetoothRadioAsync(!on);
                             hint = res == "ok" ? null : res;
-                            btRadio = await BluetoothWinRtService.GetBluetoothRadioAsync();
+                            ObserveRadio(await BluetoothWinRtService.GetBluetoothRadioAsync());
                         }
                         catch (Exception ex)
                         {
@@ -4452,6 +4506,7 @@ namespace GrouvyaDesktop.Views
                 _activeFlyout.Closed += (_, _) =>
                 {
                     panelAlive = false;
+                    if (btRadio != null) btRadio.StateChanged -= RadioChanged;
                     try { session?.Dispose(); } catch { }
                     session = null;
                 };
@@ -4462,13 +4517,7 @@ namespace GrouvyaDesktop.Views
                 _ = Dispatcher.BeginInvoke(() =>
                 {
                     if (!panelAlive) return;
-                    btRadio = radio;
-                    radioLoaded = true;
-                    if (radio != null)
-                    {
-                        StartSession();
-                        _ = RunInquiryAsync();
-                    }
+                    ObserveRadio(radio);
                     Render();
                 });
             });

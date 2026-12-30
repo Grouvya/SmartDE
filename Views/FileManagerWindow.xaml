@@ -6,13 +6,13 @@
         MinWidth="640" MinHeight="320"
         WindowStyle="None"
         AllowsTransparency="True"
-        Background="Transparent"
-        ResizeMode="CanResizeWithGrip"
+        Background="#01000000"
+        ResizeMode="CanResize"
         WindowStartupLocation="CenterScreen"
         ShowInTaskbar="True">
 
     <WindowChrome.WindowChrome>
-        <WindowChrome CaptionHeight="44" ResizeBorderThickness="14" GlassFrameThickness="0" UseAeroCaptionButtons="False"/>
+        <WindowChrome CaptionHeight="0" ResizeBorderThickness="8" GlassFrameThickness="0" UseAeroCaptionButtons="False"/>
     </WindowChrome.WindowChrome>
 
     <Window.Resources>
@@ -242,6 +242,7 @@
         </Style>
     </Window.Resources>
 
+    <Grid>
     <Border x:Name="OuterShell"
             Margin="4"
             CornerRadius="{DynamicResource CardCornerRadius}"
@@ -266,7 +267,9 @@
                     BorderBrush="{DynamicResource BorderBrush}"
                     BorderThickness="0,0,0,1"
                     CornerRadius="14,14,0,0"
-                    MouseLeftButtonDown="TitleBar_MouseLeftButtonDown">
+                    MouseLeftButtonDown="TitleBar_MouseLeftButtonDown"
+                    MouseLeftButtonUp="TitleBar_MouseLeftButtonUp"
+                    MouseMove="TitleBar_MouseMove">
                 <Grid Margin="14,0,10,0">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto"/>
@@ -1378,4 +1381,20 @@
             </Border>
         </Grid>
     </Border>
+    <!-- Keep diagonal resize targets on the rounded, otherwise transparent corners. -->
+    <Grid x:Name="ResizeCorners">
+        <Grid.Resources>
+            <Style TargetType="Border">
+                <Setter Property="Width" Value="15"/>
+                <Setter Property="Height" Value="15"/>
+                <Setter Property="Background" Value="#01000000"/>
+                <Setter Property="WindowChrome.IsHitTestVisibleInChrome" Value="False"/>
+            </Style>
+        </Grid.Resources>
+        <Border HorizontalAlignment="Left" VerticalAlignment="Top" WindowChrome.ResizeGripDirection="TopLeft"/>
+        <Border HorizontalAlignment="Right" VerticalAlignment="Top" WindowChrome.ResizeGripDirection="TopRight"/>
+        <Border HorizontalAlignment="Left" VerticalAlignment="Bottom" WindowChrome.ResizeGripDirection="BottomLeft"/>
+        <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" WindowChrome.ResizeGripDirection="BottomRight"/>
+    </Grid>
+    </Grid>
 </Window>

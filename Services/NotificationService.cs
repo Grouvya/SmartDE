@@ -245,6 +245,29 @@ namespace GrouvyaDesktop.Services
             keybd_event(VK_LWIN, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
         }
 
+        private static IEnumerable<string> ReadRecentToastXml(Stream source)
+        {
+            // Bound memory and keep XML that spans two reads. The longest
+            // supported match is 4,014 characters including the tags.
+            using var reader = new StreamReader(source, Encoding.UTF8, false, 65536, leaveOpen: true);
+            var buffer = new char[65536];
+            var recent = new Queue<string>(25);
+            string carry = "";
+            int read;
+            while ((read = reader.ReadBlock(buffer, 0, buffer.Length)) > 0)
+            {
+                string block = carry + new string(buffer, 0, read);
+                foreach (Match match in Regex.Matches(block, @"<toast\b[\s\S]{10,4000}?</toast>"))
+                {
+                    if (match.Index + match.Length <= carry.Length) continue;
+                    if (recent.Count == 25) recent.Dequeue();
+                    recent.Enqueue(match.Value);
+                }
+                carry = block.Length > 4096 ? block[^4096..] : block;
+            }
+            return recent;
+        }
+
         public static void LoadFromWindowsDatabase()
         {
             try
@@ -255,30 +278,15 @@ namespace GrouvyaDesktop.Services
 
                 if (!File.Exists(dbPath)) return;
 
-                string tmp = Path.Combine(Path.GetTempPath(), $"grouvya_wpn_{Environment.ProcessId}_{Guid.NewGuid():N}.db");
-                byte[] bytes;
-                try
-                {
-                    using (var src = new FileStream(dbPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
-                    using (var dst = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
-                    {
-                        src.CopyTo(dst);
-                    }
-                    bytes = File.ReadAllBytes(tmp);
-                }
-                finally
-                {
-                    try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
-                }
-
-                string rawText = Encoding.UTF8.GetString(bytes);
-                var matches = Regex.Matches(rawText, @"<toast\b[\s\S]{10,4000}?</toast>");
+                IEnumerable<string> matches;
+                using (var src = new FileStream(dbPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                    matches = ReadRecentToastXml(src);
                 int added = 0;
-                foreach (Match m in matches.Cast<Match>().Reverse().Take(25))
+                foreach (string xml in matches)
                 {
                     try
                     {
-                        var doc = XDocument.Parse(m.Value);
+                        var doc = XDocument.Parse(xml);
                         var texts = doc.Descendants("text")
                             .Select(x => x.Value.Trim())
                             .Where(s => !string.IsNullOrWhiteSpace(s))

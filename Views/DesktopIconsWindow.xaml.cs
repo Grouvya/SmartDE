@@ -70,7 +70,7 @@ namespace GrouvyaDesktop.Views
                     e.Handled = true;
                 }
             };
-            Action themeHandler = () => Dispatcher.BeginInvoke(() =>
+            Action themeHandler = ThemeEngine.QueueRefresh(this, () =>
             {
                 RefreshIcons();
                 ApplyWallpaperThemeTint();
@@ -2291,7 +2291,7 @@ namespace GrouvyaDesktop.Views
                 while (Directory.Exists(dest) || File.Exists(dest))
                     dest = Path.Combine(desktopDir, $"{baseName} ({idx++}){ext}");
                 if (isFolder) Directory.CreateDirectory(dest);
-                else File.WriteAllText(dest, content ?? "");
+                else FileClipboard.SaveText(desktopDir, Path.GetFileName(dest), content ?? "");
                 RefreshIcons();
             }
             catch (Exception ex) { NotificationService.AddToast("Desktop", "Create Failed", ex.Message); }
@@ -2301,16 +2301,8 @@ namespace GrouvyaDesktop.Views
         {
             try
             {
-                if (Clipboard.ContainsFileDropList())
+                if (FileClipboard.TryRead(out var files, out var isMove))
                 {
-                    var files = Clipboard.GetFileDropList().Cast<string>().Where(s => !string.IsNullOrWhiteSpace(s)).ToList();
-                    bool isMove = false;
-                    if (Clipboard.GetDataObject()?.GetData("Preferred DropEffect") is MemoryStream ms && ms.Length >= 4)
-                    {
-                        byte[] buf = new byte[4];
-                        ms.Position = 0;
-                        if (ms.Read(buf, 0, 4) == 4 && (BitConverter.ToInt32(buf, 0) & 2) != 0) isMove = true;
-                    }
                     _ = System.Threading.Tasks.Task.Run(() =>
                     {
                         try
@@ -2318,7 +2310,7 @@ namespace GrouvyaDesktop.Views
                             string destRootFull = Path.GetFullPath(desktopDir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
                             foreach (string src in files)
                             {
-                                string srcFull = Path.GetFullPath(src.TrimEnd('\\'));
+                                string srcFull = Path.GetFullPath(src.TrimEnd('\\', '/'));
                                 string name = Path.GetFileName(srcFull);
                                 if (string.IsNullOrWhiteSpace(name)) continue;
                                 string normalizedSource = srcFull.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
@@ -2358,11 +2350,9 @@ namespace GrouvyaDesktop.Views
                     var img = Clipboard.GetImage();
                     if (img != null)
                     {
-                        string dest = GetUniqueDesktopDestinationPath(desktopDir, $"Pasted_{DateTime.Now:yyyyMMdd_HHmmss}.png");
                         var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
                         enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(img));
-                        using var fs = File.Create(dest);
-                        enc.Save(fs);
+                        FileClipboard.SaveNew(desktopDir, $"Pasted_{DateTime.Now:yyyyMMdd_HHmmss}.png", enc.Save);
                         RefreshIcons();
                     }
                 }
@@ -2371,7 +2361,7 @@ namespace GrouvyaDesktop.Views
                     string txt = Clipboard.GetText();
                     if (!string.IsNullOrWhiteSpace(txt))
                     {
-                        CreateDesktopUrlOrNote(txt.Trim());
+                        CreateDesktopUrlOrNote(txt);
                         RefreshIcons();
                     }
                 }
@@ -2556,36 +2546,41 @@ namespace GrouvyaDesktop.Views
                      (e.Data.GetData(DataFormats.UnicodeText) ?? e.Data.GetData(DataFormats.Text)) is string rawText &&
                      !string.IsNullOrWhiteSpace(rawText))
             {
-                CreateDesktopUrlOrNote(rawText.Trim());
-                RefreshIcons();
+                e.Handled = true;
+                e.Effects = DragDropEffects.None;
+                if (e.AllowedEffects.HasFlag(DragDropEffects.Copy) && CreateDesktopUrlOrNote(rawText))
+                {
+                    e.Effects = DragDropEffects.Copy;
+                    RefreshIcons();
+                }
             }
         }
 
-        private static void CreateDesktopUrlOrNote(string text)
+        private static bool CreateDesktopUrlOrNote(string text)
         {
             try
             {
                 string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-                if (Uri.TryCreate(text, UriKind.Absolute, out var uri) &&
+                string trimmed = text.Trim();
+                if (!trimmed.Contains('\n') && !trimmed.Contains('\r') &&
+                    Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) &&
                     (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
                 {
                     string safeHost = string.Join("_", uri.Host.Split(Path.GetInvalidFileNameChars()));
-                    string path = Path.Combine(desktop, $"{safeHost}_{DateTime.Now:HHmmss}.url");
-                    File.WriteAllText(path, $"[InternetShortcut]\r\nURL={uri}\r\n");
+                    FileClipboard.SaveText(desktop, $"{safeHost}_{DateTime.Now:HHmmss}.url",
+                        $"[InternetShortcut]\r\nURL={uri.AbsoluteUri}\r\n");
                 }
                 else
                 {
-                    string path = Path.Combine(desktop, $"Note_{DateTime.Now:yyyyMMdd_HHmmss}.txt");
-                    File.WriteAllText(path, text);
+                    FileClipboard.SaveText(desktop, $"Note_{DateTime.Now:yyyyMMdd_HHmmss}.txt", text);
                 }
+                return true;
             }
             catch (Exception ex)
             {
-                // 19.9.2: the last silent failure on a drop path — a
-                // text drop that couldn't write its .url/.txt file
-                // vanished without a trace. Logged now (19.9.1 AppLog
-                // pattern); the drop itself stays best-effort.
                 AppLog.Write($"Desktop: text drop could not create a file ({ex.GetType().Name}: {ex.Message}).");
+                NotificationService.AddToast("Desktop", "Could not save text", ex.Message);
+                return false;
             }
         }
 

@@ -14,12 +14,20 @@ namespace GrouvyaDesktop.Services
         private const int CurrentConfigSchemaVersion = 4;
         private const int MaximumImportBytes = 8 * 1024 * 1024;
         private const int MaximumConfigFileBytes = 16 * 1024 * 1024;
-        private static readonly string ConfigDir = Path.Combine(
+        private static string ConfigDir = Path.Combine(
             UserDataPaths.RoamingAppData,
             "GrouvyaDesktop");
 
-        private static readonly string ConfigPath = Path.Combine(ConfigDir, "config.json");
-        private static readonly string FileManagerStatePath = Path.Combine(ConfigDir, "filemanager_state.json");
+        private static string ConfigPath => Path.Combine(ConfigDir, "config.json");
+        internal static string SettingsDirectory => ConfigDir;
+        internal static bool IsTemporaryTest { get; private set; }
+        private static string FileManagerStatePath => Path.Combine(ConfigDir, "filemanager_state.json");
+
+        internal static void UseTemporaryTestSettings()
+        {
+            ConfigDir = Directory.CreateTempSubdirectory("SmartDE-test-").FullName;
+            IsTemporaryTest = true;
+        }
         private static DateTime _lastFmStateWriteUtc = DateTime.MinValue;
         public static string LastKnownGoodBackupPath => ConfigPath + ".bak";
 

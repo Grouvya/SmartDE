@@ -27,7 +27,8 @@ namespace GrouvyaDesktop.Services
         public static BitmapSource? GenerateQr(string text, int pixelSize = 180)
         {
             if (string.IsNullOrEmpty(text)) return null;
-            byte[] utf8 = TruncateUtf8Safely(text, 106);
+            if (Encoding.UTF8.GetByteCount(text) > 106) return null;
+            byte[] utf8 = Encoding.UTF8.GetBytes(text);
 
             int specIdx = -1;
             for (int i = 0; i < 5; i++) // v1..v5 are all 1-block in EC-L
@@ -38,11 +39,10 @@ namespace GrouvyaDesktop.Services
                     break;
                 }
             }
-            if (specIdx < 0) specIdx = 4;
+            if (specIdx < 0) return null;
 
             var spec = Specs[specIdx];
-            int maxData = Math.Min(utf8.Length, spec.DataBytes - 2);
-            byte[] payload = utf8[..maxData];
+            byte[] payload = utf8;
 
             // Build bit stream: Mode 0100 (Byte), 8-bit length, data, terminator, pad
             var bits = new List<int>();
@@ -172,15 +172,7 @@ namespace GrouvyaDesktop.Services
             return wb;
         }
 
-        private static byte[] TruncateUtf8Safely(string text, int maxBytes)
-        {
-            byte[] utf8 = Encoding.UTF8.GetBytes(text);
-            if (utf8.Length <= maxBytes) return utf8;
-            int len = maxBytes;
-            // Walk back past UTF-8 continuation bytes (10xxxxxx) and any incomplete lead byte
-            while (len > 0 && (utf8[len] & 0xC0) == 0x80) len--;
-            return utf8[..len];
-        }
+        public const string LengthHint = "Shorten the text to 106 UTF-8 bytes or fewer.";
 
         private static void AddBits(List<int> bits, int value, int count)
         {

@@ -1,3 +1,113 @@
+## What's new in 19.9.240
+
+- Terminal screen resizing preserves both buffers and saved cursors. Split screen switches are recognized and large scroll counts are bounded.
+- Search prefers exact script names, supports negative temperatures and rejects invalid ports. QR codes no longer silently truncate text. File shares use shorter links.
+- Dock refreshes avoid overlapping audio and Recycle Bin requests. Settings reads diagnostic history in the background.
+- Tray menu detection considers Steam helpers in the same installation and session. App logging uses one shared writer.
+- Expanded stress tests cover temporary terminal sessions, screen resizing, all Settings pages, simulated tray labels, search and QR limits.
+
+## What's new in 19.9.239
+
+- Tray clicks wait briefly for the Windows overflow icon to settle and check the target again before clicking.
+- Window styling scans run in the background and discard stale results after a reset.
+- Files avoids duplicate sidebar work at startup and on folder expansion. Late WSL results no longer duplicate sidebar entries after refresh.
+- Settings reuses the watchdog state when building its health summary.
+
+## What's new in 19.9.238
+
+- Bluetooth discovery follows the radio state and retries briefly while the driver starts.
+- Window styling and layout rules skip unnecessary icon loading.
+
+## What's new in 19.9.237
+
+- Native tray menu detection ignores shadows, tooltips and windows that were already visible before the click.
+- Menu polling reuses the related process list and reports successful keyboard fallback in the log.
+
+## What's new in 19.9.236
+
+- Notification history reads in chunks without writing a temporary database. Stress tests use unique scratch directories.
+- Log Viewer streams filtered lines, cancels outdated reads and confirms clearing the entire log. Launch errors follow the same user profile as the viewer.
+
+## What's new in 19.9.235
+
+- Tray clicks wait for hidden icons to appear, recheck app identity and cancel physical clicks when the target moves or becomes covered.
+- Settings and Resources initialize when the desktop is idle. Terminal and other utilities load on first use. Settings scans the tray in the background only when the tray page is visible.
+- Start and Dock can retry a failed launch through a matching original shortcut. The target and arguments must still match.
+- Bluetooth rescans discard late results and allow devices that return to be resolved again.
+
+## What's new in 19.9.234
+
+- Launch failures identify the method and target without logging command arguments. Added native shortcut retries and a registered Windows app lookup for missing Store entries.
+- Left and right tray clicks can open the hidden icons panel. Added AMD Software matching.
+- WSL startup and connector packages no longer force desktop defaults. Changing defaults requires confirming a selected distribution.
+- Repeated theme updates are combined. Bluetooth discovery skips repeated sightings of resolved devices and reports normal watcher shutdown correctly.
+
+## What's new in 19.9.233
+
+- Temporary file cleanup asks for confirmation in Resources and checks only standard user and Windows Temp folders. It skips recent files and linked folders and removes directories only when empty.
+- Older storage scans can no longer overwrite newer results. Files checks whether Windows actually emptied the Recycle Bin.
+
+## What's new in 19.9.232
+
+- Command Palette confirms restart and permanent temp cleanup, prioritizes exact matches and ignores double-clicks on empty space.
+- Destructive dialogs default to No or Cancel. Escape consistently cancels three-choice dialogs.
+- Workspace Overview scans in the background and releases previous window previews on refresh and close.
+
+## What's new in 19.9.231
+
+- Settings no longer removes legacy Windows startup entries during status checks. Startup migration waits for a running watchdog.
+- Watchdog operations run off the UI thread and conflicting service changes are blocked while they run.
+- Window Switcher loads windows in the background and retains search input. Command Palette skips unused icon lookups.
+- WSL connector status ignores stale responses after changing distributions.
+
+## What's new in 19.9.230
+
+- Dock scans skip Smart DE windows before requesting titles, stop retrying timed-out icon requests and honor forced refreshes.
+- Slow dock logs distinguish worker queue delays, enumeration and UI dispatch.
+- Smoke and stress tests use temporary settings and skip WSL setup, WSL startup commands, global hotkeys and desktop replacement.
+
+## What's new in 19.9.229
+
+- Files keeps the original beside the destination during Replace and attempts to restore it on transfer failure. Partial transfers are preserved under a separate name.
+- Failed transfers show completed, failed and skipped counts. Files reports the backup path if recycling fails.
+
+## What's new in 19.9.228
+
+- Rapid desktop note and web shortcut creation keeps both files. Desktop and Files reserve new paste names before writing images or text.
+- Desktop text drops report copy only after saving. Notes retain indentation and line breaks, including lists beginning with a URL.
+- Files reports a name collision when creating a new file instead of selecting an existing file.
+
+## What's new in 19.9.227
+
+- Desktop mode restores the Windows taskbar after repeated unconfirmed watchdog checks, failed activation, or exit without a running watchdog.
+- Turning desktop mode off cancels pending activation. Settings allows the elevated installer time to register the service before reporting a failure.
+
+## What's new in 19.9.226
+
+- Files and desktop paste now move items only for an explicit Cut on the current clipboard. Paste stops if the clipboard changes during the read.
+- File transfers skip drive roots and handle folder paths ending in either slash.
+
+## What's new in 19.9.225
+
+- Files refuses to replace a folder containing the transfer source and avoids overwriting occupied destinations during Undo.
+- The shredder skips linked and read-only files, uses the same file handle for overwriting and deletion, and reports partial failures.
+- Splitting rejects empty files and stops on an unexpected end of input.
+
+## What's new in 19.9.224
+
+- Smart DE Files only cleans up ZIP files it created if compression fails.
+- Added resize targets at all four corners and separated title-bar dragging from tabs, buttons and scrolling. A click alone no longer restores a maximized window.
+- Fixed window positioning on monitors above the primary display.
+
+## What's new in 19.9.223
+
+- Added Repair desktop shortcuts to Tray & Shell for the selected WSL distribution. Matching legacy desktop links get updated arguments and individual backup files.
+
+## What's new in 19.9.222
+
+- Quote WSL shortcut arguments and base automatic sudo prompts on the executable. Correct GUI launches with environment overrides.
+- Reject Windows device names and ambiguous ZIP paths. Publish each extracted file only after its full declared length has been read.
+
 ## What's new in 19.9.221
 
 - Watchdog recovery uses process exit codes and checks the executable path before adopting a running instance. Removed shared restart configuration and exit marker files.

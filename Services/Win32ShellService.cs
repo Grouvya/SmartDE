@@ -581,8 +581,10 @@ namespace GrouvyaDesktop.Services
             {
                 if (!IsWindowVisible(hwnd)) return true;
 
-                int len = GetWindowTextLength(hwnd);
-                if (len == 0) return true;
+                // Same-process caption queries synchronously message the owning
+                // thread. Never wait on our own UI for windows we exclude.
+                if (GetWindowThreadProcessId(hwnd, out uint pid) == 0 || pid == currentPid)
+                    return true;
 
                 int exStyle = GetWindowLong(hwnd, GWL_EXSTYLE);
                 if ((exStyle & WS_EX_TOOLWINDOW) != 0 && (exStyle & WS_EX_APPWINDOW) == 0)
@@ -600,9 +602,8 @@ namespace GrouvyaDesktop.Services
                 if (IgnoredClasses.Contains(clsName))
                     return true;
 
-                GetWindowThreadProcessId(hwnd, out uint pid);
-                if (pid == currentPid) return true;
-
+                int len = Math.Min(GetWindowTextLength(hwnd), 32767);
+                if (len <= 0) return true;
                 var sb = new StringBuilder(len + 1);
                 GetWindowText(hwnd, sb, sb.Capacity);
                 string title = sb.ToString().Trim();
@@ -1367,6 +1368,9 @@ namespace GrouvyaDesktop.Services
                 return;
             }
             target = target.Trim();
+            if (target.Length > 2 && target[0] == '"' && target[^1] == '"' &&
+                !target[1..^1].Contains('"'))
+                target = target[1..^1];
 
             // ShellExecuteEx searches the current working directory before
             // System32 for an unqualified executable name. Never let an
@@ -1440,6 +1444,7 @@ namespace GrouvyaDesktop.Services
             //     "Class not registered" dialog.
             // Admin launches keep the native path (ShellExecuteEx "runas"
             // on the .lnk itself handles its arguments).
+            string? nativeShortcut = null;
             if (!asAdmin && target.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
             {
                 try
@@ -1448,7 +1453,11 @@ namespace GrouvyaDesktop.Services
                     if (!string.IsNullOrWhiteSpace(resolved) &&
                         !resolved.Equals(target, StringComparison.OrdinalIgnoreCase))
                     {
-                        if (string.IsNullOrEmpty(arguments)) arguments = lnkArgs;
+                        if (string.IsNullOrEmpty(arguments))
+                        {
+                            nativeShortcut = target;
+                            arguments = lnkArgs;
+                        }
                         target = resolved;
                     }
                 }
@@ -1511,15 +1520,35 @@ namespace GrouvyaDesktop.Services
                 {
                     try
                     {
-                        var storeApps = await StoreAppService.GetStoreAppsAsync().ConfigureAwait(false);
+                        var storeApps = StoreAppService.GetStoreApps();
                         if (StoreAppService.TryFindAumidForWindowsAppsPath(windowsAppsTarget, storeApps, out string aumid))
                         {
                             QueuePackagedAppActivation(aumid, windowsAppsArguments, windowsAppsDisplayName, windowsAppsTarget);
                             return;
                         }
 
-                        if (!AttemptLaunch(windowsAppsTarget, windowsAppsArguments, asAdmin: false))
-                            ShowLaunchFailureToast(windowsAppsDisplayName ?? Path.GetFileNameWithoutExtension(windowsAppsTarget), windowsAppsTarget);
+                        string? registered = null;
+                        try
+                        {
+                            registered = await StoreAppService.FindRegisteredLauncherAsync(windowsAppsTarget)
+                                .WaitAsync(TimeSpan.FromSeconds(4)).ConfigureAwait(false);
+                        }
+                        catch (TimeoutException) { AppLog.Write("Store launcher lookup timed out."); }
+                        if (registered != null)
+                        {
+                            QueuePackagedAppActivation(registered, windowsAppsArguments, windowsAppsDisplayName, windowsAppsTarget);
+                            return;
+                        }
+                        var pending = StoreAppService.GetStoreAppsAsync();
+                        if (await System.Threading.Tasks.Task.WhenAny(pending, System.Threading.Tasks.Task.Delay(2000)) == pending &&
+                            pending.IsCompletedSuccessfully &&
+                            StoreAppService.TryFindAumidForWindowsAppsPath(windowsAppsTarget, pending.Result, out aumid))
+                        {
+                            QueuePackagedAppActivation(aumid, windowsAppsArguments, windowsAppsDisplayName, windowsAppsTarget);
+                            return;
+                        }
+                        if (!AttemptLaunch(windowsAppsTarget, windowsAppsArguments, false, nativeShortcut, out int windowsAppsError))
+                            ShowLaunchFailureToast(windowsAppsDisplayName ?? Path.GetFileNameWithoutExtension(windowsAppsTarget), windowsAppsTarget, windowsAppsError);
                     }
                     catch (Exception ex)
                     {
@@ -1530,7 +1559,7 @@ namespace GrouvyaDesktop.Services
                 return;
             }
 
-            if (AttemptLaunch(target, arguments, asAdmin)) return;
+            if (AttemptLaunch(target, arguments, asAdmin, nativeShortcut, out int launchError)) return;
 
             // Shell-replacement mode: ms-settings: URIs (Windows Settings
             // deep links) activate through the Windows experience hosts /
@@ -1547,7 +1576,7 @@ namespace GrouvyaDesktop.Services
                     LogLaunchFailure(target, arguments, new InvalidOperationException(
                         "Launch failed in shell mode — ensuring Windows experience hosts are running, then retrying once."));
                     ShellCompatService.EnsureExperienceHostsRunning();
-                    if (AttemptLaunch(target, arguments, asAdmin)) return;
+                    if (AttemptLaunch(target, arguments, asAdmin, nativeShortcut, out launchError)) return;
                 }
                 catch (Exception ex)
                 {
@@ -1561,8 +1590,8 @@ namespace GrouvyaDesktop.Services
 
             // A user-facing launch failed for good: Smart DE's own toast
             // replaces the raw Windows error dialog users used to get.
-            if (displayName != null || IsPackagedOrSettingsTarget(target))
-                ShowLaunchFailureToast(displayName, target);
+            if (launchError == 193 || displayName != null || IsPackagedOrSettingsTarget(target))
+                ShowLaunchFailureToast(displayName, target, launchError);
         }
 
         private static string ResolveTrustedWindowsCommandForElevation(string target)
@@ -1700,12 +1729,38 @@ namespace GrouvyaDesktop.Services
         /// UI), plus the Explorer fallback for non-AppsFolder shell:
         /// targets. Returns true when the target was started (by either
         /// path); every failure is logged with its error code.</summary>
-        private static bool AttemptLaunch(string target, string arguments, bool asAdmin)
+        private static bool AttemptLaunch(string target, string arguments, bool asAdmin, string? nativeShortcut, out int errorCode)
         {
-            if (TryShellExecuteEx(target, arguments, asAdmin, out int errorCode)) return true;
+            if (TryShellExecuteEx(target, arguments, asAdmin, out errorCode)) return true;
 
-            LogLaunchFailure(target, arguments, new System.ComponentModel.Win32Exception(errorCode,
-                $"ShellExecuteEx failed with error {errorCode}."));
+            LogLaunchFailure(target, arguments, new System.ComponentModel.Win32Exception(errorCode),
+                asAdmin ? "ShellExecuteEx/runas" : "ShellExecuteEx/open");
+
+            // Let Windows interpret the original shell link with its own arguments
+            // and working directory if the extracted target cannot be executed.
+            if (!asAdmin && errorCode is 193 or 2 or 3)
+            {
+                if (nativeShortcut == null && Path.IsPathFullyQualified(target))
+                {
+                    // Start and Dock usually pass an already resolved path. Only
+                    // retry a unique link whose current target and arguments agree.
+                    var links = AppDiscoveryService.TryGetCachedApps()?
+                        .Where(a => a.SourceShortcut != null && a.Arguments == arguments &&
+                            string.Equals(a.TargetPath, target, StringComparison.OrdinalIgnoreCase))
+                        .Select(a => a.SourceShortcut!).Take(2).ToArray();
+                    if (links is { Length: 1 } && !links[0].Equals(target, StringComparison.OrdinalIgnoreCase))
+                    {
+                        var link = IconHelper.ResolveShortcut(links[0]);
+                        if (link.Arguments == arguments && string.Equals(link.TargetPath, target, StringComparison.OrdinalIgnoreCase))
+                            nativeShortcut = links[0];
+                    }
+                }
+                if (nativeShortcut != null)
+                {
+                    if (TryShellExecuteEx(nativeShortcut, "", false, out int linkError)) return true;
+                    LogLaunchFailure(nativeShortcut, "", new System.ComponentModel.Win32Exception(linkError), "native shortcut");
+                }
+            }
 
             if (!asAdmin && target.StartsWith("shell:", StringComparison.OrdinalIgnoreCase))
             {
@@ -1756,8 +1811,8 @@ namespace GrouvyaDesktop.Services
                     nShow = SW_SHOWNORMAL
                 };
                 bool ok = ShellExecuteEx(ref sei);
-                if (sei.hProcess != IntPtr.Zero) CloseHandle(sei.hProcess);
                 if (!ok) errorCode = Marshal.GetLastWin32Error();
+                if (sei.hProcess != IntPtr.Zero) CloseHandle(sei.hProcess);
                 return ok;
             }
             catch (Exception ex)
@@ -1770,7 +1825,7 @@ namespace GrouvyaDesktop.Services
         /// <summary>Smart DE's own failure toast (the notification-centre
         /// toast every other feature uses) — shown instead of the raw
         /// Windows error dialog a failed launch used to produce.</summary>
-        private static void ShowLaunchFailureToast(string? displayName, string target)
+        private static void ShowLaunchFailureToast(string? displayName, string target, int errorCode = 0)
         {
             string name = !string.IsNullOrWhiteSpace(displayName)
                 ? displayName
@@ -1780,7 +1835,9 @@ namespace GrouvyaDesktop.Services
                 try
                 {
                     NotificationService.AddToast("Smart DE", $"Couldn't open {name}",
-                        "The app could not be started. The failure was written to the log.");
+                        errorCode == 193
+                            ? "Windows rejected the application format (193). Check the shortcut or reinstall a compatible version."
+                            : "The app could not be started. The failure was written to the log.");
                 }
                 catch { }
             };
@@ -1839,20 +1896,20 @@ namespace GrouvyaDesktop.Services
             return target;
         }
 
-        private static void LogLaunchFailure(string target, string arguments, Exception ex)
+        private static void LogLaunchFailure(string target, string arguments, Exception ex, string method = "activation")
         {
             try
             {
-                string detail = ex.Message;
+                string label = Uri.TryCreate(target, UriKind.Absolute, out var uri) && !uri.IsFile
+                    ? (IsPackagedTarget(target) ? DeriveLaunchDisplayName(target) : uri.Scheme + ":")
+                    : Path.GetFileName(target);
+                label = label.Replace('\r', ' ').Replace('\n', ' ');
+                string detail = $"{method} [{label}] {ex.Message}";
                 if (ex is COMException comEx)
                     detail += $" (HRESULT 0x{comEx.HResult:X8})";
                 else if (ex is System.ComponentModel.Win32Exception winEx)
                     detail += $" (error {winEx.NativeErrorCode})";
-                string dir = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GrouvyaDesktop");
-                Directory.CreateDirectory(dir);
-                File.AppendAllText(Path.Combine(dir, "app.log"),
-                    $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] Launch failed: {detail}{Environment.NewLine}");
+                AppLog.Write($"Launch failed: {detail}");
             }
             catch { }
         }

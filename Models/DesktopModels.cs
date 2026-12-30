@@ -282,6 +282,7 @@ namespace GrouvyaDesktop.Models
 
     public class AppEntry
     {
+        internal string? SourceShortcut { get; set; }
         public string Name { get; set; } = "";
         public string TargetPath { get; set; } = "";
         public string Arguments { get; set; } = "";

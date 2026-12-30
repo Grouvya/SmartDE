@@ -180,8 +180,8 @@ namespace GrouvyaDesktop.Views
                         ? (danger ? ThemeEngine.DangerBrush : ThemeEngine.AccentBrush)
                         : ThemeEngine.BorderBrush,
                     BorderThickness = new Thickness(1),
-                    IsDefault = isPrimary,
-                    IsCancel = res is MessageBoxResult.Cancel or MessageBoxResult.No && buttons != MessageBoxButton.OK
+                    IsDefault = danger ? res == GetDismissResult(buttons) : isPrimary,
+                    IsCancel = buttons != MessageBoxButton.OK && res == GetDismissResult(buttons)
                 };
                 btn.Click += (_, _) =>
                 {
@@ -271,7 +271,9 @@ namespace GrouvyaDesktop.Views
             bool isDanger = false)
         {
             if (Application.Current == null || Application.Current.Dispatcher == null)
-                return MessageBox.Show(message, title, buttons, icon);
+                return MessageBox.Show(message, title, buttons, icon,
+                    isDanger || icon == MessageBoxImage.Error || IsDestructiveCopy(title, message)
+                        ? GetDismissResult(buttons) : MessageBoxResult.None);
 
             MessageBoxResult Run()
             {

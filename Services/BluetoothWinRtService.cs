@@ -785,7 +785,19 @@ namespace GrouvyaDesktop.Services
                 }
             }
 
-            private void StartAdvWatcherLocked()
+            private int _watchGeneration;
+
+            private async Task RetryAdvertisementAsync(int generation, int attempt)
+            {
+                await Task.Delay(350 * attempt).ConfigureAwait(false);
+                lock (_sync)
+                {
+                    if (!_disposed && generation == _watchGeneration && _advWatcher == null)
+                        StartAdvWatcherLocked(attempt);
+                }
+            }
+
+            private void StartAdvWatcherLocked(int attempt = 0)
             {
                 try
                 {
@@ -803,7 +815,9 @@ namespace GrouvyaDesktop.Services
                     };
                     TypedEventHandler<BluetoothLEAdvertisementWatcher, BluetoothLEAdvertisementWatcherStoppedEventArgs> onStopped = (s, args) =>
                     {
-                        LogBt($"LE advertisement watcher stopped: error {args?.Error}.");
+                        LogBt(args?.Error == BluetoothError.Success
+                            ? "LE advertisement watcher stopped normally."
+                            : $"LE advertisement watcher stopped: error {args?.Error}.");
                         if (!_disposed && args?.Error is BluetoothError.DisabledByPolicy or BluetoothError.DisabledByUser)
                             AccessIssue?.Invoke($"The LE advertisement watcher was stopped ({args.Error}).");
                     };
@@ -824,6 +838,13 @@ namespace GrouvyaDesktop.Services
                 }
                 catch (Exception ex)
                 {
+                    StopAdvertisementLocked();
+                    // The radio can report On before its driver is ready.
+                    if (!_disposed && ex.HResult == unchecked((int)0x800710DF) && attempt < 3)
+                    {
+                        _ = RetryAdvertisementAsync(_watchGeneration, attempt + 1);
+                        return;
+                    }
                     LogBt($"AdvWatcher start failed: {ex.Message} (HRESULT 0x{ex.HResult:X8}).");
                     if (ex.HResult == E_ACCESSDENIED)
                         AccessIssue?.Invoke("Windows denied the LE advertisement watcher (access denied, 0x80070005).");
@@ -867,6 +888,12 @@ namespace GrouvyaDesktop.Services
                 }
                 _watchers.Clear();
 
+                ++_watchGeneration;
+                StopAdvertisementLocked();
+            }
+
+            private void StopAdvertisementLocked()
+            {
                 _detachAdv?.Invoke();
                 _detachAdv = null;
                 try { _advWatcher?.Stop(); } catch { }

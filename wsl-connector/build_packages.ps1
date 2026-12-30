@@ -1,6 +1,7 @@
+$buildId = [guid]::NewGuid().ToString("N")
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
-$ver = "19.9.221"
+$ver = "19.9.234"
 $assetsDir = Join-Path $root "Assets\WslConnector"
 $distDir = Join-Path $root "dist"
 New-Item -ItemType Directory -Force -Path $assetsDir | Out-Null
@@ -18,30 +19,30 @@ $wslDist = To-WslPath $distDir
 # 1. Build .deb package using Ubuntu WSL
 $debScript = @"
 set -e
-rm -rf /tmp/smartde-deb
-mkdir -p /tmp/smartde-deb/DEBIAN
-mkdir -p /tmp/smartde-deb/usr/bin
-mkdir -p /tmp/smartde-deb/etc/profile.d
-mkdir -p /tmp/smartde-deb/usr/share/xsessions
-mkdir -p /tmp/smartde-deb/usr/share/wayland-sessions
 
-tr -d '\r' < '$wslRoot/bin/smartde-wsl-connector' > /tmp/smartde-deb/usr/bin/smartde-wsl-connector
-chmod 0755 /tmp/smartde-deb/usr/bin/smartde-wsl-connector
+mkdir -p /tmp/smartde-deb-$buildId/DEBIAN
+mkdir -p /tmp/smartde-deb-$buildId/usr/bin
+mkdir -p /tmp/smartde-deb-$buildId/etc/profile.d
+mkdir -p /tmp/smartde-deb-$buildId/usr/share/xsessions
+mkdir -p /tmp/smartde-deb-$buildId/usr/share/wayland-sessions
 
-cat << 'EOF' > /tmp/smartde-deb/usr/bin/smartde-wsl-open
+tr -d '\r' < '$wslRoot/bin/smartde-wsl-connector' > /tmp/smartde-deb-$buildId/usr/bin/smartde-wsl-connector
+chmod 0755 /tmp/smartde-deb-$buildId/usr/bin/smartde-wsl-connector
+
+cat << 'EOF' > /tmp/smartde-deb-$buildId/usr/bin/smartde-wsl-open
 #!/bin/sh
 exec /usr/bin/smartde-wsl-connector open "`$1"
 EOF
-chmod 0755 /tmp/smartde-deb/usr/bin/smartde-wsl-open
+chmod 0755 /tmp/smartde-deb-$buildId/usr/bin/smartde-wsl-open
 
-tr -d '\r' < '$wslRoot/profile.d/smartde-wsl.sh' > /tmp/smartde-deb/etc/profile.d/smartde-wsl.sh
-chmod 0644 /tmp/smartde-deb/etc/profile.d/smartde-wsl.sh
+tr -d '\r' < '$wslRoot/profile.d/smartde-wsl.sh' > /tmp/smartde-deb-$buildId/etc/profile.d/smartde-wsl.sh
+chmod 0644 /tmp/smartde-deb-$buildId/etc/profile.d/smartde-wsl.sh
 
-tr -d '\r' < '$wslRoot/xdg/smartde.desktop' > /tmp/smartde-deb/usr/share/xsessions/smartde.desktop
-cp /tmp/smartde-deb/usr/share/xsessions/smartde.desktop /tmp/smartde-deb/usr/share/wayland-sessions/smartde.desktop
-chmod 0644 /tmp/smartde-deb/usr/share/xsessions/smartde.desktop /tmp/smartde-deb/usr/share/wayland-sessions/smartde.desktop
+tr -d '\r' < '$wslRoot/xdg/smartde.desktop' > /tmp/smartde-deb-$buildId/usr/share/xsessions/smartde.desktop
+cp /tmp/smartde-deb-$buildId/usr/share/xsessions/smartde.desktop /tmp/smartde-deb-$buildId/usr/share/wayland-sessions/smartde.desktop
+chmod 0644 /tmp/smartde-deb-$buildId/usr/share/xsessions/smartde.desktop /tmp/smartde-deb-$buildId/usr/share/wayland-sessions/smartde.desktop
 
-cat << 'EOF' > /tmp/smartde-deb/DEBIAN/control
+cat << 'EOF' > /tmp/smartde-deb-$buildId/DEBIAN/control
 Package: smartde-wsl-connector
 Version: $ver
 Section: x11
@@ -53,16 +54,7 @@ Description: Smart DE WSL Desktop Environment Connector
  Integrates WSL Linux GUI apps and desktop environment settings with Smart DE on Windows.
 EOF
 
-cat << 'EOF' > /tmp/smartde-deb/DEBIAN/postinst
-#!/bin/sh
-set -e
-if [ -x /usr/bin/smartde-wsl-connector ]; then
-  /usr/bin/smartde-wsl-connector force-default || true
-fi
-EOF
-chmod 0755 /tmp/smartde-deb/DEBIAN/postinst
-
-dpkg-deb --build /tmp/smartde-deb '$wslDist/smartde-wsl-connector_${ver}_all.deb'
+dpkg-deb --root-owner-group --build /tmp/smartde-deb-$buildId '$wslDist/smartde-wsl-connector_${ver}_all.deb'
 "@
 
 $debSh = Join-Path $env:TEMP "build_smartde_deb.sh"
@@ -73,14 +65,14 @@ if ($LASTEXITCODE -ne 0) { throw "Failed to build .deb package" }
 # 2. Build .rpm package using fedoraremix WSL
 $rpmScript = @"
 set -e
-rm -rf /tmp/smartde-rpmbuild
-mkdir -p /tmp/smartde-rpmbuild/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
 
-tr -d '\r' < '$wslRoot/bin/smartde-wsl-connector' > /tmp/smartde-rpmbuild/SOURCES/smartde-wsl-connector
-tr -d '\r' < '$wslRoot/profile.d/smartde-wsl.sh' > /tmp/smartde-rpmbuild/SOURCES/smartde-wsl.sh
-tr -d '\r' < '$wslRoot/xdg/smartde.desktop' > /tmp/smartde-rpmbuild/SOURCES/smartde.desktop
+mkdir -p /tmp/smartde-rpmbuild-$buildId/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
 
-cat << 'EOF' > /tmp/smartde-rpmbuild/SPECS/smartde-wsl-connector.spec
+tr -d '\r' < '$wslRoot/bin/smartde-wsl-connector' > /tmp/smartde-rpmbuild-$buildId/SOURCES/smartde-wsl-connector
+tr -d '\r' < '$wslRoot/profile.d/smartde-wsl.sh' > /tmp/smartde-rpmbuild-$buildId/SOURCES/smartde-wsl.sh
+tr -d '\r' < '$wslRoot/xdg/smartde.desktop' > /tmp/smartde-rpmbuild-$buildId/SOURCES/smartde.desktop
+
+cat << 'EOF' > /tmp/smartde-rpmbuild-$buildId/SPECS/smartde-wsl-connector.spec
 Name:           smartde-wsl-connector
 Version:        $ver
 Release:        1
@@ -111,14 +103,10 @@ install -m 0644 %{_sourcedir}/smartde.desktop %{buildroot}/usr/share/wayland-ses
 /usr/share/xsessions/smartde.desktop
 /usr/share/wayland-sessions/smartde.desktop
 
-%post
-if [ -x /usr/bin/smartde-wsl-connector ]; then
-  /usr/bin/smartde-wsl-connector force-default || true
-fi
 EOF
 
-rpmbuild --define "_topdir /tmp/smartde-rpmbuild" -bb /tmp/smartde-rpmbuild/SPECS/smartde-wsl-connector.spec
-cp /tmp/smartde-rpmbuild/RPMS/noarch/smartde-wsl-connector-${ver}-1.noarch.rpm '$wslDist/'
+rpmbuild --define "_topdir /tmp/smartde-rpmbuild-$buildId" -bb /tmp/smartde-rpmbuild-$buildId/SPECS/smartde-wsl-connector.spec
+cp /tmp/smartde-rpmbuild-$buildId/RPMS/noarch/smartde-wsl-connector-${ver}-1.noarch.rpm '$wslDist/'
 "@
 
 $rpmSh = Join-Path $env:TEMP "build_smartde_rpm.sh"

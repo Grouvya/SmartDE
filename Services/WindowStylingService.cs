@@ -78,12 +78,21 @@ namespace GrouvyaDesktop.Services
             else ResetAllWindowsToDefault();
         }
 
-        public static void ApplyToAllWindows(bool force)
+        private static bool _scanning, _forcePending;
+        private static int _resetGeneration;
+
+        public static async void ApplyToAllWindows(bool force)
         {
-            if (!ConfigService.Current.StyleWindowsWithTheme) return;
+            if (_stopped || !ConfigService.Current.StyleWindowsWithTheme) return;
+            if (_scanning) { _forcePending |= force; return; }
+            _scanning = true;
+            int generation = _resetGeneration;
 
             try
             {
+                var open = await System.Threading.Tasks.Task.Run(() => Win32ShellService.GetOpenWindows(includeIcons: false));
+                if (_stopped || App.IsShuttingDown || generation != _resetGeneration ||
+                    !ConfigService.Current.StyleWindowsWithTheme) return;
                 Color bgCol = ThemeEngine.BgBrush is SolidColorBrush sbBg ? sbBg.Color : Color.FromRgb(25, 27, 30);
                 Color textCol = ThemeEngine.TextBrush is SolidColorBrush sbTxt ? sbTxt.Color : Color.FromRgb(250, 247, 239);
                 Color borderCol = ThemeEngine.BorderBrush is SolidColorBrush sbBdr ? sbBdr.Color : Color.FromRgb(55, 59, 63);
@@ -107,7 +116,6 @@ namespace GrouvyaDesktop.Services
 
                 int backdrop = ResolveBackdropType(darkMode);
 
-                var open = Win32ShellService.GetOpenWindows();
                 var openSet = new HashSet<IntPtr>(open.Count);
                 foreach (var w in open) openSet.Add(w.Hwnd);
                 _styledHandles.RemoveWhere(h => !openSet.Contains(h));
@@ -115,7 +123,7 @@ namespace GrouvyaDesktop.Services
                 IntPtr currentActive = IntPtr.Zero;
                 foreach (var win in open)
                 {
-                    if (win.Hwnd == IntPtr.Zero) continue;
+                    if (!Win32ShellService.IsUserFacingWindow(win.Hwnd, (uint)win.ProcessId)) continue;
                     if (Win32ShellService.IsWindowHung(win.Hwnd)) continue;
                     if (win.IsActive) currentActive = win.Hwnd;
 
@@ -146,10 +154,21 @@ namespace GrouvyaDesktop.Services
                 _lastActiveHwnd = currentActive;
             }
             catch { }
+            finally
+            {
+                _scanning = false;
+                if (_forcePending)
+                {
+                    _forcePending = false;
+                    if (!App.IsShuttingDown) ApplyToAllWindows(true);
+                }
+            }
         }
 
         public static void ResetAllWindowsToDefault()
         {
+            ++_resetGeneration;
+            _forcePending = false;
             try
             {
                 int defColor = DWMWA_COLOR_DEFAULT;
@@ -164,7 +183,7 @@ namespace GrouvyaDesktop.Services
                         systemDarkMode = v == 0 ? 1 : 0;
                 }
                 catch { }
-                foreach (var win in Win32ShellService.GetOpenWindows())
+                foreach (var win in Win32ShellService.GetOpenWindows(includeIcons: false))
                 {
                     if (win.Hwnd == IntPtr.Zero) continue;
                     if (Win32ShellService.IsWindowHung(win.Hwnd)) continue;

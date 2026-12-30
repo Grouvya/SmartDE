@@ -397,11 +397,18 @@ namespace GrouvyaDesktop.Services
                     // full scan for 75 ms per window.
                     const uint ICON_MESSAGE_TIMEOUT_MS = 12;
                     IntPtr hIcon = IntPtr.Zero;
-                    SendMessageTimeout(hwnd, 0x007F /* WM_GETICON */, (IntPtr)1 /* ICON_BIG */, IntPtr.Zero, SMTO_ABORTIFHUNG | SMTO_BLOCK, ICON_MESSAGE_TIMEOUT_MS, out hIcon);
-                    if (hIcon == IntPtr.Zero)
-                        SendMessageTimeout(hwnd, 0x007F, (IntPtr)2 /* ICON_SMALL2 */, IntPtr.Zero, SMTO_ABORTIFHUNG | SMTO_BLOCK, ICON_MESSAGE_TIMEOUT_MS, out hIcon);
-                    if (hIcon == IntPtr.Zero)
-                        SendMessageTimeout(hwnd, 0x007F, IntPtr.Zero, IntPtr.Zero, SMTO_ABORTIFHUNG | SMTO_BLOCK, ICON_MESSAGE_TIMEOUT_MS, out hIcon);
+                    // A timeout means the window isn't answering. Fall back to
+                    // its class icon instead of waiting twice more.
+                    foreach (int size in new[] { 1, 2, 0 })
+                    {
+                        if (SendMessageTimeout(hwnd, 0x007F, (IntPtr)size, IntPtr.Zero,
+                            SMTO_ABORTIFHUNG | SMTO_BLOCK, ICON_MESSAGE_TIMEOUT_MS, out hIcon) == IntPtr.Zero)
+                        {
+                            hIcon = IntPtr.Zero;
+                            break;
+                        }
+                        if (hIcon != IntPtr.Zero) break;
+                    }
                     if (hIcon == IntPtr.Zero)
                         hIcon = IntPtr.Size == 8 ? GetClassLongPtr64(hwnd, -14 /* GCLP_HICON */) : (IntPtr)GetClassLong32(hwnd, -14);
 
@@ -556,6 +563,73 @@ namespace GrouvyaDesktop.Services
             return sb.ToString();
         }
 
+        private static string WslShortcutArguments(string distro, string command, bool terminal)
+        {
+            string script = terminal
+                ? $"{command}; exec bash"
+                : $"if command -v smartde-wsl-connector >/dev/null 2>&1; then exec smartde-wsl-connector launch {command}; else exec {command}; fi";
+            return $"-d {QuoteWindowsCmdArg(distro)} --cd ~ -- bash -lc {QuoteWindowsCmdArg(script)}";
+        }
+
+        public static (int Updated, int Failed) RepairWslShortcuts(string distro)
+        {
+            if (!System.Text.RegularExpressions.Regex.IsMatch(distro, @"\A[a-zA-Z0-9._][a-zA-Z0-9._-]*\z"))
+                throw new ArgumentException("Unsupported distribution name.");
+            var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+            var wsl = WslService.GetWslExePath();
+            if (!Directory.Exists(desktop) || !Path.IsPathFullyQualified(wsl) || !File.Exists(wsl))
+                throw new IOException("The desktop or WSL executable is unavailable.");
+            var apps = WslService.GetDistroApps(distro);
+            if (apps.Count == 0) throw new IOException("No WSL applications were found. Check the selected distribution.");
+            var replacements = new System.Collections.Generic.Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var app in apps)
+            {
+                string raw = app.Exec.Trim();
+                if (!WslService.TryPrepareWslExec(raw, out var quoted, out _, preserveWrapper: true)) continue;
+                var oldArgs = WslShortcutArguments(distro, raw, app.IsTerminal);
+                var newArgs = WslShortcutArguments(distro, quoted, app.IsTerminal);
+                if (oldArgs != newArgs) replacements[oldArgs] = newArgs;
+            }
+
+            int updated = 0, failed = 0;
+            dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell", true)!)!;
+            try
+            {
+                foreach (string path in Directory.EnumerateFiles(desktop, "*.lnk"))
+                {
+                    string temp = Path.Combine(desktop, Guid.NewGuid().ToString("N") + ".lnk");
+                    bool copied = false;
+                    try
+                    {
+                        if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) continue;
+                        var original = ResolveShortcut(path);
+                        if (!wsl.Equals(original.TargetPath, StringComparison.OrdinalIgnoreCase) ||
+                            !replacements.TryGetValue(original.Arguments, out var args)) continue;
+                        File.Copy(path, temp, false);
+                        copied = true;
+                        dynamic link = shell.CreateShortcut(temp);
+                        try
+                        {
+                            link.Arguments = args;
+                            link.Save();
+                        }
+                        finally { Marshal.FinalReleaseComObject(link); }
+                        var saved = ResolveShortcut(temp);
+                        if (!wsl.Equals(saved.TargetPath, StringComparison.OrdinalIgnoreCase) ||
+                            saved.Arguments != args || ResolveShortcut(path) != original)
+                            throw new IOException("Shortcut changed or could not be saved.");
+                        File.Replace(temp, path, path + "." + Guid.NewGuid().ToString("N") + ".bak");
+                        copied = false;
+                        updated++;
+                    }
+                    catch { failed++; }
+                    finally { if (copied) try { File.Delete(temp); } catch { } }
+                }
+            }
+            finally { Marshal.FinalReleaseComObject(shell); }
+            return (updated, failed);
+        }
+
         public static bool CreateDesktopShortcut(string name, string targetPath, string arguments = "")
         {
             object? shell = null;
@@ -591,18 +665,10 @@ namespace GrouvyaDesktop.Services
                     if (string.IsNullOrWhiteSpace(distro) || distro.StartsWith('-') ||
                         !System.Text.RegularExpressions.Regex.IsMatch(distro, @"^[a-zA-Z0-9._-]+$"))
                         return false;
-                    // Strip control characters and forbid shell command chaining / substitution inside desktop Exec values.
-                    exec = new string(exec.Where(c => !char.IsControl(c)).ToArray()).Trim();
-                    if (string.IsNullOrWhiteSpace(exec) ||
-                        exec.IndexOfAny(new[] { ';', '|', '&', '`', '$' }) >= 0)
+                    if (!WslService.TryPrepareWslExec(exec, out string safeCommand, out _, preserveWrapper: true))
                         return false;
-
-                    string bashScript = isTerm
-                        ? $"{exec}; exec bash"
-                        : $"if command -v smartde-wsl-connector >/dev/null 2>&1; then exec smartde-wsl-connector launch {exec}; else exec {exec}; fi";
-
                     dynShortcut.TargetPath = WslService.GetWslExePath();
-                    dynShortcut.Arguments = $"-d {QuoteWindowsCmdArg(distro)} --cd ~ -- bash -lc {QuoteWindowsCmdArg(bashScript)}";
+                    dynShortcut.Arguments = WslShortcutArguments(distro, safeCommand, isTerm);
                 }
                 else
                 {

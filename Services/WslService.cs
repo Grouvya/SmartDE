@@ -748,33 +748,12 @@ for d in dirs:
             "wireshark", "zenmap", "unetbootin", "mintstick"
         };
 
-        public static bool RequiresSudo(string execCommand)
-        {
-            if (string.IsNullOrWhiteSpace(execCommand)) return false;
-            string trimmed = execCommand.Trim();
-            if (trimmed.Contains("pkexec", StringComparison.OrdinalIgnoreCase) ||
-                trimmed.Contains("gksudo", StringComparison.OrdinalIgnoreCase) ||
-                trimmed.Contains("kdesudo", StringComparison.OrdinalIgnoreCase) ||
-                trimmed.Contains("gksu", StringComparison.OrdinalIgnoreCase) ||
-                trimmed.Contains("su-to-root", StringComparison.OrdinalIgnoreCase) ||
-                trimmed.StartsWith("sudo ", StringComparison.OrdinalIgnoreCase))
-                return true;
-
-            string firstToken = trimmed.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries)[0].Trim('"', '\'');
-            if (firstToken.StartsWith("/sbin/", StringComparison.OrdinalIgnoreCase) ||
-                firstToken.StartsWith("/usr/sbin/", StringComparison.OrdinalIgnoreCase))
-                return true;
-
-            string baseName = Path.GetFileName(firstToken);
-            return KnownSudoBinaries.Contains(baseName);
-        }
-
         public static string StripElevationWrapper(string execCommand)
         {
             return TryPrepareWslExec(execCommand, out string safeCommand, out _) ? safeCommand : "";
         }
 
-        private static bool TryPrepareWslExec(string execCommand, out string safeCommand, out bool requestsSudo)
+        internal static bool TryPrepareWslExec(string execCommand, out string safeCommand, out bool requestsSudo, bool preserveWrapper = false)
         {
             safeCommand = "";
             requestsSudo = false;
@@ -834,7 +813,7 @@ for d in dirs:
                 Path.GetFileName(value.Replace('\\', '/')).Trim().ToLowerInvariant();
 
             string first = BaseCommand(args[0]);
-            if (first is "sudo" or "pkexec" or "gksudo" or "kdesudo" or "gksu")
+            if (!preserveWrapper && first is ("sudo" or "pkexec" or "gksudo" or "kdesudo" or "gksu"))
             {
                 requestsSudo = true;
                 args.RemoveAt(0);
@@ -856,7 +835,7 @@ for d in dirs:
                 }
                 if (args.Count == 0) return false;
             }
-            else if (first.EndsWith("-pkexec", StringComparison.OrdinalIgnoreCase))
+            else if (!preserveWrapper && first.EndsWith("-pkexec", StringComparison.OrdinalIgnoreCase))
             {
                 requestsSudo = true;
                 string baseCommand = args[0][..^"-pkexec".Length];
@@ -864,6 +843,11 @@ for d in dirs:
                 args[0] = baseCommand;
             }
 
+            // Only the executable can imply elevation. Arguments may include arbitrary file names.
+            if (args[0].StartsWith('-') || args[0].Contains('=')) return false;
+            requestsSudo |= first == "su-to-root" || KnownSudoBinaries.Contains(first) ||
+                args[0].StartsWith("/sbin/", StringComparison.Ordinal) ||
+                args[0].StartsWith("/usr/sbin/", StringComparison.Ordinal);
             safeCommand = string.Join(" ", args.Select(QuotePosixArgument));
             return safeCommand.Length > 0;
         }
@@ -1049,7 +1033,7 @@ for d in dirs:
             try
             {
                 EnsureServiceRunning();
-                if (!TryPrepareWslExec(execCommand, out string safeCommand, out bool hasElevationWrapper))
+                if (!TryPrepareWslExec(execCommand, out string safeCommand, out bool requestsElevation))
                 {
                     AppLog.Write($"LaunchWslApp refused malformed or oversized WSL Exec command for '{displayName ?? distro}'.");
                     NotificationService.AddToast("WSL App", "Invalid app command", "The WSL desktop entry contains malformed or unsupported command text.");
@@ -1059,7 +1043,7 @@ for d in dirs:
                     ? distro
                     : (GetDistros().FirstOrDefault(d => d.IsDefault)?.Name ?? "Ubuntu");
 
-                if (forceSudo || hasElevationWrapper || RequiresSudo(safeCommand))
+                if (forceSudo || requestsElevation)
                 {
                     var dispatcher = System.Windows.Application.Current?.Dispatcher;
                     if (dispatcher == null)
@@ -1071,7 +1055,7 @@ for d in dirs:
                     {
                         try
                         {
-                            var prompt = new Views.WslSudoPromptWindow(targetDistro, safeCommand, isTerminal, displayName);
+                            var prompt = new Views.WslSudoPromptWindow(targetDistro, execCommand, isTerminal, displayName);
                             prompt.Show();
                             prompt.Activate();
                         }
@@ -1105,8 +1089,8 @@ for d in dirs:
                     string envPrefix = $"{gpuEnv}XDG_CURRENT_DESKTOP=SmartDE _JAVA_AWT_WM_NONREPARENTING=1 ";
                     string shellScript =
                         $"if command -v smartde-wsl-connector >/dev/null 2>&1; then " +
-                        $"exec {gpuEnv}smartde-wsl-connector launch {safeCommand} </dev/null >/dev/null 2>&1; " +
-                        $"else exec {envPrefix}{safeCommand} </dev/null >/dev/null 2>&1; fi";
+                        $"exec env {gpuEnv}smartde-wsl-connector launch {safeCommand} </dev/null >/dev/null 2>&1; " +
+                        $"else exec env {envPrefix}{safeCommand} </dev/null >/dev/null 2>&1; fi";
 
                     var psi = new ProcessStartInfo
                     {
@@ -1192,7 +1176,7 @@ for d in dirs:
             }
         }
 
-        public const string ConnectorVersion = "19.9.221";
+        public const string ConnectorVersion = "19.9.234";
 
         private static (bool Exited, string? Version) ProbeInstalledConnectorVersion(string distro)
         {
@@ -1236,13 +1220,12 @@ for d in dirs:
                     var (exited, ver) = ProbeInstalledConnectorVersion(d.Name);
                     if (!exited)
                         continue; // Distro busy / cold-booting — do not spuriously reinstall
-                    if (ver != ConnectorVersion)
+                    if (ver == null || (Version.TryParse(ver, out var installed) && installed < Version.Parse(ConnectorVersion)))
                     {
                         InstallConnectorInDistro(d.Name);
                     }
                     else
                     {
-                        ForceWslDefaultDesktopEnvironment(d.Name);
                         SyncThemeToWsl(d.Name);
                     }
                 }
@@ -1374,7 +1357,6 @@ for d in dirs:
                 if (connectorPresent)
                 {
                     AppLog.Write($"WslConnector: installed in '{distro}' (exit={exitCode}).");
-                    ForceWslDefaultDesktopEnvironment(distro);
                     SyncThemeToWsl(distro);
                     return (true, $"Installed Smart DE WSL Connector in {distro}.");
                 }
@@ -1393,53 +1375,34 @@ for d in dirs:
             }
         }
 
-        public static void ForceWslDefaultDesktopEnvironment(string? distro = null)
+        public static bool ForceWslDefaultDesktopEnvironment(string d)
         {
+            if (string.IsNullOrWhiteSpace(d) || !IsConnectorInstalled(d)) return false;
             try
             {
-                var targets = new List<string>();
-                if (!string.IsNullOrWhiteSpace(distro))
-                    targets.Add(distro);
-                else
+                // Run connector as root (writes system-wide /etc/environment + all /home/* users)
+                var psiRoot = new ProcessStartInfo
                 {
-                    foreach (var d in GetDistros())
-                        if (!d.Name.StartsWith("docker-desktop", StringComparison.OrdinalIgnoreCase) &&
-                            d.State.Equals("Running", StringComparison.OrdinalIgnoreCase))
-                            targets.Add(d.Name);
-                }
+                    FileName = GetWslExePath(),
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                };
+                psiRoot.ArgumentList.Add("-d");
+                psiRoot.ArgumentList.Add(d);
+                psiRoot.ArgumentList.Add("-u");
+                psiRoot.ArgumentList.Add("root");
+                psiRoot.ArgumentList.Add("--");
+                psiRoot.ArgumentList.Add("smartde-wsl-connector");
+                psiRoot.ArgumentList.Add("force-default");
+                psiRoot.RedirectStandardOutput = true;
+                psiRoot.RedirectStandardError = true;
+                var (exited, exitCode, _, stderr) = RunProcessCapture(psiRoot, 5000);
 
-                foreach (var d in targets)
-                {
-                    if (!IsConnectorInstalled(d)) continue;
-
-                    // Run connector as root (writes system-wide /etc/environment + all /home/* users)
-                    var psiRoot = new ProcessStartInfo
-                    {
-                        FileName = GetWslExePath(),
-                        UseShellExecute = false,
-                        CreateNoWindow = true
-                    };
-                    psiRoot.ArgumentList.Add("-d");
-                    psiRoot.ArgumentList.Add(d);
-                    psiRoot.ArgumentList.Add("-u");
-                    psiRoot.ArgumentList.Add("root");
-                    psiRoot.ArgumentList.Add("--");
-                    psiRoot.ArgumentList.Add("smartde-wsl-connector");
-                    psiRoot.ArgumentList.Add("force-default");
-                    psiRoot.RedirectStandardOutput = true;
-                    psiRoot.RedirectStandardError = true;
-                    var (exited, exitCode, _, stderr) = RunProcessCapture(psiRoot, 5000);
-
-                    if (exited && exitCode == 0)
-                        AppLog.Write($"WslConnector: forced SmartDE as default desktop environment in '{d}' (root).");
-                    else
-                        AppLog.Write($"WslConnector: force-default failed in '{d}' (exited={exited}, exit={exitCode}): {stderr.Trim()}");
-                }
+                if (exited && exitCode == 0) return true;
+                AppLog.Write($"WslConnector: force-default failed in '{d}' (exited={exited}, exit={exitCode}): {stderr.Trim()}");
             }
-            catch (Exception ex)
-            {
-                AppLog.Write($"WslConnector: force-default error: {ex.Message}");
-            }
+            catch (Exception ex) { AppLog.Write($"WslConnector: force-default error: {ex.Message}"); }
+            return false;
         }
 
         public static void TerminateDistro(string distro)

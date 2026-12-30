@@ -336,6 +336,7 @@ namespace GrouvyaDesktop.Services
                         {
                             Name = name,
                             TargetPath = resolvedTarget,
+                            SourceShortcut = file,
                             Arguments = args,
                             Category = category,
                             Icon = IconHelper.GetIconForPath(file),

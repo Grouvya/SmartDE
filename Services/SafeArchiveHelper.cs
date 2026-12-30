@@ -34,6 +34,18 @@ namespace GrouvyaDesktop.Services
             if (Path.IsPathRooted(cleaned) || cleaned.Contains(':'))
                 throw new InvalidDataException($"Archive entry uses a rooted or invalid path: {relativeOrFileName}");
 
+            foreach (string part in cleaned.Split(Path.DirectorySeparatorChar))
+            {
+                if (part == ".") continue;
+                if (part.Length == 0 || part.EndsWith('.') || part.EndsWith(' ') ||
+                    part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+                    throw new InvalidDataException("Invalid archive path component.");
+                string stem = part.Split('.', 2)[0].TrimEnd(' ').ToUpperInvariant();
+                if (stem is "CON" or "PRN" or "AUX" or "NUL" or "CONIN$" or "CONOUT$" ||
+                    (stem.Length == 4 && (stem.StartsWith("COM") || stem.StartsWith("LPT")) &&
+                     "0123456789¹²³".Contains(stem[3])))
+                    throw new InvalidDataException("Reserved Windows device name in archive.");
+            }
             string fullDest = Path.GetFullPath(Path.Combine(normalizedRoot, cleaned));
             if (fullDest.Equals(normalizedRoot, StringComparison.OrdinalIgnoreCase) ||
                 !fullDest.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
@@ -104,12 +116,13 @@ namespace GrouvyaDesktop.Services
             return full;
         }
 
-        public static void ExtractNewFile(ZipArchiveEntry entry, string destination)
+        public static void ExtractNewFile(ZipArchiveEntry entry, string destination, bool overwrite = false)
         {
             if (entry.Length < 0 || entry.Length > DefaultMaxTotalUncompressedBytes)
                 throw new InvalidDataException("Archive entry exceeds the extraction limit.");
             using var source = entry.Open();
-            using var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            string staging = Path.Combine(Path.GetDirectoryName(destination)!, Path.GetRandomFileName());
+            using var output = new FileStream(staging, FileMode.CreateNew, FileAccess.Write, FileShare.None);
             try
             {
                 byte[] buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(81920);
@@ -127,11 +140,14 @@ namespace GrouvyaDesktop.Services
                     output.Flush();
                 }
                 finally { System.Buffers.ArrayPool<byte>.Shared.Return(buffer, clearArray: true); }
+                output.Dispose();
+                EnsureSafeFileDestination(destination);
+                File.Move(staging, destination, overwrite);
             }
             catch
             {
                 output.Dispose();
-                try { File.Delete(destination); } catch (IOException) { }
+                try { File.Delete(staging); } catch (IOException) { }
                 throw;
             }
         }
@@ -169,31 +185,13 @@ namespace GrouvyaDesktop.Services
             }
 
             EnsureSafeDirectoryTree(destinationDirectory, destinationDirectory);
-            long totalWritten = 0;
-            byte[] buffer = new byte[81920];
 
             foreach (var (entry, destFile) in planned)
             {
                 string? parent = Path.GetDirectoryName(destFile);
                 if (!string.IsNullOrEmpty(parent))
                     EnsureSafeDirectoryTree(destinationDirectory, parent);
-                EnsureSafeFileDestination(destFile);
-
-                using var src = entry.Open();
-                using var dst = new FileStream(
-                    destFile,
-                    overwriteFiles ? FileMode.Create : FileMode.CreateNew,
-                    FileAccess.Write,
-                    FileShare.None);
-
-                int read;
-                while ((read = src.Read(buffer, 0, buffer.Length)) > 0)
-                {
-                    totalWritten += read;
-                    if (totalWritten > maxTotalBytes)
-                        throw new InvalidDataException("Archive extraction exceeded safe maximum size limit.");
-                    dst.Write(buffer, 0, read);
-                }
+                ExtractNewFile(entry, destFile, overwriteFiles);
             }
         }
     }

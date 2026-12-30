@@ -74,7 +74,7 @@ namespace GrouvyaDesktop.Services
             var rules = ConfigService.Current.WindowRules;
             if (rules == null || rules.Count == 0) return;
 
-            var open = Win32ShellService.GetOpenWindows();
+            var open = Win32ShellService.GetOpenWindows(includeIcons: false);
             var openSet = open.Select(w => w.Hwnd).ToHashSet();
             _processedWindows.RemoveWhere(h => !openSet.Contains(h));
 

@@ -5,6 +5,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -51,7 +52,12 @@ namespace GrouvyaDesktop.Views
             ChkWindowsShellIntegration.IsChecked = ConfigService.Current.UseWindowsShellIntegration;
             ChkReplaceExplorer.IsChecked = ConfigService.Current.ReplaceWindowsExplorer;
             ChkWslSmartDeChrome.IsChecked = ConfigService.Current.EnableWslSmartDeWindowChrome;
-            LoadConnectorDistros();
+            TabTray.IsVisibleChanged += (_, _) =>
+            {
+                if (!TabTray.IsVisible) return;
+                BuildTraySettingsList();
+                LoadConnectorDistros();
+            };
             ChkSnapAssist.IsChecked = ConfigService.Current.EnableSnapAssist;
             ChkWindowAnimations.IsChecked = ConfigService.Current.EnableWindowAnimations;
             ChkGpuAcceleration.IsChecked = ConfigService.Current.EnableGpuAcceleration;
@@ -125,11 +131,10 @@ namespace GrouvyaDesktop.Views
 
             BuildThemeButtons();
             BuildAccentButtons();
-            BuildTraySettingsList();
             InitSnapRulesUi();
             InitWindowRulesAndScriptsUi();
             InitWindowLayoutStyleUi();
-            RefreshServiceStatusUi();
+            // SyncControlsFromConfig refreshes the service status on every show.
             ApplyTheme();
             var ver = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "1.1.0";
             TxtTitle.Text = $"Smart DE Settings (v{ver})";
@@ -140,11 +145,10 @@ namespace GrouvyaDesktop.Views
                 if (IsVisible)
                 {
                     SyncControlsFromConfig();
-                    BuildTraySettingsList();
                     UiAnimationHelper.AnimateFadeIn(this, 140);
                 }
             };
-            Action themeHandler = () => Dispatcher.BeginInvoke(() =>
+            Action themeHandler = ThemeEngine.QueueRefresh(this, () =>
             {
                 ApplyTheme();
                 BuildThemeButtons();
@@ -817,18 +821,39 @@ namespace GrouvyaDesktop.Views
             ThemeEngine.SetTheme(ThemeEngine.CurrentTheme, transparencyPercent: val);
         }
 
+        private int _desktopRequest;
+        private bool _serviceBusy;
+        private bool _checkingWatchdog;
+
         private async void ChkWindowsShellIntegration_Changed(object sender, RoutedEventArgs e)
         {
             if (_initializing) return;
+            int request = ++_desktopRequest;
             try
             {
                 bool enabled = ChkWindowsShellIntegration.IsChecked == true;
-                if (enabled && !await EnsureDesktopWatchdogAsync())
+                if (enabled)
                 {
-                    _initializing = true;
-                    ChkWindowsShellIntegration.IsChecked = false;
-                    _initializing = false;
-                    return;
+                    if (_serviceBusy || _checkingWatchdog)
+                    {
+                        RefreshDesktopReplacementState();
+                        return;
+                    }
+                    _checkingWatchdog = true;
+                    ChkStartWithWindows.IsEnabled = false;
+                    bool ready;
+                    try { ready = await EnsureDesktopWatchdogAsync(request); }
+                    finally
+                    {
+                        _checkingWatchdog = false;
+                        if (!App.IsShuttingDown) RefreshServiceStatusUi();
+                    }
+                    if (request != _desktopRequest || App.IsShuttingDown) return;
+                    if (!ready || ChkWindowsShellIntegration.IsChecked != true)
+                    {
+                        RefreshDesktopReplacementState();
+                        return;
+                    }
                 }
 
                 ConfigService.Current.UseWindowsShellIntegration = enabled;
@@ -852,12 +877,15 @@ namespace GrouvyaDesktop.Views
             }
             catch (Exception ex)
             {
+                if (request != _desktopRequest || App.IsShuttingDown) return;
+                App.RestoreDesktopAfterFailure();
+                RefreshDesktopReplacementState();
                 AppLog.Write($"Settings: ChkWindowsShellIntegration_Changed failed: {ex}");
                 NotificationService.AddToast("Desktop Mode", "Toggle Failed", ex.Message);
             }
         }
 
-        private async System.Threading.Tasks.Task<bool> EnsureDesktopWatchdogAsync()
+        private async System.Threading.Tasks.Task<bool> EnsureDesktopWatchdogAsync(int request)
         {
             SmartDeServiceState state = ServiceManager.GetState();
             if (state == SmartDeServiceState.Running) return true;
@@ -880,21 +908,23 @@ namespace GrouvyaDesktop.Views
             {
                 if (install)
                 {
-                    var installed = ServiceManager.Install();
+                    var installed = await System.Threading.Tasks.Task.Run(() => ServiceManager.Install());
+                    if (request != _desktopRequest || App.IsShuttingDown) return false;
                     if (!installed.Ok)
                     {
                         EmberMessageDialog.Show(this, installed.Error, "Watchdog installation failed", MessageBoxButton.OK, MessageBoxImage.Warning, origin: "Settings");
                         return false;
                     }
                 }
-                var started = ServiceManager.Start();
+                var started = await System.Threading.Tasks.Task.Run(() => ServiceManager.Start());
+                if (request != _desktopRequest || App.IsShuttingDown) return false;
                 if (!started.Ok)
                 {
                     EmberMessageDialog.Show(this, started.Error, "Watchdog start failed", MessageBoxButton.OK, MessageBoxImage.Warning, origin: "Settings");
                     return false;
                 }
             }
-            else if (!ServiceManager.RunElevatedMode(install ? "--install-service" : "--start-service"))
+            else if (!await System.Threading.Tasks.Task.Run(() => ServiceManager.RunElevatedMode(install ? "--install-service" : "--start-service")))
             {
                 NotificationService.AddToast("Windows Service", "Action cancelled", "Administrator approval was cancelled, so desktop mode was not enabled.");
                 return false;
@@ -903,9 +933,9 @@ namespace GrouvyaDesktop.Views
             for (int i = 0; i < 15; i++)
             {
                 await System.Threading.Tasks.Task.Delay(1000);
+                if (request != _desktopRequest || App.IsShuttingDown) return false;
                 state = ServiceManager.GetState();
                 if (state == SmartDeServiceState.Running) return true;
-                if (state == SmartDeServiceState.NotInstalled) break;
             }
 
             EmberMessageDialog.Show(this,
@@ -953,7 +983,7 @@ namespace GrouvyaDesktop.Views
             NotificationService.AddToast("Smart DE Health", "Summary Copied", "The current recovery and settings status is on the clipboard.");
         }
 
-        private static string BuildHealthSummary()
+        private static string BuildHealthSummary(SmartDeServiceState? knownState = null)
         {
             string uptime = "unknown";
             try
@@ -971,7 +1001,7 @@ namespace GrouvyaDesktop.Views
                 : ConfigService.LastSaveError == null
                 ? (File.Exists(ConfigService.LastKnownGoodBackupPath) ? "saved; backup available" : "saved; no backup yet")
                 : $"save error: {ConfigService.LastSaveError}";
-            return $"Smart DE {typeof(SettingsWindow).Assembly.GetName().Version} | Session uptime: {uptime} | Watchdog: {ServiceManager.GetState()} | Settings: {configState} | Last logged startup exception: {StartupCrashLog.GetLatestCrashSummary()}";
+            return $"Smart DE {typeof(SettingsWindow).Assembly.GetName().Version} | Session uptime: {uptime} | Watchdog: {knownState ?? ServiceManager.GetState()} | Settings: {configState} | Last logged startup exception: {StartupCrashLog.GetLatestCrashSummary()}";
         }
 
         private void ChkReplaceExplorer_Changed(object sender, RoutedEventArgs e)
@@ -1009,7 +1039,7 @@ namespace GrouvyaDesktop.Views
                     if (CmbConnectorDistro.Items.Count > 0)
                     {
                         CmbConnectorDistro.SelectedIndex = 0;
-                        RefreshConnectorStatus();
+                        if (_initializing) RefreshConnectorStatus();
                     }
                     else
                     {
@@ -1019,8 +1049,11 @@ namespace GrouvyaDesktop.Views
             });
         }
 
+        private int _connectorCheck;
+
         private void RefreshConnectorStatus()
         {
+            int check = ++_connectorCheck;
             string? distro = CmbConnectorDistro.SelectedItem as string;
             if (string.IsNullOrWhiteSpace(distro))
             {
@@ -1028,11 +1061,13 @@ namespace GrouvyaDesktop.Views
                 return;
             }
             TxtWslConnectorStatus.Text = "Checking...";
+            TxtWslConnectorStatus.Foreground = ThemeEngine.TextSecondaryBrush;
             _ = System.Threading.Tasks.Task.Run(() =>
             {
                 bool ok = WslService.IsConnectorInstalled(distro);
                 Dispatcher.InvokeAsync(() =>
                 {
+                    if (check != _connectorCheck || CmbConnectorDistro.SelectedItem as string != distro) return;
                     TxtWslConnectorStatus.Text = ok ? "Connected (Installed)" : "Not Installed";
                     TxtWslConnectorStatus.Foreground = ok ? ThemeEngine.SuccessBrush : ThemeEngine.WarningBrush;
                 });
@@ -1042,6 +1077,31 @@ namespace GrouvyaDesktop.Views
         private void CmbConnectorDistro_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
         {
             if (!_initializing) RefreshConnectorStatus();
+        }
+
+        private async void RepairWslShortcuts_Click(object sender, RoutedEventArgs e)
+        {
+            if (CmbConnectorDistro.SelectedItem is not string distro || string.IsNullOrWhiteSpace(distro))
+            {
+                NotificationService.AddToast("WSL", "Select a distribution", "Choose the distribution whose shortcuts you want to repair.");
+                return;
+            }
+            if (ServiceManager.IsAdministrator())
+            {
+                NotificationService.AddToast("WSL", "Standard account required", "Open Smart DE without administrator privileges to repair your shortcuts.");
+                return;
+            }
+            var button = (System.Windows.Controls.Button)sender;
+            button.IsEnabled = false;
+            try
+            {
+                var result = await System.Threading.Tasks.Task.Run(() => IconHelper.RepairWslShortcuts(distro));
+                NotificationService.AddToast("WSL", $"Shortcut repair for {distro}",
+                    $"Updated {result.Updated} · Failed {result.Failed}. " +
+                    (result.Updated > 0 ? "Originals saved as .bak files on your desktop." : "No shortcuts were changed."));
+            }
+            catch (Exception ex) { NotificationService.AddToast("WSL", "Shortcut repair failed", ex.Message); }
+            finally { button.IsEnabled = true; }
         }
 
         private async void BtnInstallWslConnector_Click(object sender, RoutedEventArgs e)
@@ -1082,14 +1142,26 @@ namespace GrouvyaDesktop.Views
 
         private async void BtnForceWslDefault_Click(object sender, RoutedEventArgs e)
         {
+            if (CmbConnectorDistro.SelectedItem is not string distro || string.IsNullOrWhiteSpace(distro))
+            {
+                NotificationService.AddToast("WSL Connector", "Select a distribution", "Choose a WSL distribution first.");
+                return;
+            }
+            if (EmberMessageDialog.Show(this,
+                $"Set Smart DE as the default for all users in {distro}? This changes system environment settings and overwrites .dmrc, .xsession and .xinitrc files.",
+                "Change Linux desktop", MessageBoxButton.YesNo, MessageBoxImage.Warning, origin: "WSL", isDanger: true) != MessageBoxResult.Yes) return;
+            BtnForceWslDefault.IsEnabled = false;
             try
             {
-                string? distro = CmbConnectorDistro.SelectedItem as string;
                 await System.Threading.Tasks.Task.Run(() =>
                 {
-                    if (!string.IsNullOrWhiteSpace(distro) && !WslService.IsConnectorInstalled(distro))
-                        WslService.InstallConnectorInDistro(distro);
-                    WslService.ForceWslDefaultDesktopEnvironment(distro);
+                    if (!WslService.IsConnectorInstalled(distro))
+                    {
+                        var install = WslService.InstallConnectorInDistro(distro);
+                        if (!install.Success) throw new InvalidOperationException(install.Message);
+                    }
+                    if (!WslService.ForceWslDefaultDesktopEnvironment(distro))
+                        throw new InvalidOperationException($"Could not change the desktop in {distro}.");
                     WslService.SyncThemeToWsl(distro);
                 });
                 RefreshConnectorStatus();
@@ -1099,6 +1171,7 @@ namespace GrouvyaDesktop.Views
             {
                 NotificationService.AddToast("WSL Connector", "Force Default Failed", ex.Message);
             }
+            finally { BtnForceWslDefault.IsEnabled = true; }
         }
 
         // ---------------------------------------------------------------
@@ -1181,6 +1254,20 @@ namespace GrouvyaDesktop.Views
             }
         }
 
+        private int _healthRefresh;
+        private async Task RefreshHealthDetailsAsync(SmartDeServiceState state)
+        {
+            int request = ++_healthRefresh;
+            try
+            {
+                var result = await Task.Run(() => (ServiceManager.GetRecentRestartHistory(3), BuildHealthSummary(state)));
+                if (request != _healthRefresh || App.IsShuttingDown) return;
+                TxtWatchdogDetail.Text = result.Item1;
+                TxtHealthSummary.Text = result.Item2;
+            }
+            catch (Exception ex) { AppLog.Write($"Health details unavailable: {ex.Message}"); }
+        }
+
         private void RefreshServiceStatusUi()
         {
             try
@@ -1202,17 +1289,9 @@ namespace GrouvyaDesktop.Views
                         ? "Smart DE desktop is active. The watchdog is running and can restore Windows surfaces after a crash."
                         : "Smart DE desktop mode is active, but watchdog recovery is unavailable. Restore Windows now."
                     : "Windows desktop, taskbar, and Start menu are active.";
-                TxtWatchdogDetail.Text = ServiceManager.GetRecentRestartHistory(3);
-                TxtHealthSummary.Text = BuildHealthSummary();
+                _ = RefreshHealthDetailsAsync(state);
                 BtnRestoreWindowsShell.IsEnabled = desktopMode;
                 bool legacyStartup = state == SmartDeServiceState.NotInstalled && Win32ShellService.HasLegacyStartWithWindows();
-                if (state != SmartDeServiceState.NotInstalled &&
-                    (ConfigService.Current.StartWithWindows || Win32ShellService.HasLegacyStartWithWindows()))
-                {
-                    Win32ShellService.ClearLegacyStartWithWindows();
-                    ConfigService.Current.StartWithWindows = false;
-                    ConfigService.Save();
-                }
                 if (legacyStartup)
                     TxtServiceStatus.Text = "Service status: Legacy startup only (no crash recovery)";
                 TxtServiceStatus.Foreground = legacyStartup
@@ -1231,7 +1310,7 @@ namespace GrouvyaDesktop.Views
                     ChkStartWithWindows.IsChecked = legacyStartup || state == SmartDeServiceState.Running || state == SmartDeServiceState.StartPending;
                 }
                 finally { _initializing = wasInitializing; }
-                ChkStartWithWindows.IsEnabled = !desktopMode &&
+                ChkStartWithWindows.IsEnabled = !_serviceBusy && !_checkingWatchdog && !desktopMode &&
                     state is SmartDeServiceState.NotInstalled or SmartDeServiceState.Stopped or SmartDeServiceState.Running;
                 ChkStartWithWindows.ToolTip = desktopMode
                     ? "Required for desktop mode crash recovery. Turn off desktop mode before uninstalling the watchdog."
@@ -1242,19 +1321,26 @@ namespace GrouvyaDesktop.Views
 
         private async void RunServiceAction(string modeArg, Func<(bool Ok, string Error)> direct, string actionName)
         {
+            if (_serviceBusy || _checkingWatchdog) return;
+            _serviceBusy = true;
+            ChkWindowsShellIntegration.IsEnabled = ChkStartWithWindows.IsEnabled = false;
             try
             {
                 if (ServiceManager.IsAdministrator())
                 {
-                    var (ok, err) = direct();
+                    var (ok, err) = await System.Threading.Tasks.Task.Run(direct);
+                    if (App.IsShuttingDown) return;
                     if (!ok)
+                    {
                         EmberMessageDialog.Show(this, err, $"Service {actionName} failed", MessageBoxButton.OK, MessageBoxImage.Warning, origin: "Settings");
+                        return;
+                    }
                 }
                 else
                 {
                     // Not elevated: the action runs in an elevated copy of the exe
                     // (Program.Main handles the mode argument). Approve the UAC prompt.
-                    if (!ServiceManager.RunElevatedMode(modeArg))
+                    if (!await System.Threading.Tasks.Task.Run(() => ServiceManager.RunElevatedMode(modeArg)))
                     {
                         NotificationService.AddToast("Windows Service", "Action cancelled",
                             "The administrator (UAC) prompt was cancelled, so nothing changed.");
@@ -1268,13 +1354,25 @@ namespace GrouvyaDesktop.Views
                 for (int i = 0; i < 8; i++)
                 {
                     await System.Threading.Tasks.Task.Delay(1200);
+                    if (App.IsShuttingDown) return;
                     RefreshServiceStatusUi();
+                    if (ServiceManager.GetState() == (actionName == "uninstall"
+                        ? SmartDeServiceState.NotInstalled : SmartDeServiceState.Running)) break;
                 }
             }
             catch (Exception ex)
             {
                 AppLog.Write($"Settings: RunServiceAction({actionName}) failed: {ex}");
                 NotificationService.AddToast("Windows Service", $"{actionName} Failed", ex.Message);
+            }
+            finally
+            {
+                _serviceBusy = false;
+                if (!App.IsShuttingDown)
+                {
+                    ChkWindowsShellIntegration.IsEnabled = true;
+                    RefreshServiceStatusUi();
+                }
             }
         }
 
@@ -1827,10 +1925,35 @@ namespace GrouvyaDesktop.Views
             DesktopIconsToggled?.Invoke();
         }
 
-        private void BuildTraySettingsList()
+        private List<Models.TrayAppItem> _trayItems = new();
+        private int _trayScan;
+
+        private async void BuildTraySettingsList()
+        {
+            int scan = ++_trayScan;
+            BtnTrayShowAll.IsEnabled = BtnTrayHideAll.IsEnabled = BtnTrayRefresh.IsEnabled = false;
+            try
+            {
+                var items = await System.Threading.Tasks.Task.Run(TrayIconService.GetActiveTrayIcons);
+                if (scan != _trayScan || !TabTray.IsVisible || App.IsShuttingDown) return;
+                _trayItems = items;
+                RenderTraySettingsList();
+            }
+            catch (Exception ex) { AppLog.Write($"Settings tray scan failed: {ex.Message}"); }
+            finally
+            {
+                if (scan == _trayScan)
+                {
+                    BtnTrayRefresh.IsEnabled = BtnTrayShowAll.IsEnabled = true;
+                    BtnTrayHideAll.IsEnabled = _trayItems.Count > 0;
+                }
+            }
+        }
+
+        private void RenderTraySettingsList()
         {
             TraySettingsPanel.Children.Clear();
-            var items = TrayIconService.GetActiveTrayIcons();
+            var items = _trayItems;
             if (items.Count == 0)
             {
                 TraySettingsPanel.Children.Add(new TextBlock
@@ -1906,24 +2029,24 @@ namespace GrouvyaDesktop.Views
         private void BtnTrayShowAll_Click(object sender, RoutedEventArgs e)
         {
             ConfigService.Current.HiddenTrayIcons.Clear();
-            foreach (var item in TrayIconService.GetActiveTrayIcons())
+            foreach (var item in _trayItems)
             {
                 if (!ConfigService.Current.TrayIconOrder.Any(p => p.Equals(item.ExecutablePath, StringComparison.OrdinalIgnoreCase)))
                     ConfigService.Current.TrayIconOrder.Add(item.ExecutablePath);
             }
             ConfigService.Save();
-            BuildTraySettingsList();
+            RenderTraySettingsList();
             TraySettingsChanged?.Invoke();
         }
 
         private void BtnTrayHideAll_Click(object sender, RoutedEventArgs e)
         {
-            ConfigService.Current.HiddenTrayIcons = TrayIconService.GetActiveTrayIcons()
-                .Select(i => i.ExecutablePath)
+            ConfigService.Current.HiddenTrayIcons = ConfigService.Current.HiddenTrayIcons
+                .Concat(_trayItems.Select(i => i.ExecutablePath))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
             ConfigService.Save();
-            BuildTraySettingsList();
+            RenderTraySettingsList();
             TraySettingsChanged?.Invoke();
         }
 
@@ -2354,6 +2477,21 @@ namespace GrouvyaDesktop.Views
         {
             if (sender is Button b && int.TryParse(b.Tag?.ToString(), out int idx))
                 ShowSettingsTab(idx);
+        }
+
+        internal async System.Threading.Tasks.Task ExercisePagesAsync()
+        {
+            FrameworkElement[] pages = { TabThemes, TabWallpaper, TabDesktop, TabWindows, TabTray, TabScripts, AboutOverlayPanel };
+            for (int i = 0; i < pages.Length * 2; i++)
+            {
+                int selected = i % pages.Length;
+                ShowSettingsTab(selected);
+                await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
+                for (int j = 0; j < pages.Length; j++)
+                    if (pages[j].IsVisible != (j == selected))
+                        throw new InvalidOperationException($"Settings page {j} visibility failed on page {selected}.");
+            }
+            ShowSettingsTab(0);
         }
 
         private void ShowSettingsTab(int idx)
@@ -3293,7 +3431,6 @@ namespace GrouvyaDesktop.Views
                 ChkWindowsShellIntegration.IsChecked = ConfigService.Current.UseWindowsShellIntegration;
                 ChkReplaceExplorer.IsChecked = ConfigService.Current.ReplaceWindowsExplorer;
                 ChkWslSmartDeChrome.IsChecked = ConfigService.Current.EnableWslSmartDeWindowChrome;
-            LoadConnectorDistros();
                     ChkSnapAssist.IsChecked = ConfigService.Current.EnableSnapAssist;
                 ChkWindowAnimations.IsChecked = ConfigService.Current.EnableWindowAnimations;
                 ChkGpuAcceleration.IsChecked = ConfigService.Current.EnableGpuAcceleration;

@@ -112,80 +112,103 @@ namespace GrouvyaDesktop.Services
             catch { }
         }
 
-        public static long GetTempSizeBytes()
+        private static IEnumerable<string> TempRoots()
         {
-            long total = 0;
-            foreach (var dir in new[] { Path.GetTempPath(), Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Temp") })
+            // TEMP can be redirected to a drive root or a folder containing user data.
+            foreach (var location in new[] { Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolder.Windows })
             {
-                total += MeasureDirSafe(dir, maxDepth: 3);
+                string parent = Environment.GetFolderPath(location);
+                if (!Path.IsPathFullyQualified(parent)) continue;
+                string root = Path.Combine(parent, "Temp");
+                if (IsPlainDirectory(root)) yield return root;
             }
-            return total;
         }
+
+        private static bool IsPlainDirectory(string path)
+        {
+            try
+            {
+                return (File.GetAttributes(path) & (FileAttributes.Directory | FileAttributes.ReparsePoint))
+                    == FileAttributes.Directory;
+            }
+            catch { return false; }
+        }
+
+        public static long GetTempSizeBytes() => TempRoots().Sum(dir => MeasureDirSafe(dir, maxDepth: 3));
 
         public static (int DeletedFiles, long FreedBytes) CleanTempFiles()
         {
             int count = 0;
             long freed = 0;
-            DateTime cutoffUtc = DateTime.UtcNow.AddDays(-1);
-            foreach (var dir in new[] { Path.GetTempPath(), Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Temp") })
+            DateTime cutoff = DateTime.UtcNow.AddDays(-1);
+            foreach (string root in TempRoots())
             {
-                if (!Directory.Exists(dir)) continue;
+                var plan = new List<FileSystemInfo>();
                 try
                 {
-                    foreach (var f in Directory.EnumerateFiles(dir, "*", SearchOption.TopDirectoryOnly))
+                    foreach (var entry in new DirectoryInfo(root).EnumerateFileSystemInfos())
                     {
-                        try
+                        plan.Clear();
+                        if (!CollectOldItems(entry, cutoff, plan, 0)) continue;
+                        foreach (var item in plan)
                         {
-                            var info = new FileInfo(f);
-                            if (info.LastWriteTimeUtc >= cutoffUtc || (info.Attributes & FileAttributes.ReparsePoint) != 0) continue;
-                            long len = info.Length;
-                            File.Delete(f);
-                            freed += len;
-                            count++;
+                            try
+                            {
+                                if (!ParentsArePlain(root, item.FullName)) break;
+                                if (item is DirectoryInfo folder)
+                                {
+                                    // Never delete unexamined children that arrived after the scan.
+                                    if (IsPlainDirectory(folder.FullName)) folder.Delete(false);
+                                    continue;
+                                }
+                                var file = (FileInfo)item;
+                                long length = file.Length;
+                                DateTime modified = file.LastWriteTimeUtc;
+                                file.Refresh();
+                                if (!file.Exists || file.Length != length || file.LastWriteTimeUtc != modified ||
+                                    !Eligible(file, cutoff)) continue;
+                                file.Delete();
+                                count++;
+                                freed += length;
+                            }
+                            catch (IOException) { }
+                            catch (UnauthorizedAccessException) { }
                         }
-                        catch { }
-                    }
-                    foreach (var d in Directory.EnumerateDirectories(dir, "*", SearchOption.TopDirectoryOnly))
-                    {
-                        try
-                        {
-                            // Never recursively follow symlinks or junctions out of temp directories.
-                            if ((new DirectoryInfo(d).Attributes & FileAttributes.ReparsePoint) != 0) continue;
-                            if (!IsOldTempTree(d, cutoffUtc)) continue;
-                            long sz = MeasureDirSafe(d, maxDepth: 2);
-                            Directory.Delete(d, true);
-                            freed += sz;
-                            count++;
-                        }
-                        catch { }
                     }
                 }
-                catch { }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
             }
             return (count, freed);
         }
 
-        private static bool IsOldTempTree(string directory, DateTime cutoffUtc)
+        private static bool ParentsArePlain(string root, string path)
+        {
+            for (string? parent = Path.GetDirectoryName(path); parent != null; parent = Path.GetDirectoryName(parent))
+            {
+                if (!IsPlainDirectory(parent)) return false;
+                if (parent.Equals(root, StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            return false;
+        }
+
+        private static bool Eligible(FileSystemInfo item, DateTime cutoff) =>
+            item.LastWriteTimeUtc < cutoff && item.CreationTimeUtc < cutoff &&
+            (item.Attributes & (FileAttributes.ReparsePoint | FileAttributes.System)) == 0;
+
+        private static bool CollectOldItems(FileSystemInfo item, DateTime cutoff, List<FileSystemInfo> plan, int depth)
         {
             try
             {
-                var dirInfo = new DirectoryInfo(directory);
-                if (dirInfo.LastWriteTimeUtc >= cutoffUtc || (dirInfo.Attributes & FileAttributes.ReparsePoint) != 0)
-                    return false;
-
-                foreach (var filePath in Directory.EnumerateFiles(directory, "*", SearchOption.TopDirectoryOnly))
-                {
-                    var file = new FileInfo(filePath);
-                    if (file.LastWriteTimeUtc >= cutoffUtc || (file.Attributes & FileAttributes.ReparsePoint) != 0)
-                        return false;
-                }
-                foreach (var childPath in Directory.EnumerateDirectories(directory, "*", SearchOption.TopDirectoryOnly))
-                {
-                    if (!IsOldTempTree(childPath, cutoffUtc)) return false;
-                }
+                if (depth > 64 || plan.Count >= 50000 || !Eligible(item, cutoff)) return false;
+                if (item is DirectoryInfo directory)
+                    foreach (var child in directory.EnumerateFileSystemInfos())
+                        if (!CollectOldItems(child, cutoff, plan, depth + 1)) return false;
+                plan.Add(item);
                 return true;
             }
-            catch { return false; }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
         }
 
         public static bool EmptyRecycleBin()

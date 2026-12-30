@@ -31,7 +31,7 @@ namespace GrouvyaDesktop.Views
 
         public LogViewerWindow()
         {
-            _logPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GrouvyaDesktop", "app.log");
+            _logPath = Path.Combine(UserDataPaths.RoamingAppData, "GrouvyaDesktop", "app.log");
 
             Title = "Smart DE Log Viewer";
             Width = 840;
@@ -145,6 +145,7 @@ namespace GrouvyaDesktop.Views
             btnPause.Click += (_, _) =>
             {
                 _paused = !_paused;
+                System.Threading.Interlocked.Increment(ref _refreshGeneration);
                 if (btnPause.Content is StackPanel sp && sp.Children.Count == 2)
                 {
                     if (sp.Children[0] is Image pi) pi.Source = EmptyStateCard.GetIcon(_paused ? "fm-play.png" : "fm-pause.png");
@@ -158,8 +159,13 @@ namespace GrouvyaDesktop.Views
             btnCopy.Margin = new Thickness(0, 0, 6, 0);
             btnCopy.Click += (_, _) =>
             {
-                ClipboardService.CopyToClipboard(_txtLog?.Text ?? "");
-                NotificationService.AddToast("Diagnostics", "Log Copied", "Filtered log lines copied to clipboard.");
+                if (string.IsNullOrEmpty(_txtLog?.Text)) return;
+                try
+                {
+                    Clipboard.SetText(_txtLog.Text);
+                    NotificationService.AddToast("Diagnostics", "Log Copied", "Filtered log lines copied to clipboard.");
+                }
+                catch (Exception ex) { NotificationService.AddToast("Diagnostics", "Copy failed", ex.Message); }
             };
             controls.Children.Add(btnCopy);
 
@@ -175,7 +181,10 @@ namespace GrouvyaDesktop.Views
             btnClearLog.Margin = new Thickness(0, 0, 6, 0);
             btnClearLog.Click += (_, _) =>
             {
-                try { if (File.Exists(_logPath)) File.WriteAllText(_logPath, ""); RefreshLog(); } catch { }
+                if (EmberMessageDialog.Show(this, "Permanently clear the entire log, including filtered-out entries?",
+                    "Clear app log", MessageBoxButton.YesNo, MessageBoxImage.Warning, isDanger: true) != MessageBoxResult.Yes) return;
+                try { if (File.Exists(_logPath)) File.WriteAllText(_logPath, ""); RefreshLog(); }
+                catch (Exception ex) { NotificationService.AddToast("Diagnostics", "Clear failed", ex.Message); }
             };
             controls.Children.Add(btnClearLog);
 
@@ -229,7 +238,7 @@ namespace GrouvyaDesktop.Views
             ThemeEngine.ThemeChanged += _themeChangedHandler;
             ApplyTheme();
             Loaded += (_, _) => { RefreshLog(); _timer.Start(); };
-            Closed += (_, _) => { _timer.Stop(); ThemeEngine.ThemeChanged -= _themeChangedHandler; };
+            Closed += (_, _) => { System.Threading.Interlocked.Increment(ref _refreshGeneration); _timer.Stop(); ThemeEngine.ThemeChanged -= _themeChangedHandler; };
             MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed) try { DragMove(); } catch { } };
             KeyDown += (_, e) => { if (e.Key == Key.Escape) Close(); };
             SourceInitialized += (_, _) => { Win32ShellService.PinToAllWorkspaces(this); ThemeEngine.ApplyGlassBackdrop(this, rounded: !ThemeEngine.IsClassicRetroMode); };
@@ -302,12 +311,15 @@ namespace GrouvyaDesktop.Views
                         });
                         return;
                     }
-                    string[] lines;
-                    using (var fs = new FileStream(logPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
-                    using (var sr = new StreamReader(fs))
-                        lines = sr.ReadToEnd().Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries);
+                    using var fs = new FileStream(logPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                    using var sr = new StreamReader(fs);
+                    System.Collections.Generic.IEnumerable<string> Lines()
+                    {
+                        while (gen == System.Threading.Volatile.Read(ref _refreshGeneration) && sr.ReadLine() is string line)
+                            if (line.Length != 0) yield return line;
+                    }
 
-                    var filtered = lines.Where(l => (filter switch
+                    var filtered = Lines().Where(l => (filter switch
                     {
                         "Errors" => l.Contains("Exception", StringComparison.OrdinalIgnoreCase)
                                  || l.Contains("FAILED", StringComparison.OrdinalIgnoreCase)
@@ -331,7 +343,13 @@ namespace GrouvyaDesktop.Views
                         if (!_paused) _txtLog.ScrollToEnd();
                     });
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    Dispatcher.BeginInvoke(() =>
+                    {
+                        if (IsLoaded && gen == _refreshGeneration) _footer.Text = $"Could not read log: {ex.Message}";
+                    });
+                }
             });
         }
     }

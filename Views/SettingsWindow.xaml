@@ -1107,6 +1107,9 @@
                                                     <TextBlock Text="Force Default DE" VerticalAlignment="Center"/>
                                                 </StackPanel>
                                             </Button>
+                                            <Button Content="Repair desktop shortcuts" Click="RepairWslShortcuts_Click"
+                                                    ToolTip="Update matching legacy WSL shortcuts for the selected distribution and keep .bak copies on the desktop."
+                                                    Padding="9,3" Margin="0,0,8,4" FontSize="14.375"/>
                                             <TextBlock x:Name="TxtWslConnectorStatus" Text="Checking..." FontSize="14.375" VerticalAlignment="Center" Margin="0,0,0,4"/>
                                         </WrapPanel>
                                         <CheckBox x:Name="ChkBlockWinKey" FontSize="16.25"

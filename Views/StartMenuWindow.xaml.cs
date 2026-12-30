@@ -80,7 +80,7 @@ namespace GrouvyaDesktop.Views
             LoadFooterUser();
             BuildPlaces();
             ApplyTheme();
-            Action themeHandler = () => Dispatcher.BeginInvoke(() =>
+            Action themeHandler = ThemeEngine.QueueRefresh(this, () =>
             {
                 ApplyTheme();
                 RenderApps();
@@ -596,6 +596,7 @@ namespace GrouvyaDesktop.Views
                     ClipboardService.CopyImageToClipboard(qr);
                     NotificationService.AddToast("QR Generator", "QR Code Copied", _spotlightAction.CopyValue);
                 }
+                else NotificationService.AddToast("QR Generator", "Text too long", QrCodeHelper.LengthHint);
             }
             else if (_spotlightAction.IsCopyAction)
             {

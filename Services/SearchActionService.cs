@@ -26,7 +26,7 @@ namespace GrouvyaDesktop.Services
     public static class SearchActionService
     {
         private static readonly Regex MathLike = new(@"^[0-9\s\+\-\*\/\(\)\.%]+$", RegexOptions.Compiled);
-        private static readonly Regex ConvertLike = new(@"^(\d+(?:\.\d+)?)\s*([a-zA-Z°]+)\s+(?:to|in)\s+([a-zA-Z°]+)$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+        private static readonly Regex ConvertLike = new(@"^([+-]?\d+(?:\.\d+)?)\s*(°?[a-zA-Z]+)\s+(?:to|in)\s+(°?[a-zA-Z]+)$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
         private static readonly Dictionary<string, double> CurrencyUsdRates = new(StringComparer.OrdinalIgnoreCase)
         {
@@ -112,9 +112,9 @@ namespace GrouvyaDesktop.Services
                 string cmdPart = q.Substring(1).Trim();
                 if (!string.IsNullOrEmpty(cmdPart))
                 {
-                    var matched = ConfigService.Current.QuickScripts.FirstOrDefault(s =>
-                        s.Name.Equals(cmdPart, StringComparison.OrdinalIgnoreCase) ||
-                        s.Name.Contains(cmdPart, StringComparison.OrdinalIgnoreCase));
+                    var scripts = ConfigService.Current.QuickScripts;
+                    var matched = scripts.FirstOrDefault(s => string.Equals(s.Name, cmdPart, StringComparison.OrdinalIgnoreCase))
+                        ?? scripts.FirstOrDefault(s => s.Name?.Contains(cmdPart, StringComparison.OrdinalIgnoreCase) == true);
                     if (matched != null)
                     {
                         return new SpotlightResult
@@ -165,7 +165,7 @@ namespace GrouvyaDesktop.Services
                 {
                     var dt = new DataTable();
                     object? res = dt.Compute(expr, null);
-                    if (res != null && res != DBNull.Value)
+                    if (res != null && res != DBNull.Value && (res is not double number || double.IsFinite(number)))
                     {
                         string val = Convert.ToString(res, System.Globalization.CultureInfo.InvariantCulture) ?? "";
                         return new SpotlightResult
@@ -324,7 +324,7 @@ namespace GrouvyaDesktop.Services
                 };
             }
 
-            if (q.StartsWith("port ", StringComparison.OrdinalIgnoreCase) && int.TryParse(q.Substring(5).Trim(), out int portNum))
+            if (q.StartsWith("port ", StringComparison.OrdinalIgnoreCase) && int.TryParse(q.Substring(5).Trim(), out int portNum) && portNum is >= 1 and <= 65535)
             {
                 bool inUse = System.Net.NetworkInformation.IPGlobalProperties.GetIPGlobalProperties()
                     .GetActiveTcpListeners().Any(ep => ep.Port == portNum);
@@ -436,8 +436,9 @@ namespace GrouvyaDesktop.Services
                 System.Globalization.CultureInfo.InvariantCulture, out double val))
                 return null;
 
-            string from = m.Groups[2].Value.Trim().ToUpperInvariant();
-            string to = m.Groups[3].Value.Trim().ToUpperInvariant();
+            if (!double.IsFinite(val)) return null;
+            string from = m.Groups[2].Value.TrimStart('°').ToUpperInvariant();
+            string to = m.Groups[3].Value.TrimStart('°').ToUpperInvariant();
 
             // Currency
             if (CurrencyUsdRates.TryGetValue(from, out double fromRate) &&
@@ -457,8 +458,10 @@ namespace GrouvyaDesktop.Services
             // Temperature
             double? tempOut = (from, to) switch
             {
-                ("C", "F") or ("°C", "°F") => val * 9.0 / 5.0 + 32.0,
-                ("F", "C") or ("°F", "°C") => (val - 32.0) * 5.0 / 9.0,
+                ("C", "F") => val * 9.0 / 5.0 + 32.0,
+                ("F", "C") => (val - 32.0) * 5.0 / 9.0,
+                ("K", "F") => (val - 273.15) * 1.8 + 32,
+                ("F", "K") => (val - 32) / 1.8 + 273.15,
                 ("C", "K") => val + 273.15,
                 ("K", "C") => val - 273.15,
                 _ => null

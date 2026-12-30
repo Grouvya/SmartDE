@@ -65,7 +65,7 @@ namespace GrouvyaDesktop.Views
             AppIconsPanel.MouseLeave += (_, _) => ResetDockMagnification();
 
             ApplyTheme();
-            Action themeHandler = () => Dispatcher.BeginInvoke(() =>
+            Action themeHandler = ThemeEngine.QueueRefresh(this, () =>
             {
                 ApplyTheme();
                 RefreshDock(force: true);
@@ -109,6 +109,7 @@ namespace GrouvyaDesktop.Views
                         bool emptied = await System.Threading.Tasks.Task.Run(() => StorageCleanupService.EmptyRecycleBin());
                         if (emptied)
                         {
+                            ++_trashGeneration;
                             _lastTrashHasItems = false;
                             ImgTrash.Source = EmptyStateCard.GetIcon("fm-trash.png");
                             BtnTrash.ToolTip = "Recycle Bin (Empty)";
@@ -371,54 +372,54 @@ namespace GrouvyaDesktop.Views
         }
 
         private bool? _lastTrashHasItems;
+        private bool _trashProbeRunning, _audioProbeRunning;
+        private int _trashGeneration;
 
         public void RefreshDock(bool force)
         {
             _dockTickCount++;
-            if (force || _dockTickCount % 6 == 0)
+            if (!_trashProbeRunning && (force || _dockTickCount % 6 == 0))
             {
-                _ = System.Threading.Tasks.Task.Run(() =>
-                {
-                    try
-                    {
-                        var (items, bytes) = StorageCleanupService.GetRecycleBinInfo();
-                        bool hasItems = items > 0;
-                        string tip = hasItems
-                            ? $"Recycle Bin ({items} item{(items == 1 ? "" : "s")} • {StorageCleanupService.FormatBytes(bytes)})"
-                            : "Recycle Bin (Empty)";
-                        _ = Dispatcher.BeginInvoke(() =>
-                        {
-                            BtnTrash.ToolTip = tip;
-                            if (_lastTrashHasItems != hasItems)
-                            {
-                                _lastTrashHasItems = hasItems;
-                                ImgTrash.Source = EmptyStateCard.GetIcon(hasItems ? "fm-trash-full.png" : "fm-trash.png");
-                            }
-                        });
-                    }
-                    catch (Exception ex)
-                    {
-                        AppLog.Write($"Dock Recycle Bin probe failed: {ex.Message}");
-                    }
-                });
+                _trashProbeRunning = true;
+                _ = RefreshTrashAsync();
             }
-            if (force || _dockTickCount % 3 == 0)
+            if (!_audioProbeRunning && (force || _dockTickCount % 3 == 0))
             {
-                _ = System.Threading.Tasks.Task.Run(() =>
+                _audioProbeRunning = true;
+                _ = RefreshAudioAsync();
+            }
+
+            async Task RefreshTrashAsync()
+            {
+                try
                 {
-                    try
+                    int generation = _trashGeneration;
+                    var (items, bytes) = await Task.Run(() => StorageCleanupService.GetRecycleBinInfo());
+                    if (generation != _trashGeneration || App.IsShuttingDown || !_refreshTimer.IsEnabled) return;
+                    bool hasItems = items > 0;
+                    BtnTrash.ToolTip = hasItems
+                        ? $"Recycle Bin ({items} item{(items == 1 ? "" : "s")} • {StorageCleanupService.FormatBytes(bytes)})"
+                        : "Recycle Bin (Empty)";
+                    if (_lastTrashHasItems != hasItems)
                     {
-                        var pids = AudioService.GetAudioSessions()
-                            .Where(s => !s.IsMuted && s.VolumePercent > 0 && s.ProcessId > 0)
-                            .Select(s => s.ProcessId)
-                            .ToHashSet();
-                        _audioPids = pids;
+                        _lastTrashHasItems = hasItems;
+                        ImgTrash.Source = EmptyStateCard.GetIcon(hasItems ? "fm-trash-full.png" : "fm-trash.png");
                     }
-                    catch (Exception ex)
-                    {
-                        AppLog.Write($"Dock audio session probe failed: {ex.Message}");
-                    }
-                });
+                }
+                catch (Exception ex) { AppLog.Write($"Dock Recycle Bin probe failed: {ex.Message}"); }
+                finally { _trashProbeRunning = false; }
+            }
+
+            async Task RefreshAudioAsync()
+            {
+                try
+                {
+                    _audioPids = await Task.Run(() => AudioService.GetAudioSessions()
+                        .Where(s => !s.IsMuted && s.VolumePercent > 0 && s.ProcessId > 0)
+                        .Select(s => s.ProcessId).ToHashSet());
+                }
+                catch (Exception ex) { AppLog.Write($"Dock audio session probe failed: {ex.Message}"); }
+                finally { _audioProbeRunning = false; }
             }
 
             if (_windowScanInFlight)
@@ -432,17 +433,24 @@ namespace GrouvyaDesktop.Views
 
         private async Task ScanDockWindowsAsync(bool force)
         {
-            var scanTimer = System.Diagnostics.Stopwatch.StartNew();
+            var waitTimer = System.Diagnostics.Stopwatch.StartNew();
             try
             {
-                var openWindows = await Task.Run(() => Win32ShellService.GetOpenWindows());
-                UiPerformanceMonitor.Record("Dock window enumeration", scanTimer, 250);
+                var openWindows = await Task.Run(() =>
+                {
+                    UiPerformanceMonitor.Record("Dock worker queue", waitTimer, 250);
+                    var scanTimer = System.Diagnostics.Stopwatch.StartNew();
+                    var windows = Win32ShellService.GetOpenWindows(forceRefresh: force);
+                    UiPerformanceMonitor.Record("Dock window enumeration", scanTimer, 250);
+                    waitTimer.Restart();
+                    return windows;
+                });
+                UiPerformanceMonitor.Record("Dock UI dispatch", waitTimer, 250);
                 if (!Dispatcher.HasShutdownStarted && !Dispatcher.HasShutdownFinished)
                     ApplyDockWindowSnapshot(openWindows, force);
             }
             catch (Exception ex)
             {
-                scanTimer.Stop();
                 AppLog.Write($"Dock window scan failed: {ex}");
             }
             finally

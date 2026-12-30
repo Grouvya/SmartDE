@@ -294,21 +294,27 @@ namespace GrouvyaDesktop.Views
 
         private void BtnScanStorage_Click(object sender, RoutedEventArgs e) => ScanStorageAsync();
 
+        private int _storageRequest;
+        private bool _cleanupRunning;
+
         private async void ScanStorageAsync()
         {
+            if (_cleanupRunning) return;
+            int request = ++_storageRequest;
             // async-void guard (19.8.7 sweep): a scan failure must land in the
             // status line, not escape to the app-level handler and leave the
             // window stuck on "Scanning…" forever.
-            try { await ScanStorageCoreAsync(); }
-            catch (Exception ex) { TxtCleanupStatus.Text = $"Storage scan failed: {ex.Message}"; }
+            try { await ScanStorageCoreAsync(request); }
+            catch (Exception ex) { if (request == _storageRequest) TxtCleanupStatus.Text = $"Storage scan failed: {ex.Message}"; }
         }
 
-        private async System.Threading.Tasks.Task ScanStorageCoreAsync()
+        private async System.Threading.Tasks.Task ScanStorageCoreAsync(int request)
         {
             TxtCleanupStatus.Text = "Scanning user folders and temp storage...";
             CleanupListPanel.Children.Clear();
             var (folders, tempBytes) = await System.Threading.Tasks.Task.Run(() =>
                 (StorageCleanupService.GetTopUserFolders(12), StorageCleanupService.GetTempSizeBytes()));
+            if (request != _storageRequest) return;
 
             TxtCleanupStatus.Text = $"Temp files: {StorageCleanupService.FormatBytes(tempBytes)}  •  Top user folders:";
             long maxSz = Math.Max(1, folders.FirstOrDefault()?.SizeBytes ?? 1);
@@ -437,16 +443,19 @@ namespace GrouvyaDesktop.Views
 
         private async void BtnScanLargeFiles_Click(object sender, RoutedEventArgs e)
         {
-            try { await ScanLargeFilesCoreAsync(); }
-            catch (Exception ex) { TxtCleanupStatus.Text = $"Large-file scan failed: {ex.Message}"; }
+            if (_cleanupRunning) return;
+            int request = ++_storageRequest;
+            try { await ScanLargeFilesCoreAsync(request); }
+            catch (Exception ex) { if (request == _storageRequest) TxtCleanupStatus.Text = $"Large-file scan failed: {ex.Message}"; }
         }
 
-        private async System.Threading.Tasks.Task ScanLargeFilesCoreAsync()
+        private async System.Threading.Tasks.Task ScanLargeFilesCoreAsync(int request)
         {
             TxtCleanupStatus.Text = "Scanning for files larger than 100 MB...";
             CleanupListPanel.Children.Clear();
             var files = await System.Threading.Tasks.Task.Run(() => StorageCleanupService.GetLargestUserFiles(15, 100L * 1024 * 1024));
-            TxtCleanupStatus.Text = $"Found {files.Count} large file(s) (>100 MB):";
+            if (request != _storageRequest) return;
+            TxtCleanupStatus.Text = $"Showing {files.Count} large file(s) (100 MB or more)";
             foreach (var f in files)
             {
                 string pathCopy = f.FullPath;
@@ -470,10 +479,24 @@ namespace GrouvyaDesktop.Views
                 CleanupListPanel.Children.Add(EmptyStateCard.Create("No large files", "No files over 100 MB were found in Downloads, Videos, Desktop, or Documents.", "💾", new Thickness(0, 6, 0, 4)));
         }
 
+        private void SetCleanupRunning(bool running)
+        {
+            _cleanupRunning = running;
+            if (running) ++_storageRequest;
+            BtnScanStorage.IsEnabled = BtnScanLargeFiles.IsEnabled =
+                BtnCleanTemp.IsEnabled = BtnEmptyRecycle.IsEnabled = !running;
+        }
+
         private async void BtnCleanTemp_Click(object sender, RoutedEventArgs e)
         {
+            if (_cleanupRunning || EmberMessageDialog.Show(this,
+                "Permanently delete temporary files older than 24 hours from the standard user and Windows temp folders?",
+                "Clean temporary files?", MessageBoxButton.YesNo, MessageBoxImage.Warning,
+                origin: "Resources", isDanger: true) != MessageBoxResult.Yes) return;
+            SetCleanupRunning(true);
             try { await CleanTempCoreAsync(); }
             catch (Exception ex) { TxtCleanupStatus.Text = $"Temp cleanup failed: {ex.Message}"; }
+            finally { SetCleanupRunning(false); }
         }
 
         private async System.Threading.Tasks.Task CleanTempCoreAsync()
@@ -496,6 +519,7 @@ namespace GrouvyaDesktop.Views
                 isDanger: true);
             if (answer != MessageBoxResult.Yes) return;
 
+            SetCleanupRunning(true);
             TxtCleanupStatus.Text = "Emptying Recycle Bin...";
             try
             {
@@ -510,6 +534,7 @@ namespace GrouvyaDesktop.Views
             {
                 TxtCleanupStatus.Text = $"Empty Recycle Bin failed: {ex.Message}";
             }
+            finally { SetCleanupRunning(false); }
         }
 
         private void BtnRefreshPorts_Click(object sender, RoutedEventArgs e) => RefreshPortsList(reload: true);

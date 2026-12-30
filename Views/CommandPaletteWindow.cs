@@ -78,7 +78,12 @@ namespace GrouvyaDesktop.Views
                 BorderThickness = new Thickness(0),
                 Background = Brushes.Transparent
             };
-            _list.MouseDoubleClick += (_, _) => RunSelected();
+            _list.MouseDoubleClick += (_, e) =>
+            {
+                if (e.ChangedButton == MouseButton.Left && e.OriginalSource is DependencyObject source &&
+                    ItemsControl.ContainerFromElement(_list, source) is ListBoxItem { IsSelected: true })
+                    RunSelected();
+            };
             _list.PreviewKeyDown += OnKeyDown;
             Grid.SetRow(_list, 1);
             grid.Children.Add(_list);
@@ -122,7 +127,7 @@ namespace GrouvyaDesktop.Views
         public void OpenPalette()
         {
             ApplyTheme();
-            try { _cachedWindows = Win32ShellService.GetOpenWindows(); } catch { _cachedWindows = new(); }
+            try { _cachedWindows = Win32ShellService.GetOpenWindows(includeIcons: false); } catch { _cachedWindows = new(); }
             _txtSearch.Text = "";
             Filter("");
             Show();
@@ -228,7 +233,11 @@ namespace GrouvyaDesktop.Views
                     var quickCmds = new List<(string Key, string Title, string Cat, Action Run)>
                     {
                         ("lock", ">lock — Lock Windows Screen", "System", () => Win32ShellService.LockScreen()),
-                        ("restart", ">restart — Restart PC", "Power", () => Win32ShellService.Restart()),
+                        ("restart", ">restart — Restart PC", "Power", () =>
+                        {
+                            if (ConfirmAction("Restart Windows?", "Save your work before continuing. Windows will restart immediately."))
+                                Win32ShellService.Restart();
+                        }),
                         ("sleep", ">sleep — Put PC to Sleep", "Power", () => Win32ShellService.Sleep()),
                         ("theme dark", ">theme dark — Switch to Dark Theme", "Theme", () => { ConfigService.Current.UseCustomColors = false; ConfigService.Current.ThemeName = "Dark"; ConfigService.Save(); ThemeEngine.SetCustomColors(false); ThemeEngine.SetTheme("Dark"); }),
                         ("theme light", ">theme light — Switch to Light Theme", "Theme", () => { ConfigService.Current.UseCustomColors = false; ConfigService.Current.ThemeName = "Light"; ConfigService.Save(); ThemeEngine.SetCustomColors(false); ThemeEngine.SetTheme("Light"); }),
@@ -240,6 +249,7 @@ namespace GrouvyaDesktop.Views
                         ("tile", ">tile — Grid Tile Open Windows", "Windows", () => Win32ShellService.TileWindowsGrid(Win32ShellService.GetOpenWindows())),
                         ("clean temp", ">clean temp — Clean Temporary Files", "Storage", () =>
                         {
+                            if (!ConfirmAction("Clean temporary files?", "Permanently delete temporary files older than 24 hours from your user and Windows temp folders?")) return;
                             NotificationService.AddToast("Cleanup", "Cleaning Temp...", "Removing temporary files in background...");
                             _ = System.Threading.Tasks.Task.Run(() =>
                             {
@@ -251,8 +261,11 @@ namespace GrouvyaDesktop.Views
                         ("timer 15m", ">timer 15m — 15 Minute Countdown", "Timer", () => StartQuickTimer(15)),
                         ("timer 25m", ">timer 25m — 25 Minute Countdown", "Timer", () => StartQuickTimer(25))
                     };
-                    foreach (var qc in quickCmds.Where(x => string.IsNullOrEmpty(cmd) || x.Key.Contains(cmd)))
-                        _filtered.Insert(0, (qc.Title, qc.Cat, qc.Run));
+                    var matches = quickCmds.Where(x => x.Key.Contains(cmd))
+                        .OrderByDescending(x => x.Key == cmd)
+                        .ThenByDescending(x => x.Key.StartsWith(cmd, StringComparison.Ordinal))
+                        .Select(x => (x.Title, x.Cat, x.Run));
+                    _filtered.InsertRange(0, matches);
 
                     if (cmd.StartsWith("clip"))
                     {
@@ -334,6 +347,10 @@ namespace GrouvyaDesktop.Views
             }
         }
 
+        private static bool ConfirmAction(string title, string message) =>
+            EmberMessageDialog.Show(message, title, MessageBoxButton.YesNo, MessageBoxImage.Warning,
+                origin: "Command Palette", isDanger: true) == MessageBoxResult.Yes;
+
         private static void StartQuickTimer(int minutes)
         {
             NotificationService.AddToast("Timer Started", $"{minutes}m Countdown", $"Will alert in {minutes} minute(s).");
@@ -348,7 +365,7 @@ namespace GrouvyaDesktop.Views
         private void OnKeyDown(object sender, KeyEventArgs e)
         {
             if (e.Key == Key.Escape) { Hide(); e.Handled = true; }
-            else if (e.Key == Key.Enter) { RunSelected(); e.Handled = true; }
+            else if (e.Key == Key.Enter) { e.Handled = true; if (!e.IsRepeat) RunSelected(); }
             else if (e.Key == Key.Down && _list.Items.Count > 0)
             {
                 _list.SelectedIndex = (_list.SelectedIndex + 1) % _list.Items.Count;
@@ -369,7 +386,12 @@ namespace GrouvyaDesktop.Views
             if (idx < 0 || idx >= _filtered.Count) return;
             var action = _filtered[idx].Run;
             Hide();
-            action();
+            try { action(); }
+            catch (Exception ex)
+            {
+                AppLog.Write($"Command Palette action failed: {ex}");
+                NotificationService.AddToast("Command Palette", "Command failed", ex.Message);
+            }
         }
     }
 }

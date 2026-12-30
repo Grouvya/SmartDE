@@ -38,13 +38,20 @@ namespace GrouvyaDesktop
         private DesktopWidgetsWindow? _widgets;
         private StartMenuWindow? _startMenu;
         private ResourceMonitorWindow? _resourceMonitor;
+        private ResourceMonitorWindow ResourceMonitorView => _resourceMonitor ??= new ResourceMonitorWindow();
         private SettingsWindow? _settings;
         private DropdownTerminalWindow? _terminal;
+        private DropdownTerminalWindow TerminalView => _terminal ??= new DropdownTerminalWindow();
         private WindowSwitcherWindow? _switcher;
+        private WindowSwitcherWindow SwitcherView => _switcher ??= new WindowSwitcherWindow();
         private PowerOverlayWindow? _powerOverlay;
+        private PowerOverlayWindow PowerOverlayView => _powerOverlay ??= new PowerOverlayWindow();
         private ScreenshotOverlayWindow? _screenshot;
+        private ScreenshotOverlayWindow ScreenshotView => _screenshot ??= new ScreenshotOverlayWindow();
         private ColorPickerOverlayWindow? _colorPicker;
+        private ColorPickerOverlayWindow ColorPickerView => _colorPicker ??= new ColorPickerOverlayWindow();
         private QuickLookWindow? _quickLook;
+        private QuickLookWindow QuickLookView => _quickLook ??= new QuickLookWindow();
         private global::EmojiFolderIcon.UI.MainWindow? _emojiFolderIcon;
         private global::FlipperLogin.App.Views.MainWindow? _flipperLogin;
         private global::AniviaKM180Light.MainWindow? _aniviaLight;
@@ -63,21 +70,7 @@ namespace GrouvyaDesktop
         private DispatcherTimer? _shellSurfaceRefreshTimer;
         private string _secondaryDisplaySignature = "";
 
-        private static readonly object _logLock = new();
-
-        private static void Log(string message)
-        {
-            try
-            {
-                string dir = Path.Combine(UserDataPaths.RoamingAppData, "GrouvyaDesktop");
-                lock (_logLock)
-                {
-                    Directory.CreateDirectory(dir);
-                    File.AppendAllText(Path.Combine(dir, "app.log"), $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {message}{Environment.NewLine}");
-                }
-            }
-            catch { }
-        }
+        private static void Log(string message) => AppLog.Write(message);
 
         protected override void OnStartup(StartupEventArgs e)
         {
@@ -130,7 +123,10 @@ namespace GrouvyaDesktop
                         || Array.Exists(e.Args, a => a.Equals("--stress-test", StringComparison.OrdinalIgnoreCase));
             _isTestRun = isSmoke;
             if (isSmoke)
+            {
+                ConfigService.UseTemporaryTestSettings();
                 ThemeWallpaperService.SuppressSystemChanges = true;
+            }
             int openFolderIdx = Array.FindIndex(e.Args, a => a.Equals("--open-folder", StringComparison.OrdinalIgnoreCase));
             if (openFolderIdx >= 0)
             {
@@ -219,7 +215,14 @@ namespace GrouvyaDesktop
             };
 
             ConfigService.Load();
-            SmartDeDefaultWallpaperService.ApplyForFirstRun();
+            if (isSmoke)
+            {
+                ConfigService.Current.UseWindowsShellIntegration = false;
+                ConfigService.Current.ReplaceWindowsExplorer = false;
+                ConfigService.Current.BlockWinKeyMenu = false;
+                ConfigService.Current.EnableWslDesktopIntegration = false;
+            }
+            else SmartDeDefaultWallpaperService.ApplyForFirstRun();
             if (LaunchedInSafeRecoveryMode)
             {
                 // Restore Explorer's taskbar and desktop before creating any
@@ -236,8 +239,7 @@ namespace GrouvyaDesktop
             }
             GlobalWindowMotionService.Start(this);
             SmartDeServiceState watchdogState = ServiceManager.GetState();
-            if ((watchdogState is SmartDeServiceState.Stopped or SmartDeServiceState.StartPending or
-                 SmartDeServiceState.StopPending or SmartDeServiceState.Running or SmartDeServiceState.Paused) &&
+            if (!isSmoke && watchdogState == SmartDeServiceState.Running &&
                 Win32ShellService.HasLegacyStartWithWindows())
             {
                 // A prior version used a Run-key startup entry. The service
@@ -274,7 +276,7 @@ namespace GrouvyaDesktop
             // internals are individually guarded, but a failure in
             // either must NEVER be able to block startup; it is written
             // to startup-crash.txt and startup continues.
-            try { ShellCompatService.Start(); }
+            try { if (!isSmoke) ShellCompatService.Start(); }
             catch (Exception ex) { StartupCrashLog.WriteCrash("App.OnStartup/ShellCompatService.Start", ex); }
             if (ConfigService.Current.UseWindowsShellIntegration)
                 ShellCompatService.EnsureWindowsShellAvailable();
@@ -332,21 +334,13 @@ namespace GrouvyaDesktop
             _topBar = new TopBarWindow();
             _dock = new DockWindow();
             _startMenu = new StartMenuWindow();
-            _resourceMonitor = new ResourceMonitorWindow();
-            _settings = new SettingsWindow();
-            _terminal = new DropdownTerminalWindow();
-            _switcher = new WindowSwitcherWindow();
-            _powerOverlay = new PowerOverlayWindow();
-            _screenshot = new ScreenshotOverlayWindow();
-            _colorPicker = new ColorPickerOverlayWindow();
-            _quickLook = new QuickLookWindow();
             EnsureFlipperLoginInitialized();
             EnsureAniviaLightInitialized(isSmoke);
             _batchRename = new BatchRenameWindow();
             _runDialog = new RunDialogWindow();
             _commandPalette = new CommandPaletteWindow();
             _commandPalette.RegisterCommand("Keyboard Shortcuts Cheatsheet", "Help", () => { var cs = new ShortcutCheatsheetWindow(); UiAnimationHelper.AnimatePopIn(cs, 130); cs.Show(); cs.Activate(); });
-            _commandPalette.RegisterCommand("Open Window Switcher", "Windows", () => _switcher.OpenSwitcher());
+            _commandPalette.RegisterCommand("Open Window Switcher", "Windows", () => SwitcherView.OpenSwitcher());
             _commandPalette.RegisterCommand("Restore All Ghost Windows", "Windows", () => Win32ShellService.RestoreAllGhostWindows());
             _commandPalette.RegisterCommand("Ambient Noise: Brown", "Focus", () => AmbientSoundService.Play("Brown"));
             _commandPalette.RegisterCommand("Ambient Noise: Rain", "Focus", () => AmbientSoundService.Play("Rain"));
@@ -356,14 +350,14 @@ namespace GrouvyaDesktop
             // Wire events
             _topBar.StartMenuRequested += () => _startMenu.OpenMenu(focusSearch: false);
             _topBar.SearchRequested += () => _startMenu.OpenMenu(focusSearch: true);
-            _topBar.ResourceMonitorRequested += () => _resourceMonitor.OpenNearTopRight();
-            _topBar.TerminalRequested += () => _terminal.ToggleDropdown();
+            _topBar.ResourceMonitorRequested += () => ResourceMonitorView.OpenNearTopRight();
+            _topBar.TerminalRequested += () => TerminalView.ToggleDropdown();
             _topBar.EmojiFolderIconRequested += () => OpenEmojiFolderIcon();
             _topBar.WorkspaceChanged += ws => { _desktop.SetWorkspace(ws); _widgets.SetWorkspace(ws); };
             _topBar.DevicesChanged += () => _desktop.RefreshIcons();
-            _topBar.PowerOverlayRequested += () => { _powerOverlay.Show(); _powerOverlay.Activate(); };
-            _topBar.ScreenshotRequested += () => _screenshot.BeginCapture();
-            _topBar.ColorPickerRequested += () => _colorPicker.BeginPick();
+            _topBar.PowerOverlayRequested += () => { PowerOverlayView.Show(); PowerOverlayView.Activate(); };
+            _topBar.ScreenshotRequested += () => ScreenshotView.BeginCapture();
+            _topBar.ColorPickerRequested += () => ColorPickerView.BeginPick();
             _topBar.FocusModeToggled += isOn =>
             {
                 if (isOn)
@@ -376,8 +370,8 @@ namespace GrouvyaDesktop
 
             _startMenu.PinToDockRequested += app => _dock.PinApp(app.Name, app.TargetPath, app.Arguments);
             _startMenu.DesktopRefreshRequested += () => _desktop.RefreshIcons();
-            _startMenu.ThemesSettingsRequested += () => { _settings.Show(); _settings.Activate(); };
-            _startMenu.QuickLookRequested += path => _quickLook.PreviewPath(path);
+            _startMenu.ThemesSettingsRequested += () => { SettingsView.Show(); SettingsView.Activate(); };
+            _startMenu.QuickLookRequested += path => QuickLookView.PreviewPath(path);
             _startMenu.EmojiFolderIconRequested += () => OpenEmojiFolderIcon();
             _startMenu.FlipperLoginRequested += () => OpenFlipperLogin();
             _startMenu.AniviaLightRequested += () => OpenAniviaLight();
@@ -387,31 +381,13 @@ namespace GrouvyaDesktop
             _startMenu.RunDialogRequested += () => _runDialog.OpenDialog();
 
             _desktop.PinToDockRequested += (name, target, args) => _dock.PinApp(name, target, args);
-            _desktop.ThemesSettingsRequested += () => { _settings.Show(); _settings.Activate(); };
-            _desktop.QuickLookRequested += path => _quickLook.PreviewPath(path);
+            _desktop.ThemesSettingsRequested += () => { SettingsView.Show(); SettingsView.Activate(); };
+            _desktop.QuickLookRequested += path => QuickLookView.PreviewPath(path);
             _desktop.EmojiFolderIconRequested += path => OpenEmojiFolderIcon(path);
             _desktop.DesktopWallpaperChanged += ApplyAllDesktopWallpaper;
             _desktop.RunDialogRequested += () => _runDialog.OpenDialog();
 
             _widgets.ReservedAreaChanged += () => _desktop.RefreshIcons();
-
-            _settings.DesktopIconsToggled += () => _desktop.RefreshIcons();
-            // 19.9.0 (item D): one tint setting drives menus + desktop +
-            // fences — refresh both surfaces live when it changes.
-            _settings.IconTintChanged += () =>
-            {
-                _desktop.RefreshIcons();
-                if (_startMenu.IsVisible) _startMenu.RefreshMenuVisuals();
-            };
-            _settings.DesktopWidgetsToggled += () =>
-            {
-                if (ConfigService.Current.ShowDesktopWidgets) _widgets.Show();
-                else _widgets.Hide();
-                _desktop.RefreshIcons();
-            };
-            _settings.TraySettingsChanged += () => _topBar.ReloadTrayIconsFromSettings();
-            _settings.NextWallpaperRequested += AdvanceWallpaperSlideshow;
-            _settings.DesktopWallpaperChanged += ApplyAllDesktopWallpaper;
 
             _slideshowTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(Math.Max(1, ConfigService.Current.SlideshowIntervalMinutes)) };
             _slideshowTimer.Tick += (_, _) => { if (ConfigService.Current.EnableWallpaperSlideshow) AdvanceWallpaperSlideshow(); };
@@ -484,18 +460,19 @@ namespace GrouvyaDesktop
             // and performed the one-time safety restore of the Winlogon
             // Shell value. The opt-in additive integration is initialized
             // earlier as well; this historical call site is a no-op.
-            ShellCompatService.Start();
-
             // Global Hotkeys, Window Rules, Window Styling, Auto-Tiling & Drag-to-Edge Snap Assist
-            SnapAssistService.Start();
-            WslgResizeAssistService.Start();
-            WindowRulesService.Start();
-            WindowStylingService.Start();
-            WslAppHostService.Start();
-            NotificationService.StartWslNotificationBridge();
+            if (!isSmoke)
+            {
+                SnapAssistService.Start();
+                WslgResizeAssistService.Start();
+                WindowRulesService.Start();
+                WindowStylingService.Start();
+                WslAppHostService.Start();
+                NotificationService.StartWslNotificationBridge();
+            }
             ThemeEngine.ThemeChanged += () =>
             {
-                _ = System.Threading.Tasks.Task.Run(() => WslService.SyncThemeToWsl());
+                if (!isSmoke) _ = System.Threading.Tasks.Task.Run(() => WslService.SyncThemeToWsl());
                 Dispatcher.BeginInvoke(() =>
                 {
                     SyncEmojiFolderIconTheme();
@@ -514,20 +491,23 @@ namespace GrouvyaDesktop
             {
                 ThemeWallpaperService.ApplyForCurrentThemeAsync();
             }
-            if (ConfigService.Current.EnableWslDesktopIntegration)
+            if (!isSmoke && ConfigService.Current.EnableWslDesktopIntegration)
                 _ = System.Threading.Tasks.Task.Run(() =>
                 {
                     WslService.EnsureConnectorInstalledAndSyncedAll();
                     WslService.SyncSharedEnvToWsl();
                     WslService.RunWslStartupCommands();
                 });
-            AutoTilingService.Start();
-            HotkeyService.Register(_topBar);
+            if (!isSmoke)
+            {
+                AutoTilingService.Start();
+                HotkeyService.Register(_topBar);
+            }
             HotkeyService.StartSearchHotkey += () => _startMenu.OpenMenu(focusSearch: true);
-            HotkeyService.TerminalHotkey += () => _terminal.ToggleDropdown();
-            HotkeyService.WindowSwitcherHotkey += () => _switcher.OpenSwitcher();
+            HotkeyService.TerminalHotkey += () => TerminalView.ToggleDropdown();
+            HotkeyService.WindowSwitcherHotkey += () => SwitcherView.OpenSwitcher();
             HotkeyService.RunDialogHotkey += () => _runDialog.OpenDialog();
-            HotkeyService.ColorPickerHotkey += () => _colorPicker.BeginPick();
+            HotkeyService.ColorPickerHotkey += () => ColorPickerView.BeginPick();
             HotkeyService.AlwaysOnTopHotkey += () => WindowRulesService.ToggleActiveAlwaysOnTop();
             HotkeyService.AutoTileHotkey += () => AutoTilingService.Toggle();
             HotkeyService.QuickSettingsHotkey += () => _topBar.Dispatcher.BeginInvoke(() =>
@@ -537,7 +517,7 @@ namespace GrouvyaDesktop
                 _topBar.GetType().GetMethod("BtnClipboard_Click", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)
                     ?.Invoke(_topBar, new object?[] { _topBar, new RoutedEventArgs() }));
             Log("All shell windows shown successfully.");
-            WslPickerBridgeService.Start();
+            if (!isSmoke) WslPickerBridgeService.Start();
             StartupCrashLog.WriteEvent("App.OnStartup completed — all shell windows shown.");
             if (LaunchedInSafeRecoveryMode)
             {
@@ -560,9 +540,22 @@ namespace GrouvyaDesktop
 
             NotificationService.ToastAdded += item => Dispatcher.BeginInvoke(() => ToastBannerWindow.ShowToast(item));
 
+            // Prepare the two heavy panels on separate idle turns after the shell
+            // can handle input. Opening either earlier reuses the same instance.
+            Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
+            {
+                if (IsShuttingDown) return;
+                _ = SettingsView;
+            }));
+            Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
+            {
+                if (IsShuttingDown) return;
+                _ = ResourceMonitorView;
+            }));
+
             if (openTerminal)
             {
-                _terminal.ToggleDropdown();
+                TerminalView.ToggleDropdown();
             }
 
             if (Array.Exists(e.Args, a => a.Equals("--stress-test", StringComparison.OrdinalIgnoreCase)))
@@ -574,6 +567,9 @@ namespace GrouvyaDesktop
                     {
                         Log("StressTest: starting...");
                         for (int i = 0; i < 20; i++) ConfigService.Save();
+                        if (ConfigService.LastSaveError != null || !File.Exists(ConfigService.LastKnownGoodBackupPath))
+                            throw new InvalidOperationException("Stress settings backup failed: " + ConfigService.LastSaveError);
+                        RunRegressionChecks();
                         for (int i = 0; i < 20; i++) _ = SystemMonitorService.Capture();
                         for (int i = 0; i < 20; i++) { _ = Win32ShellService.GetOpenWindows(); _ = Win32ShellService.GetInputLanguages(); }
                         for (int i = 0; i < 10; i++) { _ = AudioService.GetMasterVolume(); _ = AudioService.GetOutputDevices(); _ = AudioService.GetAudioSessions(); }
@@ -582,16 +578,22 @@ namespace GrouvyaDesktop
                         var wifiAccess = await WifiWinRtService.RequestAccessAsync();
                         var adapters = await WifiWinRtService.GetAdaptersAsync();
                         var apps = AppDiscoveryService.GetAllApps();
-                        for (int i = 0; i < 10; i++) { _ = SearchActionService.EvaluateQuickAction("=2+2*10"); _ = QrCodeHelper.GenerateQr("https://example.com", 160); }
+                        for (int i = 0; i < 10; i++)
+                            if (SearchActionService.EvaluateQuickAction("=2+2*10")?.CopyValue != "22" ||
+                                QrCodeHelper.GenerateQr("https://example.com", 160) == null)
+                                throw new InvalidOperationException("Calculator or QR generation failed.");
 
-                        string tmpFile = Path.Combine(Path.GetTempPath(), $"smartde_stress_{Environment.ProcessId}.txt");
-                        File.WriteAllText(tmpFile, "SmartDE-StressTest-Payload");
-                        string enc = FileCryptoService.EncryptFile(tmpFile, "test-pass-123");
-                        string dec = FileCryptoService.DecryptFile(enc, "test-pass-123");
-                        string decText = File.ReadAllText(dec);
-                        try { File.Delete(tmpFile); File.Delete(enc); File.Delete(dec); } catch { }
-                        if (decText != "SmartDE-StressTest-Payload")
-                            throw new InvalidOperationException("FileCryptoService roundtrip mismatch!");
+                        var scratch = Directory.CreateTempSubdirectory("smartde_stress_");
+                        try
+                        {
+                            string tmpFile = Path.Combine(scratch.FullName, "sample.txt");
+                            File.WriteAllText(tmpFile, "SmartDE-StressTest-Payload");
+                            string enc = FileCryptoService.EncryptFile(tmpFile, "test-pass-123");
+                            string dec = FileCryptoService.DecryptFile(enc, "test-pass-123");
+                            if (File.ReadAllText(dec) != "SmartDE-StressTest-Payload")
+                                throw new InvalidOperationException("FileCryptoService roundtrip mismatch!");
+                        }
+                        finally { try { scratch.Delete(true); } catch (IOException) { } }
 
                         await Dispatcher.InvokeAsync(async () =>
                         {
@@ -601,20 +603,40 @@ namespace GrouvyaDesktop
                                 ToastBannerWindow.ShowToast(new Models.NotificationItem { AppName = "StressTest", Title = $"Toast {i + 1}", Body = "Concurrent toast reflow check" });
                             var ov = new WorkspaceOverviewWindow(1);
                             ov.Show();
+                            await ov.WindowRefresh.WaitAsync(TimeSpan.FromSeconds(15));
+                            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
                             ov.Close();
+                            var panelTimer = System.Diagnostics.Stopwatch.StartNew();
+                            void RecordPanel(string panel)
+                            {
+                                UiPerformanceMonitor.Record($"Stress test {panel}", panelTimer, 100);
+                                panelTimer.Restart();
+                            }
                             var lv = new LogViewerWindow();
                             lv.Show();
                             lv.Close();
+                            RecordPanel("log viewer");
                             _startMenu.OpenMenu(focusSearch: true);
                             _startMenu.Hide();
-                            _resourceMonitor.OpenNearTopRight();
-                            _resourceMonitor.Hide();
-                            _settings.Show();
-                            _settings.Hide();
+                            RecordPanel("Start menu");
+                            ResourceMonitorView.OpenNearTopRight();
+                            ResourceMonitorView.Hide();
+                            RecordPanel("Resources");
+                            SettingsView.Show();
+                            RecordPanel("Settings");
+                            await SettingsView.ExercisePagesAsync();
+                            SettingsView.Hide();
+                            RecordPanel("14 Settings page changes");
                             OpenFileManager(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
-                            if (_fileManager != null)
-                                await _fileManager.RunSelfTestAsync();
+                            RecordPanel("Files");
+                            if (_fileManager == null) throw new InvalidOperationException("Files failed to open.");
+                            await _fileManager.RunSelfTestAsync();
                             _fileManager?.Hide();
+                            await TerminalView.ExerciseShellsAsync();
+                            Log("StressTest: PowerShell and CMD output checks passed.");
+                            SwitcherView.OpenSwitcher();
+                            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                            SwitcherView.HideSwitcher();
                             // Verify global AppColorEmojiService detection & inline rendering across the UI
                             if (!AppColorEmojiService.ContainsColorEmoji("📁 Emoji Folder Icon") ||
                                 !AppColorEmojiService.ContainsColorEmoji("☀ 21°C") ||
@@ -728,10 +750,10 @@ namespace GrouvyaDesktop
             else if (Array.Exists(e.Args, a => a.Equals("--smoke-test", StringComparison.OrdinalIgnoreCase)))
             {
                 _startMenu.OpenMenu(focusSearch: true);
-                _resourceMonitor.OpenNearTopRight();
-                _settings.Show();
-                _terminal.ToggleDropdown();
-                _switcher.OpenSwitcher();
+                ResourceMonitorView.OpenNearTopRight();
+                SettingsView.Show();
+                TerminalView.ToggleDropdown();
+                SwitcherView.OpenSwitcher();
                 var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
                 t.Tick += (_, _) =>
                 {
@@ -802,7 +824,7 @@ namespace GrouvyaDesktop
 
         public void OpenQuickLook(string path)
         {
-            void Run() => _quickLook?.PreviewPath(path);
+            void Run() => QuickLookView.PreviewPath(path);
             if (Dispatcher.CheckAccess()) Run();
             else Dispatcher.BeginInvoke(Run);
         }
@@ -849,6 +871,32 @@ namespace GrouvyaDesktop
                 }
             }
             catch { }
+        }
+
+        private SettingsWindow SettingsView => _settings ??= CreateSettingsWindow();
+
+        private SettingsWindow CreateSettingsWindow()
+        {
+            var settings = new SettingsWindow();
+            settings.DesktopIconsToggled += () => _desktop!.RefreshIcons();
+            // 19.9.0 (item D): one tint setting drives menus + desktop +
+            // fences — refresh both surfaces live when it changes.
+            settings.IconTintChanged += () =>
+            {
+                _desktop!.RefreshIcons();
+                if (_startMenu!.IsVisible) _startMenu!.RefreshMenuVisuals();
+            };
+            settings.DesktopWidgetsToggled += () =>
+            {
+                if (ConfigService.Current.ShowDesktopWidgets) _widgets!.Show();
+                else _widgets!.Hide();
+                _desktop!.RefreshIcons();
+            };
+            settings.TraySettingsChanged += () => _topBar!.ReloadTrayIconsFromSettings();
+            settings.NextWallpaperRequested += AdvanceWallpaperSlideshow;
+            settings.DesktopWallpaperChanged += ApplyAllDesktopWallpaper;
+
+            return settings;
         }
 
         private void EnsureFlipperLoginInitialized()
@@ -1141,8 +1189,11 @@ namespace GrouvyaDesktop
         {
             void Run()
             {
+                bool firstOpen = _fileManager == null;
                 _fileManager ??= new FileManagerWindow(path, standalone: false);
-                if (string.IsNullOrWhiteSpace(path))
+                // The constructor already navigated to the requested folder.
+                // Only file targets need another step to select the item.
+                if (string.IsNullOrWhiteSpace(path) || (firstOpen && !File.Exists(path)))
                 {
                     _fileManager.Show();
                     if (_fileManager.WindowState == WindowState.Minimized) _fileManager.WindowState = WindowState.Normal;
@@ -1410,7 +1461,7 @@ namespace GrouvyaDesktop
                     RunCleanupStep("unregister dock app bar", () => Win32ShellService.UnregisterAppBar(_dock));
                     RunCleanupStep("unregister auto-hide dock", () => Win32ShellService.UnregisterAutoHideAppBar(_dock, Win32ShellService.ABE_BOTTOM));
                 }
-                if (!ConfigService.Current.RunAsWindowsShellService)
+                if (!_isTestRun && !ConfigService.Current.RunAsWindowsShellService)
                     RunCleanupStep("restore native window styles", WindowStylingService.ResetAllWindowsToDefault);
                 RunCleanupStep("stop WSL resize assist", WslgResizeAssistService.Stop);
                 RunCleanupStep("detach WSL app hosts", WslAppHostService.DetachAll);
@@ -1426,9 +1477,17 @@ namespace GrouvyaDesktop
                 // after a process exit. Restoring Explorer's taskbar here creates
                 // a visible flash during a desktop restart before the new UI
                 // instance can reclaim the desktop.
-                if (!IsDesktopReplacementActive())
+                bool restoreTaskbar = true;
+                try
+                {
+                    restoreTaskbar = !IsDesktopReplacementActive() ||
+                        ServiceManager.GetState() != SmartDeServiceState.Running;
+                }
+                catch { /* Without verified recovery, leave Explorer visible. */ }
+                if (!_isTestRun && restoreTaskbar)
                     try { Win32ShellService.EnsureTaskbarRestored(); } catch { }
-                try { Log("Exit cleanup: Windows taskbar restored if Smart DE hid it."); } catch { }
+                try { Log(_isTestRun ? "Test cleanup: native taskbar recovery skipped." :
+                    restoreTaskbar ? "Exit cleanup: requested taskbar recovery." : "Exit cleanup: watchdog owns taskbar recovery."); } catch { }
                 try { _singleInstanceMutex?.ReleaseMutex(); } catch { }
                 try { _singleInstanceMutex?.Dispose(); } catch { }
                 _singleInstanceMutex = null;
@@ -1456,19 +1515,25 @@ namespace GrouvyaDesktop
                 _watchdogUnavailableSamples = 0;
                 return;
             }
-            if (state == SmartDeServiceState.StartPending) return;
-            if (state == SmartDeServiceState.Unknown && ++_watchdogUnavailableSamples < 3) return;
+            // Pending is transient. A stalled start must not bypass recovery forever.
+            if ((state is SmartDeServiceState.StartPending or SmartDeServiceState.Unknown)
+                && ++_watchdogUnavailableSamples < 3) return;
 
             Log($"Watchdog became unavailable ({state}) while taskbar replacement was active; restoring Windows shell surfaces.");
-            ConfigService.Current.UseWindowsShellIntegration = false;
-            ConfigService.Save();
-            try { WindowsShellSurfaceService.Stop(); } catch { }
-            try { WinKeyBlockService.ApplyFromConfig(); } catch { }
-            Win32ShellService.SetWindowsTaskbarVisible(true);
+            RestoreDesktopAfterFailure();
             _settings?.RefreshDesktopReplacementState();
-            NotificationService.AddToast("Smart DE Desktop", "Windows taskbar restored", "The watchdog stopped, so desktop replacement was turned off to keep Windows recoverable.");
+            NotificationService.AddToast("Smart DE Desktop", "Windows taskbar restored", "Smart DE could not verify crash recovery, so desktop replacement was turned off.");
             // Keep _watchdogGuardTimer alive so re-enabling desktop replacement later in the same session stays protected.
             _watchdogUnavailableSamples = 0;
+        }
+
+        internal static void RestoreDesktopAfterFailure()
+        {
+            ConfigService.Current.UseWindowsShellIntegration = false;
+            Win32ShellService.SetWindowsTaskbarVisible(true);
+            try { WindowsShellSurfaceService.Stop(); } catch (Exception ex) { Log(ex.Message); }
+            try { WinKeyBlockService.ApplyFromConfig(); } catch (Exception ex) { Log(ex.Message); }
+            try { ConfigService.Save(); } catch (Exception ex) { Log(ex.Message); }
         }
     }
 }

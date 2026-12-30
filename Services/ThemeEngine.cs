@@ -47,6 +47,24 @@ namespace GrouvyaDesktop.Services
     {
         public static event Action? ThemeChanged;
 
+        // Multiple setters can invalidate the same view before the next frame.
+        // Paint the latest palette once and let queued input run first.
+        internal static Action QueueRefresh(Window owner, Action refresh)
+        {
+            int queued = 0;
+            var dispatcher = owner.Dispatcher;
+            return () =>
+            {
+                if (dispatcher.HasShutdownStarted ||
+                    System.Threading.Interlocked.Exchange(ref queued, 1) != 0) return;
+                dispatcher.InvokeAsync(() =>
+                {
+                    System.Threading.Interlocked.Exchange(ref queued, 0);
+                    if (!App.IsShuttingDown) refresh();
+                }, System.Windows.Threading.DispatcherPriority.Background);
+            };
+        }
+
         static ThemeEngine()
         {
             try

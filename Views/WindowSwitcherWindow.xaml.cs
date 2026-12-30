@@ -58,7 +58,10 @@ namespace GrouvyaDesktop.Views
             IconSwitchTile.Source = EmptyStateCard.GetIcon("fm-tile.png");
         }
 
-        public void OpenSwitcher()
+        private int _scanRequest;
+        private string _emptyMessage = "No open windows.";
+
+        public async void OpenSwitcher()
         {
             if (IsVisible)
             {
@@ -66,7 +69,9 @@ namespace GrouvyaDesktop.Views
                 return;
             }
 
-            _allWindows = Win32ShellService.GetOpenWindows(forceRefresh: true);
+            int request = ++_scanRequest;
+            _allWindows = new();
+            _emptyMessage = "Loading windows…";
             TxtSwitchFilter.Text = "";
             RenderFilteredWindows("");
 
@@ -74,6 +79,21 @@ namespace GrouvyaDesktop.Views
             UiAnimationHelper.AnimateFadeIn(this, 130);
             Activate();
             TxtSwitchFilter.Focus();
+            try
+            {
+                var windows = await System.Threading.Tasks.Task.Run(
+                    () => Win32ShellService.GetOpenWindows(forceRefresh: true));
+                if (request != _scanRequest || !IsVisible || App.IsShuttingDown) return;
+                _allWindows = windows;
+                _emptyMessage = "No open windows.";
+            }
+            catch (Exception ex)
+            {
+                if (request != _scanRequest || !IsVisible || App.IsShuttingDown) return;
+                AppLog.Write($"Window switcher scan failed: {ex}");
+                _emptyMessage = "Could not load windows. Reopen the switcher to retry.";
+            }
+            RenderFilteredWindows(TxtSwitchFilter.Text);
         }
 
         private void TxtSwitchFilter_TextChanged(object sender, TextChangedEventArgs e)
@@ -89,6 +109,7 @@ namespace GrouvyaDesktop.Views
                 ? _allWindows
                 : _allWindows.FindAll(w => w.Title.Contains(q, StringComparison.OrdinalIgnoreCase) || w.ProcessName.Contains(q, StringComparison.OrdinalIgnoreCase));
             _selectedIndex = 0;
+            BtnTile.IsEnabled = BtnCascade.IsEnabled = _windows.Count > 0;
             CardsPanel.Children.Clear();
 
             var slots = new List<(Border Slot, IntPtr Hwnd)>();
@@ -202,7 +223,7 @@ namespace GrouvyaDesktop.Views
             {
                 CardsPanel.Children.Add(new TextBlock
                 {
-                    Text = "No open windows.",
+                    Text = _allWindows.Count == 0 ? _emptyMessage : "No matching windows.",
                     Foreground = ThemeEngine.TextSecondaryBrush,
                     FontSize = 17.5,
                     Margin = new Thickness(20)
@@ -254,6 +275,7 @@ namespace GrouvyaDesktop.Views
 
         public void HideSwitcher()
         {
+            ++_scanRequest;
             System.Threading.Interlocked.Increment(ref _thumbRenderGen);
             DetachAll();
             if (IsVisible) Hide();

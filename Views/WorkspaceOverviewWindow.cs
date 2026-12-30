@@ -21,6 +21,8 @@ namespace GrouvyaDesktop.Views
         private readonly StackPanel _wsBar;
         private readonly List<(IntPtr Thumb, IntPtr Hwnd, Border Slot)> _dwmThumbs = new();
         private bool _closed;
+        private int _scanGeneration;
+        internal System.Threading.Tasks.Task WindowRefresh { get; private set; } = System.Threading.Tasks.Task.CompletedTask;
 
         public event Action<int>? WorkspaceSelected;
         public event Action<IntPtr, int>? WindowWorkspaceDropped;
@@ -220,7 +222,12 @@ namespace GrouvyaDesktop.Views
                 PopulateWindows();
             });
             ThemeEngine.ThemeChanged += themeHandler;
-            Closed += (_, _) => ThemeEngine.ThemeChanged -= themeHandler;
+            Closed += (_, _) =>
+            {
+                _closed = true;
+                ThemeEngine.ThemeChanged -= themeHandler;
+                DetachPreviews();
+            };
 
             KeyDown += (_, e) => { if (e.Key == Key.Escape) CloseSafe(); };
             Deactivated += (_, _) => CloseSafe();
@@ -232,13 +239,30 @@ namespace GrouvyaDesktop.Views
             };
         }
 
-        private void PopulateWindows()
+        private void PopulateWindows() => WindowRefresh = PopulateWindowsAsync();
+
+        private async System.Threading.Tasks.Task PopulateWindowsAsync()
         {
+            if (_closed) return;
+            int generation = ++_scanGeneration;
+            List<Models.RunningWindowInfo> wins;
+            try
+            {
+                wins = await System.Threading.Tasks.Task.Run(() => Win32ShellService.GetOpenWindows()
+                    .Where(w => !w.ProcessName.Equals("GrouvyaDesktop", StringComparison.OrdinalIgnoreCase))
+                    .ToList());
+            }
+            catch (Exception ex)
+            {
+                if (_closed || generation != _scanGeneration) return;
+                AppLog.Write($"Workspace window scan failed: {ex}");
+                NotificationService.AddToast("Workspace Overview", "Could not load windows", ex.Message);
+                return;
+            }
+            if (_closed || generation != _scanGeneration || App.IsShuttingDown) return;
+            DetachPreviews();
             _thumbsPanel.Children.Clear();
             IntPtr hostHwnd = new WindowInteropHelper(this).Handle;
-            var wins = Win32ShellService.GetOpenWindows()
-                .Where(w => !w.ProcessName.Equals("GrouvyaDesktop", StringComparison.OrdinalIgnoreCase))
-                .ToList();
 
             if (wins.Count == 0)
             {
@@ -384,6 +408,8 @@ namespace GrouvyaDesktop.Views
                 {
                     thumbSlot.Loaded += (_, _) =>
                     {
+                        if (_closed || !_thumbsPanel.Children.Contains(card) ||
+                            _dwmThumbs.Any(t => t.Slot == thumbSlot)) return;
                         try
                         {
                             var hThumb = DwmThumbnailHelper.AttachThumbnail(this, captured.Hwnd, thumbSlot);
@@ -399,15 +425,19 @@ namespace GrouvyaDesktop.Views
             }
         }
 
-        private void CloseSafe()
+        private void DetachPreviews()
         {
-            if (_closed) return;
-            _closed = true;
             foreach (var (t, _, _) in _dwmThumbs)
             {
                 try { DwmThumbnailHelper.DetachThumbnail(t); } catch { }
             }
             _dwmThumbs.Clear();
+        }
+
+        private void CloseSafe()
+        {
+            if (_closed) return;
+            _closed = true;
             try { Close(); } catch { }
         }
     }

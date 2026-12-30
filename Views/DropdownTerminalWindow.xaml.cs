@@ -233,7 +233,7 @@ namespace GrouvyaDesktop.Views
             LoadTerminalProfiles();
             ApplyTheme();
             UpdateAdminBanner();
-            Action themeHandler = () => Dispatcher.BeginInvoke(() => { ApplyTheme(); UpdateAdminBanner(); });
+            Action themeHandler = ThemeEngine.QueueRefresh(this, () => { ApplyTheme(); UpdateAdminBanner(); });
             ThemeEngine.ThemeChanged += themeHandler;
             Closed += (_, _) =>
             {
@@ -744,12 +744,29 @@ namespace GrouvyaDesktop.Views
         private void AppendToSession(string key, ShellSession session, string line)
             => AppendChunkToSession(key, session, line + "\n");
 
-        private static bool ContainsTuiScreenSequence(string chunk, string tail)
+        internal static bool? AlternateScreenChange(StringBuilder buffer, int chunkLength)
         {
-            if (chunk.Contains("\x1b[?1049h", StringComparison.Ordinal) ||
-                chunk.Contains("\x1b[?1047h", StringComparison.Ordinal) ||
-                chunk.Contains("\x1b[?47h", StringComparison.Ordinal))
-                return true;
+            // A control sequence may span two reads. Only consider sequences ending in this read.
+            int boundary = Math.Max(0, buffer.Length - chunkLength);
+            int start = Math.Max(0, boundary - 7);
+            string recent = buffer.ToString(start, buffer.Length - start);
+            int last = -1;
+            bool? result = null;
+            foreach (string marker in AlternateScreenMarkers)
+            {
+                int at = recent.LastIndexOf(marker, StringComparison.Ordinal);
+                if (at <= last || start + at + marker.Length <= boundary) continue;
+                last = at;
+                result = marker[^1] == 'h';
+            }
+            return result;
+        }
+
+        private static readonly string[] AlternateScreenMarkers =
+            { "\x1b[?1049h", "\x1b[?1047h", "\x1b[?47h", "\x1b[?1049l", "\x1b[?1047l", "\x1b[?47l" };
+
+        private static bool ContainsTuiScreenSequence(string tail)
+        {
             return tail.Contains("Package configuration", StringComparison.OrdinalIgnoreCase)
                 || (tail.Contains("<Ok>", StringComparison.OrdinalIgnoreCase) && tail.Contains("<Cancel>", StringComparison.OrdinalIgnoreCase))
                 || (tail.Contains("<Yes>", StringComparison.OrdinalIgnoreCase) && tail.Contains("<No>", StringComparison.OrdinalIgnoreCase))
@@ -768,7 +785,10 @@ namespace GrouvyaDesktop.Views
             int tailLen = Math.Min(160, session.Buffer.Length);
             string tail = TokenRegex.Replace(session.Buffer.ToString(session.Buffer.Length - tailLen, tailLen), "");
             if (session.CommandRunning && isErr) session.CommandHadErrorOutput = true;
-            if (session.CommandRunning && PromptEndRegex.IsMatch(tail))
+            bool? screenChange = isActiveSession && _currentShell == ShellKind.Wsl
+                ? AlternateScreenChange(session.Buffer, chunk.Length) : null;
+            bool inTui = screenChange ?? (isActiveSession && _rawInputScreen?.InAlternateScreen == true);
+            if (session.CommandRunning && !inTui && PromptEndRegex.IsMatch(tail))
             {
                 session.CommandRunning = false;
                 session.LastCommandDuration = session.CommandStartedAt == DateTime.MinValue
@@ -785,10 +805,7 @@ namespace GrouvyaDesktop.Views
             if (_rawInputMode)
             {
                 _rawInputScreen?.Feed(chunk);
-                if (_autoEnteredRawInput &&
-                    (chunk.Contains("\x1b[?1049l", StringComparison.Ordinal) ||
-                     chunk.Contains("\x1b[?1047l", StringComparison.Ordinal) ||
-                     chunk.Contains("\x1b[?47l", StringComparison.Ordinal)))
+                if (_autoEnteredRawInput && screenChange == false)
                 {
                     ExitRawInputMode();
                     return;
@@ -797,7 +814,7 @@ namespace GrouvyaDesktop.Views
                 return;
             }
             if (_currentShell == ShellKind.Wsl && session.CommandRunning && !_suppressAutoRawInputForRun &&
-                ContainsTuiScreenSequence(chunk, tail))
+                (screenChange ?? ContainsTuiScreenSequence(tail)))
             {
                 _autoEnteredRawInput = true;
                 ToggleRawInputMode(true);
@@ -1105,6 +1122,10 @@ namespace GrouvyaDesktop.Views
 
         private (string Exe, string Args) GetInteractiveShellArgs()
         {
+            if (ConfigService.IsTemporaryTest && _currentShell != ShellKind.Wsl)
+                return _currentShell == ShellKind.Cmd
+                    ? (Path.Combine(Environment.SystemDirectory, "cmd.exe"), "/D /Q")
+                    : (Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"), "-NoLogo -NoProfile -NoExit");
             string wslExe = WslService.GetWslExePath();
             return _currentShell switch
             {
@@ -2556,12 +2577,43 @@ namespace GrouvyaDesktop.Views
             }
         }
 
-        private static string HistoryFilePath => Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            "GrouvyaDesktop", "terminal_history.json");
+        private static string HistoryFilePath => Path.Combine(ConfigService.SettingsDirectory, "terminal_history.json");
+        private static string WorkspaceFilePath => Path.Combine(ConfigService.SettingsDirectory, "terminal_workspace.json");
+        private static string ProfileFilePath => Path.Combine(ConfigService.SettingsDirectory, "terminal_profiles.json");
 
-        private static string WorkspaceFilePath => Path.Combine(UserDataPaths.RoamingAppData, "GrouvyaDesktop", "terminal_workspace.json");
-        private static string ProfileFilePath => Path.Combine(UserDataPaths.RoamingAppData, "GrouvyaDesktop", "terminal_profiles.json");
+        internal async Task ExerciseShellsAsync()
+        {
+            if (!ConfigService.IsTemporaryTest) throw new InvalidOperationException("Temporary settings required.");
+            Show();
+            try
+            {
+                foreach (var shell in new[] { ShellKind.PowerShell, ShellKind.Cmd })
+                {
+                    _tabShells[_activeTabId] = _currentShell = shell;
+                    SwitchToActiveSession();
+                    var session = _sessions[GetActiveSessionKey()];
+                    for (int i = 1; i <= 5; i++)
+                    {
+                        TxtCommand.Text = shell == ShellKind.Cmd ? $"set /a 73000+{i}" : $"Write-Output (73000+{i})";
+                        AutocompletePopup.IsOpen = false;
+                        var enter = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(TxtCommand),
+                            Environment.TickCount, Key.Enter) { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+                        TxtCommand.RaiseEvent(enter);
+                        if (!enter.Handled || TxtCommand.Text.Length != 0)
+                            throw new InvalidOperationException($"{shell} Enter did not submit the command.");
+                        string expected = (73000 + i).ToString();
+                        var timer = Stopwatch.StartNew();
+                        while (!session.Buffer.ToString().Contains(expected, StringComparison.Ordinal))
+                        {
+                            if (timer.Elapsed.TotalSeconds > 10 || session.Process == null || session.Process.HasExited)
+                                throw new InvalidOperationException($"{shell} command {i} did not return output.");
+                            await Task.Delay(40);
+                        }
+                    }
+                }
+            }
+            finally { Hide(); DisposeAllSessions(); }
+        }
 
         private void LoadTerminalProfiles()
         {
