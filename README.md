@@ -22,6 +22,10 @@
 
 ---
 
+## Watch Smart DE in action
+
+[![Watch the Smart DE preview video on YouTube](https://img.youtube.com/vi/dgKOror8O0Q/maxresdefault.jpg)](https://www.youtube.com/watch?v=dgKOror8O0Q)
+
 ## Screenshots
 
 ### Desktop, Top Bar, Smart Stacks & Today Widgets
