@@ -63,18 +63,27 @@ public partial class DiagnosticsDialog : Window
         sb.AppendLine($"  VID:PID:             {snap.Flipper.VendorId}:{snap.Flipper.ProductId}");
         sb.AppendLine($"  HID RW Accessible:   {snap.Flipper.HidAccessible}");
         sb.AppendLine();
-        sb.AppendLine("Emergency Recovery Command:");
-        sb.AppendLine($"  {FlipperLoginBackend.EmergencyRestoreCommand}");
+        sb.AppendLine("Emergency Recovery Commands (run as Administrator, e.g. in Safe Mode):");
+        foreach (var command in FlipperLoginBackend.EmergencyRestoreCommand.Split(Environment.NewLine))
+            sb.AppendLine($"  {command}");
 
         string providerLog = System.IO.Path.Combine(AppConstants.ProgramDataDir, "provider.log");
         if (System.IO.File.Exists(providerLog))
         {
             try
             {
-                var lines = System.IO.File.ReadAllLines(providerLog);
+                using var stream = new System.IO.FileStream(providerLog, System.IO.FileMode.Open, System.IO.FileAccess.Read,
+                    System.IO.FileShare.ReadWrite | System.IO.FileShare.Delete);
+                using var reader = new System.IO.StreamReader(stream);
+                var lines = new Queue<string>();
+                while (reader.ReadLine() is { } next)
+                {
+                    lines.Enqueue(next);
+                    if (lines.Count > 25) lines.Dequeue();
+                }
                 sb.AppendLine();
                 sb.AppendLine("Recent Credential Provider Audit Log (provider.log):");
-                foreach (var line in lines.TakeLast(25))
+                foreach (var line in lines)
                     sb.AppendLine("  " + line);
             }
             catch { /* ignore */ }

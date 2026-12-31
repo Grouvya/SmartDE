@@ -78,6 +78,37 @@ namespace HardwareInfoApp
         [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         private static extern uint Tbsi_GetDeviceInfo(uint Size, ref TPM_DEVICE_INFO Info);
 
+        [DllImport("powrprof.dll")]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static extern uint PowerGetActiveScheme(IntPtr root, out IntPtr scheme);
+
+        [DllImport("powrprof.dll")]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static extern uint PowerReadFriendlyName(IntPtr root, ref Guid scheme, IntPtr subgroup, IntPtr setting, byte[] buffer, ref uint size);
+
+        [DllImport("kernel32.dll")]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static extern IntPtr LocalFree(IntPtr mem);
+
+        public static string ReadActivePowerPlan()
+        {
+            try
+            {
+                IntPtr ptr;
+                if (PowerGetActiveScheme(IntPtr.Zero, out ptr) != 0 || ptr == IntPtr.Zero) return null;
+                Guid scheme;
+                try { scheme = Marshal.PtrToStructure<Guid>(ptr); }
+                finally { LocalFree(ptr); }
+                uint size = 0;
+                PowerReadFriendlyName(IntPtr.Zero, ref scheme, IntPtr.Zero, IntPtr.Zero, null, ref size);
+                if (size == 0 || size > 8192) return null;
+                byte[] buffer = new byte[size];
+                if (PowerReadFriendlyName(IntPtr.Zero, ref scheme, IntPtr.Zero, IntPtr.Zero, buffer, ref size) != 0) return null;
+                return CleanString(Encoding.Unicode.GetString(buffer).TrimEnd('\0'), null);
+            }
+            catch { return null; }
+        }
+
         public static HardwareSnapshot CollectAll()
         {
             HardwareSnapshot snap = new HardwareSnapshot();
@@ -182,6 +213,27 @@ namespace HardwareInfoApp
             catch
             {
                 info.LogicalProcessors = Environment.ProcessorCount;
+            }
+
+            // Windows reports the firmware flag as off whenever a hypervisor (Hyper-V, VBS, WSL 2) is running.
+            if (info.Virtualization != "Enabled")
+            {
+                try
+                {
+                    using (ManagementObjectSearcher searcher = new ManagementObjectSearcher("SELECT HypervisorPresent FROM Win32_ComputerSystem"))
+                    using (ManagementObjectCollection results = searcher.Get())
+                    {
+                        foreach (ManagementObject obj in results)
+                        {
+                            using (obj)
+                            {
+                                if (obj["HypervisorPresent"] is bool present && present) info.Virtualization = "Enabled";
+                                break;
+                            }
+                        }
+                    }
+                }
+                catch { }
             }
 
             return info;
@@ -379,7 +431,7 @@ namespace HardwareInfoApp
             try
             {
                 using (ManagementObjectSearcher searcher = new ManagementObjectSearcher(
-                    "SELECT Model, InterfaceType, MediaType, Size, Partitions, SerialNumber, Status FROM Win32_DiskDrive"))
+                    "SELECT Index, Model, InterfaceType, MediaType, Size, Partitions, SerialNumber, Status FROM Win32_DiskDrive"))
                 using (ManagementObjectCollection results = searcher.Get())
                 {
                     foreach (ManagementObject obj in results)
@@ -396,14 +448,16 @@ namespace HardwareInfoApp
                             disk.Status = CleanString(obj["Status"], "OK");
                             disk.DriveKind = "Fixed Drive";
                             disk.BusType = disk.InterfaceType;
-                            disk.HealthStatus = "Healthy";
+                            disk.HealthStatus = disk.Status.Equals("OK", StringComparison.OrdinalIgnoreCase) ? "Healthy" : disk.Status;
 
                             string[] meta;
-                            if (TryMatchStorageHealth(storageHealthMap, disk.Model, out meta))
+                            // Match by disk number first so identical drives keep their own health.
+                            if (storageHealthMap.TryGetValue("#" + ToInt(obj["Index"], -1), out meta) ||
+                                TryMatchStorageHealth(storageHealthMap, disk.Model, out meta))
                             {
                                 disk.DriveKind = meta[0];
                                 disk.BusType = meta[1];
-                                disk.HealthStatus = meta[2];
+                                if (meta[2] != "Unknown") disk.HealthStatus = meta[2];
                             }
                             else if (disk.InterfaceType.IndexOf("USB", StringComparison.OrdinalIgnoreCase) >= 0)
                             {
@@ -430,7 +484,7 @@ namespace HardwareInfoApp
             {
                 using (ManagementObjectSearcher searcher = new ManagementObjectSearcher(
                     @"root\Microsoft\Windows\Storage",
-                    "SELECT FriendlyName, Model, MediaType, BusType, HealthStatus FROM MSFT_PhysicalDisk"))
+                    "SELECT DeviceId, FriendlyName, Model, MediaType, BusType, HealthStatus FROM MSFT_PhysicalDisk"))
                 using (ManagementObjectCollection results = searcher.Get())
                 {
                     foreach (ManagementObject obj in results)
@@ -441,12 +495,14 @@ namespace HardwareInfoApp
                             string model = CleanString(obj["Model"], "");
                             int media = ToInt(obj["MediaType"], 0);
                             int bus = ToInt(obj["BusType"], 0);
-                            int health = ToInt(obj["HealthStatus"], 0);
+                            int health = ToInt(obj["HealthStatus"], 5);
 
                             string busStr = MapBusType(bus);
                             string mediaStr = MapStorageMediaType(media, busStr);
                             string healthStr = MapHealthStatus(health);
                             string[] val = new string[] { mediaStr, busStr, healthStr };
+                            int deviceId;
+                            if (int.TryParse(CleanString(obj["DeviceId"], ""), out deviceId)) map["#" + deviceId] = val;
 
                             if (fname.Length > 0 && !map.ContainsKey(fname.ToLowerInvariant())) map[fname.ToLowerInvariant()] = val;
                             if (model.Length > 0 && !map.ContainsKey(model.ToLowerInvariant())) map[model.ToLowerInvariant()] = val;
@@ -466,6 +522,7 @@ namespace HardwareInfoApp
             if (map.TryGetValue(low, out meta)) return true;
             foreach (KeyValuePair<string, string[]> kv in map)
             {
+                if (kv.Key.StartsWith("#")) continue;
                 if (low.Contains(kv.Key) || kv.Key.Contains(low))
                 {
                     meta = kv.Value;
@@ -479,12 +536,19 @@ namespace HardwareInfoApp
         {
             switch (code)
             {
+                case 1: return "SCSI";
                 case 3: return "ATA";
                 case 7: return "USB";
                 case 8: return "RAID";
+                case 9: return "iSCSI";
                 case 10: return "SAS";
                 case 11: return "SATA";
+                case 12: return "SD";
+                case 13: return "MMC";
+                case 15: return "Virtual";
+                case 16: return "Storage Spaces";
                 case 17: return "NVMe";
+                case 19: return "UFS";
                 default: return "Standard";
             }
         }
@@ -666,8 +730,16 @@ namespace HardwareInfoApp
                     adapter.Description = ni.Description;
                     adapter.AdapterType = ni.NetworkInterfaceType.ToString();
                     adapter.Status = ni.OperationalStatus.ToString();
-                    adapter.Speed = FormatLinkSpeed(ni.Speed);
-                    adapter.MacAddress = FormatMac(ni.GetPhysicalAddress());
+                    try
+                    {
+                        adapter.Speed = ni.OperationalStatus == OperationalStatus.Up ? FormatLinkSpeed(ni.Speed) : "N/A";
+                        adapter.MacAddress = FormatMac(ni.GetPhysicalAddress());
+                    }
+                    catch
+                    {
+                        adapter.Speed = adapter.Speed ?? "N/A";
+                        adapter.MacAddress = "N/A";
+                    }
 
                     try
                     {
@@ -776,6 +848,14 @@ namespace HardwareInfoApp
                 }
             }
             catch { }
+
+            // The WMI power provider is often empty for standard users.
+            string plan = ReadActivePowerPlan();
+            if (plan != null)
+            {
+                os.PowerPlan = plan;
+                return os;
+            }
 
             try
             {
@@ -1081,6 +1161,8 @@ namespace HardwareInfoApp
             List<StartupAppInfo> list = new List<StartupAppInfo>();
             ReadRunKey(Registry.CurrentUser, @"Software\Microsoft\Windows\CurrentVersion\Run", "Current User", list);
             ReadRunKey(Registry.LocalMachine, @"Software\Microsoft\Windows\CurrentVersion\Run", "All Users", list);
+            if (Environment.Is64BitProcess)
+                ReadRunKey(Registry.LocalMachine, @"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run", "All Users", list);
             return list;
         }
 
@@ -1236,8 +1318,10 @@ namespace HardwareInfoApp
             };
 
             for (int i = 0; i < targets.GetLength(0); i++)
+                results.Add(new PingResultInfo { Label = targets[i, 0], Host = targets[i, 1] });
+
+            System.Threading.Tasks.Parallel.ForEach(results, r =>
             {
-                PingResultInfo r = new PingResultInfo { Label = targets[i, 0], Host = targets[i, 1] };
                 try
                 {
                     using (Ping ping = new Ping())
@@ -1251,8 +1335,7 @@ namespace HardwareInfoApp
                     }
                 }
                 catch { }
-                results.Add(r);
-            }
+            });
             return results;
         }
 
@@ -1291,7 +1374,7 @@ namespace HardwareInfoApp
         {
             StringBuilder sb = new StringBuilder();
             sb.AppendLine("=== Windows 11 Hardware Info Report ===");
-            sb.AppendLine("Generated: " + s.CollectedAt.ToString("yyyy-MM-dd HH:mm:ss"));
+            sb.AppendLine("Generated: " + s.CollectedAt.ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture));
             sb.AppendLine("Privacy:   " + (privacyMode ? "Enabled (sensitive IDs redacted)" : "Disabled"));
             sb.AppendLine("Computer:  " + Redact(s.Os.ComputerName, privacyMode) + " (" + Redact(s.Os.UserName, privacyMode) + ")");
             sb.AppendLine();
@@ -1327,7 +1410,7 @@ namespace HardwareInfoApp
             sb.AppendLine("[Storage]");
             foreach (PhysicalDiskInfo d in s.PhysicalDisks)
             {
-                sb.AppendLine("  - " + d.Model + " (" + FormatBytes(d.SizeBytes) + ", " + d.InterfaceType + ")");
+                sb.AppendLine("  - " + d.Model + " (" + FormatBytes(d.SizeBytes) + ", " + d.DriveKind + ", " + d.BusType + ", " + d.HealthStatus + ")");
             }
             foreach (LogicalVolumeInfo v in s.Volumes)
             {
@@ -1339,6 +1422,14 @@ namespace HardwareInfoApp
             sb.AppendLine("  Board:   " + s.Motherboard.BoardManufacturer + " " + s.Motherboard.BoardProduct);
             sb.AppendLine("  BIOS:    " + s.Motherboard.BiosManufacturer + " " + s.Motherboard.BiosVersion + " (" + s.Motherboard.BiosReleaseDate + ")");
             sb.AppendLine("  UEFI:    " + s.Motherboard.FirmwareType + " | Secure Boot: " + s.Motherboard.SecureBoot);
+
+            if (s.Displays != null && s.Displays.Count > 0)
+            {
+                sb.AppendLine();
+                sb.AppendLine("[Displays]");
+                foreach (DisplayInfo d in s.Displays)
+                    sb.AppendLine("  - " + d.Name + ": " + d.Resolution + (d.IsPrimary ? " (Primary)" : ""));
+            }
 
             return sb.ToString();
         }
@@ -1404,7 +1495,7 @@ namespace HardwareInfoApp
 
         private static string FormatLinkSpeed(long bps)
         {
-            if (bps <= 0) return "N/A";
+            if (bps <= 0 || bps == long.MaxValue) return "N/A";
             if (bps >= 1000000000L) return string.Format("{0:0.##} Gbps", bps / 1000000000.0);
             if (bps >= 1000000L) return string.Format("{0:0.##} Mbps", bps / 1000000.0);
             return string.Format("{0:0.##} Kbps", bps / 1000.0);

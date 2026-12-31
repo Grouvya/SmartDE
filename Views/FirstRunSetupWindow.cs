@@ -43,6 +43,7 @@ namespace GrouvyaDesktop.Views
             Title = "Welcome to Smart DE";
             Width = 830;
             SizeToContent = SizeToContent.Height;
+            ContentAwareWindowHelper.Attach(this);
             WindowStyle = WindowStyle.None;
             AllowsTransparency = true;
             Background = Brushes.Transparent;

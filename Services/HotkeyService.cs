@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
@@ -7,7 +8,7 @@ namespace GrouvyaDesktop.Services
 {
     public static class HotkeyService
     {
-        [DllImport("user32.dll")]
+        [DllImport("user32.dll", SetLastError = true)]
         private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
 
         [DllImport("user32.dll")]
@@ -40,8 +41,41 @@ namespace GrouvyaDesktop.Services
         public static event Action? AutoTileHotkey;
         public static event Action? RunDialogHotkey;
 
+        [DllImport("user32.dll")]
+        private static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+        public const string DisabledBinding = "None";
+
         private static IntPtr _hwnd;
         private static HwndSource? _hwndSource;
+        private static bool _suspended;
+        private static readonly List<string> _failed = new();
+        private static readonly HashSet<(uint, uint)> _claimed = new();
+        private static volatile Dictionary<(uint Mods, uint Vk), int> _hooked = new();
+
+        /// <summary>Shortcuts that Windows refused, usually because another app already owns them.</summary>
+        public static IReadOnlyList<string> FailedBindings => _failed.ToArray();
+
+        public static bool IsDisabledBinding(string? combo) =>
+            string.Equals(combo?.Trim(), DisabledBinding, StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>Releases the shortcuts while the user records a new one, so existing combos reach the recorder.</summary>
+        public static void SetSuspended(bool suspended)
+        {
+            if (_suspended == suspended) return;
+            _suspended = suspended;
+            if (suspended) UnregisterAll();
+            else RegisterConfiguredHotkeys();
+        }
+
+        /// <summary>Called from the keyboard hook for Win combinations that Explorer owns.</summary>
+        internal static bool TryInvokeHooked(uint mods, uint vk, bool invoke)
+        {
+            var hooked = _hooked;
+            if (hooked.Count == 0 || !hooked.TryGetValue((mods, vk), out int id)) return false;
+            if (invoke) PostMessage(_hwnd, WM_HOTKEY, (IntPtr)id, IntPtr.Zero);
+            return true;
+        }
 
         public static void Register(Window hostWindow)
         {
@@ -65,36 +99,73 @@ namespace GrouvyaDesktop.Services
 
                 RegisterConfiguredHotkeys();
             }
-            catch { }
+            catch (Exception ex) { AppLog.Write($"Hotkeys: registration failed: {ex.Message}"); }
         }
 
         public static void RebindAll()
         {
+            _suspended = false;
             UnregisterAll();
             RegisterConfiguredHotkeys();
         }
 
         private static void RegisterConfiguredHotkeys()
         {
-            if (_hwnd == IntPtr.Zero) return;
-            var hk = ConfigService.Current.Hotkeys;
-            TryReg(ID_START_SEARCH, hk.StartSearch, MOD_ALT, 0x20);
-            TryReg(ID_TERMINAL, hk.Terminal, MOD_CONTROL, 0xC0);
-            TryReg(ID_QUICK_SET, hk.QuickSettings, MOD_ALT, 0x51);
-            TryReg(ID_SWITCHER, hk.WindowSwitcher, MOD_ALT, 0x57);
-            TryReg(ID_CLIPBOARD, hk.Clipboard, MOD_CONTROL | MOD_SHIFT, 0x56);
-            TryReg(ID_COLOR_PICKER, hk.ColorPicker, MOD_CONTROL | MOD_SHIFT, 0x43);
-            TryReg(ID_ALWAYS_ON_TOP, hk.AlwaysOnTop, MOD_CONTROL | MOD_SHIFT, 0x54);
-            TryReg(ID_AUTO_TILE, hk.AutoTile, MOD_ALT, 0x54);
-            TryReg(ID_RUN_DIALOG, hk.RunDialog, MOD_WIN, 0x52 /* VK_R */);
+            if (_hwnd == IntPtr.Zero || _suspended) return;
+            var hk = ConfigService.Current.Hotkeys ?? new Models.HotkeyBindingsConfig();
+            var def = new Models.HotkeyBindingsConfig();
+            _failed.Clear();
+            _claimed.Clear();
+            var hooked = new Dictionary<(uint, uint), int>();
+            var bindings = new (int Id, string Combo, string Default)[]
+            {
+                (ID_START_SEARCH, hk.StartSearch, def.StartSearch),
+                (ID_TERMINAL, hk.Terminal, def.Terminal),
+                (ID_QUICK_SET, hk.QuickSettings, def.QuickSettings),
+                (ID_SWITCHER, hk.WindowSwitcher, def.WindowSwitcher),
+                (ID_CLIPBOARD, hk.Clipboard, def.Clipboard),
+                (ID_COLOR_PICKER, hk.ColorPicker, def.ColorPicker),
+                (ID_ALWAYS_ON_TOP, hk.AlwaysOnTop, def.AlwaysOnTop),
+                (ID_AUTO_TILE, hk.AutoTile, def.AutoTile),
+                (ID_RUN_DIALOG, hk.RunDialog, def.RunDialog)
+            };
+            foreach (var (id, combo, fallback) in bindings)
+            {
+                if (IsDisabledBinding(combo)) continue;
+                string effective = combo;
+                if (!ParseHotkey(combo, out uint mods, out uint vk))
+                {
+                    effective = fallback;
+                    ParseHotkey(fallback, out mods, out vk);
+                }
+                if (!_claimed.Add((mods, vk)))
+                {
+                    _failed.Add(effective);
+                    continue;
+                }
+                if (RegisterHotKey(_hwnd, id, mods | MOD_NOREPEAT, vk)) continue;
+
+                int error = Marshal.GetLastWin32Error();
+                if ((mods & MOD_WIN) != 0 && ConfigService.Current.UseWindowsShellIntegration)
+                {
+                    hooked[(mods, vk)] = id;
+                    continue;
+                }
+                AppLog.Write($"Hotkeys: could not register {effective} (error {error}).");
+                _failed.Add(effective);
+            }
+            _hooked = hooked;
         }
 
-        private static void TryReg(int id, string combo, uint fallbackMods, uint fallbackVk)
+        /// <summary>Returns why a shortcut can't be used, or null when it is acceptable.</summary>
+        public static string? Validate(string combo)
         {
-            if (ParseHotkey(combo, out uint mods, out uint vk))
-                RegisterHotKey(_hwnd, id, mods | MOD_NOREPEAT, vk);
-            else
-                RegisterHotKey(_hwnd, id, fallbackMods | MOD_NOREPEAT, fallbackVk);
+            if (string.IsNullOrWhiteSpace(combo) || IsDisabledBinding(combo)) return null;
+            if (!ParseHotkey(combo, out uint mods, out uint vk)) return $"\"{combo}\" isn't a valid shortcut.";
+            bool functionKey = vk is >= 0x70 and <= 0x87;
+            if (mods == MOD_SHIFT && !functionKey)
+                return $"\"{combo}\" would block normal typing. Add Ctrl, Alt or Win.";
+            return null;
         }
 
         public static bool ParseHotkey(string? combo, out uint mods, out uint vk)
@@ -128,7 +199,7 @@ namespace GrouvyaDesktop.Services
                 "ESC" or "ESCAPE" => 0x1B,
                 _ when key.Length == 1 && key[0] is >= 'A' and <= 'Z' => (uint)key[0],
                 _ when key.Length == 1 && key[0] is >= '0' and <= '9' => (uint)key[0],
-                _ when key.StartsWith("F") && int.TryParse(key.Substring(1), out int fn) && fn is >= 1 and <= 24 => (uint)(0x70 + fn - 1),
+                _ when key.StartsWith("F") && int.TryParse(key.Substring(1), System.Globalization.NumberStyles.None, null, out int fn) && fn is >= 1 and <= 24 => (uint)(0x70 + fn - 1),
                 _ => ParseNamedKey(key)
             };
 
@@ -146,6 +217,7 @@ namespace GrouvyaDesktop.Services
 
         public static void UnregisterAll()
         {
+            _hooked = new();
             if (_hwnd == IntPtr.Zero) return;
             try
             {
@@ -168,18 +240,27 @@ namespace GrouvyaDesktop.Services
 
         private static IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
-            if (msg == WM_HOTKEY)
+            if (msg == WM_HOTKEY && !App.IsShuttingDown)
             {
-                int id = wParam.ToInt32();
-                if (id == ID_START_SEARCH) { StartSearchHotkey?.Invoke(); handled = true; }
-                else if (id == ID_TERMINAL) { TerminalHotkey?.Invoke(); handled = true; }
-                else if (id == ID_QUICK_SET) { QuickSettingsHotkey?.Invoke(); handled = true; }
-                else if (id == ID_SWITCHER) { WindowSwitcherHotkey?.Invoke(); handled = true; }
-                else if (id == ID_CLIPBOARD) { ClipboardHotkey?.Invoke(); handled = true; }
-                else if (id == ID_COLOR_PICKER) { ColorPickerHotkey?.Invoke(); handled = true; }
-                else if (id == ID_ALWAYS_ON_TOP) { AlwaysOnTopHotkey?.Invoke(); handled = true; }
-                else if (id == ID_AUTO_TILE) { AutoTileHotkey?.Invoke(); handled = true; }
-                else if (id == ID_RUN_DIALOG) { RunDialogHotkey?.Invoke(); handled = true; }
+                Action? handler = wParam.ToInt64() switch
+                {
+                    ID_START_SEARCH => StartSearchHotkey,
+                    ID_TERMINAL => TerminalHotkey,
+                    ID_QUICK_SET => QuickSettingsHotkey,
+                    ID_SWITCHER => WindowSwitcherHotkey,
+                    ID_CLIPBOARD => ClipboardHotkey,
+                    ID_COLOR_PICKER => ColorPickerHotkey,
+                    ID_ALWAYS_ON_TOP => AlwaysOnTopHotkey,
+                    ID_AUTO_TILE => AutoTileHotkey,
+                    ID_RUN_DIALOG => RunDialogHotkey,
+                    _ => null
+                };
+                if (handler != null)
+                {
+                    handled = true;
+                    try { handler(); }
+                    catch (Exception ex) { AppLog.Write($"Hotkeys: handler {wParam.ToInt64()} failed: {ex}"); }
+                }
             }
             return IntPtr.Zero;
         }

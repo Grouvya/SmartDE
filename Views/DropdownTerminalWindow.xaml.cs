@@ -1062,6 +1062,7 @@ namespace GrouvyaDesktop.Views
             }
 
             var wa = ContentAwareWindowHelper.BelowTopBar(ContentAwareWindowHelper.GetWorkAreaDip(), true);
+            ContentAwareWindowHelper.KeepInsideWorkArea(this, wa);
             Left = wa.Left + Math.Max(0, (wa.Width - Width) / 2.0);
             Top = wa.Top + 8;
             ContentAwareWindowHelper.KeepInsideWorkArea(this, wa);
@@ -2174,6 +2175,7 @@ namespace GrouvyaDesktop.Views
                 ResizeMode = ResizeMode.NoResize,
                 ShowInTaskbar = false
             };
+            ContentAwareWindowHelper.Attach(dialog);
             var card = new Border
             {
                 Background = ThemeEngine.PanelBgBrush,
@@ -2792,6 +2794,7 @@ namespace GrouvyaDesktop.Views
                 Background = ThemeEngine.PanelBgBrush, Foreground = ThemeEngine.TextBrush,
                 ShowInTaskbar = false
             };
+            ContentAwareWindowHelper.Attach(dialog);
             var content = new StackPanel { Margin = new Thickness(18) };
             content.Children.Add(new TextBlock { Text = "Smart DE found a terminal workspace saved before an unexpected exit.", TextWrapping = TextWrapping.Wrap, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 12) });
             var restoreTabs = new CheckBox { Content = "Restore terminal tabs and working folders", IsChecked = snapshot.RestoreOnStartup, Margin = new Thickness(0, 4, 0, 4) };
@@ -3337,6 +3340,7 @@ namespace GrouvyaDesktop.Views
                 ResizeMode = ResizeMode.NoResize,
                 ShowInTaskbar = false
             };
+            ContentAwareWindowHelper.Attach(dialog);
 
             var card = new Border
             {
@@ -3755,6 +3759,7 @@ namespace GrouvyaDesktop.Views
                 MinWidth = 420, MinHeight = 430, WindowStartupLocation = WindowStartupLocation.CenterOwner,
                 Background = ThemeEngine.PanelBgBrush, Foreground = ThemeEngine.TextBrush, ShowInTaskbar = false
             };
+            ContentAwareWindowHelper.Attach(dialog);
             var root = new DockPanel { Margin = new Thickness(16) };
             var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
             DockPanel.SetDock(actions, Dock.Bottom);

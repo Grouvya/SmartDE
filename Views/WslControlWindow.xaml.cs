@@ -60,7 +60,7 @@ namespace GrouvyaDesktop.Views
                 Hide();
                 return;
             }
-            var wa = ContentAwareWindowHelper.SizeBelowTopBar(this, 900, 680, 16);
+            var wa = ContentAwareWindowHelper.SizeBelowTopBar(this, Width, Height, 16);
             Left = Math.Clamp(left, wa.Left + 8, Math.Max(wa.Left + 8, wa.Right - Width - 8));
             Top = wa.Top + 8;
             ApplyTheme();

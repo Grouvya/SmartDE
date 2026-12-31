@@ -11,7 +11,9 @@ public sealed class BluetoothLeProximity : IDisposable
 {
     private readonly object _gate = new();
     private BluetoothLEAdvertisementWatcher? _watcher;
-    private DateTime _lastSeenUtc = DateTime.MinValue;
+    private long? _lastSeenTicks;
+    private long _lastStartAttempt;
+    private bool _wanted;
     private string _lastDeviceName = string.Empty;
     private ulong _lastAddress;
     private short _lastRssi;
@@ -31,9 +33,9 @@ public sealed class BluetoothLeProximity : IDisposable
         {
             lock (_gate)
             {
-                if (_watcher is null || _lastSeenUtc == DateTime.MinValue)
+                if (_watcher is null || _lastSeenTicks is not long seen)
                     return false;
-                return DateTime.UtcNow - _lastSeenUtc <= PresenceTimeout && _lastRssi >= RssiThreshold;
+                return Environment.TickCount64 - seen <= PresenceTimeout.TotalMilliseconds && _lastRssi >= RssiThreshold;
             }
         }
     }
@@ -57,8 +59,10 @@ public sealed class BluetoothLeProximity : IDisposable
     {
         lock (_gate)
         {
+            _wanted = true;
             if (_watcher is not null)
                 return;
+            _lastStartAttempt = Environment.TickCount64;
 
             try
             {
@@ -77,7 +81,37 @@ public sealed class BluetoothLeProximity : IDisposable
         }
     }
 
+    /// <summary>Restarts scanning after Windows aborted it, for example while the Bluetooth radio was off.</summary>
+    public void EnsureRunning()
+    {
+        lock (_gate)
+        {
+            if (!_wanted || Environment.TickCount64 - _lastStartAttempt < 10_000)
+                return;
+            if (_watcher is not null)
+            {
+                bool dead;
+                try { dead = _watcher.Status is BluetoothLEAdvertisementWatcherStatus.Aborted or BluetoothLEAdvertisementWatcherStatus.Stopped; }
+                catch { dead = true; }
+                if (!dead) return;
+                StopWatcher();
+            }
+            Start();
+        }
+    }
+
     public void Stop()
+    {
+        lock (_gate)
+        {
+            _wanted = false;
+            _lastAddress = 0;
+            _lastDeviceName = string.Empty;
+            StopWatcher();
+        }
+    }
+
+    private void StopWatcher()
     {
         lock (_gate)
         {
@@ -93,7 +127,7 @@ public sealed class BluetoothLeProximity : IDisposable
                 // Ignore shutdown errors
             }
             _watcher = null;
-            _lastSeenUtc = DateTime.MinValue;
+            _lastSeenTicks = null;
         }
     }
 
@@ -112,7 +146,8 @@ public sealed class BluetoothLeProximity : IDisposable
 
         lock (_gate)
         {
-            _lastSeenUtc = DateTime.UtcNow;
+            if (_watcher is null) return;
+            _lastSeenTicks = Environment.TickCount64;
             if (!string.IsNullOrWhiteSpace(name))
                 _lastDeviceName = name;
             _lastAddress = args.BluetoothAddress;

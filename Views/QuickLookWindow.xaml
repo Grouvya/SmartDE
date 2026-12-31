@@ -50,7 +50,7 @@
             <Grid Grid.Row="1">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="284"/>
+                    <ColumnDefinition x:Name="DetailsCol" Width="284"/>
                 </Grid.ColumnDefinitions>
                 <Grid Grid.Column="0" Margin="0,0,10,0">
                     <Grid.RowDefinitions>

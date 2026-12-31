@@ -6,9 +6,10 @@
         Background="Transparent"
         Topmost="True"
         ShowInTaskbar="False"
+        ResizeMode="NoResize"
         Cursor="Cross">
     <Grid>
-        <Image x:Name="ImgBackdrop" Stretch="None"/>
+        <Image x:Name="ImgBackdrop" Stretch="Fill" RenderOptions.BitmapScalingMode="NearestNeighbor"/>
         <Canvas x:Name="OverlayCanvas" Background="#01000000">
             <!-- Pixel Ruler Line & Box (Ember tokens) -->
             <Rectangle x:Name="RulerBox" Stroke="{DynamicResource ThemeAccentBrush}" StrokeDashArray="4 2" StrokeThickness="1.5" Fill="{DynamicResource ThemeAccentBrush}" Opacity="0.18" Visibility="Collapsed"/>

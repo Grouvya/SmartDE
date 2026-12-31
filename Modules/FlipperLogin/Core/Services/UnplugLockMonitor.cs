@@ -11,7 +11,8 @@ namespace FlipperLogin.Core.Services;
 public sealed class UnplugLockMonitor
 {
     public static readonly TimeSpan DefaultDebounce = TimeSpan.FromMilliseconds(2500);
-    private const int MaxLockAttempts = 3;
+    private const int ImmediateLockAttempts = 3;
+    private static readonly TimeSpan LockRetryInterval = TimeSpan.FromSeconds(10);
 
     private TimeSpan _debounce;
     private readonly Func<DateTime> _clock;
@@ -21,6 +22,7 @@ public sealed class UnplugLockMonitor
     private DateTime? _disconnectedSince;
     private bool _lockedForCurrentDisconnect;
     private int _failedLockAttempts;
+    private DateTime _nextLockAttempt;
 
     public UnplugLockMonitor(
         TimeSpan? debounce = null,
@@ -28,7 +30,8 @@ public sealed class UnplugLockMonitor
         Func<bool>? lockAction = null)
     {
         _debounce = debounce ?? DefaultDebounce;
-        _clock = clock ?? (() => DateTime.UtcNow);
+        // Monotonic, so a system clock change cannot delay or skip the countdown.
+        _clock = clock ?? (() => new DateTime(TimeSpan.FromMilliseconds(Environment.TickCount64).Ticks, DateTimeKind.Utc));
         _lockAction = lockAction ?? (() => LockWorkStation());
     }
 
@@ -51,6 +54,15 @@ public sealed class UnplugLockMonitor
     public bool PauseInPresentation { get; set; }
 
     public bool IsCountingDown => Enabled && _wasConnected && _disconnectedSince.HasValue && !_lockedForCurrentDisconnect;
+
+    /// <summary>Forgets the current presence state, for example after the user turns proximity tracking off.</summary>
+    public void Reset()
+    {
+        _wasConnected = false;
+        _disconnectedSince = null;
+        _lockedForCurrentDisconnect = false;
+        _failedLockAttempts = 0;
+    }
 
     /// <summary>
     /// Clears any pending disconnect timer when Windows is already locked (e.g. via Win+L)
@@ -100,15 +112,14 @@ public sealed class UnplugLockMonitor
             if (PauseInPresentation && IsPresentationOrFullscreenActive())
                 return false;
 
+            if (_failedLockAttempts >= ImmediateLockAttempts && now < _nextLockAttempt)
+                return false;
+
             if (!_lockAction())
             {
+                // Never give up on locking: after a few quick tries, keep retrying at a slower pace.
                 _failedLockAttempts++;
-                if (_failedLockAttempts >= MaxLockAttempts)
-                {
-                    _lockedForCurrentDisconnect = true;
-                    _wasConnected = false;
-                    _disconnectedSince = null;
-                }
+                _nextLockAttempt = now + LockRetryInterval;
                 return false;
             }
 

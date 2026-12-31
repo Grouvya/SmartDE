@@ -71,6 +71,8 @@ namespace GrouvyaDesktop.Views
             return "fm-sun.png";
         }
 
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> KnownAssets = new(StringComparer.OrdinalIgnoreCase);
+
         public static ImageSource GetIcon(string fileName)
         {
             // Older UI surfaces may still request a semantic name such as "open".
@@ -84,12 +86,16 @@ namespace GrouvyaDesktop.Views
                     : $"fm-{assetName}.png";
 
             var packUri = $"pack://application:,,,/Assets/FileManager/{assetName}";
+            if (KnownAssets.ContainsKey(assetName)) return ColorfulIconHelper.GetPackIcon(packUri);
             var resourceUri = new Uri(packUri, UriKind.Absolute);
             try
             {
                 using var resourceStream = Application.GetResourceStream(resourceUri)?.Stream;
                 if (resourceStream != null)
+                {
+                    KnownAssets[assetName] = true;
                     return ColorfulIconHelper.GetPackIcon(packUri);
+                }
             }
             catch
             {

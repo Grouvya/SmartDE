@@ -144,7 +144,14 @@ public sealed class CtapHidClient : IDisposable
             if ((respCmd & 0x80) == 0)
                 continue;
 
+            // Other applications share the broadcast channel; skip replies to their INIT requests.
+            if (cid == BroadcastCid && command == CmdInit && respCmd == CmdInit && payload.Length >= 8 &&
+                !initPacket.AsSpan(7, 8).SequenceEqual(payload.AsSpan(0, 8)))
+                continue;
+
             totalLength = BinaryPrimitives.ReadUInt16BigEndian(initPacket.AsSpan(5, 2));
+            if (totalLength > 7609)
+                throw new InvalidOperationException($"CTAPHID response length {totalLength} exceeds the protocol maximum.");
             break;
         }
 

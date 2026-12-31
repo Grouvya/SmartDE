@@ -1,88 +1,62 @@
 using System;
-using System.Diagnostics;
-using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices.WindowsRuntime;
 using System.Threading.Tasks;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using Windows.Graphics.Imaging;
+using Windows.Media.Ocr;
 
 namespace GrouvyaDesktop.Services
 {
     public static class OcrService
     {
+        /// <summary>Reads text with the built-in Windows OCR engine. Returns "" when no text is found.</summary>
         public static async Task<string> ExtractTextFromImageAsync(BitmapSource image)
         {
-            string tempPng = Path.Combine(Path.GetTempPath(), $"smartde_ocr_{Guid.NewGuid():N}.png");
-            try
-            {
-                using (var fs = File.Create(tempPng))
-                {
-                    var encoder = new PngBitmapEncoder();
-                    encoder.Frames.Add(BitmapFrame.Create(image));
-                    encoder.Save(fs);
-                }
+            var engine = CreateEngine()
+                ?? throw new InvalidOperationException("Windows has no OCR language installed. Add a language pack in Windows Settings.");
 
-                string escaped = tempPng.Replace("'", "''");
-                string psScript = $@"
-Add-Type -AssemblyName System.Runtime.WindowsRuntime
-$null = [Windows.Storage.StorageFile, Windows.Storage, ContentType=WindowsRuntime]
-$null = [Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics.Imaging, ContentType=WindowsRuntime]
-$null = [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType=WindowsRuntime]
-$asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {{ $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' }})[0]
-function Await($op, $t) {{
-  $m = $asTaskGeneric.MakeGenericMethod($t)
-  $task = $m.Invoke($null, @($op))
-  $task.Wait() | Out-Null
-  return $task.Result
-}}
-$file = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync('{escaped}')) ([Windows.Storage.StorageFile])
-$stream = $null
-$bmp = $null
-try {{
-  $stream = Await ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
-  $decoder = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
-  $bmp = Await ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
-  $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
-  if ($engine -ne $null) {{
-    $res = Await ($engine.RecognizeAsync($bmp)) ([Windows.Media.Ocr.OcrResult])
-    Write-Output $res.Text
-  }}
-}} finally {{
-  if ($bmp -ne $null) {{ try {{ $bmp.Dispose() }} catch {{}} }}
-  if ($stream -ne $null) {{ try {{ $stream.Dispose() }} catch {{}} }}
-}}";
+            double scale = ChooseScale(image.PixelWidth, image.PixelHeight, (int)OcrEngine.MaxImageDimension);
+            BitmapSource src = image;
+            if (Math.Abs(scale - 1) > 0.01) src = new TransformedBitmap(src, new ScaleTransform(scale, scale));
+            src = new FormatConvertedBitmap(src, PixelFormats.Pbgra32, null, 0);
+            int w = src.PixelWidth, h = src.PixelHeight;
+            var pixels = new byte[w * h * 4];
+            src.CopyPixels(pixels, w * 4, 0);
 
-                var psi = new ProcessStartInfo("powershell.exe", $"-NoProfile -NonInteractive -EncodedCommand {Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(psScript))}")
-                {
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    UseShellExecute = false,
-                    CreateNoWindow = true
-                };
+            // Flatten transparency onto white so dark text on a clear background stays readable.
+            for (int i = 0; i < pixels.Length; i += 4)
+            {
+                int a = pixels[i + 3];
+                if (a == 255) continue;
+                pixels[i] = (byte)Math.Min(255, pixels[i] + 255 - a);
+                pixels[i + 1] = (byte)Math.Min(255, pixels[i + 1] + 255 - a);
+                pixels[i + 2] = (byte)Math.Min(255, pixels[i + 2] + 255 - a);
+                pixels[i + 3] = 255;
+            }
 
-                using var proc = Process.Start(psi);
-                if (proc == null) return "";
-                using var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(15));
-                var outTask = proc.StandardOutput.ReadToEndAsync(cts.Token);
-                _ = proc.StandardError.ReadToEndAsync(cts.Token);
-                try
-                {
-                    await proc.WaitForExitAsync(cts.Token);
-                    string text = await outTask;
-                    return text.Trim();
-                }
-                catch (OperationCanceledException)
-                {
-                    try { proc.Kill(entireProcessTree: true); } catch { }
-                    return "";
-                }
-            }
-            catch
-            {
-                return "";
-            }
-            finally
-            {
-                try { if (File.Exists(tempPng)) File.Delete(tempPng); } catch { }
-            }
+            using var bmp = SoftwareBitmap.CreateCopyFromBuffer(pixels.AsBuffer(), BitmapPixelFormat.Bgra8, w, h, BitmapAlphaMode.Premultiplied);
+            var result = await engine.RecognizeAsync(bmp).AsTask().WaitAsync(TimeSpan.FromSeconds(20));
+            return string.Join(Environment.NewLine, result.Lines.Select(l => l.Text)).Trim();
+        }
+
+        internal static OcrEngine? CreateEngine()
+        {
+            var engine = OcrEngine.TryCreateFromUserProfileLanguages();
+            if (engine != null) return engine;
+            var lang = OcrEngine.AvailableRecognizerLanguages.FirstOrDefault();
+            return lang == null ? null : OcrEngine.TryCreateFromLanguage(lang);
+        }
+
+        /// <summary>Small screen text reads better enlarged; oversized images must shrink to the engine limit.</summary>
+        internal static double ChooseScale(int w, int h, int max)
+        {
+            int longest = Math.Max(w, h);
+            if (longest <= 0 || max <= 0) return 1;
+            if (longest > max) return (max - 1) / (double)longest;
+            if (h <= 400 && longest * 2 <= max) return 2;
+            return 1;
         }
     }
 }

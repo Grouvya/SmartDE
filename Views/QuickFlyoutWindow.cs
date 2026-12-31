@@ -28,7 +28,7 @@ namespace GrouvyaDesktop.Views
             SizeToContent = SizeToContent.Height;
             _requestedWidth = width;
             var wa = ContentAwareWindowHelper.GetWorkAreaDip();
-            Width = Math.Min(width, Math.Max(260, wa.Width - 24));
+            Width = Math.Min(width, Math.Max(220, wa.Width - 24));
             MaxHeight = Math.Min(_maxHeightLimit, Math.Max(220, wa.Height - 64));
 
             var grid = new Grid();
@@ -117,7 +117,7 @@ namespace GrouvyaDesktop.Views
         public void ShowAt(double left, double top)
         {
             var wa = ContentAwareWindowHelper.GetUsableAreaAt(left, top);
-            Width = Math.Min(_requestedWidth, Math.Max(260, wa.Width - 24));
+            Width = Math.Min(_requestedWidth, Math.Max(220, wa.Width - 24));
             double safeTop = Math.Max(wa.Top + 4, Math.Min(top, wa.Bottom - 232));
             MaxHeight = Math.Max(220, Math.Min(_maxHeightLimit, wa.Bottom - safeTop - 12));
             double maxRight = wa.Right - Width - 8;
@@ -135,7 +135,7 @@ namespace GrouvyaDesktop.Views
         {
             IsBottomAnchored = true;
             var wa = ContentAwareWindowHelper.GetUsableAreaAt(centerX, bottom);
-            Width = Math.Min(_requestedWidth, Math.Max(260, wa.Width - 24));
+            Width = Math.Min(_requestedWidth, Math.Max(220, wa.Width - 24));
             double safeTop = Math.Max(wa.Top + 4, minTop);
             MaxHeight = Math.Max(160, Math.Min(_maxHeightLimit, bottom - safeTop));
             Left = Math.Clamp(centerX - Width / 2, wa.Left + 8, Math.Max(wa.Left + 8, wa.Right - Width - 8));

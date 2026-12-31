@@ -41,6 +41,10 @@ public partial class MainWindow : Window
     private bool _notifiedDisconnectCountdown;
     private DeviceMode _lastHostNotifiedMode = DeviceMode.Disconnected;
     private bool _hasHostModeSample;
+    private bool _deviceEventPending;
+    private bool _showReadinessCard = true;
+    private DateTime _settingsStamp;
+    private int _settingsCheckTicks;
     private IntPtr _usbNotifyHandle;
     private IntPtr _hidNotifyHandle;
     private HwndSource? _hwndSource;
@@ -116,7 +120,7 @@ public partial class MainWindow : Window
 
     public void OpenForHost()
     {
-        RefreshAll();
+        RefreshKeepingEdits();
         Show();
         if (WindowState == WindowState.Minimized)
             WindowState = WindowState.Normal;
@@ -258,7 +262,7 @@ public partial class MainWindow : Window
     private void BtnMaximize_Click(object sender, RoutedEventArgs e) => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
     private void BtnClose_Click(object sender, RoutedEventArgs e)
     {
-        if (EmbeddedInHost) { Hide(); return; }
+        if (EmbeddedInHost && !AllowHostClose) { Hide(); return; }
         Close();
     }
 
@@ -275,7 +279,7 @@ public partial class MainWindow : Window
             {
                 _isSessionLocked = false;
                 _unplugMonitor.Enabled = _lockOnUnplugEnabled;
-                _unplugMonitor.Update(FlipperUsbDetector.DetectFlipper());
+                _unplugMonitor.Update(FlipperUsbDetector.DetectFlipper(), _bleProximity.IsFlipperNearby);
             }
         });
     }
@@ -303,6 +307,8 @@ public partial class MainWindow : Window
         _tray?.Dispose();
         if (!EmbeddedInHost)
             WpfApplication.Current.Shutdown();
+        else
+            Close();
     }
 
     public void StopBackgroundServicesForHost()
@@ -357,16 +363,19 @@ public partial class MainWindow : Window
     private async void PollUsbAndMonitor()
     {
         if (_pollInFlight || _reallyExiting) return;
+        ReloadExternallyChangedSettings();
         // When hidden inside Smart DE with Lock-on-Unplug and BLE both off,
         // skip the periodic 1s USB/disk/DPAPI poll (WM_DEVICECHANGE still wakes us on USB events).
-        if (EmbeddedInHost && !IsVisible && !_lockOnUnplugEnabled && !(_snapshot?.Settings.EnableBleProximity ?? false))
+        if (!_deviceEventPending && EmbeddedInHost && !IsVisible && !_lockOnUnplugEnabled && !(_snapshot?.Settings.EnableBleProximity ?? false))
             return;
 
+        _deviceEventPending = false;
         _pollInFlight = true;
         try
         {
             var flipper = await Task.Run(() => FlipperUsbDetector.DetectFlipper());
             if (_reallyExiting) return;
+            _bleProximity.EnsureRunning();
             if (!_isSessionLocked)
             {
                 _unplugMonitor.Enabled = _lockOnUnplugEnabled;
@@ -401,9 +410,9 @@ public partial class MainWindow : Window
             _snapshot = snap;
 
             _tray?.UpdateStatus(snap.Flipper, snap.Settings.NotifyOnChange);
-            if (EmbeddedInHost && snap.Settings.NotifyOnChange)
+            if (EmbeddedInHost)
             {
-                if (_hasHostModeSample && snap.Flipper.Mode != _lastHostNotifiedMode)
+                if (snap.Settings.NotifyOnChange && _hasHostModeSample && snap.Flipper.Mode != _lastHostNotifiedMode)
                 {
                     if (snap.Flipper.IsU2fReady)
                         HostNotificationRequested?.Invoke("Flipper Login", "U2F Ready", $"{snap.Flipper.DisplayName} is ready in U2F mode.");
@@ -434,13 +443,80 @@ public partial class MainWindow : Window
         }
     }
 
+    private static DateTime GetSettingsStamp()
+    {
+        try { return File.GetLastWriteTimeUtc(AppConstants.UserSettingsPath); }
+        catch { return default; }
+    }
+
+    // Preferences saved in the separate administrator window must reach the background monitor.
+    private void ReloadExternallyChangedSettings()
+    {
+        if (!EmbeddedInHost || _snapshot is null || ++_settingsCheckTicks < 3) return;
+        _settingsCheckTicks = 0;
+        if (GetSettingsStamp() == _settingsStamp) return;
+        try { RefreshKeepingEdits(); } catch { _settingsStamp = GetSettingsStamp(); }
+    }
+
+    private UserSettings SaveUserSettings(UserSettings settings)
+    {
+        try
+        {
+            var saved = ConfigStore.SaveUserSettings(settings);
+            _settingsStamp = GetSettingsStamp();
+            if (_snapshot is not null) _snapshot = _snapshot with { Settings = saved };
+            return saved;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            ThemedMessageDialog.Show(this, $"Could not save this preference: {ex.Message}", "Flipper Login",
+                MessageBoxButton.OK, MessageBoxImage.Warning);
+            return settings.Normalized();
+        }
+    }
+
+    private void StopBleProximity()
+    {
+        // Turning tracking off is not the same as the device walking away.
+        if (_bleProximity.IsFlipperNearby) _unplugMonitor.Reset();
+        _bleProximity.Stop();
+    }
+
+    private void RefreshKeepingEdits()
+    {
+        if (!_isDirty) { RefreshAll(); return; }
+
+        int mode = AuthModeCombo.SelectedIndex;
+        bool? logon = EnableLogonToggle.IsChecked, unlock = EnableUnlockToggle.IsChecked,
+              uac = EnableUacToggle.IsChecked, autoPrompt = AutoPromptU2fToggle.IsChecked;
+        RefreshAll();
+        _suppressUiEvents = true;
+        try
+        {
+            AuthModeCombo.SelectedIndex = mode;
+            EnableLogonToggle.IsChecked = logon;
+            EnableUnlockToggle.IsChecked = unlock;
+            EnableUacToggle.IsChecked = uac;
+            AutoPromptU2fToggle.IsChecked = autoPrompt;
+            UpdateAuthModeSubtitle(SelectedAuthMode, _snapshot?.PrimaryDeviceName ?? "Flipper Zero");
+            SetDirty(true);
+        }
+        finally { _suppressUiEvents = false; }
+    }
+
     private void RefreshAll()
     {
         _suppressUiEvents = true;
         try
         {
+            _settingsStamp = GetSettingsStamp();
             var snap = _backend.GetSnapshot();
             _snapshot = snap;
+            if (!_hasHostModeSample || IsVisible)
+            {
+                _lastHostNotifiedMode = snap.Flipper.Mode;
+                _hasHostModeSample = true;
+            }
 
             AdminBadge.Visibility = snap.IsElevated ? Visibility.Visible : Visibility.Collapsed;
             AdminNoticeBanner.Visibility = snap.IsElevated ? Visibility.Collapsed : Visibility.Visible;
@@ -450,11 +526,10 @@ public partial class MainWindow : Window
             RenderKeysList(snap);
 
             // Sync AuthMode combo
-            string modeStr = snap.AuthConfig.Mode.ToLowerInvariant();
-            AuthModeCombo.SelectedIndex = modeStr switch
+            AuthModeCombo.SelectedIndex = snap.AuthConfig.ParsedMode switch
             {
-                "standalone" => 1,
-                "two_factor" => 2,
+                AuthMode.Standalone => 1,
+                AuthMode.TwoFactor => 2,
                 _ => 0
             };
             UpdateAuthModeSubtitle(snap.AuthConfig.ParsedMode, snap.PrimaryDeviceName);
@@ -481,7 +556,6 @@ public partial class MainWindow : Window
             _unplugMonitor.Debounce = TimeSpan.FromMilliseconds(snap.Settings.UnplugDebounceMs);
             _unplugMonitor.PauseInPresentation = snap.Settings.PauseLockInPresentation;
             _unplugMonitor.Enabled = _lockOnUnplugEnabled;
-            _unplugMonitor.Update(snap.Flipper, _bleProximity.IsFlipperNearby);
             _tray?.SetUnplugLockChecked(_lockOnUnplugEnabled);
             SelectDebounceCombo(snap.Settings.UnplugDebounceMs);
 
@@ -495,7 +569,9 @@ public partial class MainWindow : Window
             if (snap.Settings.EnableBleProximity)
                 _bleProximity.Start();
             else
-                _bleProximity.Stop();
+                StopBleProximity();
+            if (!_isSessionLocked)
+                _unplugMonitor.Update(snap.Flipper, _bleProximity.IsFlipperNearby);
             UpdateBleStatusUi(snap.Settings);
 
             bool providerActive = snap.ProviderRegistered;
@@ -544,7 +620,9 @@ public partial class MainWindow : Window
         }
         bool all = section == "setup";
         HeroCard.Visibility = all ? Visibility.Visible : Visibility.Collapsed;
-        ReadinessCard.Visibility = all ? Visibility.Visible : Visibility.Collapsed;
+        _showReadinessCard = all;
+        if (_snapshot != null) UpdateReadinessChecklist(_snapshot);
+        else ReadinessCard.Visibility = all ? Visibility.Visible : Visibility.Collapsed;
         KeysHeaderGrid.Visibility = (all || section == "keys") ? Visibility.Visible : Visibility.Collapsed;
         KeysCardBorder.Visibility = (all || section == "keys") ? Visibility.Visible : Visibility.Collapsed;
         IntegrationHeaderPanel.Visibility = (all || section is "auth" or "proximity") ? Visibility.Visible : Visibility.Collapsed;
@@ -612,7 +690,7 @@ public partial class MainWindow : Window
         bool s3 = snap.HasStoredPassword || snap.AuthConfig.ParsedMode == AuthMode.TwoFactor;
         bool s4 = snap.ProviderRegistered && (snap.AuthConfig.EnableLogon || snap.AuthConfig.EnableUnlock);
 
-        if (s1 && s2 && s3 && s4)
+        if (!_showReadinessCard || (s1 && s2 && s3 && s4))
         {
             ReadinessCard.Visibility = Visibility.Collapsed;
             return;
@@ -811,7 +889,7 @@ public partial class MainWindow : Window
         }
         var settings = ConfigStore.LoadUserSettings();
         settings.Theme = theme;
-        ConfigStore.SaveUserSettings(settings);
+        SaveUserSettings(settings);
         UpdateThemeMenuChecks(theme);
     }
 
@@ -872,7 +950,7 @@ public partial class MainWindow : Window
         var dlg = new RegisterDialog(_backend, suggested) { Owner = this };
         if (dlg.ShowDialog() == true)
         {
-            RefreshAll();
+            RefreshKeepingEdits();
         }
     }
 
@@ -884,6 +962,7 @@ public partial class MainWindow : Window
 
         var dlg = new TestAuthDialog(_backend) { Owner = this };
         dlg.ShowDialog();
+        try { RefreshKeepingEdits(); } catch { }
     }
 
     private void RemoveKeyBtn_Click(object sender, RoutedEventArgs e)
@@ -903,7 +982,7 @@ public partial class MainWindow : Window
         try
         {
             _backend.RemoveKey(key.Id);
-            RefreshAll();
+            RefreshKeepingEdits();
         }
         catch (Exception ex)
         {
@@ -918,7 +997,7 @@ public partial class MainWindow : Window
         var dlg = new CredentialSetupDialog(_backend) { Owner = this };
         if (dlg.ShowDialog() == true)
         {
-            RefreshAll();
+            RefreshKeepingEdits();
         }
     }
 
@@ -949,7 +1028,7 @@ public partial class MainWindow : Window
 
         var settings = ConfigStore.LoadUserSettings();
         settings.LockOnUnplug = enabled;
-        ConfigStore.SaveUserSettings(settings);
+        SaveUserSettings(settings);
 
         if (!_suppressUiEvents)
         {
@@ -970,7 +1049,7 @@ public partial class MainWindow : Window
         }
         var settings = ConfigStore.LoadUserSettings();
         settings.StartWithWindows = enabled;
-        ConfigStore.SaveUserSettings(settings);
+        SaveUserSettings(settings);
     }
 
     private void DiscardBtn_Click(object sender, RoutedEventArgs e) => RefreshAll();
@@ -978,6 +1057,15 @@ public partial class MainWindow : Window
     private void ApplyBtn_Click(object sender, RoutedEventArgs e)
     {
         if (!EnsureElevatedOrPrompt("apply Windows Login integration settings")) return;
+
+        bool anyEnabled = EnableLogonToggle.IsChecked == true || EnableUnlockToggle.IsChecked == true || EnableUacToggle.IsChecked == true;
+        if (anyEnabled && SelectedAuthMode == AuthMode.Standalone &&
+            !CredentialProviderRegistrar.IsCredentialProviderFilterRegistered() &&
+            ThemedMessageDialog.Show(this,
+                "Standalone mode hides the standard Windows Password and PIN sign-in options. " +
+                "If your Flipper Zero is lost or broken, you will need Safe Mode to get back in.\n\nEnable Standalone mode?",
+                "Enable Standalone Mode", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+            return;
 
         try
         {
@@ -1047,7 +1135,7 @@ public partial class MainWindow : Window
         try
         {
             _backend.RenameKey(key.Id, newLabel);
-            RefreshAll();
+            RefreshKeepingEdits();
         }
         catch (Exception ex)
         {
@@ -1064,7 +1152,7 @@ public partial class MainWindow : Window
         {
             var settings = ConfigStore.LoadUserSettings();
             settings.UnplugDebounceMs = ms;
-            settings = ConfigStore.SaveUserSettings(settings);
+            settings = SaveUserSettings(settings);
             _unplugMonitor.Debounce = TimeSpan.FromMilliseconds(settings.UnplugDebounceMs);
         }
     }
@@ -1076,7 +1164,7 @@ public partial class MainWindow : Window
         _unplugMonitor.PauseInPresentation = pause;
         var settings = ConfigStore.LoadUserSettings();
         settings.PauseLockInPresentation = pause;
-        ConfigStore.SaveUserSettings(settings);
+        SaveUserSettings(settings);
     }
 
     private void BleProximityToggle_Changed(object sender, RoutedEventArgs e)
@@ -1086,11 +1174,11 @@ public partial class MainWindow : Window
         if (enable)
             _bleProximity.Start();
         else
-            _bleProximity.Stop();
+            StopBleProximity();
 
         var settings = ConfigStore.LoadUserSettings();
         settings.EnableBleProximity = enable;
-        ConfigStore.SaveUserSettings(settings);
+        UpdateBleStatusUi(SaveUserSettings(settings));
     }
 
     private void QuickLockHotkeyToggle_Changed(object sender, RoutedEventArgs e)
@@ -1098,9 +1186,19 @@ public partial class MainWindow : Window
         if (_suppressUiEvents) return;
         bool enabled = QuickLockHotkeyToggle.IsChecked == true;
         UpdateQuickLockHotkey(enabled);
+        // In the administrator window the background host usually owns this hotkey already.
+        if (enabled && !_hotkeyRegistered && !AllowHostClose)
+        {
+            _suppressUiEvents = true;
+            QuickLockHotkeyToggle.IsChecked = false;
+            _suppressUiEvents = false;
+            ThemedMessageDialog.Show(this, "Ctrl+Alt+Shift+L is already in use by another application.",
+                "Flipper Login", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
         var settings = ConfigStore.LoadUserSettings();
         settings.QuickLockHotkeyEnabled = enabled;
-        ConfigStore.SaveUserSettings(settings);
+        SaveUserSettings(settings);
     }
 
     private void BleRssiCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -1112,7 +1210,7 @@ public partial class MainWindow : Window
         {
             var settings = ConfigStore.LoadUserSettings();
             settings.BleRssiThreshold = rssi;
-            settings = ConfigStore.SaveUserSettings(settings);
+            settings = SaveUserSettings(settings);
             _bleProximity.RssiThreshold = (short)settings.BleRssiThreshold;
         }
     }
@@ -1178,7 +1276,7 @@ public partial class MainWindow : Window
         try
         {
             int count = ConfigStore.ImportBackupBundle(dlg.FileName, _backend.Username);
-            RefreshAll();
+            RefreshKeepingEdits();
             ThemedMessageDialog.Show(
                 this,
                 $"Imported settings and {count} key(s) successfully.",
@@ -1225,12 +1323,12 @@ public partial class MainWindow : Window
         {
             settings.BleDeviceAddress = 0;
             _bleProximity.TargetBluetoothAddress = 0;
-            ConfigStore.SaveUserSettings(settings);
+            SaveUserSettings(settings);
             UpdateBleStatusUi(settings);
             return;
         }
 
-        if (_bleProximity.LastAddress == 0)
+        if (_bleProximity.LastAddress == 0 || !_bleProximity.IsFlipperNearby)
         {
             ThemedMessageDialog.Show(
                 this,
@@ -1243,7 +1341,7 @@ public partial class MainWindow : Window
 
         settings.BleDeviceAddress = _bleProximity.LastAddress;
         _bleProximity.TargetBluetoothAddress = settings.BleDeviceAddress;
-        ConfigStore.SaveUserSettings(settings);
+        SaveUserSettings(settings);
         UpdateBleStatusUi(settings);
     }
 
@@ -1714,6 +1812,7 @@ public partial class MainWindow : Window
             int evt = wParam.ToInt32();
             if (evt is DBT_DEVICEARRIVAL or DBT_DEVICEREMOVECOMPLETE or DBT_DEVNODES_CHANGED)
             {
+                _deviceEventPending = true;
                 Dispatcher.BeginInvoke(DispatcherPriority.Normal, PollUsbAndMonitor);
             }
         }

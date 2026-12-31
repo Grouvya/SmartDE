@@ -46,9 +46,18 @@ namespace GrouvyaDesktop.Services
         {
             try
             {
-                if (!EnsureSecureLogStorage()) return;
-                File.AppendAllText(ServiceLogPath,
-                    $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {message}{Environment.NewLine}");
+                lock (LogStorageLock)
+                {
+                    if (!EnsureSecureLogStorage()) return;
+                    var info = new FileInfo(ServiceLogPath);
+                    if (info.Exists && info.Length > 2 * 1024 * 1024)
+                    {
+                        // The directory is admin-only, so rotating inside it is safe.
+                        File.Move(ServiceLogPath, ServiceLogPath + ".old", overwrite: true);
+                    }
+                    File.AppendAllText(ServiceLogPath,
+                        $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {message}{Environment.NewLine}");
+                }
             }
             catch { }
         }
@@ -185,7 +194,10 @@ namespace GrouvyaDesktop.Services
                         line.Contains("launched Smart DE UI", StringComparison.OrdinalIgnoreCase) ||
                         line.Contains("UI process exited", StringComparison.OrdinalIgnoreCase) ||
                         line.Contains("taskbar restore helper", StringComparison.OrdinalIgnoreCase) ||
-                        line.Contains("restart", StringComparison.OrdinalIgnoreCase))
+                        line.Contains("restart", StringComparison.OrdinalIgnoreCase) ||
+                        line.Contains("giving up until", StringComparison.OrdinalIgnoreCase) ||
+                        line.Contains("safe recovery", StringComparison.OrdinalIgnoreCase) ||
+                        line.Contains("Service stopped", StringComparison.OrdinalIgnoreCase))
                     {
                         latest = line;
                         break;
@@ -214,7 +226,9 @@ namespace GrouvyaDesktop.Services
                     .Where(line => line.Contains("UI process exited", StringComparison.OrdinalIgnoreCase) ||
                                    line.Contains("restart scheduled", StringComparison.OrdinalIgnoreCase) ||
                                    line.Contains("launched Smart DE UI", StringComparison.OrdinalIgnoreCase) ||
-                                   line.Contains("giving up until", StringComparison.OrdinalIgnoreCase))
+                                   line.Contains("giving up until", StringComparison.OrdinalIgnoreCase) ||
+                                   line.Contains("stopping automatic launches", StringComparison.OrdinalIgnoreCase) ||
+                                   line.Contains("safe recovery", StringComparison.OrdinalIgnoreCase))
                     .TakeLast(Math.Clamp(maximumEvents, 1, 8))
                     .Select(TrimLogTimestamp)
                     .Select(line => line.Length > 110 ? line[..107] + "…" : line)
@@ -323,7 +337,13 @@ namespace GrouvyaDesktop.Services
             {
                 // Also remove a watchdog registration left by an older release
                 // that points at a user-writable image. Leaving that service in
-                // place would preserve the LocalSystem execution risk.
+                // place would preserve the LocalSystem execution risk. A healthy
+                // watchdog that serves another, protected install is kept.
+                if (GetState() == SmartDeServiceState.NotInstalled) return (false, imageError);
+                string? registered = GetRegisteredImagePath();
+                if (registered != null && !registered.Equals(Path.GetFullPath(exe), StringComparison.OrdinalIgnoreCase) &&
+                    ValidateServiceImagePath(registered).Ok)
+                    return (false, imageError);
                 var (removed, removeError) = Uninstall();
                 if (!removed)
                     return (false, $"{imageError} The existing watchdog could not be removed: {removeError}");
@@ -485,6 +505,45 @@ namespace GrouvyaDesktop.Services
             }
         }
 
+        /// <summary>Executable the installed watchdog runs, or null when unknown.</summary>
+        public static string? GetRegisteredImagePath()
+        {
+            try
+            {
+                using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Services\{ServiceName}");
+                return ParseImagePath(key?.GetValue("ImagePath") as string);
+            }
+            catch { return null; }
+        }
+
+        internal static string? ParseImagePath(string? command)
+        {
+            if (string.IsNullOrWhiteSpace(command)) return null;
+            command = Environment.ExpandEnvironmentVariables(command.Trim());
+            string path;
+            if (command[0] == '"')
+            {
+                int end = command.IndexOf('"', 1);
+                if (end < 0) return null;
+                path = command[1..end];
+            }
+            else
+            {
+                int end = command.IndexOf(".exe", StringComparison.OrdinalIgnoreCase);
+                path = end < 0 ? command : command[..(end + 4)];
+            }
+            try { return Path.IsPathFullyQualified(path) ? Path.GetFullPath(path) : null; }
+            catch { return null; }
+        }
+
+        /// <summary>False when the watchdog watches a different copy of Smart DE and so cannot recover this one.</summary>
+        public static bool WatchesThisExecutable()
+        {
+            string? registered = GetRegisteredImagePath();
+            string? own = Environment.ProcessPath;
+            return registered == null || own == null || registered.Equals(Path.GetFullPath(own), StringComparison.OrdinalIgnoreCase);
+        }
+
         private static bool IsSameOrChildPath(string path, string root)
         {
             string fullPath = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
@@ -540,6 +599,13 @@ namespace GrouvyaDesktop.Services
                     if (QueryServiceStatusEx(svc, SC_STATUS_PROCESS_INFO, out q, Marshal.SizeOf<SERVICE_STATUS_PROCESS>(), out _) &&
                         q.dwCurrentState == SERVICE_RUNNING)
                         return (true, "");
+                    // Starting while a stop is in progress fails; let the stop finish first.
+                    var stopWait = Stopwatch.StartNew();
+                    while (q.dwCurrentState == SERVICE_STOP_PENDING && stopWait.Elapsed < TimeSpan.FromSeconds(10))
+                    {
+                        System.Threading.Thread.Sleep(200);
+                        if (!QueryServiceStatusEx(svc, SC_STATUS_PROCESS_INFO, out q, Marshal.SizeOf<SERVICE_STATUS_PROCESS>(), out _)) break;
+                    }
                     if (!StartService(svc, 0, null))
                     {
                         int error = Marshal.GetLastWin32Error();
@@ -576,9 +642,10 @@ namespace GrouvyaDesktop.Services
                 IntPtr svc = OpenService(scm, ServiceName, SERVICE_STOP | SERVICE_QUERY_STATUS);
                 if (svc == IntPtr.Zero)
                 {
-                    return Marshal.GetLastWin32Error() == ERROR_SERVICE_DOES_NOT_EXIST
+                    int openError = Marshal.GetLastWin32Error();
+                    return openError is ERROR_SERVICE_DOES_NOT_EXIST or ERROR_SERVICE_MARKED_FOR_DELETE
                         ? (true, "")
-                        : (false, ScmError("open the service"));
+                        : (false, ScmError("open the service", openError));
                 }
                 try
                 {

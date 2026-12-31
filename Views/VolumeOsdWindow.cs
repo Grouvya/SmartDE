@@ -82,12 +82,12 @@ namespace GrouvyaDesktop.Views
         public void ShowVolume(int percent, bool muted)
         {
             var wa = System.Windows.Forms.Screen.PrimaryScreen?.WorkingArea ?? new System.Drawing.Rectangle(0, 0, 1920, 1080);
-            var src = PresentationSource.FromVisual(this)
-                ?? (Application.Current?.MainWindow != null ? PresentationSource.FromVisual(Application.Current.MainWindow) : null);
-            double sx = src?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
-            double sy = src?.CompositionTarget?.TransformToDevice.M22 ?? 1.0;
+            double sx = MonitorPlacement.GetScale(wa), sy = sx;
+            Width = Math.Min(428, Math.Max(240, wa.Width / sx - 24));
             Left = (wa.Left / sx) + ((wa.Width / sx) - Width) / 2.0;
-            Top = (wa.Bottom / sy) - Height - 108;
+            double minTop = wa.Top / sy + 8;
+            double maxTop = Math.Max(minTop, (wa.Bottom / sy) - Height - 8);
+            Top = Math.Clamp(Math.Max(minTop, (wa.Bottom / sy) - Height - 108), minTop, maxTop);
 
             bool classic = ThemeEngine.IsClassicRetroMode;
             _root.Background = ThemeEngine.PanelBgBrush;
@@ -103,7 +103,9 @@ namespace GrouvyaDesktop.Views
             _pctLbl.Foreground = muted ? ThemeEngine.DangerBrush : ThemeEngine.SuccessBrush;
             _pctLbl.Text = muted ? "Muted" : $"{percent}%";
             _barFill.Background = muted ? ThemeEngine.DangerBrush : ThemeEngine.AccentBrush;
-            _barFill.Width = muted ? 0 : Math.Clamp(percent, 0, 100) * 3.68;
+            double track = Math.Max(40, Width - 60);
+            _barBg.Width = track;
+            _barFill.Width = muted ? 0 : Math.Clamp(percent, 0, 100) * track / 100.0;
 
             if (!IsVisible) Show();
             _hideTimer.Stop();

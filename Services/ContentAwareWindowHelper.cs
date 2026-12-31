@@ -170,11 +170,11 @@ namespace GrouvyaDesktop.Services
             if (window.WindowState != WindowState.Normal) window.WindowState = WindowState.Normal;
             // The Top Bar lives on the primary monitor, wherever this window was last shown.
             var wa = BelowTopBar(GetWorkAreaDip(), true);
-            window.MaxWidth = Math.Max(320, wa.Width - margin);
-            window.MaxHeight = Math.Max(240, wa.Height - margin);
             if (AttachedWindows.TryGetValue(window, out var state)) Guard(() => ApplyLimits(window, state, wa));
-            window.Width = Math.Max(window.MinWidth, Math.Min(Positive(width, 800), window.MaxWidth));
-            window.Height = Math.Max(window.MinHeight, Math.Min(Positive(height, 600), Math.Min(window.MaxHeight, wa.Height - 20)));
+            double fitW = Math.Min(window.MaxWidth, FitLength(wa.Width, margin / 2, 320));
+            double fitH = Math.Min(window.MaxHeight, FitLength(wa.Height, margin / 2, 240));
+            window.Width = Math.Max(window.MinWidth, Math.Min(Positive(width, 800), fitW));
+            window.Height = Math.Max(window.MinHeight, Math.Min(Positive(height, 600), fitH));
             return wa;
         }
 
@@ -241,6 +241,19 @@ namespace GrouvyaDesktop.Services
             };
             if (window.IsLoaded) ApplyOnce(window, state);
         }
+
+        /// <summary>Does the one-time window creation and layout early, without showing the window,
+        /// so its first open is quicker. Only for windows positioned manually before each show.</summary>
+        internal static void Prewarm(Window window) => Guard(() =>
+        {
+            if (window.IsLoaded || window.IsVisible) return;
+            new WindowInteropHelper(window).EnsureHandle();
+            if (window.Content is FrameworkElement content && window.Width > 0 && window.Height > 0)
+            {
+                content.Measure(new Size(window.Width, window.Height));
+                content.Arrange(new Rect(0, 0, window.Width, window.Height));
+            }
+        });
 
         private static void Guard(Action action)
         {

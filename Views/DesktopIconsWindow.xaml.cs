@@ -234,15 +234,16 @@ namespace GrouvyaDesktop.Views
             _placedScreen = targetScreen?.DeviceName;
 
             var bounds = targetScreen?.Bounds ?? new System.Drawing.Rectangle(0, 0, 1920, 1080);
-            var source = PresentationSource.FromVisual(this);
-            double scaleX = source?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
-            double scaleY = source?.CompositionTarget?.TransformToDevice.M22 ?? 1.0;
-
-            double topOffset = (targetScreen?.Primary ?? true) ? (Win32ShellService.EffectiveTopBarHeightDip + 2) : 0;
-            Left = bounds.Left / scaleX;
-            Top = (bounds.Top / scaleY) + topOffset;
-            Width = bounds.Width / scaleX;
-            Height = Math.Max(200, (bounds.Height / scaleY) - topOffset - 6);
+            var work = targetScreen?.WorkingArea ?? bounds;
+            bool primary = targetScreen?.Primary ?? true;
+            double scale = MonitorPlacement.GetScale(bounds);
+            int topPx = (int)Math.Round(((primary ? Win32ShellService.EffectiveTopBarHeightDip : 48) + 2) * scale);
+            int bottomPx = Math.Max(0, bounds.Bottom - work.Bottom);
+            if (primary && !ConfigService.Current.AutoHideDock) bottomPx = Math.Max(bottomPx, (int)Math.Round(82 * scale));
+            if (!primary) bottomPx = Math.Max(bottomPx, (int)Math.Round(80 * scale));
+            int top = Math.Max(bounds.Top + topPx, work.Top);
+            int bottom = Math.Min(work.Bottom, bounds.Bottom - bottomPx);
+            MonitorPlacement.Place(this, new System.Drawing.Rectangle(bounds.Left, top, bounds.Width, Math.Max(1, bottom - top)));
         }
 
         private void SendToBottom()

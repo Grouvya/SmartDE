@@ -1,3 +1,17 @@
+## What's new in 19.9.247
+
+- Flipper Login registers the credential provider more reliably, keeps the stored login and USB or Bluetooth lock checks consistent, and reports diagnostics accurately.
+- Power plans switch and restore correctly. Sleep, hibernate, restart, shutdown and the shutdown timer report failures.
+- Hotkeys reject invalid shortcuts, pause while a new shortcut is recorded, and report combinations that Windows refused.
+- Secondary monitors place the bar, dock, desktop icons and overlays with the correct scale and reserved edges.
+- Quick Look opens the selected file, closes cleanly and keeps the details pane usable on a narrow window.
+- Emoji folder icons apply, refresh and stay in place without leaving stale desktop icons.
+- Hardware Info samples live readings, runs the quick benchmark and exports reports without stale values. Keyboard lighting applies the selected effect.
+- The focus timer, focus dimmer and ambient sound start, pause and stop with the rest of the shell.
+- Files shows the folder listing first and fills in icons afterward. A hidden Files window refreshes when it opens again.
+- Windows keep their designed size, stay below the top bar and shrink to fit the current screen. Settings, the Start menu and Quick Look tighten their layout when the window is narrow.
+- The built-in stress test covers these areas.
+
 ## What's new in 19.9.246
 
 - Files: F2 rename, Tab navigation and the Windows Rename command work reliably. Split-view shortcuts act on the focused pane, search results survive sorting and refreshing, and undo tolerates creation-time changes.

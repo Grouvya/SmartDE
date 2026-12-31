@@ -122,6 +122,7 @@ namespace GrouvyaDesktop
             var app = new App();
             app.InitializeComponent();
             int exitCode = app.Run();
+            if (Environment.ExitCode == 0) Environment.ExitCode = exitCode;
             Services.StartupCrashLog.WriteEvent($"Main: UI exited (app.Run returned {exitCode}).");
         }
 

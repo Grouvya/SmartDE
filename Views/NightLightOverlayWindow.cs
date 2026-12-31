@@ -19,6 +19,7 @@ namespace GrouvyaDesktop.Views
         private const int WS_EX_NOACTIVATE = 0x08000000;
 
         private EventHandler? _displayChangedHandler;
+        private readonly Action _updateBounds;
 
         public NightLightOverlayWindow()
         {
@@ -31,7 +32,7 @@ namespace GrouvyaDesktop.Views
             IsHitTestVisible = false;
             ResizeMode = ResizeMode.NoResize;
 
-            UpdateBounds();
+            _updateBounds = Services.MonitorPlacement.Pin(this, () => Services.MonitorPlacement.VirtualScreen);
 
             SourceInitialized += (_, _) =>
             {
@@ -42,9 +43,8 @@ namespace GrouvyaDesktop.Views
                     int style = GetWindowLong(hwnd, GWL_EXSTYLE);
                     SetWindowLong(hwnd, GWL_EXSTYLE, style | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE);
                 }
-                UpdateBounds();
             };
-            _displayChangedHandler = (_, _) => Dispatcher.BeginInvoke(UpdateBounds);
+            _displayChangedHandler = (_, _) => Dispatcher.BeginInvoke(_updateBounds);
             Microsoft.Win32.SystemEvents.DisplaySettingsChanged += _displayChangedHandler;
             Closed += (_, _) =>
             {
@@ -54,19 +54,6 @@ namespace GrouvyaDesktop.Views
                     _displayChangedHandler = null;
                 }
             };
-        }
-
-        private void UpdateBounds()
-        {
-            var bounds = System.Windows.Forms.SystemInformation.VirtualScreen;
-            var src = PresentationSource.FromVisual(this)
-                ?? (Application.Current?.MainWindow != null ? PresentationSource.FromVisual(Application.Current.MainWindow) : null);
-            double sx = src?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
-            double sy = src?.CompositionTarget?.TransformToDevice.M22 ?? 1.0;
-            Left = bounds.Left / sx;
-            Top = bounds.Top / sy;
-            Width = Math.Max(1, bounds.Width / sx);
-            Height = Math.Max(1, bounds.Height / sy);
         }
 
         public void SetLevel(int percent)

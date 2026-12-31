@@ -61,31 +61,9 @@ namespace GrouvyaDesktop.Views
 
         private void Window_KeyDown(object sender, KeyEventArgs e) { if (e.Key == Key.Escape) Hide(); }
         private void BtnTaskMgr_Click(object sender, RoutedEventArgs e) { Hide(); Win32ShellService.OpenTaskManager(); }
-        private void BtnHibernate_Click(object sender, RoutedEventArgs e)
-        {
-            Hide();
-            try { using var _ = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("shutdown.exe", "/h") { CreateNoWindow = true, UseShellExecute = false }); } catch { }
-        }
-        private void BtnTimerShutdown_Click(object sender, RoutedEventArgs e)
-        {
-            Hide();
-            try
-            {
-                using var _ = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("shutdown.exe", "/s /t 1800") { CreateNoWindow = true, UseShellExecute = false });
-                NotificationService.AddToast("Power Timer", "Shutdown Scheduled", "PC will shut down in 30 minutes.");
-            }
-            catch { }
-        }
-        private void BtnTimerCancel_Click(object sender, RoutedEventArgs e)
-        {
-            Hide();
-            try
-            {
-                using var _ = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("shutdown.exe", "/a") { CreateNoWindow = true, UseShellExecute = false });
-                NotificationService.AddToast("Power Timer", "Timer Cancelled", "Scheduled shutdown cancelled.");
-            }
-            catch { }
-        }
+        private void BtnHibernate_Click(object sender, RoutedEventArgs e) { Hide(); PowerActionService.Hibernate(); }
+        private void BtnTimerShutdown_Click(object sender, RoutedEventArgs e) { Hide(); PowerActionService.ScheduleShutdown(); }
+        private void BtnTimerCancel_Click(object sender, RoutedEventArgs e) { Hide(); PowerActionService.CancelScheduledShutdown(); }
         private void BtnCancel_Click(object sender, RoutedEventArgs e) => Hide();
     }
 }

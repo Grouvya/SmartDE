@@ -9,6 +9,7 @@ namespace GrouvyaDesktop.Views
 {
     public class SecondaryBarWindow : Window
     {
+        private const double BarHeight = 48;
         public bool AllowHostClose { get; set; }
         private readonly Border _root;
         private readonly TextBlock _clockTxt;
@@ -22,7 +23,8 @@ namespace GrouvyaDesktop.Views
             Topmost = true;
             ShowInTaskbar = false;
             ResizeMode = ResizeMode.NoResize;
-            Height = 48;
+            ShowActivated = false;
+            Height = BarHeight;
 
             var leftRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             leftRow.Children.Add(new Image { Source = ColorfulIconHelper.GetAppLogo(), Width = 20, Height = 20, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center });
@@ -64,13 +66,18 @@ namespace GrouvyaDesktop.Views
                 Orientation = Orientation.Horizontal,
                 HorizontalAlignment = HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 62, 0)
+                Margin = new Thickness(0, 0, 16, 0)
             };
             sysRow.Children.Add(sysTxt);
             sysRow.Children.Add(batIcon);
             sysRow.Children.Add(batTxt);
 
             var grid = new Grid();
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            Grid.SetColumn(sysRow, 1);
+            Grid.SetColumn(_clockTxt, 2);
             grid.Children.Add(leftRow);
             grid.Children.Add(sysRow);
             grid.Children.Add(_clockTxt);
@@ -90,9 +97,9 @@ namespace GrouvyaDesktop.Views
             {
                 Win32ShellService.PinToAllWorkspaces(this);
                 ThemeEngine.ApplyGlassBackdrop(this, rounded: true);
-                PositionToScreen(screen);
             };
-            Loaded += (_, _) => PositionToScreen(screen);
+            var bounds = screen.Bounds;
+            MonitorPlacement.Pin(this, () => MonitorPlacement.EdgeStrip(bounds, BarHeight, MonitorPlacement.GetScale(bounds), bottom: false));
 
             ApplyTheme();
             Action themeHandler = () => Dispatcher.BeginInvoke(() => { ApplyTheme(); sysTxt.Foreground = ThemeEngine.TextSecondaryBrush; batTxt.Foreground = ThemeEngine.TextSecondaryBrush; });
@@ -101,13 +108,15 @@ namespace GrouvyaDesktop.Views
             bool? lastCharging = null;
             void UpdateSys()
             {
-                _clockTxt.Text = DateTime.Now.ToString("HH:mm  ddd d");
+                string clock = DateTime.Now.ToString("HH:mm  ddd d");
+                if (_clockTxt.Text != clock) _clockTxt.Text = clock;
                 try
                 {
                     var ps = System.Windows.Forms.SystemInformation.PowerStatus;
                     sysTxt.Foreground = ThemeEngine.TextSecondaryBrush;
                     sysTxt.Text = ThemeEngine.CurrentTheme;
-                    if (ps.BatteryChargeStatus.HasFlag(System.Windows.Forms.BatteryChargeStatus.NoSystemBattery))
+                    // Unknown (255) includes the NoSystemBattery bit; 255% is also reported for unknown charge.
+                    if (ps.BatteryChargeStatus.HasFlag(System.Windows.Forms.BatteryChargeStatus.NoSystemBattery) || ps.BatteryLifePercent > 1)
                     {
                         batIcon.Visibility = Visibility.Collapsed;
                         batTxt.Visibility = Visibility.Collapsed;
@@ -144,16 +153,6 @@ namespace GrouvyaDesktop.Views
         {
             AllowHostClose = true;
             Close();
-        }
-
-        private void PositionToScreen(System.Windows.Forms.Screen screen)
-        {
-            var src = PresentationSource.FromVisual(this);
-            double sx = src?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
-            double sy = src?.CompositionTarget?.TransformToDevice.M22 ?? 1.0;
-            Left = screen.Bounds.Left / sx;
-            Top = screen.Bounds.Top / sy;
-            Width = screen.Bounds.Width / sx;
         }
 
         public void ApplyTheme()

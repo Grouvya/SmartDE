@@ -40,7 +40,7 @@ public static partial class KeyboardController
         ["c0f4:07c0"] = "Anivia KM180 Gaming Keyboard"
     };
 
-    [GeneratedRegex(@"VID_([0-9A-Fa-f]{4})&PID_([0-9A-Fa-f]{4})", RegexOptions.Compiled)]
+    [GeneratedRegex(@"VID_([0-9A-Fa-f]{4})&PID_([0-9A-Fa-f]{4})", RegexOptions.Compiled | RegexOptions.IgnoreCase)]
     private static partial Regex VidPidRegex();
 
     public static bool IsScrollLockOn()
@@ -48,23 +48,35 @@ public static partial class KeyboardController
         return (GetKeyState(VK_SCROLL) & 0x0001) != 0;
     }
 
+    // Scroll Lock is a toggle, so two overlapping requests would cancel each other out.
+    private static readonly SemaphoreSlim ToggleGate = new(1, 1);
+    private const string BlockedDetail = "Blocked by elevated foreground window (UIPI)";
+
     public static (bool Ok, string Detail) SetScrollLock(bool on)
     {
-        return SetScrollLockInternal(on, sleepAfterSend: true);
+        ToggleGate.Wait();
+        try { return SetScrollLockInternal(on, sleepAfterSend: true); }
+        finally { ToggleGate.Release(); }
     }
 
     public static async Task<(bool Ok, string Detail)> SetScrollLockAsync(bool on)
     {
-        var result = await Task.Run(() => SetScrollLockInternal(on, sleepAfterSend: false)).ConfigureAwait(false);
-        if (result.Ok && result.Detail == "SendInput")
+        await ToggleGate.WaitAsync().ConfigureAwait(false);
+        try
         {
-            await Task.Delay(25).ConfigureAwait(false);
-            if (IsScrollLockOn() != on)
+            var result = await Task.Run(() => SetScrollLockInternal(on, sleepAfterSend: false)).ConfigureAwait(false);
+            if (result.Ok && result.Detail == "SendInput")
             {
-                return (false, "Blocked by elevated foreground window (UIPI)");
+                for (int i = 0; i < 20; i++)
+                {
+                    await Task.Delay(i == 0 ? 25 : 15).ConfigureAwait(false);
+                    if (IsScrollLockOn() == on) return result;
+                }
+                return (false, BlockedDetail);
             }
+            return result;
         }
-        return result;
+        finally { ToggleGate.Release(); }
     }
 
     private static (bool Ok, string Detail) SetScrollLockInternal(bool on, bool sleepAfterSend)
@@ -118,11 +130,12 @@ public static partial class KeyboardController
 
         if (sleepAfterSend)
         {
-            Thread.Sleep(25);
-            if (IsScrollLockOn() != on)
+            for (int i = 0; i < 10; i++)
             {
-                return (false, "Blocked by elevated foreground window (UIPI)");
+                Thread.Sleep(25);
+                if (IsScrollLockOn() == on) return (true, "SendInput");
             }
+            return (false, BlockedDetail);
         }
         return (true, "SendInput");
     }
@@ -157,6 +170,10 @@ public static partial class KeyboardController
                 if (key.GetValue(i.ToString()) is not string instId || string.IsNullOrWhiteSpace(instId))
                     continue;
 
+                // i8042prt drives PS/2 mice and touchpads as well as keyboards.
+                if (transport == "PS/2" && !IsKeyboardClass(instId))
+                    continue;
+
                 string vid = "";
                 string pid = "";
                 Match match = VidPidRegex().Match(instId);
@@ -186,6 +203,17 @@ public static partial class KeyboardController
         }
     }
 
+    private static bool IsKeyboardClass(string instId)
+    {
+        try
+        {
+            using RegistryKey? devKey = Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Enum\{instId}");
+            return devKey?.GetValue("ClassGUID") is not string guid ||
+                   guid.Equals("{4d36e96b-e325-11ce-bfc1-08002be10318}", StringComparison.OrdinalIgnoreCase);
+        }
+        catch { return true; }
+    }
+
     private static string ResolveFriendlyName(string instId, string vid, string pid, string transport)
     {
         string vidPid = !string.IsNullOrEmpty(vid) && !string.IsNullOrEmpty(pid) ? $"{vid}:{pid}" : "";
@@ -195,8 +223,8 @@ public static partial class KeyboardController
         }
 
         // Try querying the parent USB device's BusReportedDeviceDesc (actual USB product string)
-        string? busName = GetUsbParentProperty(instId, DEVPKEY_Device_BusReportedDeviceDesc);
-        string? mfg = GetUsbParentProperty(instId, DEVPKEY_Device_Manufacturer);
+        string? busName = transport == "PS/2" ? null : GetUsbParentProperty(instId, DEVPKEY_Device_BusReportedDeviceDesc);
+        string? mfg = string.IsNullOrWhiteSpace(busName) ? null : GetUsbParentProperty(instId, DEVPKEY_Device_Manufacturer);
 
         if (!string.IsNullOrWhiteSpace(busName) &&
             !busName.Equals("USB Composite Device", StringComparison.OrdinalIgnoreCase) &&
@@ -218,7 +246,7 @@ public static partial class KeyboardController
             if (devKey is not null)
             {
                 if (devKey.GetValue("FriendlyName") is string friendly && !string.IsNullOrWhiteSpace(friendly))
-                    return friendly.Trim();
+                    return (friendly.StartsWith('@') ? friendly[(friendly.LastIndexOf(';') + 1)..] : friendly).Trim();
 
                 if (devKey.GetValue("DeviceDesc") is string desc && !string.IsNullOrWhiteSpace(desc))
                 {

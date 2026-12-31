@@ -46,7 +46,7 @@ namespace GrouvyaDesktop.Services
                 try
                 {
                     if (PowerPlanService.IsGameModeActive)
-                        PowerPlanService.ToggleGameMode();
+                        PowerPlanService.SetGameMode(false);
                 }
                 catch { }
             }
@@ -58,7 +58,7 @@ namespace GrouvyaDesktop.Services
             {
                 _autoFullscreenGameActive = false;
                 if (PowerPlanService.IsGameModeActive)
-                    _ = System.Threading.Tasks.Task.Run(() => PowerPlanService.ToggleGameMode());
+                    _ = System.Threading.Tasks.Task.Run(() => PowerPlanService.SetGameMode(false));
             }
             if (ConfigService.Current.AutoGameModeOnFullscreen)
             {
@@ -73,13 +73,12 @@ namespace GrouvyaDesktop.Services
                     if (isFs && !_autoFullscreenGameActive && !PowerPlanService.IsGameModeActive)
                     {
                         _autoFullscreenGameActive = true;
-                        _ = System.Threading.Tasks.Task.Run(() => PowerPlanService.ToggleGameMode());
+                        _ = System.Threading.Tasks.Task.Run(() => PowerPlanService.SetGameMode(true));
                     }
                     else if (!isFs && _autoFullscreenGameActive)
                     {
                         _autoFullscreenGameActive = false;
-                        if (PowerPlanService.IsGameModeActive)
-                            _ = System.Threading.Tasks.Task.Run(() => PowerPlanService.ToggleGameMode());
+                        _ = System.Threading.Tasks.Task.Run(() => PowerPlanService.SetGameMode(false));
                     }
                 }
                 catch { }

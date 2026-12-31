@@ -288,7 +288,13 @@ namespace GrouvyaDesktop.Views
             {
                 // Explorer (re)started: AppBar registrations were lost — redo them.
                 _lastDockAppBarAssertUtc = DateTime.UtcNow;
-                Dispatcher.BeginInvoke(ApplyDockAppBar);
+                Dispatcher.BeginInvoke(() =>
+                {
+                    // A restarted Explorer brings its taskbar back next to the dock.
+                    if (!App.IsShuttingDown && !_taskbarRevealedForUac && ConfigService.Current.UseWindowsShellIntegration)
+                        Win32ShellService.SetWindowsTaskbarVisible(false);
+                    ApplyDockAppBar();
+                });
             }
             return IntPtr.Zero;
         }

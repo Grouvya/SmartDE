@@ -1,7 +1,6 @@
 using System;
 using System.Diagnostics;
 using System.Threading;
-using System.Threading.Tasks;
 
 namespace HardwareInfoApp
 {
@@ -23,22 +22,35 @@ namespace HardwareInfoApp
             BenchmarkResult res = new BenchmarkResult();
             res.LogicalCores = Environment.ProcessorCount;
 
+            RunCpuWorkOpsPerSec(60); // warm up so compilation time is not scored
+
             // 1. Single-Core test (~450ms): integer + floating-point mix, normalized to ops/sec
             double singleOpsPerSec = RunCpuWorkOpsPerSec(450);
             res.SingleCoreScore = Math.Max(100, (int)Math.Round(singleOpsPerSec / 30000.0));
 
             // 2. Multi-Core test (~450ms): parallel across all logical cores, normalized by identical ops/sec scale
             int threads = Math.Max(1, Environment.ProcessorCount);
-            double totalMultiOpsPerSec = 0.0;
-            object rateLock = new object();
-            Parallel.For(0, threads, delegate(int idx)
+            // Dedicated threads released together; the thread pool may otherwise run them in waves.
+            double[] rates = new double[threads];
+            Thread[] workers = new Thread[threads];
+            using (ManualResetEventSlim start = new ManualResetEventSlim(false))
             {
-                double opsPerSec = RunCpuWorkOpsPerSec(450);
-                lock (rateLock)
+                for (int i = 0; i < threads; i++)
                 {
-                    totalMultiOpsPerSec += opsPerSec;
+                    int idx = i;
+                    workers[i] = new Thread(delegate()
+                    {
+                        start.Wait();
+                        rates[idx] = RunCpuWorkOpsPerSec(450);
+                    });
+                    workers[i].IsBackground = true;
+                    workers[i].Start();
                 }
-            });
+                start.Set();
+                foreach (Thread w in workers) w.Join();
+            }
+            double totalMultiOpsPerSec = 0.0;
+            foreach (double r in rates) totalMultiOpsPerSec += r;
             res.MultiCoreScore = Math.Max(res.SingleCoreScore, (int)Math.Round(totalMultiOpsPerSec / 30000.0));
 
             // 3. Memory Bandwidth test (~350ms): sequential Buffer.BlockCopy on 32 MB buffer
@@ -80,7 +92,8 @@ namespace HardwareInfoApp
             const int sizeBytes = 32 * 1024 * 1024; // 32 MB
             byte[] src = new byte[sizeBytes];
             byte[] dst = new byte[sizeBytes];
-            for (int i = 0; i < sizeBytes; i += 4096) src[i] = (byte)(i & 255);
+            for (int i = 0; i < sizeBytes; i += 4096) src[i] = (byte)((i >> 12) | 1);
+            Buffer.BlockCopy(src, 0, dst, 0, sizeBytes); // commit pages before timing
 
             Stopwatch sw = Stopwatch.StartNew();
             long bytesCopied = 0;

@@ -152,12 +152,16 @@ namespace GrouvyaDesktop.Views
                 _stickySaveTimer.Stop();
             };
 
-            _swTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            _swTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
             _swTimer.Tick += (_, _) =>
             {
+                // Count real elapsed time; dispatcher ticks drift.
+                int step = (int)Math.Min(int.MaxValue / 2, (Environment.TickCount64 - _swAnchorMs) / 1000);
+                if (step <= 0) return;
+                _swAnchorMs += step * 1000L;
                 if (_countdownMode)
                 {
-                    if (_elapsedSeconds > 0) _elapsedSeconds--;
+                    _elapsedSeconds = Math.Max(0, _elapsedSeconds - step);
                     TxtTimer.Text = $"{_elapsedSeconds / 60:00}:{_elapsedSeconds % 60:00}";
                     if (_elapsedSeconds == 0)
                     {
@@ -171,31 +175,33 @@ namespace GrouvyaDesktop.Views
                                 int breakMinutes = _pomodoroSessionsCompleted % 4 == 0 ? 15 : 5;
                                 _elapsedSeconds = breakMinutes * 60;
                                 TxtFocusStatus.Text = $"Break · {breakMinutes} min";
-                                NotificationService.AddToast("Focus Session", "Focus Complete", $"Take a {breakMinutes} minute break.");
+                                NotificationService.AddPriorityToast("Focus Session", "Focus Complete", $"Take a {breakMinutes} minute break.");
                             }
                             else
                             {
                                 _pomodoroWorkPhase = true;
                                 _elapsedSeconds = 25 * 60;
                                 TxtFocusStatus.Text = $"Focus {_pomodoroSessionsCompleted + 1} · 25 min";
-                                NotificationService.AddToast("Focus Session", "Break Finished", "Your next 25 minute session is ready.");
+                                NotificationService.AddPriorityToast("Focus Session", "Break Finished", "Your next 25 minute session is ready.");
                             }
+                            _swAnchorMs = Environment.TickCount64;
                             TxtTimer.Text = $"{_elapsedSeconds / 60:00}:{_elapsedSeconds % 60:00}";
                         }
                         else
                         {
                             _swTimer.Stop();
                             _swRunning = false;
+                            _swAutoStarted = false;
                             _countdownMode = false;
                             IconTimerToggle.Source = new System.Windows.Media.Imaging.BitmapImage(new Uri("pack://application:,,,/Assets/FileManager/fm-play.png"));
                             TxtFocusStatus.Text = "Timer complete";
-                            NotificationService.AddToast("Desktop Timer", "Time's Up!", "Countdown reached 00:00.");
+                            NotificationService.AddPriorityToast("Desktop Timer", "Time's Up!", "Countdown reached 00:00.");
                         }
                     }
                 }
                 else
                 {
-                    _elapsedSeconds++;
+                    _elapsedSeconds += step;
                     TxtTimer.Text = $"{_elapsedSeconds / 60:00}:{_elapsedSeconds % 60:00}";
                     TxtFocusStatus.Text = "Stopwatch running";
                 }
@@ -598,6 +604,8 @@ namespace GrouvyaDesktop.Views
             _countdownMode = true;
             _elapsedSeconds = 25 * 60;
             _swRunning = true;
+            _swAutoStarted = false;
+            _swAnchorMs = Environment.TickCount64;
             TxtTimer.Text = "25:00";
             TxtFocusStatus.Text = $"Focus {_pomodoroSessionsCompleted + 1} · 25 min";
             IconTimerToggle.Source = new System.Windows.Media.Imaging.BitmapImage(new Uri("pack://application:,,,/Assets/FileManager/fm-pause.png"));
@@ -826,7 +834,7 @@ namespace GrouvyaDesktop.Views
         {
             var workArea = ContentAwareWindowHelper.GetWorkAreaDip();
             Left = workArea.Right - Width - 120;
-            Top = Win32ShellService.EffectiveTopBarHeightDip + 16;
+            Top = Math.Max(workArea.Top, Win32ShellService.EffectiveTopBarHeightDip) + 16;
             ContentAwareWindowHelper.KeepInsideWorkArea(this);
         }
 
@@ -1117,22 +1125,36 @@ namespace GrouvyaDesktop.Views
             }
         }
 
+        private long _swAnchorMs;
+        private bool _swAutoStarted;
+
+        private void SetWidgetTimerRunning(bool running)
+        {
+            _swRunning = running;
+            _swAutoStarted = false;
+            if (running) { _swAnchorMs = Environment.TickCount64; _swTimer.Start(); }
+            else _swTimer.Stop();
+            IconTimerToggle.Source = EmptyStateCard.GetIcon(running ? "fm-pause.png" : "fm-play.png");
+        }
+
         public void StartFocusTimerIfStopped()
         {
-            if (!_swRunning)
-            {
-                _swRunning = true;
-                _swTimer.Start();
-                IconTimerToggle.Source = new System.Windows.Media.Imaging.BitmapImage(new Uri("pack://application:,,,/Assets/FileManager/fm-pause.png"));
-            }
+            if (_swRunning) return;
+            SetWidgetTimerRunning(true);
+            _swAutoStarted = true;
+        }
+
+        public void StopAutoStartedFocusTimer()
+        {
+            if (!_swAutoStarted || !_swRunning) return;
+            SetWidgetTimerRunning(false);
+            if (!_countdownMode) TxtFocusStatus.Text = "Stopwatch paused";
         }
 
         private void BtnTimerToggle_Click(object sender, RoutedEventArgs e)
         {
-            _swRunning = !_swRunning;
-            if (_swRunning) _swTimer.Start();
-            else _swTimer.Stop();
-            IconTimerToggle.Source = new System.Windows.Media.Imaging.BitmapImage(new Uri($"pack://application:,,,/Assets/FileManager/{(_swRunning ? "fm-pause.png" : "fm-play.png")}"));
+            SetWidgetTimerRunning(!_swRunning);
+            if (!_swRunning && !_countdownMode) TxtFocusStatus.Text = "Stopwatch paused";
         }
 
         private bool _countdownMode;
@@ -1140,26 +1162,26 @@ namespace GrouvyaDesktop.Views
         private void BtnTimerAdd5_Click(object sender, RoutedEventArgs e)
         {
             _pomodoroActive = false;
+            _swAutoStarted = false;
+            BtnPomodoro.Background = ThemeEngine.SurfaceBrush;
+            BtnPomodoro.Foreground = ThemeEngine.TextBrush;
             if (!_countdownMode)
             {
                 _countdownMode = true;
                 _elapsedSeconds = 0;
+                _swAnchorMs = Environment.TickCount64;
             }
             _elapsedSeconds += 300;
             TxtTimer.Text = $"{_elapsedSeconds / 60:00}:{_elapsedSeconds % 60:00}";
             TxtFocusStatus.Text = "Countdown · 5 minute blocks";
-            if (!_swRunning)
-            {
-                _swRunning = true;
-                _swTimer.Start();
-                IconTimerToggle.Source = new System.Windows.Media.Imaging.BitmapImage(new Uri("pack://application:,,,/Assets/FileManager/fm-pause.png"));
-            }
+            if (!_swRunning) SetWidgetTimerRunning(true);
         }
 
         private void BtnTimerReset_Click(object sender, RoutedEventArgs e)
         {
             _swTimer.Stop();
             _swRunning = false;
+            _swAutoStarted = false;
             _countdownMode = false;
             _pomodoroActive = false;
             _pomodoroWorkPhase = true;

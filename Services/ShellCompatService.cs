@@ -625,7 +625,14 @@ namespace GrouvyaDesktop.Services
                     return;
                 }
 
-                Process.Start(new ProcessStartInfo(explorer)
+                // Explorer is often still starting at sign-in; a second launch would open a stray folder window.
+                if (DateTime.UtcNow - _explorerStartedUtc < TimeSpan.FromSeconds(30) || IsExplorerInThisSession())
+                {
+                    Log("Windows shell integration: Explorer is already starting in this session.");
+                    return;
+                }
+                _explorerStartedUtc = DateTime.UtcNow;
+                using var started = Process.Start(new ProcessStartInfo(explorer)
                 {
                     UseShellExecute = false,
                     WorkingDirectory = Path.GetDirectoryName(explorer) ?? Environment.SystemDirectory
@@ -636,6 +643,17 @@ namespace GrouvyaDesktop.Services
             {
                 Log($"Windows shell integration: could not ensure Explorer is available: {ex.Message}");
             }
+        }
+
+        private static DateTime _explorerStartedUtc = DateTime.MinValue;
+
+        private static bool IsExplorerInThisSession()
+        {
+            bool found = false;
+            using var self = Process.GetCurrentProcess();
+            foreach (var p in Process.GetProcessesByName("explorer"))
+                using (p) { try { if (p.SessionId == self.SessionId) found = true; } catch { } }
+            return found;
         }
 
         /// <summary>Called once, early in App.OnStartup (right after the
@@ -722,7 +740,7 @@ namespace GrouvyaDesktop.Services
                 Log($"SAFETY RESTORE: clearing legacy config flags failed: {ex.Message}");
             }
 
-            if (restoredAny && !IsProcessRunning("explorer"))
+            if (restoredAny && !IsExplorerInThisSession())
             {
                 try
                 {

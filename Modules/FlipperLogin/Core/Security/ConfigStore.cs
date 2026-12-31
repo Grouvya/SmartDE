@@ -29,18 +29,57 @@ public static class ConfigStore
         if (path is null && CredentialProviderRegistrar.IsElevated())
             EnsureSecureSystemDataDirectory();
         string target = path ?? AppConstants.KeysFilePath;
-        if (!File.Exists(target))
-            return new KeysStoreFile();
-
         try
         {
-            string json = ReadAllTextShared(target);
-            return JsonSerializer.Deserialize<KeysStoreFile>(json, JsonOptions) ?? new KeysStoreFile();
+            return ReadKeysStore(target);
         }
         catch
         {
             return new KeysStoreFile();
         }
+    }
+
+    /// <summary>Throws when the key store exists but cannot be read, so a later write cannot erase it.</summary>
+    public static void EnsureKeysStoreWritable(string? path = null) => LoadKeysStoreForUpdate(path);
+
+    private static KeysStoreFile LoadKeysStoreForUpdate(string? path)
+    {
+        if (path is null) EnsureSecureSystemDataDirectory();
+        string target = path ?? AppConstants.KeysFilePath;
+        try
+        {
+            return ReadKeysStore(target);
+        }
+        catch (Exception ex)
+        {
+            throw new InvalidDataException(
+                $"The registered keys file '{target}' could not be read, so it was left unchanged. {ex.Message}", ex);
+        }
+    }
+
+    private static KeysStoreFile ReadKeysStore(string target)
+    {
+        string json;
+        try { json = ReadAllTextShared(target); }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return new KeysStoreFile(); }
+
+        var store = JsonSerializer.Deserialize<KeysStoreFile>(json, JsonOptions)
+            ?? throw new InvalidDataException("The keys file is empty.");
+        store.AppId ??= AppConstants.U2fAppId;
+        store.Keys = (store.Keys ?? new List<KeyRecord>())
+            .Where(k => k is not null)
+            .Select(k => k with
+            {
+                Id = k.Id ?? string.Empty,
+                Username = k.Username ?? string.Empty,
+                Label = k.Label ?? "Flipper Zero",
+                KeyHandleBase64 = k.KeyHandleBase64 ?? string.Empty,
+                PublicKeyBase64 = k.PublicKeyBase64 ?? string.Empty,
+                AddedAt = k.AddedAt ?? string.Empty,
+                LastUsedAt = k.LastUsedAt ?? string.Empty
+            })
+            .ToList();
+        return store;
     }
 
     public static List<KeyRecord> LoadUserKeys(string username, string? path = null)
@@ -61,8 +100,7 @@ public static class ConfigStore
 
     public static KeyRecord AddKey(string username, string label, byte[] keyHandle, byte[] publicKey, string keyId, string? path = null)
     {
-        if (path is null) EnsureSecureSystemDataDirectory();
-        var store = LoadKeysStore(path);
+        var store = LoadKeysStoreForUpdate(path);
         string khB64 = Convert.ToBase64String(keyHandle);
         string pkB64 = Convert.ToBase64String(publicKey);
 
@@ -89,8 +127,7 @@ public static class ConfigStore
 
     public static bool RemoveKey(string username, string keyId, string? path = null)
     {
-        if (path is null) EnsureSecureSystemDataDirectory();
-        var store = LoadKeysStore(path);
+        var store = LoadKeysStoreForUpdate(path);
         int removed = store.Keys.RemoveAll(k =>
             string.Equals(k.Username, username, StringComparison.OrdinalIgnoreCase) &&
             string.Equals(k.Id, keyId, StringComparison.OrdinalIgnoreCase));
@@ -106,9 +143,7 @@ public static class ConfigStore
         if (string.IsNullOrWhiteSpace(newLabel))
             return false;
 
-        if (path is null) EnsureSecureSystemDataDirectory();
-
-        var store = LoadKeysStore(path);
+        var store = LoadKeysStoreForUpdate(path);
         bool changed = false;
         string trimmed = newLabel.Trim();
         for (int i = 0; i < store.Keys.Count; i++)
@@ -129,8 +164,7 @@ public static class ConfigStore
 
     public static void UpdateKeyCounter(string username, string keyId, uint newCounter, string? path = null)
     {
-        if (path is null) EnsureSecureSystemDataDirectory();
-        var store = LoadKeysStore(path);
+        var store = LoadKeysStoreForUpdate(path);
         bool changed = false;
         string nowStr = DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm 'UTC'");
         for (int i = 0; i < store.Keys.Count; i++)
@@ -159,7 +193,13 @@ public static class ConfigStore
         try
         {
             string json = ReadAllTextShared(target);
-            return JsonSerializer.Deserialize<SystemAuthConfig>(json, JsonOptions) ?? new SystemAuthConfig();
+            var config = JsonSerializer.Deserialize<SystemAuthConfig>(json, JsonOptions) ?? new SystemAuthConfig();
+            config.Mode ??= "passwordless";
+            config.PrimaryDeviceName ??= "Flipper Zero";
+            config.TargetUsername ??= string.Empty;
+            config.TargetDomain ??= ".";
+            config.CredentialType ??= "password";
+            return config;
         }
         catch
         {
@@ -223,21 +263,25 @@ public static class ConfigStore
     {
         if (keysPath is null && settingsPath is null) EnsureSecureSystemDataDirectory();
         string json = ReadAllTextShared(sourcePath);
+        using (var doc = JsonDocument.Parse(json))
+        {
+            bool IsBundleField(JsonProperty p) =>
+                p.Name.Equals(nameof(BackupBundle.ExportedAtUtc), StringComparison.OrdinalIgnoreCase) ||
+                p.Name.Equals(nameof(BackupBundle.Settings), StringComparison.OrdinalIgnoreCase);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object || !doc.RootElement.EnumerateObject().Any(IsBundleField))
+                throw new InvalidDataException("This file is not a Flipper Login backup.");
+        }
+
         var bundle = JsonSerializer.Deserialize<BackupBundle>(json, JsonOptions)
             ?? throw new InvalidDataException("Invalid Flipper Login backup file.");
-
-        if (bundle.Settings is not null)
-        {
-            SaveUserSettings(bundle.Settings, settingsPath);
-        }
 
         int imported = 0;
         if (bundle.Keys is { Count: > 0 })
         {
-            var store = LoadKeysStore(keysPath);
+            var store = LoadKeysStoreForUpdate(keysPath);
             foreach (var k in bundle.Keys)
             {
-                if (string.IsNullOrWhiteSpace(k.KeyHandleBase64) || string.IsNullOrWhiteSpace(k.PublicKeyBase64))
+                if (k is null || string.IsNullOrWhiteSpace(k.KeyHandleBase64) || string.IsNullOrWhiteSpace(k.PublicKeyBase64))
                     continue;
 
                 byte[] keyHandle;
@@ -257,27 +301,43 @@ public static class ConfigStore
 
                 string normalizedKh = Convert.ToBase64String(keyHandle);
                 string normalizedPk = Convert.ToBase64String(pubKey);
-                string keyId = string.IsNullOrWhiteSpace(k.Id)
-                    ? Convert.ToHexString(SHA256.HashData(keyHandle)).ToLowerInvariant()[..12]
-                    : k.Id.Trim();
+                string derivedId = Convert.ToHexString(SHA256.HashData(keyHandle)).ToLowerInvariant()[..12];
+                string keyId = string.IsNullOrWhiteSpace(k.Id) ? derivedId : k.Id.Trim();
                 string label = string.IsNullOrWhiteSpace(k.Label) ? "Flipper Zero" : k.Label.Trim();
 
-                store.Keys.RemoveAll(existing =>
+                bool SameKey(KeyRecord existing) =>
                     string.Equals(existing.Username, username, StringComparison.OrdinalIgnoreCase) &&
-                    string.Equals(existing.KeyHandleBase64, normalizedKh, StringComparison.Ordinal));
+                    string.Equals(existing.KeyHandleBase64, normalizedKh, StringComparison.Ordinal);
+                var previous = store.Keys.Where(SameKey).MaxBy(existing => existing.Counter);
+                store.Keys.RemoveAll(SameKey);
+
+                bool IdTaken(string id) => store.Keys.Any(existing =>
+                    string.Equals(existing.Username, username, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(existing.Id, id, StringComparison.OrdinalIgnoreCase));
+                if (IdTaken(keyId)) keyId = derivedId;
+                if (IdTaken(keyId)) keyId = Guid.NewGuid().ToString("N")[..12];
+
+                // An older backup must not roll back the clone-detection counter.
+                bool keepPrevious = previous is not null && previous.Counter > k.Counter;
                 store.Keys.Add(k with
                 {
                     Id = keyId,
                     Username = username,
                     Label = label,
                     KeyHandleBase64 = normalizedKh,
-                    PublicKeyBase64 = normalizedPk
+                    PublicKeyBase64 = normalizedPk,
+                    Counter = keepPrevious ? previous!.Counter : k.Counter,
+                    AddedAt = k.AddedAt ?? string.Empty,
+                    LastUsedAt = (keepPrevious ? previous!.LastUsedAt : k.LastUsedAt) ?? string.Empty
                 });
                 imported++;
             }
             if (imported > 0)
                 SaveKeysStore(store, keysPath);
         }
+
+        if (bundle.Settings is not null)
+            SaveUserSettings(bundle.Settings, settingsPath);
 
         return imported;
     }
@@ -290,7 +350,7 @@ public static class ConfigStore
                 return;
 
             Directory.CreateDirectory(AppConstants.BackupDir);
-            string stamp = DateTime.UtcNow.ToString("yyyyMMdd_HHmmss");
+            string stamp = DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff");
             string dest = Path.Combine(AppConstants.BackupDir, $"{prefix}_{stamp}.json");
             File.Copy(sourcePath, dest, overwrite: true);
 

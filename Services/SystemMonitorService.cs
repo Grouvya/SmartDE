@@ -43,8 +43,13 @@ namespace GrouvyaDesktop.Services
         private static DateTime _lastCpuSampleUtc = DateTime.MinValue;
         private static double _lastCpuPercent;
         private static readonly object _cpuSampleLock = new();
-        private static long _prevRxBytes, _prevTxBytes;
-        private static DateTime _prevNetTime = DateTime.UtcNow;
+        private static Dictionary<string, (long Rx, long Tx)> _prevNet = new();
+        private static long _prevNetTicks;
+        private static List<(NetworkInterface Ni, bool HasGateway)> _adapters = new();
+        private static long _adaptersTicks;
+        private static List<DiskStatInfo> _cachedDisks = new();
+        private static long _disksTicks;
+        private static readonly object _diskLock = new();
         private static double _lastDownMbps, _lastUpMbps;
         private static string _lastNetAdapter = "Disconnected";
         private static readonly object _networkSampleLock = new();
@@ -52,11 +57,10 @@ namespace GrouvyaDesktop.Services
         private static string _cachedCpuName = "";
         private static string _cachedGpuName = "";
         private static PerformanceCounterCategory? _gpuCategory;
-        private static List<PerformanceCounter>? _gpuCounters;
+        private static Dictionary<string, CounterSample>? _gpuSamples;
         private static bool _gpuAvailable = true;
-        private static DateTime _lastGpuRefreshUtc = DateTime.MinValue;
         private static double _lastGpuPercent;
-        private static DateTime _lastGpuSampleUtc = DateTime.MinValue;
+        private static long _lastGpuTicks;
 
         private static ulong ToUInt64(FILETIME ft) => ((ulong)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
 
@@ -95,34 +99,39 @@ namespace GrouvyaDesktop.Services
             {
                 lock (_networkSampleLock)
                 {
-                    long rx = 0, tx = 0;
-                    string activeAdapter = "Disconnected";
-                    foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
+                    long now = Environment.TickCount64;
+                    double secs = (now - _prevNetTicks) / 1000.0;
+                    if (_prevNetTicks == 0 || secs >= 0.35)
                     {
-                        if (ni.OperationalStatus == OperationalStatus.Up &&
-                            ni.NetworkInterfaceType != NetworkInterfaceType.Loopback &&
-                            ni.NetworkInterfaceType != NetworkInterfaceType.Tunnel)
+                        if (_adaptersTicks == 0 || now - _adaptersTicks > 5000)
                         {
-                            var stats = ni.GetIPv4Statistics();
-                            rx += stats.BytesReceived;
-                            tx += stats.BytesSent;
-                            if (activeAdapter == "Disconnected")
-                                activeAdapter = ni.Name;
+                            _adapters = NetworkInterface.GetAllNetworkInterfaces()
+                                .Where(ni => ni.OperationalStatus == OperationalStatus.Up &&
+                                    ni.NetworkInterfaceType != NetworkInterfaceType.Loopback &&
+                                    ni.NetworkInterfaceType != NetworkInterfaceType.Tunnel)
+                                .Select(ni => (ni, HasGateway(ni))).ToList();
+                            _adaptersTicks = now;
                         }
-                    }
-
-                    var now = DateTime.UtcNow;
-                    double secs = (now - _prevNetTime).TotalSeconds;
-                    if (secs >= 0.35)
-                    {
-                        if (_prevRxBytes > 0)
+                        // Count only adapters that reach a network, so WSL and VM switches
+                        // neither take the label nor double-count traffic.
+                        var counted = _adapters.Any(a => a.HasGateway) ? _adapters.Where(a => a.HasGateway).ToList() : _adapters;
+                        var current = new Dictionary<string, (long Rx, long Tx)>();
+                        string activeAdapter = "Disconnected";
+                        long best = -1;
+                        foreach (var (ni, _) in counted)
                         {
-                            _lastDownMbps = Math.Max(0, (rx - _prevRxBytes) * 8.0 / (secs * 1_000_000.0));
-                            _lastUpMbps = Math.Max(0, (tx - _prevTxBytes) * 8.0 / (secs * 1_000_000.0));
+                            try
+                            {
+                                var stats = ni.GetIPStatistics();
+                                current[ni.Id] = (stats.BytesReceived, stats.BytesSent);
+                                if (stats.BytesReceived > best) { best = stats.BytesReceived; activeAdapter = ni.Name; }
+                            }
+                            catch { _adaptersTicks = 0; }
                         }
-                        _prevRxBytes = rx;
-                        _prevTxBytes = tx;
-                        _prevNetTime = now;
+                        // After a long pause the old counters say nothing about current traffic.
+                        (_lastDownMbps, _lastUpMbps) = secs > 15 ? (0, 0) : NetworkRates(_prevNet, current, secs);
+                        _prevNet = current;
+                        _prevNetTicks = now;
                         _lastNetAdapter = activeAdapter;
                     }
                     snap.NetworkDownMbps = _lastDownMbps;
@@ -133,33 +142,73 @@ namespace GrouvyaDesktop.Services
             catch { }
 
             // 5. Disks
+            snap.Disks.AddRange(GetDisks());
+            return snap;
+        }
+
+        /// <summary>Per-adapter deltas, so an adapter that appears mid-session causes no spike.</summary>
+        internal static (double Down, double Up) NetworkRates(Dictionary<string, (long Rx, long Tx)> before,
+            Dictionary<string, (long Rx, long Tx)> after, double secs)
+        {
+            if (secs <= 0) return (0, 0);
+            long rx = 0, tx = 0;
+            foreach (var (id, cur) in after)
+                if (before.TryGetValue(id, out var old))
+                {
+                    rx += Math.Max(0, cur.Rx - old.Rx);
+                    tx += Math.Max(0, cur.Tx - old.Tx);
+                }
+            return (rx * 8.0 / (secs * 1_000_000.0), tx * 8.0 / (secs * 1_000_000.0));
+        }
+
+        private static bool HasGateway(NetworkInterface ni)
+        {
             try
             {
-                foreach (var d in DriveInfo.GetDrives())
-                {
-                    try
-                    {
-                        if ((d.DriveType == DriveType.Fixed || d.DriveType == DriveType.Removable) && d.IsReady)
-                        {
-                            double total = d.TotalSize / (1024.0 * 1024 * 1024);
-                            double free = d.AvailableFreeSpace / (1024.0 * 1024 * 1024);
-                            double used = total - free;
-                            snap.Disks.Add(new DiskStatInfo
-                            {
-                                Name = d.Name.TrimEnd('\\'),
-                                Label = string.IsNullOrWhiteSpace(d.VolumeLabel) ? "Local Disk" : d.VolumeLabel,
-                                TotalGb = total,
-                                UsedGb = used,
-                                UsedPercent = total > 0 ? (used / total) * 100.0 : 0
-                            });
-                        }
-                    }
-                    catch { }
-                }
+                return ni.GetIPProperties().GatewayAddresses.Any(g =>
+                    !g.Address.Equals(System.Net.IPAddress.Any) && !g.Address.Equals(System.Net.IPAddress.IPv6Any));
             }
-            catch { }
+            catch { return false; }
+        }
 
-            return snap;
+        public static List<DiskStatInfo> GetDisks(bool fresh = false)
+        {
+            lock (_diskLock)
+            {
+                long now = Environment.TickCount64;
+                if (!fresh && _disksTicks != 0 && now - _disksTicks < 10000) return new List<DiskStatInfo>(_cachedDisks);
+                var disks = new List<DiskStatInfo>();
+                try
+                {
+                    foreach (var d in DriveInfo.GetDrives())
+                    {
+                        try
+                        {
+                            if ((d.DriveType == DriveType.Fixed || d.DriveType == DriveType.Removable) && d.IsReady)
+                            {
+                                double total = d.TotalSize / (1024.0 * 1024 * 1024);
+                                double free = d.TotalFreeSpace / (1024.0 * 1024 * 1024);
+                                double used = total - free;
+                                string label = "";
+                                try { label = d.VolumeLabel; } catch { }
+                                disks.Add(new DiskStatInfo
+                                {
+                                    Name = d.Name.TrimEnd('\\'),
+                                    Label = !string.IsNullOrWhiteSpace(label) ? label : d.DriveType == DriveType.Removable ? "Removable Disk" : "Local Disk",
+                                    TotalGb = total,
+                                    UsedGb = used,
+                                    UsedPercent = total > 0 ? (used / total) * 100.0 : 0
+                                });
+                            }
+                        }
+                        catch { }
+                    }
+                }
+                catch { }
+                _cachedDisks = disks;
+                _disksTicks = now;
+                return new List<DiskStatInfo>(disks);
+            }
         }
 
         private static double SampleCpuPercent()
@@ -169,7 +218,8 @@ namespace GrouvyaDesktop.Services
                 var now = DateTime.UtcNow;
                 // Reuse recent sample (<350ms) so concurrent Top Bar / Widgets / Monitor
                 // calls don't consume a near-zero tick delta and spike to 0% or 100%.
-                if (_prevKernel > 0 && (now - _lastCpuSampleUtc).TotalMilliseconds < 350)
+                double sinceMs = (now - _lastCpuSampleUtc).TotalMilliseconds;
+                if (_prevKernel > 0 && sinceMs >= 0 && sinceMs < 350)
                     return _lastCpuPercent;
 
                 if (!GetSystemTimes(out var idle, out var kernel, out var user)) return _lastCpuPercent;
@@ -238,102 +288,68 @@ namespace GrouvyaDesktop.Services
             lock (_gpuSampleLock)
             {
                 if (!_gpuAvailable) return 0;
-                var now = DateTime.UtcNow;
-                if ((now - _lastGpuSampleUtc).TotalMilliseconds < 350 && _gpuCounters != null)
-                    return _lastGpuPercent;
+                long now = Environment.TickCount64;
+                if (_gpuSamples != null && now - _lastGpuTicks < 500) return _lastGpuPercent;
 
                 try
                 {
-                    bool needRefresh = _gpuCounters == null || (now - _lastGpuRefreshUtc).TotalSeconds >= 10;
-                    if (needRefresh)
+                    if (_gpuCategory == null)
                     {
-                        _lastGpuRefreshUtc = now;
-                        if (_gpuCategory == null)
+                        if (!PerformanceCounterCategory.Exists("GPU Engine"))
                         {
-                            if (!PerformanceCounterCategory.Exists("GPU Engine"))
-                            {
-                                _gpuAvailable = false;
-                                return 0;
-                            }
-                            _gpuCategory = new PerformanceCounterCategory("GPU Engine");
+                            _gpuAvailable = false;
+                            return 0;
                         }
-
-                        var instances = _gpuCategory.GetInstanceNames()
-                            .Where(n => n.EndsWith("engtype_3D", StringComparison.OrdinalIgnoreCase))
-                            .ToList();
-                        var existing = new Dictionary<string, PerformanceCounter>(StringComparer.OrdinalIgnoreCase);
-                        if (_gpuCounters != null)
-                        {
-                            foreach (var c in _gpuCounters)
-                                existing[c.InstanceName] = c;
-                        }
-
-                        var nextCounters = new List<PerformanceCounter>(instances.Count);
-                        var wanted = new HashSet<string>(instances, StringComparer.OrdinalIgnoreCase);
-                        foreach (var kv in existing)
-                        {
-                            if (!wanted.Contains(kv.Key))
-                                try { kv.Value.Dispose(); } catch { }
-                        }
-
-                        foreach (var inst in instances)
-                        {
-                            if (existing.TryGetValue(inst, out var kept))
-                            {
-                                nextCounters.Add(kept);
-                                continue;
-                            }
-                            PerformanceCounter? pc = null;
-                            try
-                            {
-                                pc = new PerformanceCounter("GPU Engine", "Utilization Percentage", inst, true);
-                                // Prime counter so next read produces a valid delta.
-                                _ = pc.NextValue();
-                                nextCounters.Add(pc);
-                            }
-                            catch
-                            {
-                                try { pc?.Dispose(); } catch { }
-                            }
-                        }
-                        _gpuCounters = nextCounters;
+                        _gpuCategory = new PerformanceCounterCategory("GPU Engine");
                     }
 
-                    if (_gpuCounters != null && _gpuCounters.Count > 0)
+                    // One read covers every engine; separate counters each re-read the whole category.
+                    var counter = _gpuCategory.ReadCategory()["Utilization Percentage"];
+                    var next = new Dictionary<string, CounterSample>(StringComparer.OrdinalIgnoreCase);
+                    var perEngine = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+                    bool stale = _gpuSamples != null && now - _lastGpuTicks > 15000;
+                    if (counter != null)
                     {
-                        double sum = 0;
-                        List<PerformanceCounter>? dead = null;
-                        foreach (var c in _gpuCounters)
+                        foreach (InstanceData inst in counter.Values)
                         {
-                            try
-                            {
-                                sum += c.NextValue();
-                            }
-                            catch
-                            {
-                                dead ??= new List<PerformanceCounter>();
-                                dead.Add(c);
-                            }
+                            next[inst.InstanceName] = inst.Sample;
+                            if (stale || _gpuSamples == null || !_gpuSamples.TryGetValue(inst.InstanceName, out var prev)) continue;
+                            double v = CounterSample.Calculate(prev, inst.Sample);
+                            if (v <= 0 || double.IsNaN(v)) continue;
+                            string engine = GpuEngineKey(inst.InstanceName);
+                            perEngine[engine] = perEngine.GetValueOrDefault(engine) + v;
                         }
-                        if (dead != null)
-                        {
-                            foreach (var d in dead)
-                            {
-                                _gpuCounters.Remove(d);
-                                try { d.Dispose(); } catch { }
-                            }
-                            // Force re-enumeration soon when a tracked GPU process exits.
-                            _lastGpuRefreshUtc = DateTime.MinValue;
-                        }
-                        _lastGpuPercent = Math.Clamp(sum, 0, 100);
-                        _lastGpuSampleUtc = now;
-                        return _lastGpuPercent;
                     }
+                    _gpuSamples = next;
+                    _lastGpuTicks = now;
+                    // Like Task Manager, report the busiest engine.
+                    _lastGpuPercent = Math.Clamp(perEngine.Count == 0 ? 0 : perEngine.Values.Max(), 0, 100);
                 }
-                catch { }
+                catch
+                {
+                    _lastGpuTicks = now;
+                    _lastGpuPercent = 0;
+                    if (_gpuSamples == null) _gpuAvailable = false;
+                }
                 return _lastGpuPercent;
             }
         }
+
+        internal static int GpuSampleCount { get { lock (_gpuSampleLock) return _gpuSamples?.Count ?? 0; } }
+
+        /// <summary>"pid_12_luid_0x0_0x1_phys_0_eng_0_engtype_3D" becomes the part shared by all processes.</summary>
+        internal static string GpuEngineKey(string instance)
+        {
+            int at = instance.IndexOf("luid_", StringComparison.OrdinalIgnoreCase);
+            return at < 0 ? instance : instance[at..];
+        }
+
+        internal static bool IsVirtualSwitch(string name, string description) =>
+            name.StartsWith("vEthernet", StringComparison.OrdinalIgnoreCase) ||
+            description.Contains("VMware Virtual Ethernet", StringComparison.OrdinalIgnoreCase) ||
+            description.Contains("VirtualBox Host-Only", StringComparison.OrdinalIgnoreCase) ||
+            description.Contains("Wi-Fi Direct Virtual", StringComparison.OrdinalIgnoreCase) ||
+            description.Contains("Bluetooth Device (Personal Area Network)", StringComparison.OrdinalIgnoreCase);
 
         public static (bool IsWifiConnected, string SsidOrAdapter, bool HasEthernet) GetNetworkSummary()
         {
@@ -345,12 +361,15 @@ namespace GrouvyaDesktop.Services
                 foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
                 {
                     if (ni.OperationalStatus != OperationalStatus.Up) continue;
+                    // WSL and VM switches stay up with no real connection. A Hyper-V external switch has a gateway.
+                    if (IsVirtualSwitch(ni.Name, ni.Description) && !HasGateway(ni)) continue;
                     if (ni.NetworkInterfaceType == NetworkInterfaceType.Wireless80211)
                     {
                         hasWifi = true;
                         name = ni.Name;
                     }
-                    else if (ni.NetworkInterfaceType == NetworkInterfaceType.Ethernet)
+                    else if (ni.NetworkInterfaceType is NetworkInterfaceType.Ethernet or NetworkInterfaceType.GigabitEthernet
+                             or NetworkInterfaceType.FastEthernetT or NetworkInterfaceType.FastEthernetFx or NetworkInterfaceType.Ethernet3Megabit)
                     {
                         hasEth = true;
                         if (!hasWifi) name = ni.Name;

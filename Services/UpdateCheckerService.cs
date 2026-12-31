@@ -1,22 +1,38 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Net.Http;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace GrouvyaDesktop.Services
 {
     public static class UpdateCheckerService
     {
-        private static readonly HttpClient ApiHttp = CreateClient(TimeSpan.FromSeconds(8));
+        private static readonly HttpClient ApiHttp = CreateClient(TimeSpan.FromSeconds(15));
         private const long MaximumInstallerBytes = 512L * 1024 * 1024;
         private const int MaximumReleaseMetadataBytes = 2 * 1024 * 1024;
         private const int MaximumChecksumBytes = 1024 * 1024;
+        private const string ReleasesPage = "https://github.com/Grouvya/SmartDE/releases";
+        private static readonly TimeSpan StallTimeout = TimeSpan.FromSeconds(30);
         private static readonly HttpClient DownloadHttp = CreateDownloadClient();
+        private static int _downloadActive;
+
+        // Accepts "SmartDE-v1.2.3-Setup.exe" and edition names such as "SmartDE-v1.2.3-Setup-Ember.exe".
+        private static readonly Regex InstallerName = new(@"^[A-Za-z0-9._-]*Setup(?:[-_][A-Za-z0-9._-]+)?\.exe$",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        internal sealed record ReleaseInfo(string Tag, string Url, Version Version, bool Prerelease,
+            string? SetupUrl, string? SetupSha256, string? ChecksumUrl);
+
+        private static volatile ReleaseInfo? _latest;
 
         private static HttpClient CreateClient(TimeSpan timeout)
         {
@@ -35,152 +51,214 @@ namespace GrouvyaDesktop.Services
             return c;
         }
 
-        public static string? LatestSetupDownloadUrl { get; private set; }
-        public static string? LatestSha256SumsUrl { get; private set; }
+        public static string? LatestSetupDownloadUrl => _latest?.SetupUrl;
+        public static string? LatestSha256SumsUrl => _latest?.ChecksumUrl;
+        /// <summary>Why the last download or launch failed.</summary>
+        public static string? LastError { get; private set; }
+        /// <summary>True when the user declined the Windows elevation prompt.</summary>
+        public static bool LastLaunchCancelled { get; private set; }
+
+        internal static bool IsInstallerName(string name) => InstallerName.IsMatch(name);
+
+        private static bool IsChecksumName(string name) =>
+            name.Equals("SHA256SUMS.txt", StringComparison.OrdinalIgnoreCase) ||
+            name.Equals("SHA256SUMS", StringComparison.OrdinalIgnoreCase) ||
+            name.EndsWith(".sha256", StringComparison.OrdinalIgnoreCase);
 
         public static async Task<(bool UpdateAvailable, string LatestTag, string ReleaseUrl, string? Error)> CheckForUpdateAsync()
         {
             try
             {
-                LatestSetupDownloadUrl = null;
-                LatestSha256SumsUrl = null;
-                // Include alpha/pre-releases by querying the newest release entry
+                _latest = null;
+                // Include alpha/pre-releases; several entries are read so the highest version wins.
                 using var response = await ApiHttp.GetAsync(
-                    "https://api.github.com/repos/Grouvya/SmartDE/releases?per_page=1",
+                    "https://api.github.com/repos/Grouvya/SmartDE/releases?per_page=10",
                     HttpCompletionOption.ResponseHeadersRead);
+                if ((int)response.StatusCode is 403 or 429)
+                    return (false, "", ReleasesPage, "GitHub is limiting requests right now. Try again later.");
                 response.EnsureSuccessStatusCode();
                 string json = await ReadBoundedTextAsync(response.Content, MaximumReleaseMetadataBytes, "GitHub release metadata");
-                using var doc = JsonDocument.Parse(json);
-                JsonElement rel = doc.RootElement.ValueKind == JsonValueKind.Array && doc.RootElement.GetArrayLength() > 0
-                    ? doc.RootElement[0]
-                    : doc.RootElement;
-
-                string tag = rel.TryGetProperty("tag_name", out var t) ? (t.GetString() ?? "") : "";
-                string url = rel.TryGetProperty("html_url", out var u) ? (u.GetString() ?? "https://github.com/Grouvya/SmartDE/releases") : "https://github.com/Grouvya/SmartDE/releases";
-                if (!IsTrustedReleasePage(url))
-                    throw new InvalidDataException("GitHub returned an unexpected release page URL.");
-
-                if (rel.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
-                {
-                    foreach (var asset in assets.EnumerateArray())
-                    {
-                        string name = asset.TryGetProperty("name", out var an) ? (an.GetString() ?? "") : "";
-                        if (LatestSetupDownloadUrl == null &&
-                            name.EndsWith("Setup.exe", StringComparison.OrdinalIgnoreCase) &&
-                            asset.TryGetProperty("browser_download_url", out var dl))
-                        {
-                            LatestSetupDownloadUrl = dl.GetString();
-                        }
-                        else if (LatestSha256SumsUrl == null &&
-                            (name.Equals("SHA256SUMS.txt", StringComparison.OrdinalIgnoreCase) ||
-                             name.Equals("SHA256SUMS", StringComparison.OrdinalIgnoreCase) ||
-                             name.EndsWith(".sha256", StringComparison.OrdinalIgnoreCase)) &&
-                            asset.TryGetProperty("browser_download_url", out var shaDl))
-                        {
-                            LatestSha256SumsUrl = shaDl.GetString();
-                        }
-                    }
-                }
+                var rel = ParseLatestRelease(json);
+                if (rel == null) return (false, "", ReleasesPage, "No usable release was found on GitHub.");
 
                 var currentVer = Assembly.GetExecutingAssembly().GetName().Version ?? new Version(1, 0, 0, 0);
-                string cleanTag = tag.TrimStart('v', 'V');
-                int dashIdx = cleanTag.IndexOf('-');
-                bool remoteIsPrerelease = dashIdx >= 0;
-                if (dashIdx >= 0) cleanTag = cleanTag[..dashIdx];
-                if (Version.TryParse(cleanTag, out var latestVer))
-                {
-                    // Normalize BOTH to 4 components so 4-part tags (e.g. 19.9.114.0) don't loop as > 3-part versions.
-                    var normCur = new Version(currentVer.Major, currentVer.Minor, Math.Max(0, currentVer.Build), Math.Max(0, currentVer.Revision));
-                    var normLatest = new Version(latestVer.Major, latestVer.Minor, Math.Max(0, latestVer.Build), Math.Max(0, latestVer.Revision));
-                    int cmp = normLatest.CompareTo(normCur);
-                    bool newer = cmp > 0 || (cmp == 0 && !remoteIsPrerelease && IsCurrentPrerelease());
-                    return (newer, tag, url, null);
-                }
-                return (false, tag, url, null);
+                bool newer = IsNewer(rel, currentVer, IsCurrentPrerelease());
+                if (newer) _latest = rel;
+                return (newer, rel.Tag, rel.Url, null);
             }
             catch (Exception ex)
             {
-                return (false, "", "https://github.com/Grouvya/SmartDE/releases", ex.Message);
+                AppLog.Write($"UpdateChecker: check failed ({ex.GetType().Name}: {ex.Message}).");
+                string msg = ex switch
+                {
+                    OperationCanceledException => "GitHub took too long to respond.",
+                    HttpRequestException { StatusCode: null } => "Could not reach GitHub. Check your connection.",
+                    _ => ex.Message
+                };
+                return (false, "", ReleasesPage, msg);
             }
         }
+
+        // Normalize BOTH to 4 components so 4-part tags (e.g. 19.9.114.0) don't loop as > 3-part versions.
+        private static Version Normalize(Version v) => new(v.Major, v.Minor, Math.Max(0, v.Build), Math.Max(0, v.Revision));
+
+        internal static bool IsNewer(ReleaseInfo rel, Version current, bool currentIsPrerelease)
+        {
+            int cmp = rel.Version.CompareTo(Normalize(current));
+            return cmp > 0 || (cmp == 0 && !rel.Prerelease && currentIsPrerelease);
+        }
+
+        internal static ReleaseInfo? ParseLatestRelease(string json)
+        {
+            using var doc = JsonDocument.Parse(json);
+            var items = doc.RootElement.ValueKind == JsonValueKind.Array
+                ? doc.RootElement.EnumerateArray().ToList()
+                : new List<JsonElement> { doc.RootElement };
+
+            ReleaseInfo? best = null;
+            foreach (var rel in items)
+            {
+                if (rel.ValueKind != JsonValueKind.Object || Flag(rel, "draft")) continue;
+                string tag = Str(rel, "tag_name");
+                string cleanTag = tag.Trim().TrimStart('v', 'V');
+                int plus = cleanTag.IndexOf('+');
+                if (plus >= 0) cleanTag = cleanTag[..plus];
+                int dash = cleanTag.IndexOf('-');
+                bool pre = dash >= 0 || Flag(rel, "prerelease");
+                if (dash >= 0) cleanTag = cleanTag[..dash];
+                if (!Version.TryParse(cleanTag, out var parsed)) continue;
+                var ver = Normalize(parsed);
+                if (best != null && (ver < best.Version || (ver == best.Version && (pre || !best.Prerelease)))) continue;
+
+                string url = Str(rel, "html_url");
+                if (url.Length == 0) url = ReleasesPage;
+                if (!IsTrustedReleasePage(url)) continue;
+
+                var assets = new List<(string Name, string Url, string Digest)>();
+                if (rel.TryGetProperty("assets", out var arr) && arr.ValueKind == JsonValueKind.Array)
+                    foreach (var a in arr.EnumerateArray())
+                    {
+                        if (a.ValueKind != JsonValueKind.Object) continue;
+                        string state = Str(a, "state");
+                        if (state.Length > 0 && state != "uploaded") continue;
+                        assets.Add((Str(a, "name"), Str(a, "browser_download_url"), Str(a, "digest")));
+                    }
+
+                var setup = assets.FirstOrDefault(a => IsInstallerName(a.Name) && IsAsset(a.Url, true));
+                string? sha = null, sums = null;
+                if (setup.Url != null)
+                {
+                    if (setup.Digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase) && IsHex64(setup.Digest[7..]))
+                        sha = setup.Digest[7..];
+                    sums = assets.FirstOrDefault(a => a.Name.Equals(setup.Name + ".sha256", StringComparison.OrdinalIgnoreCase) && IsAsset(a.Url, false)).Url
+                        ?? assets.FirstOrDefault(a => IsChecksumName(a.Name) && !a.Name.EndsWith(".sha256", StringComparison.OrdinalIgnoreCase) && IsAsset(a.Url, false)).Url;
+                }
+                best = new ReleaseInfo(tag, url, ver, pre, setup.Url, sha, sums);
+            }
+            return best;
+        }
+
+        private static string Str(JsonElement e, string name) =>
+            e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+        private static bool Flag(JsonElement e, string name) =>
+            e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.True;
+        private static bool IsHex64(string s) => s.Length == 64 && s.All(Uri.IsHexDigit);
+        private static bool IsAsset(string url, bool setup) =>
+            Uri.TryCreate(url, UriKind.Absolute, out var u) && IsGitHubReleaseAsset(u, setup);
 
         private static bool IsCurrentPrerelease()
         {
             var info = Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
-            return !string.IsNullOrEmpty(info) && info.Contains('-');
+            return !string.IsNullOrEmpty(info) && info.Split('+')[0].Contains('-');
         }
 
-        public static async Task<bool> DownloadAndLaunchInstallerAsync(string assetUrl)
+        public static async Task<bool> DownloadAndLaunchInstallerAsync(string assetUrl, IProgress<int>? progress = null)
         {
+            if (Interlocked.Exchange(ref _downloadActive, 1) == 1) return false;
             string? dest = null;
             bool launched = false;
+            LastError = null;
+            LastLaunchCancelled = false;
             try
             {
                 if (!Uri.TryCreate(assetUrl, UriKind.Absolute, out var current) || !IsGitHubReleaseAsset(current, requireSetupExe: true))
-                    return false;
+                    return Fail("The download link is not a Smart DE release.");
+                var rel = _latest;
+                if (rel == null || rel.SetupUrl != assetUrl)
+                    return Fail("Check for updates again before downloading.");
 
+                CleanupOldInstallers();
                 using HttpResponseMessage? response = await GetReleaseAssetAsync(current, requireSetupExe: true);
-                if (response == null || !response.IsSuccessStatusCode ||
-                    (response.Content.Headers.ContentLength is long length && (length <= 0 || length > MaximumInstallerBytes)))
-                    return false;
+                if (response == null || !response.IsSuccessStatusCode)
+                    return Fail("GitHub did not provide the installer.");
+                long? expected = response.Content.Headers.ContentLength;
+                if (expected is long length && (length <= 0 || length > MaximumInstallerBytes))
+                    return Fail("The installer has an unexpected size.");
 
                 dest = Path.Combine(Path.GetTempPath(), $"SmartDE-Update-{Guid.NewGuid():N}-Setup.exe");
-                byte[] actualHash;
+                string actualHex;
                 await using (var output = new FileStream(dest, FileMode.CreateNew, FileAccess.Write, FileShare.None,
                     bufferSize: 81920, useAsync: true))
                 await using (var input = await response.Content.ReadAsStreamAsync())
                 using (var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
+                using (var stall = new CancellationTokenSource())
                 {
                     var buffer = new byte[81920];
                     long total = 0;
-                    bool checkedMz = false;
+                    int lastPct = -1;
+                    var magic = new byte[2];
                     while (true)
                     {
-                        int read = await input.ReadAsync(buffer.AsMemory(0, buffer.Length));
+                        stall.CancelAfter(StallTimeout);
+                        int read = await input.ReadAsync(buffer.AsMemory(0, buffer.Length), stall.Token);
                         if (read == 0) break;
-                        if (!checkedMz)
-                        {
-                            if (read < 2 || buffer[0] != (byte)'M' || buffer[1] != (byte)'Z')
-                                return false;
-                            checkedMz = true;
-                        }
+                        for (int i = 0; i < read && total + i < 2; i++) magic[total + i] = buffer[i];
+                        if (total + read >= 2 && (magic[0] != (byte)'M' || magic[1] != (byte)'Z'))
+                            return Fail("The download is not a Windows program.");
                         total += read;
-                        if (total > MaximumInstallerBytes) return false;
+                        if (total > MaximumInstallerBytes) return Fail("The installer is larger than allowed.");
                         sha.AppendData(buffer, 0, read);
                         await output.WriteAsync(buffer.AsMemory(0, read));
+                        if (expected is > 0 && progress != null)
+                        {
+                            int pct = (int)Math.Min(100, total * 100 / expected.Value);
+                            if (pct != lastPct) { lastPct = pct; progress.Report(pct); }
+                        }
                     }
-                    if (total < 1024) return false;
-                    actualHash = sha.GetHashAndReset();
+                    if (total < 1024 || (expected is long exp && total != exp))
+                        return Fail("The download was incomplete.");
+                    actualHex = Convert.ToHexString(sha.GetHashAndReset());
                 }
 
-                // Verify against release SHA256SUMS asset when published alongside the installer.
+                if (rel.SetupSha256 != null && !rel.SetupSha256.Equals(actualHex, StringComparison.OrdinalIgnoreCase))
+                    return Fail("The installer failed its SHA-256 check.");
                 string expectedAssetName = Path.GetFileName(Uri.UnescapeDataString(current.AbsolutePath));
-                if (!string.IsNullOrWhiteSpace(LatestSha256SumsUrl) &&
-                    Uri.TryCreate(LatestSha256SumsUrl, UriKind.Absolute, out var shaUri) &&
-                    IsGitHubReleaseAsset(shaUri, requireSetupExe: false))
-                {
-                    if (!await VerifyInstallerSha256Async(shaUri, expectedAssetName, Convert.ToHexString(actualHash)))
-                    {
-                        AppLog.Write("UpdateChecker: SHA-256 verification failed for downloaded installer; aborting launch.");
-                        return false;
-                    }
-                }
+                if (rel.ChecksumUrl != null &&
+                    !await VerifyInstallerSha256Async(new Uri(rel.ChecksumUrl), expectedAssetName, actualHex))
+                    return Fail("The installer failed its SHA-256 check.");
 
                 // Reject installers with a broken/tampered/distrusted Authenticode signature.
-                if (!VerifyAuthenticodeIfSigned(dest))
-                {
-                    AppLog.Write("UpdateChecker: Authenticode verification failed or could not complete; aborting installer launch.");
-                    return false;
-                }
+                string path = dest;
+                if (!await Task.Run(() => VerifyAuthenticodeIfSigned(path)))
+                    return Fail("The installer's signature is not valid.");
 
-                using var process = Process.Start(new ProcessStartInfo(dest) { UseShellExecute = true });
-                if (process == null) return false;
+                // The elevation prompt blocks until answered, so keep it off the UI thread.
+                using var process = await Task.Run(() => Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }));
+                if (process == null) return Fail("Windows did not start the installer.");
                 launched = true;
                 return true;
             }
-            catch
+            catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223)
             {
-                return false;
+                LastLaunchCancelled = true;
+                return Fail("Installation was cancelled.");
+            }
+            catch (OperationCanceledException) { return Fail("The download stalled."); }
+            catch (HttpRequestException) { return Fail("The connection to GitHub was lost."); }
+            catch (Exception ex)
+            {
+                AppLog.Write($"UpdateChecker: {ex.GetType().Name}: {ex.Message}");
+                return Fail(ex.Message);
             }
             finally
             {
@@ -188,7 +266,25 @@ namespace GrouvyaDesktop.Services
                 {
                     try { File.Delete(dest); } catch { }
                 }
+                Interlocked.Exchange(ref _downloadActive, 0);
             }
+        }
+
+        private static bool Fail(string reason)
+        {
+            LastError = reason;
+            AppLog.Write($"UpdateChecker: {reason}");
+            return false;
+        }
+
+        private static void CleanupOldInstallers()
+        {
+            try
+            {
+                foreach (var f in Directory.EnumerateFiles(Path.GetTempPath(), "SmartDE-Update-*-Setup.exe"))
+                    try { if (File.GetLastWriteTimeUtc(f) < DateTime.UtcNow.AddHours(-6)) File.Delete(f); } catch { }
+            }
+            catch { }
         }
 
         private static async Task<bool> VerifyInstallerSha256Async(Uri shaUri, string expectedFileName, string actualHex)
@@ -198,24 +294,8 @@ namespace GrouvyaDesktop.Services
                 using var resp = await GetReleaseAssetAsync(shaUri, requireSetupExe: false);
                 if (resp == null || !resp.IsSuccessStatusCode) return false;
                 string text = await ReadBoundedTextAsync(resp.Content, MaximumChecksumBytes, "SHA-256 checksum file");
-                foreach (var rawLine in text.Split('\n'))
-                {
-                    string line = rawLine.Trim();
-                    if (line.Length < 64) continue;
-                    var parts = line.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
-                    if (parts.Length >= 2)
-                    {
-                        string hash = parts[0].Trim();
-                        string file = parts[1].Trim().TrimStart('*');
-                        if (file.Equals(expectedFileName, StringComparison.OrdinalIgnoreCase))
-                            return hash.Equals(actualHex, StringComparison.OrdinalIgnoreCase);
-                    }
-                    else if (parts.Length == 1 && parts[0].Length == 64)
-                    {
-                        return parts[0].Equals(actualHex, StringComparison.OrdinalIgnoreCase);
-                    }
-                }
-                return false;
+                bool perFile = shaUri.AbsolutePath.EndsWith(".sha256", StringComparison.OrdinalIgnoreCase);
+                return ChecksumMatches(text, expectedFileName, actualHex, perFile);
             }
             catch
             {
@@ -223,23 +303,46 @@ namespace GrouvyaDesktop.Services
             }
         }
 
+        internal static bool ChecksumMatches(string text, string expectedFileName, string actualHex, bool allowBareHash)
+        {
+            foreach (var rawLine in text.Split('\n'))
+            {
+                string line = rawLine.Trim().TrimStart('\uFEFF');
+                if (line.Length < 64) continue;
+                var parts = line.Split(new[] { ' ', '\t' }, 2, StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length == 2)
+                {
+                    string file = parts[1].Trim().TrimStart('*');
+                    if (file.StartsWith("./", StringComparison.Ordinal)) file = file[2..];
+                    if (file.Equals(expectedFileName, StringComparison.OrdinalIgnoreCase))
+                        return parts[0].Equals(actualHex, StringComparison.OrdinalIgnoreCase);
+                }
+                else if (parts.Length == 1 && (allowBareHash || text.Trim().Length <= 65) && IsHex64(parts[0]))
+                {
+                    return parts[0].Equals(actualHex, StringComparison.OrdinalIgnoreCase);
+                }
+            }
+            return false;
+        }
+
         private static async Task<string> ReadBoundedTextAsync(HttpContent content, int maxBytes, string description)
         {
             if (content.Headers.ContentLength is long length && (length < 0 || length > maxBytes))
                 throw new InvalidDataException($"{description} exceeded the {maxBytes / (1024 * 1024)} MiB limit.");
 
-            await using var input = await content.ReadAsStreamAsync();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            await using var input = await content.ReadAsStreamAsync(timeout.Token);
             using var output = new MemoryStream(Math.Min(maxBytes, 64 * 1024));
             byte[] buffer = new byte[8192];
             int total = 0;
             while (true)
             {
-                int read = await input.ReadAsync(buffer.AsMemory(0, buffer.Length));
+                int read = await input.ReadAsync(buffer.AsMemory(0, buffer.Length), timeout.Token);
                 if (read == 0) break;
                 total += read;
                 if (total > maxBytes)
                     throw new InvalidDataException($"{description} exceeded the {maxBytes / (1024 * 1024)} MiB limit.");
-                await output.WriteAsync(buffer.AsMemory(0, read));
+                output.Write(buffer, 0, read);
             }
             return System.Text.Encoding.UTF8.GetString(output.ToArray());
         }
@@ -283,7 +386,7 @@ namespace GrouvyaDesktop.Services
         [DllImport("wintrust.dll", ExactSpelling = true, SetLastError = false, CharSet = CharSet.Unicode)]
         private static extern uint WinVerifyTrust(IntPtr hwnd, [MarshalAs(UnmanagedType.LPStruct)] Guid pgActionID, IntPtr pWVTData);
 
-        private static bool VerifyAuthenticodeIfSigned(string filePath)
+        internal static bool VerifyAuthenticodeIfSigned(string filePath)
         {
             IntPtr pathPtr = IntPtr.Zero;
             IntPtr fileInfoPtr = IntPtr.Zero;
@@ -359,6 +462,7 @@ namespace GrouvyaDesktop.Services
         private static bool IsGitHubReleaseAsset(Uri uri, bool requireSetupExe)
         {
             if (!uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+                !uri.IsDefaultPort || uri.UserInfo.Length > 0 ||
                 !uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase)) return false;
 
             string rawPath = uri.AbsolutePath;
@@ -385,15 +489,13 @@ namespace GrouvyaDesktop.Services
             string fileName = segs[5];
             if (string.IsNullOrWhiteSpace(segs[4]) || string.IsNullOrWhiteSpace(fileName)) return false;
             if (requireSetupExe)
-                return fileName.EndsWith("Setup.exe", StringComparison.OrdinalIgnoreCase);
-            return fileName.Equals("SHA256SUMS.txt", StringComparison.OrdinalIgnoreCase) ||
-                   fileName.Equals("SHA256SUMS", StringComparison.OrdinalIgnoreCase) ||
-                   fileName.EndsWith(".sha256", StringComparison.OrdinalIgnoreCase);
+                return IsInstallerName(fileName);
+            return IsChecksumName(fileName);
         }
 
         private static bool IsTrustedDownloadRedirect(Uri uri, bool requireSetupExe)
         {
-            if (!uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)) return false;
+            if (!uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) || !uri.IsDefaultPort) return false;
             if (uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase)) return IsGitHubReleaseAsset(uri, requireSetupExe);
             return uri.Host.Equals("release-assets.githubusercontent.com", StringComparison.OrdinalIgnoreCase) ||
                    uri.Host.Equals("objects.githubusercontent.com", StringComparison.OrdinalIgnoreCase) ||

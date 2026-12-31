@@ -1,9 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Interop;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 
 namespace GrouvyaDesktop.Services
 {
@@ -24,12 +28,58 @@ namespace GrouvyaDesktop.Services
         [DllImport("user32.dll", SetLastError = true)]
         private static extern bool RemoveClipboardFormatListener(IntPtr hwnd);
 
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern uint RegisterClipboardFormat(string name);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsClipboardFormatAvailable(uint format);
+
+        [DllImport("user32.dll")]
+        private static extern bool OpenClipboard(IntPtr hwnd);
+
+        [DllImport("user32.dll")]
+        private static extern bool CloseClipboard();
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetClipboardData(uint format);
+
+        [DllImport("user32.dll")]
+        private static extern uint GetClipboardSequenceNumber();
+
+        [DllImport("kernel32.dll")]
+        private static extern IntPtr GlobalLock(IntPtr handle);
+
+        [DllImport("kernel32.dll")]
+        private static extern bool GlobalUnlock(IntPtr handle);
+
+        [DllImport("kernel32.dll")]
+        private static extern UIntPtr GlobalSize(IntPtr handle);
+
         private const int WM_CLIPBOARDUPDATE = 0x031D;
         private const int MaxHistoryItems = 30;
         private const int MaxImageHistoryItems = 8;
+        // Entries are kept whole. Larger copies are skipped so history never hands back a cut-off value.
+        internal const int MaxTextLength = 100_000;
+        private const long MaxImagePixels = 40_000_000;
         private static readonly List<ClipboardEntry> _history = new();
         private static IntPtr _hwnd;
         private static HwndSource? _hwndSource;
+        private static DispatcherTimer? _captureTimer;
+        private static int _captureAttempts;
+        private static uint _lastSequence;
+
+        // Markers password managers set to keep secrets out of clipboard history.
+        private static readonly uint ExcludeFormat = RegisterClipboardFormat("ExcludeClipboardContentFromMonitorProcessing");
+        private static readonly uint ViewerIgnoreFormat = RegisterClipboardFormat("Clipboard Viewer Ignore");
+        private static readonly uint CanIncludeFormat = RegisterClipboardFormat("CanIncludeInClipboardHistory");
+
+        private static readonly Regex SecretPattern = new(
+            @"-----BEGIN [A-Z0-9 ]*PRIVATE KEY" +
+            @"|\b(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|glpat-[A-Za-z0-9_-]{20,}" +
+            @"|xox[abposr]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{30,}|AKIA[0-9A-Z]{16}|[sr]k_live_[A-Za-z0-9]{16,}" +
+            @"|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})" +
+            @"|(?i:\bbearer\s+)[A-Za-z0-9._~+/-]{16,}",
+            RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(200));
 
         public static event Action? HistoryChanged;
 
@@ -43,13 +93,15 @@ namespace GrouvyaDesktop.Services
                 AddClipboardFormatListener(_hwnd);
                 _hwndSource = HwndSource.FromHwnd(_hwnd);
                 _hwndSource?.AddHook(WndProc);
-                CaptureCurrentClipboard();
+                _lastSequence = 0;
+                ScheduleCapture();
             }
             catch { }
         }
 
         public static void Detach()
         {
+            _captureTimer?.Stop();
             if (_hwndSource != null)
             {
                 try { _hwndSource.RemoveHook(WndProc); } catch { }
@@ -70,35 +122,84 @@ namespace GrouvyaDesktop.Services
             HistoryChanged?.Invoke();
         }
 
-        public static void CopyToClipboard(string text)
+        public static bool CopyToClipboard(string text)
         {
-            try { Clipboard.SetText(text); } catch { }
+            if (string.IsNullOrEmpty(text)) return false;
+            if (TryWrite(() => Clipboard.SetDataObject(new DataObject(DataFormats.UnicodeText, text), true))) return true;
+            // Flushing can report an error after the data is already on the clipboard.
+            try { return Clipboard.GetText() == text; } catch { return false; }
+        }
+
+        // WPF already retries a busy clipboard; one more attempt covers slower owners.
+        private static bool TryWrite(Action write)
+        {
+            for (int i = 0; i < 2; i++)
+            {
+                try { write(); return true; }
+                catch (ExternalException) { }
+                catch (Exception ex)
+                {
+                    AppLog.Write($"Clipboard: write failed ({ex.GetType().Name}).");
+                    return false;
+                }
+            }
+            AppLog.Write("Clipboard: write failed because another app holds the clipboard.");
+            return false;
         }
 
         public static string ExpandSnippetVariables(string text)
         {
             if (string.IsNullOrEmpty(text) || !text.Contains('{')) return text;
             var now = DateTime.Now;
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
             return text
-                .Replace("{date}", now.ToString("yyyy-MM-dd"), StringComparison.OrdinalIgnoreCase)
-                .Replace("{time}", now.ToString("HH:mm:ss"), StringComparison.OrdinalIgnoreCase)
-                .Replace("{iso}", DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"), StringComparison.OrdinalIgnoreCase)
+                .Replace("{date}", now.ToString("yyyy-MM-dd", inv), StringComparison.OrdinalIgnoreCase)
+                .Replace("{time}", now.ToString("HH:mm:ss", inv), StringComparison.OrdinalIgnoreCase)
+                .Replace("{iso}", DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", inv), StringComparison.OrdinalIgnoreCase)
                 .Replace("{uuid}", Guid.NewGuid().ToString(), StringComparison.OrdinalIgnoreCase)
                 .Replace("{user}", Environment.UserName, StringComparison.OrdinalIgnoreCase);
         }
 
-        public static void CopyImageToClipboard(BitmapSource img)
+        public static bool CopyImageToClipboard(BitmapSource img)
         {
-            try { Clipboard.SetImage(img); } catch { }
+            try
+            {
+                var data = BuildImageData(img);
+                return TryWrite(() => Clipboard.SetDataObject(data, true));
+            }
+            catch
+            {
+                return TryWrite(() => Clipboard.SetImage(img));
+            }
         }
 
-        public static IReadOnlyList<string> GetPinnedItems() => ConfigService.Current.PinnedClipboardItems;
+        internal static DataObject BuildImageData(BitmapSource img)
+        {
+            // A PNG copy keeps transparency that the plain bitmap format loses.
+            var png = new MemoryStream();
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(img));
+            encoder.Save(png);
+            png.Position = 0;
+            var data = new DataObject();
+            data.SetImage(img);
+            data.SetData("PNG", png, false);
+            return data;
+        }
 
-        public static bool IsPinned(string text) => ConfigService.Current.PinnedClipboardItems.Contains(text);
+        public static IReadOnlyList<string> GetPinnedItems()
+        {
+            var pins = ConfigService.Current.PinnedClipboardItems ??= new();
+            pins.RemoveAll(string.IsNullOrWhiteSpace);
+            return pins;
+        }
+
+        public static bool IsPinned(string text) => GetPinnedItems().Contains(text);
 
         public static bool TogglePin(string text)
         {
             if (string.IsNullOrWhiteSpace(text)) return false;
+            GetPinnedItems();
             var pins = ConfigService.Current.PinnedClipboardItems;
             if (pins.Contains(text))
             {
@@ -115,11 +216,57 @@ namespace GrouvyaDesktop.Services
 
         private static IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
-            if (msg == WM_CLIPBOARDUPDATE)
-            {
-                CaptureCurrentClipboard();
-            }
+            if (msg == WM_CLIPBOARDUPDATE) ScheduleCapture();
             return IntPtr.Zero;
+        }
+
+        // Many apps update the clipboard several times per copy. Wait briefly so the
+        // owner can finish and only the settled content is read.
+        private static void ScheduleCapture()
+        {
+            if (_captureTimer == null)
+            {
+                _captureTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
+                _captureTimer.Tick += (_, _) =>
+                {
+                    _captureTimer.Stop();
+                    if (_hwnd == IntPtr.Zero) return;
+                    try
+                    {
+                        uint seq = GetClipboardSequenceNumber();
+                        if (seq != 0 && seq == _lastSequence) return;
+                        CaptureCurrentClipboard();
+                        _lastSequence = GetClipboardSequenceNumber();
+                    }
+                    catch (ExternalException)
+                    {
+                        if (++_captureAttempts < 5) _captureTimer.Start();
+                        else CaptureTextOnly();
+                    }
+                    catch (Exception ex) { AppLog.Write($"Clipboard: capture failed ({ex.GetType().Name})."); }
+                };
+            }
+            _captureAttempts = 0;
+            _captureTimer.Stop();
+            _captureTimer.Start();
+        }
+
+        /// <summary>True when the copying app asked monitors and history tools to skip this content.</summary>
+        public static bool IsCurrentContentPrivate()
+        {
+            if (IsClipboardFormatAvailable(ExcludeFormat) || IsClipboardFormatAvailable(ViewerIgnoreFormat)) return true;
+            if (!IsClipboardFormatAvailable(CanIncludeFormat)) return false;
+            if (!OpenClipboard(_hwnd)) throw new ExternalException("Clipboard busy");
+            try
+            {
+                IntPtr handle = GetClipboardData(CanIncludeFormat);
+                if (handle == IntPtr.Zero || GlobalSize(handle).ToUInt64() < 4) return true;
+                IntPtr ptr = GlobalLock(handle);
+                if (ptr == IntPtr.Zero) return true;
+                try { return Marshal.ReadInt32(ptr) == 0; }
+                finally { GlobalUnlock(handle); }
+            }
+            finally { CloseClipboard(); }
         }
 
         private static string ComputeImageHash(BitmapSource img)
@@ -147,81 +294,137 @@ namespace GrouvyaDesktop.Services
             catch { return ""; }
         }
 
-        private static void CaptureCurrentClipboard()
+        internal static BitmapSource? ReadPng(IDataObject data)
         {
             try
             {
-                if (Clipboard.ContainsImage())
+                if (data.GetDataPresent("PNG", false) && data.GetData("PNG", false) is MemoryStream ms)
                 {
-                    var img = Clipboard.GetImage();
-                    if (img != null)
-                    {
-                        var frozen = img.Clone();
-                        frozen.Freeze();
-                        string hash = ComputeImageHash(frozen);
-                        if (!string.IsNullOrEmpty(hash))
-                            _history.RemoveAll(h => h.IsImage && h.ImageHash == hash);
-                        _history.Insert(0, new ClipboardEntry
-                        {
-                            Text = $"[Image {img.PixelWidth}×{img.PixelHeight}]",
-                            Image = frozen,
-                            ImageHash = hash,
-                            CopiedAt = DateTime.Now
-                        });
-                        int imgCount = 0;
-                        for (int i = 0; i < _history.Count; i++)
-                        {
-                            if (_history[i].IsImage && ++imgCount > MaxImageHistoryItems)
-                            {
-                                _history.RemoveAt(i);
-                                i--;
-                            }
-                        }
-                        if (_history.Count > MaxHistoryItems) _history.RemoveAt(_history.Count - 1);
-                        HistoryChanged?.Invoke();
-                        return;
-                    }
+                    ms.Position = 0;
+                    var frame = BitmapFrame.Create(ms, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+                    if ((long)frame.PixelWidth * frame.PixelHeight > MaxImagePixels) return null;
+                    return Detach(frame);
                 }
+            }
+            catch (Exception ex) when (ex is not ExternalException) { }
+            return null;
+        }
 
-                if (!Clipboard.ContainsText()) return;
-                string txt = Clipboard.GetText();
-                if (string.IsNullOrWhiteSpace(txt)) return;
-                if (txt.Length > 4000)
+        private static BitmapSource? ReadImage(IDataObject data)
+        {
+            if (ReadPng(data) is { } png) return png;
+            if (!Clipboard.ContainsImage()) return null;
+            var img = Clipboard.GetImage();
+            if (img == null || (long)img.PixelWidth * img.PixelHeight > MaxImagePixels) return null;
+            return NormalizeAlpha(Detach(img));
+        }
+
+        // Copy the pixels so the entry does not depend on the clipboard owner's data.
+        private static BitmapSource Detach(BitmapSource src)
+        {
+            var conv = new FormatConvertedBitmap(src, PixelFormats.Bgra32, null, 0);
+            int stride = conv.PixelWidth * 4;
+            var pixels = new byte[stride * conv.PixelHeight];
+            conv.CopyPixels(pixels, stride, 0);
+            var copy = BitmapSource.Create(conv.PixelWidth, conv.PixelHeight, 96, 96, PixelFormats.Bgra32, null, pixels, stride);
+            copy.Freeze();
+            return copy;
+        }
+
+        /// <summary>Many apps put a 32-bit bitmap with every alpha byte at zero, which would render invisible.</summary>
+        internal static BitmapSource NormalizeAlpha(BitmapSource img)
+        {
+            int stride = img.PixelWidth * 4;
+            var pixels = new byte[stride * img.PixelHeight];
+            img.CopyPixels(pixels, stride, 0);
+            for (int i = 3; i < pixels.Length; i += 4)
+                if (pixels[i] != 0) return img;
+            for (int i = 3; i < pixels.Length; i += 4) pixels[i] = 255;
+            var fixedImg = BitmapSource.Create(img.PixelWidth, img.PixelHeight, 96, 96, PixelFormats.Bgra32, null, pixels, stride);
+            fixedImg.Freeze();
+            return fixedImg;
+        }
+
+        private static void CaptureCurrentClipboard()
+        {
+            if (IsCurrentContentPrivate()) return;
+            var data = Clipboard.GetDataObject();
+            if (data == null) return;
+
+            string txt = data.GetDataPresent(DataFormats.UnicodeText) ? data.GetData(DataFormats.UnicodeText) as string ?? "" : "";
+            // Office apps add a picture of copied cells or paragraphs; the text is what the user copied.
+            bool officeText = !string.IsNullOrWhiteSpace(txt) &&
+                (data.GetDataPresent(DataFormats.Rtf) || data.GetDataPresent(DataFormats.CommaSeparatedValue) ||
+                 data.GetDataPresent("XML Spreadsheet") || data.GetDataPresent("Biff12"));
+
+            if (!officeText)
+            {
+                BitmapSource? img = null;
+                try { img = ReadImage(data); }
+                catch (Exception ex) when (ex is not ExternalException && !string.IsNullOrWhiteSpace(txt)) { }
+                if (img != null)
                 {
-                    int len = char.IsHighSurrogate(txt[3999]) ? 3999 : 4000;
-                    txt = txt.Substring(0, len);
-                }
-
-                _history.RemoveAll(h => h.Text == txt);
-                _history.Insert(0, new ClipboardEntry { Text = txt, CopiedAt = DateTime.Now });
-                if (_history.Count > 30) _history.RemoveAt(_history.Count - 1);
-                HistoryChanged?.Invoke();
-
-                if (LooksLikeSecret(txt))
-                {
-                    string secretCopy = txt;
-                    _ = System.Threading.Tasks.Task.Run(async () =>
+                    string hash = ComputeImageHash(img);
+                    if (!string.IsNullOrEmpty(hash))
+                        _history.RemoveAll(h => h.IsImage && h.ImageHash == hash);
+                    _history.Insert(0, new ClipboardEntry
                     {
-                        await System.Threading.Tasks.Task.Delay(TimeSpan.FromSeconds(60));
-                        Application.Current?.Dispatcher.BeginInvoke(() =>
-                        {
-                            if (_history.RemoveAll(h => h.Text == secretCopy) > 0)
-                                HistoryChanged?.Invoke();
-                        });
+                        Text = $"[Image {img.PixelWidth}×{img.PixelHeight}]",
+                        Image = img,
+                        ImageHash = hash,
+                        CopiedAt = DateTime.Now
                     });
+                    int imgCount = 0;
+                    _history.RemoveAll(h => h.IsImage && ++imgCount > MaxImageHistoryItems);
+                    TrimHistory();
+                    HistoryChanged?.Invoke();
+                    return;
                 }
+            }
+
+            if (AddText(txt)) HistoryChanged?.Invoke();
+        }
+
+        // Some apps offer an image format that can never be read; keep their text anyway.
+        private static void CaptureTextOnly()
+        {
+            try
+            {
+                if (!IsCurrentContentPrivate() && Clipboard.ContainsText() && AddText(Clipboard.GetText()))
+                    HistoryChanged?.Invoke();
             }
             catch { }
         }
 
-        private static bool LooksLikeSecret(string txt)
+        internal static bool AddText(string txt)
         {
-            string t = txt.Trim();
-            return t.StartsWith("sk-", StringComparison.Ordinal)
-                || t.StartsWith("ghp_", StringComparison.Ordinal)
-                || t.StartsWith("AIza", StringComparison.Ordinal)
-                || t.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
-                || t.Contains("PRIVATE KEY-----", StringComparison.Ordinal);
+            if (string.IsNullOrWhiteSpace(txt) || txt.Length > MaxTextLength || LooksLikeSecret(txt)) return false;
+            _history.RemoveAll(h => !h.IsImage && h.Text == txt);
+            _history.Insert(0, new ClipboardEntry { Text = txt, CopiedAt = DateTime.Now });
+            TrimHistory();
+            return true;
+        }
+
+        private static void TrimHistory()
+        {
+            if (_history.Count > MaxHistoryItems)
+                _history.RemoveRange(MaxHistoryItems, _history.Count - MaxHistoryItems);
+        }
+
+        internal static bool LooksLikeSecret(string txt)
+        {
+            try { return SecretPattern.IsMatch(txt); }
+            catch (RegexMatchTimeoutException) { return true; }
+        }
+
+        /// <summary>Single-line preview that avoids scanning very long entries.</summary>
+        public static string Preview(string text, int max)
+        {
+            var span = text.AsSpan().TrimStart();
+            bool cut = span.Length > max;
+            if (cut) span = span[..(char.IsHighSurrogate(span[max - 1]) ? max - 1 : max)];
+            string s = span.ToString().Replace("\r\n", " ").Replace('\r', ' ').Replace('\n', ' ').Replace('\t', ' ').Trim();
+            return cut ? s + "…" : s;
         }
     }
 }

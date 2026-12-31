@@ -1274,7 +1274,7 @@ public partial class MainWindow
                 {
                     string cacheKey = BuildIconCacheKey(emoji, "", null, badge);
                     iconPath = IconStorage.CreateCachedIconPath(cacheKey);
-                    if (!File.Exists(iconPath))
+                    if (!IconStorage.IsUsableIcon(iconPath))
                         _converter.ConvertToIcon(emoji, iconPath, badge);
                 }
                 _shellManager.SetFolderIcon(folder, iconPath, portable);

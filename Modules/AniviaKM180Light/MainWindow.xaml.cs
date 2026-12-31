@@ -30,8 +30,11 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _toastTimer;
     private DispatcherTimer? _traySingleClickTimer;
     private bool _setLightInFlight;
+    private bool _inFlightTarget;
+    private (bool On, bool Silent)? _pendingLight;
+    private string? _lightError;
     private int _guardConsecutiveFailures;
-    private DateTime _nextGuardRetryUtc = DateTime.MinValue;
+    private long _nextGuardRetry;
     private List<KeyboardDeviceInfo> _devices = [];
 
     private Forms.NotifyIcon? _trayIcon;
@@ -560,7 +563,7 @@ public partial class MainWindow : Window
 
                 var subTb = new TextBlock
                 {
-                    Text = $"USB {dev.UsbId}  •  {dev.Transport}",
+                    Text = string.IsNullOrEmpty(dev.UsbVid) ? dev.Transport : $"USB {dev.UsbId}  •  {dev.Transport}",
                     FontSize = 14.375,
                     TextWrapping = TextWrapping.Wrap,
                     Margin = new Thickness(0, 2, 0, 0)
@@ -596,6 +599,7 @@ public partial class MainWindow : Window
         }
 
         UpdateHeroVisuals(isOn);
+        if (_lightError != null) ShowLightError(_lightError);
 
         if (!_hasReportedState || _lastReportedOn != isOn)
         {
@@ -695,7 +699,23 @@ public partial class MainWindow : Window
 
     private void ToggleLight()
     {
-        SetLight(!KeyboardController.IsScrollLockOn());
+        bool current = _pendingLight?.On ?? (_setLightInFlight ? _inFlightTarget : KeyboardController.IsScrollLockOn());
+        SetLight(!current);
+    }
+
+    private void ShowLightError(string detail)
+    {
+        StatusTitle.Text = "Backlight unavailable";
+        StatusSubtitle.Text = detail.Contains("UIPI", StringComparison.Ordinal)
+            ? "Windows blocked the change. Switch away from any administrator window and try again."
+            : "Check your keyboard connection.";
+    }
+
+    private void RunPendingLight()
+    {
+        if (_pendingLight is not { } next) return;
+        _pendingLight = null;
+        if (!_allowExit && !Dispatcher.HasShutdownStarted) SetLight(next.On, next.Silent);
     }
 
     private void SetLight(bool on, bool silent = false)
@@ -705,8 +725,13 @@ public partial class MainWindow : Window
 
     private async Task SetLightAsync(bool on, bool silent)
     {
-        if (_setLightInFlight) return;
+        if (_setLightInFlight)
+        {
+            _pendingLight = (on, silent);
+            return;
+        }
         _setLightInFlight = true;
+        _inFlightTarget = on;
         try
         {
             _config.DesiredOn = on;
@@ -715,19 +740,17 @@ public partial class MainWindow : Window
             (bool ok, string detail) = await KeyboardController.SetScrollLockAsync(on);
             if (_allowExit || Dispatcher.HasShutdownStarted) return;
 
+            _lightError = ok ? null : detail;
             if (ok)
             {
                 _guardConsecutiveFailures = 0;
-                _nextGuardRetryUtc = DateTime.MinValue;
+                _nextGuardRetry = 0;
             }
 
-            RefreshDevices();
+            if (IsVisible || !EmbeddedInHost) RefreshDevices();
+            else ReportState(KeyboardController.IsScrollLockOn());
 
-            if (!ok)
-            {
-                StatusTitle.Text = "Backlight unavailable";
-                StatusSubtitle.Text = "Check your keyboard connection.";
-            }
+            if (!ok) ShowLightError(detail);
 
             if (!silent)
             {
@@ -743,7 +766,16 @@ public partial class MainWindow : Window
         finally
         {
             _setLightInFlight = false;
+            RunPendingLight();
         }
+    }
+
+    private void ReportState(bool isOn)
+    {
+        if (_hasReportedState && _lastReportedOn == isOn) return;
+        _lastReportedOn = isOn;
+        _hasReportedState = true;
+        BacklightStateChanged?.Invoke(isOn);
     }
 
     private async void PollTimer_Tick(object? sender, EventArgs e)
@@ -755,9 +787,10 @@ public partial class MainWindow : Window
 
             if (_config.KeepOn && _config.DesiredOn && !isOn && !_setLightInFlight)
             {
-                if (DateTime.UtcNow >= _nextGuardRetryUtc)
+                if (Environment.TickCount64 >= _nextGuardRetry)
                 {
                     _setLightInFlight = true;
+                    _inFlightTarget = true;
                     try
                     {
                         var (ok, _) = await KeyboardController.SetScrollLockAsync(true);
@@ -765,18 +798,20 @@ public partial class MainWindow : Window
                         if (ok)
                         {
                             _guardConsecutiveFailures = 0;
-                            _nextGuardRetryUtc = DateTime.MinValue;
+                            _nextGuardRetry = 0;
+                            _lightError = null;
                         }
                         else
                         {
                             _guardConsecutiveFailures = Math.Min(_guardConsecutiveFailures + 1, 8);
                             int backoffSec = Math.Min(15, 2 * _guardConsecutiveFailures);
-                            _nextGuardRetryUtc = DateTime.UtcNow.AddSeconds(backoffSec);
+                            _nextGuardRetry = Environment.TickCount64 + backoffSec * 1000L;
                         }
                     }
                     finally
                     {
                         _setLightInFlight = false;
+                        RunPendingLight();
                     }
                     isOn = KeyboardController.IsScrollLockOn();
                 }
@@ -784,20 +819,17 @@ public partial class MainWindow : Window
             else if (isOn)
             {
                 _guardConsecutiveFailures = 0;
-                _nextGuardRetryUtc = DateTime.MinValue;
+                _nextGuardRetry = 0;
             }
 
-            if (!_hasReportedState || _lastReportedOn != isOn)
-            {
-                _lastReportedOn = isOn;
-                _hasReportedState = true;
-                BacklightStateChanged?.Invoke(isOn);
-            }
+            bool changed = _hasReportedState && _lastReportedOn != isOn;
+            if (changed) _lightError = null;
+            ReportState(isOn);
 
-            if (!IsVisible) return;
+            if (!IsVisible || _setLightInFlight) return;
 
             bool lastState = StatusTitle.Text.EndsWith("ON", StringComparison.Ordinal);
-            if (isOn != lastState)
+            if (changed || (_lightError == null && isOn != lastState))
             {
                 RefreshDevices();
             }

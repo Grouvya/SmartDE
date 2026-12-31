@@ -106,7 +106,9 @@ public static class DpapiVault
         }
 
         int err = Marshal.GetLastWin32Error();
-        if (LogonUser(username, effectiveDomain, password, LOGON32_LOGON_NETWORK, LOGON32_PROVIDER_DEFAULT, out token))
+        // Retrying a wrong password or a locked account only adds another failed logon toward lockout.
+        const int errorLogonFailure = 1326, errorAccountLockedOut = 1909;
+        if (err is not (errorLogonFailure or errorAccountLockedOut) && LogonUser(username, effectiveDomain, password, LOGON32_LOGON_NETWORK, LOGON32_PROVIDER_DEFAULT, out token))
         {
             CloseHandle(token);
             return true;
@@ -215,10 +217,14 @@ public static class DpapiVault
     {
         if (Directory.Exists(AppConstants.VaultDir))
         {
-            foreach (var file in Directory.GetFiles(AppConstants.VaultDir, "*.cred"))
+            Exception? failure = null;
+            foreach (var file in Directory.GetFiles(AppConstants.VaultDir, "*.cred")
+                         .Concat(Directory.GetFiles(AppConstants.VaultDir, "*.cred.*.tmp")))
             {
-                try { File.Delete(file); } catch { /* best-effort */ }
+                try { File.Delete(file); } catch (Exception ex) { failure ??= ex; }
             }
+            if (failure is not null)
+                throw new IOException($"Some stored credentials could not be deleted: {failure.Message}", failure);
         }
     }
 

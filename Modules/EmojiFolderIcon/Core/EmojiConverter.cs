@@ -544,10 +544,13 @@ namespace EmojiFolderIcon.Core
                 off += payloads[i].Length;
             }
 
-            using (var stream = new FileStream(outputPath, FileMode.OpenOrCreate, FileAccess.Write, FileShare.None))
+            // Write beside the target and swap it in, so an interrupted write never leaves a partial cached icon.
+            string tempPath = outputPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+            using (var stream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             using (var bw = new BinaryWriter(stream))
             {
-                stream.SetLength(0);
                 bw.Write((ushort)0);   // reserved
                 bw.Write((ushort)1);   // type = 1 (icon)
                 bw.Write((ushort)n);   // count
@@ -567,6 +570,13 @@ namespace EmojiFolderIcon.Core
                 }
                 for (int i = 0; i < n; i++)
                     bw.Write(payloads[i]);
+            }
+            if (File.Exists(outputPath)) File.SetAttributes(outputPath, FileAttributes.Normal);
+            File.Move(tempPath, outputPath, overwrite: true);
+            }
+            finally
+            {
+                try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
             }
             File.SetAttributes(outputPath, File.GetAttributes(outputPath) | FileAttributes.Hidden);
         }

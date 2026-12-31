@@ -34,14 +34,28 @@ namespace GrouvyaDesktop.Views
         public SettingsWindow()
         {
             InitializeComponent();
+            foreach (var box in HotkeyBoxes)
+            {
+                box.GotKeyboardFocus += (_, _) => HotkeyService.SetSuspended(true);
+                box.LostKeyboardFocus += (_, _) => HotkeyService.SetSuspended(false);
+            }
+            Deactivated += (_, _) => HotkeyService.SetSuspended(false);
+            Activated += (_, _) => { if (Array.Exists(HotkeyBoxes, b => b.IsKeyboardFocused)) HotkeyService.SetSuspended(true); };
+            IsVisibleChanged += (_, _) => { if (!IsVisible) HotkeyService.SetSuspended(false); };
+            Closed += (_, _) => HotkeyService.SetSuspended(false);
             _settingsSearchDebounce = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(110) };
             _settingsSearchDebounce.Tick += (_, _) =>
             {
                 _settingsSearchDebounce.Stop();
                 SearchSettings(TxtSettingsSearch.Text?.Trim() ?? "");
             };
-            ContentAwareWindowHelper.Attach(this, preferredWidth: 1050, preferredHeight: 700);
-            Loaded += (_, _) => ApplySettingsCardDensity(ConfigService.Current.CompactSettingsLayout);
+            ContentAwareWindowHelper.Attach(this);
+            SizeChanged += (_, _) => ApplySettingsWidth();
+            Loaded += (_, _) =>
+            {
+                ApplySettingsWidth();
+                ApplySettingsCardDensity(ConfigService.Current.CompactSettingsLayout);
+            };
             SourceInitialized += (_, _) => { Win32ShellService.PinToAllWorkspaces(this); ThemeEngine.ApplyGlassBackdrop(this, rounded: true); };
             Closing += (_, e) => { if (!App.IsShuttingDown) { e.Cancel = true; Hide(); } };
             MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed) try { DragMove(); } catch { } };
@@ -873,6 +887,7 @@ namespace GrouvyaDesktop.Views
                     Win32ShellService.SetWindowsTaskbarVisible(true);
                     WinKeyBlockService.ApplyFromConfig();
                 }
+                HotkeyService.RebindAll();
                 RefreshServiceStatusUi();
             }
             catch (Exception ex)
@@ -2275,11 +2290,24 @@ namespace GrouvyaDesktop.Views
             RenderQuickScripts();
         }
 
+        private TextBox[] HotkeyBoxes => new[] { TxtHkSearch, TxtHkTerm, TxtHkQuick, TxtHkSwitch, TxtHkClip, TxtHkColor, TxtHkTop, TxtHkRun };
+
         private void HotkeyBox_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
         {
+            var key = e.Key == System.Windows.Input.Key.System ? e.SystemKey
+                : e.Key == System.Windows.Input.Key.ImeProcessed ? e.ImeProcessedKey : e.Key;
+            var held = System.Windows.Input.Keyboard.Modifiers;
+            // Plain Tab and Escape keep their usual navigation role.
+            if ((key == System.Windows.Input.Key.Tab && (held & ~System.Windows.Input.ModifierKeys.Shift) == 0) ||
+                (key == System.Windows.Input.Key.Escape && held == 0))
+                return;
             e.Handled = true;
             if (sender is not TextBox tb) return;
-            var key = e.Key == System.Windows.Input.Key.System ? e.SystemKey : e.Key;
+            if (held == 0 && key is System.Windows.Input.Key.Back or System.Windows.Input.Key.Delete)
+            {
+                tb.Text = HotkeyService.DisabledBinding;
+                return;
+            }
             if (key is System.Windows.Input.Key.LeftCtrl or System.Windows.Input.Key.RightCtrl
                 or System.Windows.Input.Key.LeftAlt or System.Windows.Input.Key.RightAlt
                 or System.Windows.Input.Key.LeftShift or System.Windows.Input.Key.RightShift
@@ -2298,18 +2326,33 @@ namespace GrouvyaDesktop.Views
                 : key is >= System.Windows.Input.Key.D0 and <= System.Windows.Input.Key.D9 ? ((int)(key - System.Windows.Input.Key.D0)).ToString()
                 : key.ToString();
             parts.Add(keyName);
-            e.Handled = true;
-            tb.Text = string.Join("+", parts);
+            string combo = string.Join("+", parts);
+            if (HotkeyService.Validate(combo) is string problem)
+            {
+                if (!e.IsRepeat) NotificationService.AddToast("Hotkeys", "Shortcut not accepted", problem);
+                return;
+            }
+            tb.Text = combo;
+        }
+
+        private static void ReportHotkeyResult(string title, string success)
+        {
+            var failed = HotkeyService.FailedBindings;
+            if (failed.Count == 0) NotificationService.AddToast("Hotkeys", title, success);
+            else NotificationService.AddToast("Hotkeys", "Some shortcuts are unavailable",
+                $"Windows or another app is already using {string.Join(", ", failed)}. Choose a different combination.");
         }
 
         private void BtnApplyHotkeys_Click(object sender, RoutedEventArgs e)
         {
             var hk = ConfigService.Current.Hotkeys;
             var seen = new HashSet<(uint, uint)>();
-            foreach (var box in new[] { TxtHkSearch, TxtHkTerm, TxtHkQuick, TxtHkSwitch, TxtHkClip, TxtHkColor, TxtHkTop, TxtHkRun })
+            HotkeyService.ParseHotkey(hk.AutoTile, out uint tileMods, out uint tileVk);
+            if (tileVk != 0) seen.Add((tileMods, tileVk));
+            foreach (var box in HotkeyBoxes)
             {
                 string combo = box.Text.Trim();
-                if (combo.Length == 0) continue; // Blank keeps the default binding.
+                if (combo.Length == 0 || HotkeyService.IsDisabledBinding(combo)) continue; // Blank keeps the default binding.
                 string? problem = !HotkeyService.ParseHotkey(combo, out uint mods, out uint vk) ? $"\"{combo}\" isn't a valid shortcut."
                     : !seen.Add((mods, vk)) ? $"\"{combo}\" is assigned to more than one action." : null;
                 if (problem == null) continue;
@@ -2327,7 +2370,7 @@ namespace GrouvyaDesktop.Views
             hk.RunDialog = TxtHkRun.Text.Trim();
             ConfigService.Save();
             HotkeyService.RebindAll();
-            NotificationService.AddToast("Hotkeys", "Global Hotkeys Updated", "New shortcut bindings are now active.");
+            ReportHotkeyResult("Global Hotkeys Updated", "New shortcut bindings are now active.");
         }
 
         private void BtnResetHotkeys_Click(object sender, RoutedEventArgs e)
@@ -2336,7 +2379,7 @@ namespace GrouvyaDesktop.Views
             ConfigService.Save();
             SyncControlsFromConfig();
             HotkeyService.RebindAll();
-            NotificationService.AddToast("Hotkeys", "Defaults Restored", "Global hotkeys reset to defaults.");
+            ReportHotkeyResult("Defaults Restored", "Global hotkeys reset to defaults.");
         }
 
 
@@ -2548,6 +2591,12 @@ namespace GrouvyaDesktop.Views
             ApplySettingsCardDensity(compact);
         }
 
+        private void ApplySettingsWidth()
+        {
+            if (NavCol == null) return;
+            NavCol.Width = new GridLength(ActualWidth > 0 && ActualWidth < 920 ? 168 : 206);
+        }
+
         private void ApplySettingsCardDensity(bool compact)
         {
             if (!IsInitialized) return;
@@ -2633,34 +2682,52 @@ namespace GrouvyaDesktop.Views
         private void BtnAboutDonate_Click(object sender, RoutedEventArgs e) => Win32ShellService.Launch("https://www.revolut.me/grouvya");
         private void BtnAboutSite_Click(object sender, RoutedEventArgs e) => Win32ShellService.Launch("https://grouvya.site");
 
+        private bool _updateInProgress;
+
         private async void BtnCheckUpdates_Click(object sender, RoutedEventArgs e)
         {
+            if (_updateInProgress) return;
+            _updateInProgress = true;
             try
             {
                 TxtUpdateStatus.Text = "Checking GitHub for updates...";
                 var (avail, tag, url, err) = await UpdateCheckerService.CheckForUpdateAsync();
                 if (!string.IsNullOrEmpty(err))
                 {
-                    TxtUpdateStatus.Text = "Update check failed (click to open Releases)";
+                    TxtUpdateStatus.Text = "Update check failed (opening Releases)";
+                    NotificationService.AddToast("Smart DE Update", "Update check failed", err);
                     Win32ShellService.Launch(url);
                     return;
                 }
                 if (avail)
                 {
                     string? setupUrl = UpdateCheckerService.LatestSetupDownloadUrl;
+                    string detail = "Opening GitHub Releases.";
                     if (!string.IsNullOrEmpty(setupUrl))
                     {
                         TxtUpdateStatus.Text = $"Downloading {tag} installer...";
-                        bool ok = await UpdateCheckerService.DownloadAndLaunchInstallerAsync(setupUrl);
+                        bool downloading = true;
+                        var progress = new Progress<int>(pct =>
+                        {
+                            if (downloading) TxtUpdateStatus.Text = pct < 100 ? $"Downloading {tag} installer... {pct}%" : $"Verifying {tag} installer...";
+                        });
+                        bool ok = await UpdateCheckerService.DownloadAndLaunchInstallerAsync(setupUrl, progress);
+                        downloading = false;
                         if (ok)
                         {
                             TxtUpdateStatus.Text = $"Installer {tag} launched!";
                             NotificationService.AddToast("Smart DE Update", $"Installing {tag}", "Setup wizard started.");
                             return;
                         }
+                        if (UpdateCheckerService.LastLaunchCancelled)
+                        {
+                            TxtUpdateStatus.Text = $"Update {tag} cancelled (click to retry)";
+                            return;
+                        }
+                        if (UpdateCheckerService.LastError is { } why) detail = $"{why} Opening GitHub Releases.";
                     }
                     TxtUpdateStatus.Text = $"Update available: {tag} (opening Releases)";
-                    NotificationService.AddToast("Smart DE Update", $"New Version {tag} Available", "Opening GitHub Releases.");
+                    NotificationService.AddToast("Smart DE Update", $"New Version {tag} Available", detail);
                     Win32ShellService.Launch(url);
                 }
                 else
@@ -2673,6 +2740,7 @@ namespace GrouvyaDesktop.Views
             {
                 TxtUpdateStatus.Text = $"Update check failed: {ex.Message}";
             }
+            finally { _updateInProgress = false; }
         }
 
         private void UpdateDesktopWallpaperStatus()

@@ -241,7 +241,14 @@ namespace GrouvyaDesktop.Services
             get
             {
                 if (CurrentTopBarHeightDip > 0) return CurrentTopBarHeightDip;
-                try { return (ConfigService.Current.CompactTopBar ? 34 : 40) * 2; }
+                try
+                {
+                    bool compact = ConfigService.Current.CompactTopBar;
+                    var screen = System.Windows.Forms.Screen.PrimaryScreen;
+                    if (!compact && screen != null)
+                        compact = screen.Bounds.Width / MonitorPlacement.GetScale(screen.Bounds) < 1440;
+                    return (compact ? 34 : 40) * 2;
+                }
                 catch { return 80; }
             }
         }
@@ -2133,9 +2140,9 @@ namespace GrouvyaDesktop.Services
 
         public static void LockScreen() => LockWorkStation();
         public static void SignOut() => ExitWindowsEx(0 /* EWX_LOGOFF */, 0);
-        public static void Sleep() => SetSuspendState(false, false, false);
-        public static void Restart() => Launch("shutdown.exe", "/r /t 0");
-        public static void Shutdown() => Launch("shutdown.exe", "/s /t 0");
+        public static void Sleep() => PowerActionService.Sleep();
+        public static void Restart() => PowerActionService.Restart();
+        public static void Shutdown() => PowerActionService.Shutdown();
 
         public static (string UserName, string? AvatarPath) GetWindowsUserInfo()
         {
@@ -2212,6 +2219,13 @@ namespace GrouvyaDesktop.Services
         private static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint crKey, byte bAlpha, uint dwFlags);
 
         public static IntPtr GetForegroundWindowHandle() => GetForegroundWindow();
+
+        /// <summary>Returns focus to a window only while it is still shown.</summary>
+        public static void RestoreFocus(IntPtr hwnd)
+        {
+            if (hwnd != IntPtr.Zero && IsWindowVisible(hwnd) && !IsIconic(hwnd) && GetForegroundWindow() != hwnd)
+                SetForegroundWindow(hwnd);
+        }
 
         public static bool IsWindowTopMost(IntPtr hwnd)
         {

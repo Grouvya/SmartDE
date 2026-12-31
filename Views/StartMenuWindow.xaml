@@ -68,7 +68,7 @@
                     <Image Source="pack://application:,,,/Assets/FileManager/fm-quick-access.png" Width="15" Height="15" Margin="0,0,6,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
                     <TextBlock x:Name="LblQuickSystem" Text="Quick access" FontSize="16.25" FontWeight="SemiBold" VerticalAlignment="Center"/>
                 </StackPanel>
-                <UniformGrid Columns="6">
+                <UniformGrid x:Name="QuickSystemGrid" Columns="6">
                     <Button x:Name="BtnSysUser" Click="BtnSysUser_Click" Margin="2" Padding="4,6" Cursor="Hand" BorderThickness="1">
                         <StackPanel>
                             <Image x:Name="ImgSysUser" Width="22" Height="22" HorizontalAlignment="Center"/>
@@ -115,7 +115,7 @@
                  data-bound to the current app discovery and shell services. -->
             <Grid x:Name="AppsSectionGrid" Grid.Row="3">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="174"/>
+                    <ColumnDefinition x:Name="PlacesCol" Width="174"/>
                     <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
                 <Border x:Name="PlacesPane" Grid.Column="0" Margin="0,0,10,0" CornerRadius="{DynamicResource SectionCardCornerRadius}" BorderThickness="1" Padding="8,7">

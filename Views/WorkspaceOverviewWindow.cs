@@ -38,6 +38,7 @@ namespace GrouvyaDesktop.Views
             Width = 1216;
             Height = 668;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            ContentAwareWindowHelper.Attach(this);
             FontFamily = new FontFamily("Inter, Segoe UI Variable Text, Segoe UI");
 
             _root = new Border

@@ -444,7 +444,7 @@ namespace GrouvyaDesktop.Models
     {
         public string Id { get; set; } = Guid.NewGuid().ToString("N");
         public string Title { get; set; } = "";
-        public string Date { get; set; } = DateTime.Today.ToString("yyyy-MM-dd");
+        public string Date { get; set; } = DateTime.Today.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
         public bool Done { get; set; }
     }
 

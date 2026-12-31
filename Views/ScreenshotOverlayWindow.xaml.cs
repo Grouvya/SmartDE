@@ -1,11 +1,16 @@
 using System;
+using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media.Imaging;
 using GrouvyaDesktop.Services;
+using Rectangle = System.Drawing.Rectangle;
 
 namespace GrouvyaDesktop.Views
 {
@@ -14,13 +19,17 @@ namespace GrouvyaDesktop.Views
         private Point _start;
         private bool _dragging = false;
         private bool _recordMode = false;
-        private System.Drawing.Rectangle _screenBounds;
-        private (int Px, int Py, int Pw, int Ph) _pendingRegion;
+        private Rectangle _screenBounds;
+        private Rectangle _pendingRegion;
+        private string? _lastCaptureError;
         private enum AnnotTool { None, Pen, Highlight }
         private AnnotTool _annotTool = AnnotTool.None;
         private System.Windows.Shapes.Polyline? _activeStroke;
-        private readonly System.Collections.Generic.List<(System.Windows.Shapes.Polyline Line, bool IsHighlight)> _strokes = new();
-        private readonly System.Collections.Generic.List<Border> _handles = new();
+        private readonly List<(System.Windows.Shapes.Polyline Line, bool IsHighlight)> _strokes = new();
+        private readonly List<Border> _handles = new();
+        private static Recorder? _recorder;
+
+        private sealed record Stroke(System.Drawing.PointF[] Points, bool IsHighlight, float Width);
 
         public ScreenshotOverlayWindow()
         {
@@ -30,10 +39,17 @@ namespace GrouvyaDesktop.Views
                 if (!App.IsShuttingDown)
                 {
                     e.Cancel = true;
+                    Dismiss();
+                }
+            };
+            LostMouseCapture += (_, e) =>
+            {
+                if (!ReferenceEquals(e.OriginalSource, this)) return;
+                _activeStroke = null;
+                if (_dragging)
+                {
                     _dragging = false;
-                    _activeStroke = null;
-                    ActionBar.Visibility = Visibility.Collapsed;
-                    Hide();
+                    SelectionRect.Visibility = Visibility.Collapsed;
                 }
             };
         }
@@ -44,16 +60,10 @@ namespace GrouvyaDesktop.Views
             _screenBounds = System.Windows.Forms.SystemInformation.VirtualScreen;
             if (_screenBounds.Width <= 0 || _screenBounds.Height <= 0)
                 _screenBounds = System.Windows.Forms.Screen.PrimaryScreen?.Bounds
-                    ?? new System.Drawing.Rectangle(0, 0, 1920, 1080);
+                    ?? new Rectangle(0, 0, 1920, 1080);
 
-            var src = PresentationSource.FromVisual(this)
-                ?? (Application.Current?.MainWindow != null ? PresentationSource.FromVisual(Application.Current.MainWindow) : null);
-            double sx = src?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
-            double sy = src?.CompositionTarget?.TransformToDevice.M22 ?? 1.0;
-            Left = _screenBounds.Left / sx;
-            Top = _screenBounds.Top / sy;
-            Width = _screenBounds.Width / sx;
-            Height = _screenBounds.Height / sy;
+            EndDrag();
+            ScreenCaptureHelper.CoverPixels(this, _screenBounds);
 
             SelectionRect.Visibility = Visibility.Collapsed;
             RegionSizePill.Visibility = Visibility.Collapsed;
@@ -67,29 +77,45 @@ namespace GrouvyaDesktop.Views
             _handles.Clear();
             ClearAnnotations();
             Show();
-            var liveSrc = PresentationSource.FromVisual(this);
-            if (liveSrc?.CompositionTarget != null)
-            {
-                double lx = liveSrc.CompositionTarget.TransformToDevice.M11;
-                double ly = liveSrc.CompositionTarget.TransformToDevice.M22;
-                if (Math.Abs(lx - sx) > 0.001 || Math.Abs(ly - sy) > 0.001)
-                {
-                    Left = _screenBounds.Left / lx;
-                    Top = _screenBounds.Top / ly;
-                    Width = _screenBounds.Width / lx;
-                    Height = _screenBounds.Height / ly;
-                }
-            }
+            ScreenCaptureHelper.CoverPixels(this, _screenBounds);
+            UpdateLayout();
+
+            // Use the monitor under the cursor; the middle of the whole desktop can fall between monitors.
+            var area = MonitorArea(System.Windows.Forms.Cursor.Position);
             ModePickerCard.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
             double cardW = ModePickerCard.DesiredSize.Width;
             double cardH = ModePickerCard.DesiredSize.Height;
-            Canvas.SetLeft(ModePickerCard, Math.Max(16, (Width - cardW) / 2.0));
-            Canvas.SetTop(ModePickerCard, Math.Max(16, (Height - cardH) / 2.0));
+            Canvas.SetLeft(ModePickerCard, Math.Max(area.Left + 16, area.Left + (area.Width - cardW) / 2.0));
+            Canvas.SetTop(ModePickerCard, Math.Max(area.Top + 16, area.Top + (area.Height - cardH) / 2.0));
+            Canvas.SetLeft(HintPill, area.Left + 18);
+            Canvas.SetTop(HintPill, area.Top + 18);
             Activate();
             Focus();
         }
 
-        private sealed record ScreenOption(string Label, System.Drawing.Rectangle Bounds)
+        private Rect MonitorArea(System.Drawing.Point px)
+        {
+            var (sx, sy) = ScreenCaptureHelper.Scale(this);
+            return ScreenCaptureHelper.ToDip(System.Windows.Forms.Screen.FromPoint(px).Bounds, _screenBounds, sx, sy);
+        }
+
+        private void EndDrag()
+        {
+            _dragging = false;
+            _activeStroke = null;
+            if (IsMouseCaptured) ReleaseMouseCapture();
+        }
+
+        private void Dismiss()
+        {
+            EndDrag();
+            ActionBar.Visibility = Visibility.Collapsed;
+            HintPill.Visibility = Visibility.Collapsed;
+            ModePickerCard.Visibility = Visibility.Collapsed;
+            Hide();
+        }
+
+        private sealed record ScreenOption(string Label, Rectangle Bounds)
         {
             public override string ToString() => Label;
         }
@@ -113,35 +139,31 @@ namespace GrouvyaDesktop.Views
             CmbTargetScreen.SelectedIndex = prevIdx >= 0 && prevIdx < CmbTargetScreen.Items.Count ? prevIdx : 0;
         }
 
-        private System.Drawing.Rectangle GetSelectedScreenBounds()
+        private Rectangle GetSelectedScreenBounds()
         {
             if (CmbTargetScreen.SelectedItem is ScreenOption opt && opt.Bounds.Width > 0 && opt.Bounds.Height > 0)
                 return opt.Bounds;
             return _screenBounds;
         }
 
+        private async Task CaptureSelectedScreenAsync()
+        {
+            var target = GetSelectedScreenBounds();
+            bool record = _recordMode;
+            var strokes = SnapshotStrokes();
+            Dismiss();
+            await ScreenCaptureHelper.WaitForOverlayHiddenAsync();
+            if (record) StartRecordingRegion(target);
+            else SaveAndReport(target, strokes, "Screen Saved");
+        }
+
         private async void BtnModeScreenshot_Click(object sender, RoutedEventArgs e)
         {
             _recordMode = false;
-            var target = GetSelectedScreenBounds();
             ModePickerCard.Visibility = Visibility.Collapsed;
             if (RbAreaFullScreen.IsChecked == true)
             {
-                try
-                {
-                    ActionBar.Visibility = Visibility.Collapsed;
-                    HintPill.Visibility = Visibility.Collapsed;
-                    Hide();
-                    await System.Threading.Tasks.Task.Delay(120);
-                    if (CaptureAndSave(target.Left, target.Top, target.Width, target.Height))
-                        NotificationService.AddToast("Screenshot", "Screen Saved", $"{target.Width} × {target.Height} px saved & copied.");
-                    else
-                        NotificationService.AddToast("Screenshot", "Capture Failed", "Could not save screenshot.");
-                }
-                catch (Exception ex)
-                {
-                    NotificationService.AddToast("Screenshot", "Capture Failed", ex.Message);
-                }
+                await CaptureSelectedScreenAsync();
                 return;
             }
             TxtHint.Text = "Drag to capture region  •  Press F for Selected Screen Screenshot  •  Esc to Cancel";
@@ -152,23 +174,12 @@ namespace GrouvyaDesktop.Views
 
         private async void BtnModeRecord_Click(object sender, RoutedEventArgs e)
         {
+            if (RejectSecondRecording()) return;
             _recordMode = true;
-            var target = GetSelectedScreenBounds();
             ModePickerCard.Visibility = Visibility.Collapsed;
             if (RbAreaFullScreen.IsChecked == true)
             {
-                try
-                {
-                    ActionBar.Visibility = Visibility.Collapsed;
-                    HintPill.Visibility = Visibility.Collapsed;
-                    Hide();
-                    await System.Threading.Tasks.Task.Delay(120);
-                    StartRecordingRegion(target.Left, target.Top, target.Width, target.Height);
-                }
-                catch (Exception ex)
-                {
-                    NotificationService.AddToast("Screen Recorder", "Record Failed", ex.Message);
-                }
+                await CaptureSelectedScreenAsync();
                 return;
             }
             TxtHint.Text = "Drag to record region  •  Press F to Record Selected Screen  •  Esc to Cancel";
@@ -177,54 +188,28 @@ namespace GrouvyaDesktop.Views
             Focus();
         }
 
-        private void BtnModeCancel_Click(object sender, RoutedEventArgs e)
-        {
-            _dragging = false;
-            _activeStroke = null;
-            ModePickerCard.Visibility = Visibility.Collapsed;
-            Hide();
-        }
+        private void BtnModeCancel_Click(object sender, RoutedEventArgs e) => Dismiss();
 
         private async void Window_KeyDown(object sender, KeyEventArgs e)
         {
             if (e.Key == Key.Escape)
             {
-                _dragging = false;
-                _activeStroke = null;
-                ModePickerCard.Visibility = Visibility.Collapsed;
-                Hide();
+                if (CmbTargetScreen.IsDropDownOpen) return;
+                e.Handled = true;
+                Dismiss();
             }
-            else if (e.Key == Key.F)
+            else if (e.Key == Key.F && !e.IsRepeat)
             {
                 if (ModePickerCard.Visibility == Visibility.Visible) return;
-                var target = GetSelectedScreenBounds();
-                if (_recordMode)
-                {
-                    try
-                    {
-                        ActionBar.Visibility = Visibility.Collapsed;
-                        HintPill.Visibility = Visibility.Collapsed;
-                        Hide();
-                        await System.Threading.Tasks.Task.Delay(120);
-                        StartRecordingRegion(target.Left, target.Top, target.Width, target.Height);
-                    }
-                    catch (Exception ex)
-                    {
-                        NotificationService.AddToast("Screen Recorder", "Record Failed", ex.Message);
-                    }
-                    return;
-                }
-                try
-                {
-                    ActionBar.Visibility = Visibility.Collapsed;
-                    Hide();
-                    await System.Threading.Tasks.Task.Delay(120);
-                    if (CaptureAndSave(target.Left, target.Top, target.Width, target.Height))
-                        NotificationService.AddToast("Screenshot", "Screen Saved", $"{target.Width} × {target.Height} px saved & copied.");
-                    else
-                        NotificationService.AddToast("Screenshot", "Capture Failed", "Could not save full-screen screenshot.");
-                }
-                catch { }
+                e.Handled = true;
+                await CaptureSelectedScreenAsync();
+            }
+            else if (ActionBar.Visibility == Visibility.Visible && !e.IsRepeat)
+            {
+                bool ctrl = Keyboard.Modifiers == ModifierKeys.Control;
+                if (ctrl && e.Key == Key.Z) { e.Handled = true; BtnCapUndo_Click(this, e); }
+                else if (ctrl && e.Key == Key.C) { e.Handled = true; BtnCapCopy_Click(this, e); }
+                else if ((ctrl && e.Key == Key.S) || e.Key == Key.Enter) { e.Handled = true; BtnCapSave_Click(this, e); }
             }
         }
 
@@ -232,32 +217,37 @@ namespace GrouvyaDesktop.Views
         {
             _annotTool = AnnotTool.None;
             _activeStroke = null;
-            BtnCapPen.Background = System.Windows.Media.Brushes.Transparent;
-            BtnCapHighlight.Background = System.Windows.Media.Brushes.Transparent;
+            BtnCapPen.Background = ThemeEngine.SurfaceBrush;
+            BtnCapHighlight.Background = ThemeEngine.SurfaceBrush;
             foreach (var (line, _) in _strokes) OverlayCanvas.Children.Remove(line);
             _strokes.Clear();
         }
 
-        private void BtnCapPen_Click(object sender, RoutedEventArgs e)
+        private void SelectTool(AnnotTool tool)
         {
-            _annotTool = _annotTool == AnnotTool.Pen ? AnnotTool.None : AnnotTool.Pen;
-            BtnCapPen.Background = _annotTool == AnnotTool.Pen ? ThemeEngine.AccentBrush : System.Windows.Media.Brushes.Transparent;
-            BtnCapHighlight.Background = System.Windows.Media.Brushes.Transparent;
+            _annotTool = _annotTool == tool ? AnnotTool.None : tool;
+            BtnCapPen.Background = _annotTool == AnnotTool.Pen ? ThemeEngine.AccentBrush : ThemeEngine.SurfaceBrush;
+            BtnCapHighlight.Background = _annotTool == AnnotTool.Highlight ? ThemeEngine.AccentBrush : ThemeEngine.SurfaceBrush;
         }
 
-        private void BtnCapHighlight_Click(object sender, RoutedEventArgs e)
-        {
-            _annotTool = _annotTool == AnnotTool.Highlight ? AnnotTool.None : AnnotTool.Highlight;
-            BtnCapHighlight.Background = _annotTool == AnnotTool.Highlight ? ThemeEngine.AccentBrush : System.Windows.Media.Brushes.Transparent;
-            BtnCapPen.Background = System.Windows.Media.Brushes.Transparent;
-        }
+        private void BtnCapPen_Click(object sender, RoutedEventArgs e) => SelectTool(AnnotTool.Pen);
+        private void BtnCapHighlight_Click(object sender, RoutedEventArgs e) => SelectTool(AnnotTool.Highlight);
 
         private void BtnCapUndo_Click(object sender, RoutedEventArgs e)
         {
             if (_strokes.Count == 0) return;
             var last = _strokes[^1];
+            if (ReferenceEquals(last.Line, _activeStroke)) EndDrag();
             OverlayCanvas.Children.Remove(last.Line);
             _strokes.RemoveAt(_strokes.Count - 1);
+        }
+
+        private Rect SelectionDip => new(Canvas.GetLeft(SelectionRect), Canvas.GetTop(SelectionRect), SelectionRect.Width, SelectionRect.Height);
+
+        private Point ClampToSelection(Point p)
+        {
+            var r = SelectionDip;
+            return new Point(Math.Clamp(p.X, r.Left, r.Right), Math.Clamp(p.Y, r.Top, r.Bottom));
         }
 
         private void Canvas_MouseDown(object sender, MouseButtonEventArgs e)
@@ -265,8 +255,9 @@ namespace GrouvyaDesktop.Views
             if (ModePickerCard.Visibility == Visibility.Visible) return;
             if (ActionBar.Visibility == Visibility.Visible)
             {
-                if (_annotTool == AnnotTool.None) return;
+                if (_annotTool == AnnotTool.None || ActionBar.IsMouseOver) return;
                 var pt = e.GetPosition(OverlayCanvas);
+                if (!SelectionDip.Contains(pt)) return;
                 bool isHi = _annotTool == AnnotTool.Highlight;
                 _activeStroke = new System.Windows.Shapes.Polyline
                 {
@@ -275,11 +266,13 @@ namespace GrouvyaDesktop.Views
                     StrokeLineJoin = System.Windows.Media.PenLineJoin.Round,
                     StrokeStartLineCap = System.Windows.Media.PenLineCap.Round,
                     StrokeEndLineCap = System.Windows.Media.PenLineCap.Round,
-                    IsHitTestVisible = false
+                    IsHitTestVisible = false,
+                    Clip = new System.Windows.Media.RectangleGeometry(SelectionDip)
                 };
                 _activeStroke.Points.Add(pt);
                 _strokes.Add((_activeStroke, isHi));
                 OverlayCanvas.Children.Add(_activeStroke);
+                CaptureMouse();
                 return;
             }
             _start = e.GetPosition(OverlayCanvas);
@@ -289,66 +282,63 @@ namespace GrouvyaDesktop.Views
             SelectionRect.Width = 0;
             SelectionRect.Height = 0;
             SelectionRect.Visibility = Visibility.Visible;
+            CaptureMouse();
+        }
+
+        private void UpdateSelection(Point cur)
+        {
+            cur = new Point(Math.Clamp(cur.X, 0, Math.Max(0, ActualWidth)), Math.Clamp(cur.Y, 0, Math.Max(0, ActualHeight)));
+            Canvas.SetLeft(SelectionRect, Math.Min(_start.X, cur.X));
+            Canvas.SetTop(SelectionRect, Math.Min(_start.Y, cur.Y));
+            SelectionRect.Width = Math.Abs(cur.X - _start.X);
+            SelectionRect.Height = Math.Abs(cur.Y - _start.Y);
         }
 
         private void Canvas_MouseMove(object sender, MouseEventArgs e)
         {
             if (_activeStroke != null)
             {
-                _activeStroke.Points.Add(e.GetPosition(OverlayCanvas));
+                _activeStroke.Points.Add(ClampToSelection(e.GetPosition(OverlayCanvas)));
                 return;
             }
-            if (!_dragging) return;
-            var cur = e.GetPosition(OverlayCanvas);
-            double x = Math.Min(_start.X, cur.X);
-            double y = Math.Min(_start.Y, cur.Y);
-            double w = Math.Abs(cur.X - _start.X);
-            double h = Math.Abs(cur.Y - _start.Y);
-            Canvas.SetLeft(SelectionRect, x);
-            Canvas.SetTop(SelectionRect, y);
-            SelectionRect.Width = w;
-            SelectionRect.Height = h;
+            if (_dragging) UpdateSelection(e.GetPosition(OverlayCanvas));
         }
 
-        private void Canvas_MouseUp(object sender, MouseButtonEventArgs e)
+        private async void Canvas_MouseUp(object sender, MouseButtonEventArgs e)
         {
             if (_activeStroke != null)
             {
-                _activeStroke = null;
+                if (_activeStroke.Points.Count < 2) BtnCapUndo_Click(this, e);
+                EndDrag();
                 return;
             }
             if (!_dragging) return;
-            _dragging = false;
+            UpdateSelection(e.GetPosition(OverlayCanvas));
+            EndDrag();
 
-            double x = Canvas.GetLeft(SelectionRect);
-            double y = Canvas.GetTop(SelectionRect);
-            double w = SelectionRect.Width;
-            double h = SelectionRect.Height;
-
-            var src = PresentationSource.FromVisual(this);
-            double sx = src?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
-            double sy = src?.CompositionTarget?.TransformToDevice.M22 ?? 1.0;
-
+            var sel = SelectionDip;
+            double x = sel.X, y = sel.Y, w = sel.Width, h = sel.Height;
             if (w < 8 || h < 8)
             {
-                Hide();
+                // A stray click keeps the overlay open so the user can drag again.
+                SelectionRect.Visibility = Visibility.Collapsed;
                 return;
             }
 
-            _pendingRegion = (
-                _screenBounds.Left + (int)(x * sx),
-                _screenBounds.Top + (int)(y * sy),
-                (int)(w * sx),
-                (int)(h * sy));
+            var (sx, sy) = ScreenCaptureHelper.Scale(this);
+            _pendingRegion = ScreenCaptureHelper.ToPixels(sel, _screenBounds, sx, sy);
+            if (_pendingRegion.Width <= 0 || _pendingRegion.Height <= 0)
+            {
+                Dismiss();
+                return;
+            }
 
             if (_recordMode)
             {
-                ActionBar.Visibility = Visibility.Collapsed;
-                HintPill.Visibility = Visibility.Collapsed;
-                SelectionRect.Visibility = Visibility.Collapsed;
-                RegionSizePill.Visibility = Visibility.Collapsed;
-                Hide();
-                StartRecordingRegion(_pendingRegion.Px, _pendingRegion.Py, _pendingRegion.Pw, _pendingRegion.Ph);
+                var region = _pendingRegion;
+                Dismiss();
+                await ScreenCaptureHelper.WaitForOverlayHiddenAsync();
+                StartRecordingRegion(region);
                 return;
             }
 
@@ -377,19 +367,27 @@ namespace GrouvyaDesktop.Views
                 }
             }
 
+            var area = MonitorArea(new System.Drawing.Point(_pendingRegion.Left + _pendingRegion.Width / 2, _pendingRegion.Top + _pendingRegion.Height / 2));
             ActionBar.Visibility = Visibility.Visible;
-            TxtRegionSize.Text = $"{_pendingRegion.Pw} × {_pendingRegion.Ph} px";
+            TxtRegionSize.Text = $"{_pendingRegion.Width} × {_pendingRegion.Height} px";
             RegionSizePill.Visibility = Visibility.Visible;
             RegionSizePill.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            Canvas.SetLeft(RegionSizePill, Math.Clamp(x, 12, Math.Max(12, ActualWidth - RegionSizePill.DesiredSize.Width - 12)));
-            Canvas.SetTop(RegionSizePill, Math.Max(12, y - RegionSizePill.DesiredSize.Height - 8));
+            var pill = RegionSizePill.DesiredSize;
             ActionBar.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            double barW = Math.Max(ActionBar.ActualWidth, ActionBar.DesiredSize.Width);
-            if (barW < 100) barW = 460;
-            double barH = Math.Max(ActionBar.ActualHeight, ActionBar.DesiredSize.Height);
-            if (barH < 24) barH = 44;
-            Canvas.SetLeft(ActionBar, Math.Clamp(x, 12, Math.Max(12, ActualWidth - barW - 12)));
-            Canvas.SetTop(ActionBar, y + h + 8 < ActualHeight - barH - 8 ? y + h + 8 : Math.Max(12, y - barH - 6));
+            var bar = ActionBar.DesiredSize;
+            if (bar.Width < 100) bar = new Size(Math.Max(ActionBar.ActualWidth, 460), Math.Max(ActionBar.ActualHeight, 44));
+
+            double pillX = Math.Clamp(x, area.Left + 12, Math.Max(area.Left + 12, area.Right - pill.Width - 12));
+            double pillY = y - pill.Height - 8;
+            if (pillY < area.Top + 8) pillY = Math.Max(y, area.Top) + 10;
+            var barPos = ScreenCaptureHelper.PlaceToolbar(sel, bar, area);
+            // When the toolbar has to go above the selection, move the size label inside it.
+            if (new Rect(barPos, bar).IntersectsWith(new Rect(pillX, pillY, pill.Width, pill.Height)))
+                pillY = Math.Max(y, area.Top) + 10;
+            Canvas.SetLeft(RegionSizePill, pillX);
+            Canvas.SetTop(RegionSizePill, pillY);
+            Canvas.SetLeft(ActionBar, barPos.X);
+            Canvas.SetTop(ActionBar, barPos.Y);
         }
 
         private void ApplyTheme()
@@ -419,84 +417,65 @@ namespace GrouvyaDesktop.Views
                 hintText.Foreground = ThemeEngine.TextBrush;
         }
 
-        private void BtnCapCancel_Click(object sender, RoutedEventArgs e)
+        private void BtnCapCancel_Click(object sender, RoutedEventArgs e) => Dismiss();
+
+        private async Task<(Rectangle Region, List<Stroke> Strokes)> TakeSelectionAsync()
         {
-            ActionBar.Visibility = Visibility.Collapsed;
-            Hide();
+            // Snapshot now, because a new capture may start before this one finishes.
+            var taken = (_pendingRegion, SnapshotStrokes());
+            Dismiss();
+            await ScreenCaptureHelper.WaitForOverlayHiddenAsync();
+            return taken;
+        }
+
+        private void ReportFailure() =>
+            NotificationService.AddToast("Screenshot", "Capture Failed", _lastCaptureError ?? "Could not capture the screen.");
+
+        private static void CopyWithReport(BitmapSource bmp, string detail)
+        {
+            if (ClipboardService.CopyImageToClipboard(bmp)) NotificationService.AddToast("Screenshot", "Copied to Clipboard", detail);
+            else NotificationService.AddToast("Screenshot", "Copy Failed", "Another app is using the clipboard. Try again.");
         }
 
         private async void BtnCapCopy_Click(object sender, RoutedEventArgs e)
         {
-            try
-            {
-                ActionBar.Visibility = Visibility.Collapsed;
-                Hide();
-                await System.Threading.Tasks.Task.Delay(100);
-                var bmpSrc = CaptureRegion(_pendingRegion.Px, _pendingRegion.Py, _pendingRegion.Pw, _pendingRegion.Ph);
-                if (bmpSrc != null)
-                {
-                    ClipboardService.CopyImageToClipboard(bmpSrc);
-                    NotificationService.AddToast("Screenshot", "Copied to Clipboard", $"{_pendingRegion.Pw} × {_pendingRegion.Ph} px");
-                }
-            }
-            catch { }
+            var (r, strokes) = await TakeSelectionAsync();
+            var bmp = CaptureRegion(r, strokes);
+            if (bmp != null) CopyWithReport(bmp, $"{r.Width} × {r.Height} px");
+            else ReportFailure();
         }
 
         private async void BtnCapSave_Click(object sender, RoutedEventArgs e)
         {
-            try
-            {
-                ActionBar.Visibility = Visibility.Collapsed;
-                Hide();
-                await System.Threading.Tasks.Task.Delay(100);
-                if (CaptureAndSave(_pendingRegion.Px, _pendingRegion.Py, _pendingRegion.Pw, _pendingRegion.Ph))
-                    NotificationService.AddToast("Screenshot", "Saved & Copied", $"{_pendingRegion.Pw} × {_pendingRegion.Ph} px saved to Pictures\\Screenshots.");
-                else
-                    NotificationService.AddToast("Screenshot", "Save Failed", "Could not save screenshot file.");
-            }
-            catch { }
+            var (r, strokes) = await TakeSelectionAsync();
+            SaveAndReport(r, strokes, "Screenshot Saved");
         }
 
         private async void BtnCapDelay_Click(object sender, RoutedEventArgs e)
         {
-            try
-            {
-                ActionBar.Visibility = Visibility.Collapsed;
-                Hide();
-                NotificationService.AddToast("Screenshot", "Delayed Capture", "Capturing region in 3 seconds...");
-                await System.Threading.Tasks.Task.Delay(3000);
-                if (CaptureAndSave(_pendingRegion.Px, _pendingRegion.Py, _pendingRegion.Pw, _pendingRegion.Ph))
-                    NotificationService.AddToast("Screenshot", "Captured!", $"{_pendingRegion.Pw} × {_pendingRegion.Ph} px saved & copied.");
-                else
-                    NotificationService.AddToast("Screenshot", "Capture Failed", "Could not save delayed screenshot.");
-            }
-            catch (Exception ex)
-            {
-                NotificationService.AddToast("Screenshot", "Capture Failed", ex.Message);
-            }
+            var r = _pendingRegion;
+            var strokes = SnapshotStrokes();
+            Dismiss();
+            NotificationService.AddToast("Screenshot", "Delayed Capture", "Capturing region in 3 seconds...");
+            await Task.Delay(3000);
+            if (App.IsShuttingDown) return;
+            SaveAndReport(r, strokes, "Captured!");
         }
 
         private async void BtnCapOcr_Click(object sender, RoutedEventArgs e)
         {
             try
             {
-                ActionBar.Visibility = Visibility.Collapsed;
-                Hide();
-                await System.Threading.Tasks.Task.Delay(100);
-                var bmpSrc = CaptureRegion(_pendingRegion.Px, _pendingRegion.Py, _pendingRegion.Pw, _pendingRegion.Ph);
-                if (bmpSrc != null)
-                {
-                    string text = await OcrService.ExtractTextFromImageAsync(bmpSrc);
-                    if (!string.IsNullOrWhiteSpace(text))
-                    {
-                        ClipboardService.CopyToClipboard(text);
-                        NotificationService.AddToast("Screenshot OCR", "Text extracted and copied", text.Length > 80 ? text[..80] + "…" : text);
-                    }
-                    else
-                    {
-                        NotificationService.AddToast("Screenshot OCR", "No text found", "Try capturing a clearer text region.");
-                    }
-                }
+                var (r, _) = await TakeSelectionAsync();
+                var bmpSrc = CaptureRegion(r, new List<Stroke>());
+                if (bmpSrc == null) { ReportFailure(); return; }
+                string text = await OcrService.ExtractTextFromImageAsync(bmpSrc);
+                if (string.IsNullOrWhiteSpace(text))
+                    NotificationService.AddToast("Screenshot OCR", "No text found", "Try capturing a clearer text region.");
+                else if (ClipboardService.CopyToClipboard(text))
+                    NotificationService.AddToast("Screenshot OCR", "Text extracted and copied", ClipboardService.Preview(text, 80));
+                else
+                    NotificationService.AddToast("Screenshot OCR", "Copy failed", "Another app is using the clipboard. Try again.");
             }
             catch (Exception ex)
             {
@@ -506,16 +485,11 @@ namespace GrouvyaDesktop.Views
 
         private async void BtnCapPin_Click(object sender, RoutedEventArgs e)
         {
-            try
-            {
-                ActionBar.Visibility = Visibility.Collapsed;
-                Hide();
-                await System.Threading.Tasks.Task.Delay(100);
-                var bmpSrc = CaptureRegion(_pendingRegion.Px, _pendingRegion.Py, _pendingRegion.Pw, _pendingRegion.Ph);
-                if (bmpSrc != null)
-                    ShowPinnedCapture(bmpSrc);
-            }
-            catch { }
+            var (r, strokes) = await TakeSelectionAsync();
+            var bmpSrc = CaptureRegion(r, strokes);
+            if (bmpSrc == null) { ReportFailure(); return; }
+            try { ShowPinnedCapture(bmpSrc); }
+            catch (Exception ex) { NotificationService.AddToast("Screenshot", "Pin Failed", ex.Message); }
         }
 
         private static string? ResolveFfmpegPath()
@@ -532,7 +506,7 @@ namespace GrouvyaDesktop.Views
                 string wingetPkgs = Path.Combine(localAppData, "Microsoft", "WinGet", "Packages");
                 if (Directory.Exists(wingetPkgs))
                 {
-                    foreach (var pkgDir in Directory.EnumerateDirectories(wingetPkgs, "Gyan.FFmpeg*"))
+                    foreach (var pkgDir in Directory.EnumerateDirectories(wingetPkgs, "*FFmpeg*"))
                     {
                         var opts = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint };
                         foreach (var hit in Directory.EnumerateFiles(pkgDir, "ffmpeg.exe", opts))
@@ -544,36 +518,137 @@ namespace GrouvyaDesktop.Views
                 {
                     if (File.Exists(fixedPath)) return fixedPath;
                 }
-
-                string pathEnv = Environment.GetEnvironmentVariable("PATH") ?? "";
-                foreach (var dir in pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
-                {
-                    try
-                    {
-                        string candidate = Path.Combine(dir.Trim(), "ffmpeg.exe");
-                        if (File.Exists(candidate)) return candidate;
-                    }
-                    catch { }
-                }
             }
             catch { }
+
+            // Read the saved PATH too, so an FFmpeg installed after Smart DE started is found.
+            string pathEnv = string.Join(Path.PathSeparator,
+                Environment.GetEnvironmentVariable("PATH") ?? "",
+                Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.User) ?? "",
+                Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.Machine) ?? "");
+            foreach (var dir in pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+            {
+                try
+                {
+                    string clean = Environment.ExpandEnvironmentVariables(dir.Trim().Trim('"'));
+                    if (!Path.IsPathFullyQualified(clean)) continue;
+                    string candidate = Path.Combine(clean, "ffmpeg.exe");
+                    if (File.Exists(candidate)) return candidate;
+                }
+                catch { }
+            }
             return null;
         }
 
-        private void BtnCapRecord_Click(object sender, RoutedEventArgs e)
+        private async void BtnCapRecord_Click(object sender, RoutedEventArgs e)
         {
-            ActionBar.Visibility = Visibility.Collapsed;
-            Hide();
-            StartRecordingRegion(_pendingRegion.Px, _pendingRegion.Py, _pendingRegion.Pw, _pendingRegion.Ph);
+            var (r, _) = await TakeSelectionAsync();
+            StartRecordingRegion(r);
         }
 
-        private void StartRecordingRegion(int rx, int ry, int rw, int rh)
+        private bool RejectSecondRecording()
         {
+            if (_recorder == null) return false;
+            Dismiss();
+            NotificationService.AddToast("Screen Recorder", "Already recording", "Stop the current recording before starting another.");
+            return true;
+        }
+
+        internal static List<string> BuildFfmpegArgs(Rectangle r, string outFile)
+        {
+            static string N(int v) => v.ToString(CultureInfo.InvariantCulture);
+            return new List<string>
+            {
+                "-y", "-hide_banner", "-loglevel", "error", "-nostats",
+                "-f", "gdigrab", "-framerate", "30",
+                "-offset_x", N(r.Left), "-offset_y", N(r.Top),
+                "-video_size", $"{N(r.Width / 2 * 2)}x{N(r.Height / 2 * 2)}",
+                "-i", "desktop",
+                "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+                // Fragmented MP4 stays playable even if recording is cut off abruptly.
+                "-g", "60", "-movflags", "+frag_keyframe+empty_moov+default_base_moof",
+                outFile
+            };
+        }
+
+        private sealed class Recorder
+        {
+            public required System.Diagnostics.Process Process;
+            public required string File;
+            public required Window StopWindow;
+            public string LastError = "";
+            public Task? Stopping;
+        }
+
+        /// <summary>Finishes an active recording so the file is complete before Smart DE exits.</summary>
+        public static void StopActiveRecording()
+        {
+            if (_recorder is { } rec) StopRecorder(rec, notify: false).Wait(TimeSpan.FromSeconds(6));
+        }
+
+        private static Task StopRecorder(Recorder rec, bool notify)
+        {
+            if (rec.Stopping != null) return rec.Stopping;
+            if (ReferenceEquals(_recorder, rec)) _recorder = null;
+            bool diedEarly = false;
+            try { diedEarly = rec.Process.HasExited; } catch { }
+            var dispatcher = rec.StopWindow.Dispatcher;
+            rec.Stopping = Task.Run(() =>
+            {
+                bool clean = false;
+                try
+                {
+                    if (!rec.Process.HasExited)
+                    {
+                        try { rec.Process.StandardInput.WriteLine("q"); rec.Process.StandardInput.Flush(); } catch { }
+                        if (!rec.Process.WaitForExit(5000))
+                        {
+                            try { rec.Process.Kill(entireProcessTree: true); } catch { }
+                            rec.Process.WaitForExit(1000);
+                        }
+                    }
+                    rec.Process.WaitForExit();
+                    clean = rec.Process.ExitCode == 0;
+                }
+                catch
+                {
+                    try { rec.Process.Kill(entireProcessTree: true); } catch { }
+                }
+                finally
+                {
+                    try { rec.Process.Dispose(); } catch { }
+                }
+
+                long size = 0;
+                try { if (File.Exists(rec.File)) size = new FileInfo(rec.File).Length; } catch { }
+                if (size == 0) try { File.Delete(rec.File); } catch { }
+                if (!clean) AppLog.Write($"Screen recorder ended abnormally: {rec.LastError}");
+                if (!notify) return;
+
+                string name = Path.GetFileName(rec.File);
+                string why = string.IsNullOrWhiteSpace(rec.LastError) ? "FFmpeg stopped unexpectedly." : rec.LastError;
+                dispatcher.BeginInvoke(() =>
+                {
+                    if (size == 0) NotificationService.AddToast("Screen Recorder", "Recording failed", why);
+                    else if (diedEarly || !clean) NotificationService.AddToast("Screen Recorder", "Recording stopped early", $"{why} Partial file: {name}");
+                    else NotificationService.AddToast("Screen Recorder", "Recording saved", $"Videos\\Captures\\{name}");
+                });
+            });
+            try { rec.StopWindow.Close(); } catch { }
+            return rec.Stopping;
+        }
+
+        private void StartRecordingRegion(Rectangle region)
+        {
+            System.Diagnostics.Process? proc = null;
             try
             {
-                int w = (rw / 2) * 2;
-                int h = (rh / 2) * 2;
-                if (w < 16 || h < 16) return;
+                if (RejectSecondRecording()) return;
+                if (region.Width < 16 || region.Height < 16)
+                {
+                    NotificationService.AddToast("Screen Recorder", "Region too small", "Select an area of at least 16 × 16 px.");
+                    return;
+                }
 
                 string? ffmpegExe = ResolveFfmpegPath();
                 if (string.IsNullOrEmpty(ffmpegExe))
@@ -590,66 +665,16 @@ namespace GrouvyaDesktop.Views
                 {
                     FileName = ffmpegExe,
                     RedirectStandardInput = true,
+                    RedirectStandardError = true,
                     UseShellExecute = false,
                     CreateNoWindow = true
                 };
-                psi.ArgumentList.Add("-y");
-                psi.ArgumentList.Add("-f");
-                psi.ArgumentList.Add("gdigrab");
-                psi.ArgumentList.Add("-framerate");
-                psi.ArgumentList.Add("30");
-                psi.ArgumentList.Add("-offset_x");
-                psi.ArgumentList.Add(rx.ToString());
-                psi.ArgumentList.Add("-offset_y");
-                psi.ArgumentList.Add(ry.ToString());
-                psi.ArgumentList.Add("-video_size");
-                psi.ArgumentList.Add($"{w}x{h}");
-                psi.ArgumentList.Add("-i");
-                psi.ArgumentList.Add("desktop");
-                psi.ArgumentList.Add("-c:v");
-                psi.ArgumentList.Add("libx264");
-                psi.ArgumentList.Add("-preset");
-                psi.ArgumentList.Add("ultrafast");
-                psi.ArgumentList.Add("-pix_fmt");
-                psi.ArgumentList.Add("yuv420p");
-                psi.ArgumentList.Add(outFile);
-                var proc = System.Diagnostics.Process.Start(psi);
+                foreach (var arg in BuildFfmpegArgs(region, outFile)) psi.ArgumentList.Add(arg);
+                proc = System.Diagnostics.Process.Start(psi);
                 if (proc == null)
                 {
                     NotificationService.AddToast("Screen Recorder", "FFmpeg not found", "Install FFmpeg and add it to PATH to record a region.");
                     return;
-                }
-                int stopGuard = 0;
-                void StopRecorder(bool notify)
-                {
-                    if (System.Threading.Interlocked.Exchange(ref stopGuard, 1) != 0) return;
-                    _ = System.Threading.Tasks.Task.Run(() =>
-                    {
-                        try
-                        {
-                            if (!proc.HasExited)
-                            {
-                                try { proc.StandardInput.WriteLine("q"); proc.StandardInput.Flush(); } catch { }
-                                if (!proc.WaitForExit(3000))
-                                {
-                                    try { proc.Kill(entireProcessTree: true); } catch { }
-                                }
-                            }
-                        }
-                        catch
-                        {
-                            try { proc.Kill(entireProcessTree: true); } catch { }
-                        }
-                        finally
-                        {
-                            try { proc.Dispose(); } catch { }
-                        }
-                        if (notify)
-                        {
-                            Application.Current?.Dispatcher?.BeginInvoke(() =>
-                                NotificationService.AddToast("Screen Recorder", "Recording saved", Path.GetFileName(outFile)));
-                        }
-                    });
                 }
 
                 var stopWin = new Window
@@ -657,13 +682,19 @@ namespace GrouvyaDesktop.Views
                     Width = 170,
                     Height = 42,
                     WindowStyle = WindowStyle.None,
+                    ResizeMode = ResizeMode.NoResize,
                     AllowsTransparency = true,
                     Background = System.Windows.Media.Brushes.Transparent,
                     Topmost = true,
                     ShowInTaskbar = false,
+                    ShowActivated = false,
                     Left = 18,
-                    Top = 90
+                    Top = Math.Max(90, Win32ShellService.EffectiveTopBarHeightDip + 12)
                 };
+                var rec = new Recorder { Process = proc, File = outFile, StopWindow = stopWin };
+                proc.ErrorDataReceived += (_, ev) => { if (!string.IsNullOrWhiteSpace(ev.Data)) rec.LastError = ev.Data.Trim(); };
+                proc.BeginErrorReadLine();
+
                 var stopRow = new StackPanel
                 {
                     Orientation = Orientation.Horizontal,
@@ -694,18 +725,24 @@ namespace GrouvyaDesktop.Views
                     Cursor = Cursors.Hand,
                     Child = stopRow
                 };
-                stopPill.MouseLeftButtonUp += (_, _) =>
-                {
-                    StopRecorder(notify: true);
-                    stopWin.Close();
-                };
-                stopWin.Closed += (_, _) => StopRecorder(notify: false);
+                stopPill.MouseLeftButtonUp += (_, _) => _ = StopRecorder(rec, notify: true);
+                stopWin.Closed += (_, _) => _ = StopRecorder(rec, notify: !App.IsShuttingDown);
                 stopWin.Content = stopPill;
+                ScreenCaptureHelper.ExcludeFromCapture(stopWin);
+                _recorder = rec;
                 stopWin.Show();
+
+                _ = proc.WaitForExitAsync().ContinueWith(_ => stopWin.Dispatcher.BeginInvoke(() =>
+                {
+                    if (rec.Stopping == null) _ = StopRecorder(rec, notify: true);
+                }), TaskScheduler.Default);
             }
-            catch
+            catch (Exception ex)
             {
-                NotificationService.AddToast("Screen Recorder", "FFmpeg not found", "Install FFmpeg and add it to PATH to record a region.");
+                if (_recorder != null && ReferenceEquals(_recorder.Process, proc)) _ = StopRecorder(_recorder, notify: false);
+                else if (proc != null) { try { proc.Kill(true); proc.Dispose(); } catch { } }
+                AppLog.Write($"Screen recorder could not start: {ex}");
+                NotificationService.AddToast("Screen Recorder", "Record Failed", ex.Message);
             }
         }
 
@@ -714,6 +751,7 @@ namespace GrouvyaDesktop.Views
             var win = new Window
             {
                 WindowStyle = WindowStyle.None,
+                ResizeMode = ResizeMode.NoResize,
                 AllowsTransparency = true,
                 Background = System.Windows.Media.Brushes.Transparent,
                 Topmost = true,
@@ -721,31 +759,48 @@ namespace GrouvyaDesktop.Views
                 SizeToContent = SizeToContent.WidthAndHeight,
                 WindowStartupLocation = WindowStartupLocation.CenterScreen
             };
-            var hdr = new Grid { Margin = new Thickness(6, 4, 6, 4) };
-            var pinHdrRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var hdr = new DockPanel { Margin = new Thickness(6, 4, 6, 4), LastChildFill = true };
+            var pinHdrRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 14, 0) };
             var pinIcon = EmptyStateCard.MakeIcon("fm-pin.png", 12);
             pinIcon.Margin = new Thickness(0, 0, 5, 0);
             pinHdrRow.Children.Add(pinIcon);
             pinHdrRow.Children.Add(new TextBlock { Text = "Pinned screenshot", FontSize = 14.375, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextSecondaryBrush, VerticalAlignment = VerticalAlignment.Center });
-            hdr.Children.Add(pinHdrRow);
             var hdrActions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-            var copyGlyph = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center, Cursor = Cursors.Hand };
+            var copyGlyph = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center, Cursor = Cursors.Hand, Background = System.Windows.Media.Brushes.Transparent };
             var copyImg = EmptyStateCard.MakeIcon("fm-copy.png", 11);
             copyImg.Margin = new Thickness(0, 0, 4, 0);
             copyGlyph.Children.Add(copyImg);
             copyGlyph.Children.Add(new TextBlock { Text = "Copy", FontSize = 13.75, Foreground = ThemeEngine.AccentBrush, VerticalAlignment = VerticalAlignment.Center });
-            copyGlyph.MouseLeftButtonUp += (_, _) => ClipboardService.CopyImageToClipboard(bmp);
-            var closeGlyph = EmptyStateCard.MakeIcon("fm-close.png", 11);
-            closeGlyph.VerticalAlignment = VerticalAlignment.Center;
-            closeGlyph.Cursor = Cursors.Hand;
-            closeGlyph.ToolTip = "Close";
-            closeGlyph.MouseLeftButtonUp += (_, _) => win.Close();
+            void Copy() => CopyWithReport(bmp, $"{bmp.PixelWidth} × {bmp.PixelHeight} px");
+            // Dragging the window would swallow the click, so these handle the press themselves.
+            copyGlyph.MouseLeftButtonDown += (_, ev) => ev.Handled = true;
+            copyGlyph.MouseLeftButtonUp += (_, ev) => { ev.Handled = true; Copy(); };
+            var closeGlyph = new Border
+            {
+                Background = System.Windows.Media.Brushes.Transparent,
+                Padding = new Thickness(4),
+                VerticalAlignment = VerticalAlignment.Center,
+                Cursor = Cursors.Hand,
+                ToolTip = "Close",
+                Child = EmptyStateCard.MakeIcon("fm-close.png", 11)
+            };
+            closeGlyph.MouseLeftButtonDown += (_, ev) => ev.Handled = true;
+            closeGlyph.MouseLeftButtonUp += (_, ev) => { ev.Handled = true; win.Close(); };
             hdrActions.Children.Add(copyGlyph);
             hdrActions.Children.Add(closeGlyph);
+            DockPanel.SetDock(hdrActions, Dock.Right);
             hdr.Children.Add(hdrActions);
+            hdr.Children.Add(pinHdrRow);
             var pinStack = new StackPanel();
             pinStack.Children.Add(hdr);
-            pinStack.Children.Add(new System.Windows.Controls.Image { Source = bmp, MaxWidth = 720, MaxHeight = 520, Stretch = System.Windows.Media.Stretch.Uniform });
+            var (sx, sy) = ScreenCaptureHelper.Scale(win);
+            pinStack.Children.Add(new System.Windows.Controls.Image
+            {
+                Source = bmp,
+                MaxWidth = Math.Min(720, bmp.PixelWidth / sx),
+                MaxHeight = Math.Min(520, bmp.PixelHeight / sy),
+                Stretch = System.Windows.Media.Stretch.Uniform
+            });
             var border = new Border
             {
                 CornerRadius = new CornerRadius(ThemeEngine.IsClassicRetroMode ? 0 : 12),
@@ -757,7 +812,7 @@ namespace GrouvyaDesktop.Views
             };
             var menu = new ContextMenu();
             var miCopy = new MenuItem { Header = "Copy Image" };
-            miCopy.Click += (_, _) => ClipboardService.CopyImageToClipboard(bmp);
+            miCopy.Click += (_, _) => Copy();
             var miClose = new MenuItem { Header = "Close Pin" };
             miClose.Click += (_, _) => win.Close();
             menu.Items.Add(miCopy);
@@ -765,96 +820,105 @@ namespace GrouvyaDesktop.Views
             border.ContextMenu = menu;
             win.Content = border;
             win.MouseLeftButtonDown += (_, ev) => { if (ev.ButtonState == MouseButtonState.Pressed) try { win.DragMove(); } catch { } };
-            win.MouseRightButtonUp += (_, _) => menu.IsOpen = true;
-            win.KeyDown += (_, ev) => { if (ev.Key == Key.Escape) win.Close(); };
+            win.KeyDown += (_, ev) =>
+            {
+                if (ev.Key == Key.Escape) win.Close();
+                else if (ev.Key == Key.C && Keyboard.Modifiers == ModifierKeys.Control) Copy();
+            };
             win.Show();
         }
 
-        private void DrawAnnotations(System.Drawing.Graphics g, int px, int py)
+        private List<Stroke> SnapshotStrokes()
         {
-            if (_strokes.Count == 0) return;
-            var src = PresentationSource.FromVisual(this);
-            double sx = src?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
-            double sy = src?.CompositionTarget?.TransformToDevice.M22 ?? 1.0;
+            var (sx, sy) = ScreenCaptureHelper.Scale(this);
+            return _strokes.Where(s => s.Line.Points.Count >= 2).Select(s => new Stroke(
+                s.Line.Points.Select(p => new System.Drawing.PointF(
+                    (float)(_screenBounds.Left + p.X * sx), (float)(_screenBounds.Top + p.Y * sy))).ToArray(),
+                s.IsHighlight, (float)((s.IsHighlight ? 16 : 3) * sx))).ToList();
+        }
+
+        private static void DrawAnnotations(System.Drawing.Graphics g, Rectangle r, List<Stroke> strokes)
+        {
+            if (strokes.Count == 0) return;
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            foreach (var (line, isHi) in _strokes)
+            g.TranslateTransform(-r.Left, -r.Top);
+            foreach (var s in strokes)
             {
-                if (line.Points.Count < 2) continue;
-                var pts = new System.Drawing.PointF[line.Points.Count];
-                for (int i = 0; i < line.Points.Count; i++)
-                    pts[i] = new System.Drawing.PointF(
-                        (float)(_screenBounds.Left + line.Points[i].X * sx - px),
-                        (float)(_screenBounds.Top + line.Points[i].Y * sy - py));
                 using var pen = new System.Drawing.Pen(
-                    isHi ? System.Drawing.Color.FromArgb(140, 255, 230, 0) : System.Drawing.Color.Red,
-                    isHi ? (float)(16 * sx) : (float)(3 * sx))
+                    s.IsHighlight ? System.Drawing.Color.FromArgb(140, 255, 230, 0) : System.Drawing.Color.Red, s.Width)
                 {
                     StartCap = System.Drawing.Drawing2D.LineCap.Round,
                     EndCap = System.Drawing.Drawing2D.LineCap.Round,
                     LineJoin = System.Drawing.Drawing2D.LineJoin.Round
                 };
-                g.DrawLines(pen, pts);
+                g.DrawLines(pen, s.Points);
             }
         }
 
-        private BitmapSource? CaptureRegion(int px, int py, int pw, int ph)
+        private static System.Drawing.Bitmap Grab(Rectangle r, List<Stroke> strokes)
         {
+            if (r.Width <= 0 || r.Height <= 0) throw new InvalidOperationException("The selected area is empty.");
+            var bmp = new System.Drawing.Bitmap(r.Width, r.Height, System.Drawing.Imaging.PixelFormat.Format32bppRgb);
             try
             {
-                if (pw <= 0 || ph <= 0) return null;
-                using var bmp = new System.Drawing.Bitmap(pw, ph);
-                using (var g = System.Drawing.Graphics.FromImage(bmp))
-                {
-                    g.CopyFromScreen(px, py, 0, 0, new System.Drawing.Size(pw, ph));
-                    DrawAnnotations(g, px, py);
-                }
-                IntPtr hBmp = bmp.GetHbitmap();
-                try
-                {
-                    var bmpSrc = Imaging.CreateBitmapSourceFromHBitmap(hBmp, IntPtr.Zero, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
-                    bmpSrc.Freeze();
-                    return bmpSrc;
-                }
-                finally { DeleteObject(hBmp); }
+                using var g = System.Drawing.Graphics.FromImage(bmp);
+                ToastBannerWindow.HideFromCapture();
+                g.CopyFromScreen(r.Left, r.Top, 0, 0, r.Size);
+                DrawAnnotations(g, r, strokes);
+                return bmp;
             }
-            catch { return null; }
+            catch { bmp.Dispose(); throw; }
         }
 
-        private bool CaptureAndSave(int px, int py, int pw, int ph)
+        private static BitmapSource ToBitmapSource(System.Drawing.Bitmap bmp)
+        {
+            IntPtr hBmp = bmp.GetHbitmap();
+            try
+            {
+                var bmpSrc = Imaging.CreateBitmapSourceFromHBitmap(hBmp, IntPtr.Zero, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+                bmpSrc.Freeze();
+                return bmpSrc;
+            }
+            finally { DeleteObject(hBmp); }
+        }
+
+        private void NoteFailure(Exception ex)
+        {
+            _lastCaptureError = ex.Message;
+            AppLog.Write($"Screenshot failed: {ex.GetType().Name}: {ex.Message}");
+        }
+
+        private BitmapSource? CaptureRegion(Rectangle r, List<Stroke> strokes)
         {
             try
             {
-                if (pw <= 0 || ph <= 0) return false;
-                using var bmp = new System.Drawing.Bitmap(pw, ph);
-                using (var g = System.Drawing.Graphics.FromImage(bmp))
-                {
-                    g.CopyFromScreen(px, py, 0, 0, new System.Drawing.Size(pw, ph));
-                    DrawAnnotations(g, px, py);
-                }
+                using var bmp = Grab(r, strokes);
+                return ToBitmapSource(bmp);
+            }
+            catch (Exception ex) { NoteFailure(ex); return null; }
+        }
 
+        private void SaveAndReport(Rectangle r, List<Stroke> strokes, string title)
+        {
+            string file;
+            BitmapSource src;
+            try
+            {
+                using var bmp = Grab(r, strokes);
                 string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Screenshots");
                 Directory.CreateDirectory(dir);
-                string file = GetUniqueCapturePath(dir, $"Grouvya_{DateTime.Now:yyyyMMdd_HHmmss}", ".png");
+                file = GetUniqueCapturePath(dir, $"Grouvya_{DateTime.Now:yyyyMMdd_HHmmss}", ".png");
                 bmp.Save(file, System.Drawing.Imaging.ImageFormat.Png);
-
-                IntPtr hBmp = bmp.GetHbitmap();
-                try
-                {
-                    var bmpSrc = Imaging.CreateBitmapSourceFromHBitmap(
-                        hBmp, IntPtr.Zero, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
-                    bmpSrc.Freeze();
-                    try { Clipboard.SetImage(bmpSrc); } catch { }
-                }
-                finally
-                {
-                    DeleteObject(hBmp);
-                }
-                return true;
+                src = ToBitmapSource(bmp);
             }
-            catch { return false; }
+            catch (Exception ex) { NoteFailure(ex); ReportFailure(); return; }
+
+            bool copied = ClipboardService.CopyImageToClipboard(src);
+            NotificationService.AddToast("Screenshot", title, $"{r.Width} × {r.Height} px saved to Pictures\\Screenshots" +
+                (copied ? " and copied." : ". The clipboard was busy, so it was not copied."));
         }
 
-        private static string GetUniqueCapturePath(string directory, string stem, string extension)
+        internal static string GetUniqueCapturePath(string directory, string stem, string extension)
         {
             string candidate = Path.Combine(directory, stem + extension);
             for (int index = 2; File.Exists(candidate) || Directory.Exists(candidate); index++)

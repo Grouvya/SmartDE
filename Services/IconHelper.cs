@@ -64,8 +64,34 @@ namespace GrouvyaDesktop.Services
             // Keep the hot working set and evict only the least recently used
             // entries. The previous all-or-nothing clear made every icon cold
             // as soon as a large app catalog crossed its threshold.
-            foreach (var stale in Cache.OrderBy(pair => Volatile.Read(ref pair.Value.AccessOrder)).Take(excess))
+            // Evict a batch so each following insert doesn't sort the whole cache again.
+            foreach (var stale in Cache.OrderBy(pair => Volatile.Read(ref pair.Value.AccessOrder)).Take(excess + MaximumCachedIcons / 8))
                 Cache.TryRemove(stale.Key, out _);
+        }
+
+        internal static bool TryGetCachedFileIcon(string path, out ImageSource? icon) => TryGetCachedIcon("FILE:" + path, out icon);
+
+        /// <summary>Icon for a folder inside a listing. Ordinary folders share one image, so a
+        /// directory with hundreds of subfolders doesn't ask the shell about each of them.</summary>
+        internal static ImageSource? GetListedFolderIcon(string folderPath, FileAttributes attributes)
+        {
+            string descriptor = ResolveDesktopIniIcon(folderPath, out string? iconPath, out int iconIndex);
+            if (!string.IsNullOrWhiteSpace(iconPath))
+            {
+                string cacheKey = $"DESKTOPINI:{folderPath}:{descriptor}";
+                if (!TryGetCachedIcon(cacheKey, out var custom))
+                {
+                    custom = ExtractIconResource(iconPath, iconIndex);
+                    StoreCachedIcon(cacheKey, custom);
+                }
+                if (custom != null) return custom;
+            }
+            // Windows only customizes folders marked read-only or system, or named with a CLSID.
+            bool plain = descriptor == "missing" &&
+                (attributes & (FileAttributes.ReadOnly | FileAttributes.System | FileAttributes.ReparsePoint)) == 0 &&
+                !folderPath.EndsWith('}');
+            if (plain && GetIconForPath(@"C:\__smartde_generic_folder__", isDirectory: true) is { } generic) return generic;
+            return GetIconForPath(folderPath, isDirectory: true);
         }
 
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]

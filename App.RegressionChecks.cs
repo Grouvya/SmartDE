@@ -305,5 +305,163 @@ public partial class App
             layoutArea.Contains(WorkspaceLayoutService.KeepOnScreen(new(4000, 100, 800, 600), [layoutArea])) &&
             WorkspaceLayoutService.KeepOnScreen(new(100, 100, 800, 600), [layoutArea]).X == 100, "window management");
         Log("StressTest: window management checks passed.");
+        RunServiceRegressionChecks();
+    }
+
+    private static void RunServiceRegressionChecks()
+    {
+        static void Check(bool condition, string name)
+        {
+            if (!condition) throw new InvalidOperationException($"Regression check failed: {name}");
+        }
+
+        ClipboardService.ClearHistory();
+        string longText = new string('x', 20000) + "end";
+        Check(ClipboardService.AddText(longText) && ClipboardService.GetHistory()[0].Text == longText, "long clipboard text kept whole");
+        Check(!ClipboardService.AddText(new string('x', ClipboardService.MaxTextLength + 1)), "oversized clipboard text skipped");
+        Check(!ClipboardService.AddText("token=ghp_" + new string('a', 36)) && !ClipboardService.AddText("-----BEGIN RSA PRIVATE KEY-----") &&
+            !ClipboardService.LooksLikeSecret("sk-learn task-list bearer of news"), "clipboard secrets skipped");
+        for (int i = 0; i < 40; i++) ClipboardService.AddText($"entry {i}");
+        ClipboardService.AddText("entry 20");
+        Check(ClipboardService.GetHistory().Count == 30 && ClipboardService.GetHistory().Count(e => e.Text == "entry 20") == 1, "clipboard history limit");
+        Check(ClipboardService.Preview("  a\r\nb", 10) == "a b" && ClipboardService.Preview("abcdef", 3) == "abc…", "clipboard preview");
+        ClipboardService.ClearHistory();
+        var px = new byte[] { 10, 20, 30, 0, 40, 50, 60, 128 };
+        var src = System.Windows.Media.Imaging.BitmapSource.Create(2, 1, 96, 96, System.Windows.Media.PixelFormats.Bgra32, null, px, 8);
+        var back = new byte[8];
+        ClipboardService.ReadPng(ClipboardService.BuildImageData(src))?.CopyPixels(back, 8, 0);
+        Check(back[7] == 128 && back[3] == 0, "clipboard PNG keeps transparency");
+        var blank = System.Windows.Media.Imaging.BitmapSource.Create(2, 1, 96, 96, System.Windows.Media.PixelFormats.Bgra32, null, new byte[8], 8);
+        ClipboardService.NormalizeAlpha(blank).CopyPixels(back, 8, 0);
+        Check(back[3] == 255, "clipboard bitmap without alpha made opaque");
+        Log("StressTest: clipboard checks passed.");
+
+        string hash = new string('a', 64);
+        const string dl = "https://github.com/Grouvya/SmartDE/releases/download/v20.1.0/";
+        string releases = $$"""
+            [{"tag_name":"v20.0.9","html_url":"https://github.com/Grouvya/SmartDE/releases/tag/v20.0.9","assets":[]},
+             {"tag_name":"v99.0.0","draft":true},
+             {"tag_name":"nightly"},
+             {"tag_name":"v20.1.0","html_url":"https://github.com/Grouvya/SmartDE/releases/tag/v20.1.0","assets":[
+               {"name":"other.zip.sha256","browser_download_url":"{{dl}}other.zip.sha256"},
+               {"name":"SmartDE-v20.1.0-Setup-Ember.exe","state":"uploaded","digest":"sha256:{{hash}}","browser_download_url":"{{dl}}SmartDE-v20.1.0-Setup-Ember.exe"}]}]
+            """;
+        var rel = UpdateCheckerService.ParseLatestRelease(releases);
+        Check(rel is { Tag: "v20.1.0", ChecksumUrl: null } && rel.SetupUrl != null && rel.SetupSha256 == hash, "updater finds edition installer");
+        Check(UpdateCheckerService.IsNewer(rel!, new Version(20, 0, 9), false) && !UpdateCheckerService.IsNewer(rel!, new Version(20, 1, 0, 0), false), "updater version comparison");
+        Check(UpdateCheckerService.ParseLatestRelease("[]") == null, "updater empty release list");
+        Check(UpdateCheckerService.ParseLatestRelease(releases.Replace("/Grouvya/SmartDE/releases/download", "/Evil/SmartDE/releases/download"))?.SetupUrl == null, "updater rejects foreign assets");
+        Check(UpdateCheckerService.IsInstallerName("SmartDE-v1-Setup.exe") && UpdateCheckerService.IsInstallerName("SmartDE-v1-Setup-Ember-v8.exe") &&
+            !UpdateCheckerService.IsInstallerName("SmartDE-Setup.exe.zip") && !UpdateCheckerService.IsInstallerName("tool.exe"), "updater installer names");
+        Check(UpdateCheckerService.ChecksumMatches($"\uFEFF{hash} *a.exe\r\n", "a.exe", hash, false) &&
+            !UpdateCheckerService.ChecksumMatches($"{hash}  b.exe", "a.exe", hash, false), "updater checksum parsing");
+        Check(UpdateCheckerService.VerifyAuthenticodeIfSigned(Environment.ProcessPath!), "updater signature check runs");
+        Log("StressTest: updater checks passed.");
+
+        var desk = new System.Drawing.Rectangle(-1920, -200, 3840, 1280);
+        Check(ScreenCaptureHelper.ToPixels(new System.Windows.Rect(100, 100, 200, 100), desk, 1.5, 1.5) == new System.Drawing.Rectangle(-1770, -50, 300, 150), "capture region mapping");
+        Check(desk.Contains(ScreenCaptureHelper.ToPixels(new System.Windows.Rect(2500, 800, 500, 500), desk, 1.5, 1.5)), "capture region clamped");
+        var mon = new System.Windows.Rect(0, 0, 1920, 1080);
+        var barSize = new System.Windows.Size(800, 44);
+        foreach (var s in new[] { mon, new System.Windows.Rect(1800, 1000, 100, 70), new System.Windows.Rect(0, 0, 50, 50) })
+            Check(mon.Contains(new System.Windows.Rect(ScreenCaptureHelper.PlaceToolbar(s, barSize, mon), barSize)), "capture toolbar on screen");
+        Check(ScreenshotOverlayWindow.BuildFfmpegArgs(new System.Drawing.Rectangle(-1280, 0, 801, 601), "o.mp4") is var ff && ff.Contains("-1280") && ff.Contains("800x600"), "recorder arguments");
+        Check(OcrService.ChooseScale(20000, 1000, 10000) * 20000 <= 10000 && OcrService.ChooseScale(300, 40, 10000) == 2, "OCR scaling");
+        if (OcrService.CreateEngine() != null)
+        {
+            using var ocrBmp = new System.Drawing.Bitmap(600, 120);
+            using (var g = System.Drawing.Graphics.FromImage(ocrBmp))
+            using (var font = new System.Drawing.Font("Arial", 40))
+            {
+                g.Clear(System.Drawing.Color.White);
+                g.DrawString("HELLO 12345", font, System.Drawing.Brushes.Black, 10, 20);
+            }
+            using var ms = new MemoryStream();
+            ocrBmp.Save(ms, System.Drawing.Imaging.ImageFormat.Png);
+            ms.Position = 0;
+            var frame = System.Windows.Media.Imaging.BitmapFrame.Create(ms, System.Windows.Media.Imaging.BitmapCreateOptions.None, System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
+            frame.Freeze();
+            string read = System.Threading.Tasks.Task.Run(() => OcrService.ExtractTextFromImageAsync(frame)).GetAwaiter().GetResult();
+            Check(read.Contains("12345"), $"OCR reads text (got '{read}')");
+        }
+        Log("StressTest: capture checks passed.");
+
+        var d1 = SmartDeServiceHost.DecideRecovery(18, 0, false);
+        var d2 = SmartDeServiceHost.DecideRecovery(21, d1.FastExits, false);
+        var d3 = SmartDeServiceHost.DecideRecovery(18, d2.FastExits, false);
+        Check(d2.Action == SmartDeServiceHost.RecoveryAction.Restart && d3.Action == SmartDeServiceHost.RecoveryAction.SafeRecovery, "watchdog crash loop enters safe recovery");
+        Check(SmartDeServiceHost.DecideRecovery(10, 1, true).Action == SmartDeServiceHost.RecoveryAction.GiveUp &&
+            SmartDeServiceHost.DecideRecovery(900, 2, false) == (SmartDeServiceHost.RecoveryAction.Restart, 0), "watchdog gives up and resets");
+        Check(SmartDeServiceHost.IsHelperCommandLine("\"C:\\Smart DE\\GrouvyaDesktop.exe\" --open-folder \"C:\\\"") &&
+            !SmartDeServiceHost.IsHelperCommandLine("\"C:\\Smart DE\\GrouvyaDesktop.exe\" --replace --from-service"), "watchdog ignores helper processes");
+        using (var self = System.Diagnostics.Process.GetCurrentProcess())
+            Check(SmartDeServiceHost.ReadCommandLine(self.Handle).Contains("--stress-test"), "watchdog reads command lines");
+        Check(ServiceManager.ParseImagePath("\"C:\\Program Files\\Smart DE\\G.exe\" --service") == "C:\\Program Files\\Smart DE\\G.exe" &&
+            ServiceManager.ParseImagePath("C:\\Program Files\\G.exe --service") == "C:\\Program Files\\G.exe", "watchdog image path");
+        Check(StartupCrashLog.FindLatestCrash("[CRASH] at A:\nBoom\n[CRASH] at TaskScheduler.UnobservedTaskException:\nNoise") == "Boom", "crash summary skips background noise");
+        Log("StressTest: watchdog checks passed.");
+
+        NotificationService.ClearAll();
+        bool wasFocus = NotificationService.IsFocusMode;
+        NotificationService.IsFocusMode = true;
+        NotificationService.AddToast("Check", "one", "body");
+        NotificationService.AddToast("Check", "one", "body");
+        NotificationService.AddToast("Check", "two", null!);
+        Check(NotificationService.GetNotifications().Count == 2 && NotificationService.UnreadCount == 2, "silenced notifications counted once");
+        NotificationService.RemoveNotification(NotificationService.GetNotifications()[0]);
+        Check(NotificationService.UnreadCount == 1, "removing a notification lowers unread count");
+        int ran = 0;
+        NotificationService.AddToast("Check", "act", "", "Go", () => ran++);
+        var act = NotificationService.GetNotifications()[0];
+        NotificationService.InvokeAction(act); NotificationService.InvokeAction(act);
+        Check(ran == 1, "notification action runs once");
+        NotificationService.ClearAll();
+        NotificationService.IsFocusMode = wasFocus;
+        Check(NotificationService.ResolveWslOpenTarget("https://example.com/a") == "https://example.com/a" &&
+            NotificationService.ResolveWslOpenTarget(Environment.SystemDirectory) != null &&
+            NotificationService.ResolveWslOpenTarget(Path.Combine(Environment.SystemDirectory, "cmd.exe")) == null &&
+            NotificationService.ResolveWslOpenTarget("ms-settings:display") == null &&
+            NotificationService.ResolveWslOpenTarget("\\\\server\\share\\a.txt") == null, "WSL open targets");
+        Check(NotificationService.IsAllowedWslRoot("\\\\wsl.localhost\\Ubuntu\\home") && NotificationService.IsAllowedWslRoot("\\\\wsl$\\Ubuntu") &&
+            !NotificationService.IsAllowedWslRoot("\\\\wsl.localhost.evil\\x") && !NotificationService.IsAllowedWslRoot("C:\\a.exe:s.txt"), "WSL share paths");
+        Check(NotificationService.ParseToastXml("<toast><visual><binding><text>Hi</text><text>There</text><text placement=\"attribution\">via</text></binding></visual></toast>") == ("Hi", "There"), "toast XML parsing");
+        Check(NotificationService.IsToastWindow("Windows.UI.Core.CoreWindow", "New notification") &&
+            !NotificationService.IsToastWindow("Windows.UI.Core.CoreWindow", "Notification Center"), "toast window detection");
+        Check(MediaService.LooksLikeMediaWindow("Spotify", "Artist - Song") && !MediaService.LooksLikeMediaWindow("Spotify", "Spotify Premium") &&
+            MediaService.LooksLikeMediaWindow("chrome", "Clip - YouTube - Google Chrome") && !MediaService.LooksLikeMediaWindow("notepad", "YouTube notes"), "media window detection");
+        Log("StressTest: notification and media checks passed.");
+        var before = new System.Collections.Generic.Dictionary<string, (long Rx, long Tx)> { ["a"] = (0, 0) };
+        var after = new System.Collections.Generic.Dictionary<string, (long Rx, long Tx)> { ["a"] = (1_000_000, 0), ["new"] = (9_000_000_000, 5) };
+        var rates = SystemMonitorService.NetworkRates(before, after, 1);
+        Check(Math.Abs(rates.Down - 8) < 0.01 && rates.Up == 0, "network rate ignores new adapters");
+        Check(SystemMonitorService.GpuEngineKey("pid_12_luid_0x0_0x1_phys_0_eng_0_engtype_3D") == "luid_0x0_0x1_phys_0_eng_0_engtype_3D", "gpu engine key");
+        Check(SystemMonitorService.IsVirtualSwitch("vEthernet (WSL)", "Hyper-V Virtual Ethernet Adapter") && !SystemMonitorService.IsVirtualSwitch("Ethernet", "Intel I225"), "virtual switch detection");
+        _ = SystemMonitorService.Capture();
+        System.Threading.Thread.Sleep(550);
+        var stats = SystemMonitorService.Capture();
+        Check(stats.GpuPercent >= 0 && stats.GpuPercent <= 100 && stats.RamTotalGb > 0, "stats sample");
+        Log($"StressTest: gpu counters={SystemMonitorService.GpuSampleCount}, gpu={stats.GpuPercent:F1}%, adapter={stats.NetworkAdapterName}");
+        var tcp = PortAndStartupService.ParseNetstatLine("  TCP    0.0.0.0:8080           0.0.0.0:0              ABHÖREN         1234");
+        Check(tcp is { Port: 8080, Pid: 1234 } && PortAndStartupService.ConnectableEndpoint(tcp) == "127.0.0.1:8080", "localized listening port");
+        Check(PortAndStartupService.ParseNetstatLine("  TCP    [::]:445   [::]:0   LISTENING   4")?.LocalAddress == "[::]", "ipv6 listening port");
+        Check(PortAndStartupService.ParseNetstatLine("  TCP    10.0.0.2:5000   1.1.1.1:443   ESTABLISHED   99") == null, "connected port skipped");
+        Check(PortAndStartupService.ParseNetstatLine("  UDP    0.0.0.0:5353    *:*     77") is { Protocol: "UDP", Pid: 77 }, "udp port");
+        Check(PortAndStartupService.GetListeningPorts().Any(p => p.Protocol == "TCP"), "live tcp ports");
+        Check(PortAndStartupService.IsProtected(1234, "csrss") && !PortAndStartupService.TryEndProcess(Environment.ProcessId, null, out _), "protected processes");
+        Check(PortAndStartupService.IsDisabledFlag(new byte[] { 3, 0 }) && !PortAndStartupService.IsDisabledFlag(new byte[] { 2, 0 }), "disabled startup flag");
+        Log("StressTest: resource monitor checks passed.");
+        var logText = new StringBuilder();
+        for (int i = 0; i < 6000; i++) logText.AppendLine(i == 10 ? "line 10 FAILED early" : $"line {i} " + new string('x', 60));
+        using (var logStream = new MemoryStream(Encoding.UTF8.GetBytes(logText.ToString())))
+        {
+            var tail = LogViewerWindow.ReadTail(logStream, "All", "", 250);
+            Check(tail.Count == 250 && tail[0].StartsWith("line 5750 ") && tail[^1].StartsWith("line 5999 "), "log tail");
+            Check(LogViewerWindow.ReadTail(logStream, "Errors", "", 250).Single() == "line 10 FAILED early", "log filter reaches old lines");
+        }
+        var iconA = IconHelper.GetListedFolderIcon(Path.Combine(Path.GetTempPath(), "smartde-none-a"), FileAttributes.Directory);
+        var iconB = IconHelper.GetListedFolderIcon(Path.Combine(Path.GetTempPath(), "smartde-none-b"), FileAttributes.Directory);
+        Check(iconA != null && ReferenceEquals(iconA, iconB) && iconA.IsFrozen, "shared folder icon");
+        Log("StressTest: window startup checks passed.");
+        RunDesktopFeatureRegressionChecks();
     }
 }

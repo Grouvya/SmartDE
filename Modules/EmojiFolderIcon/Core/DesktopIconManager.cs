@@ -126,6 +126,7 @@ public sealed class DesktopIconManager
                 state.Entries.Add(new Entry { Name = name, Original = original, Allowed = new List<ValueState> { original } });
             }
         }
+        AcceptExplorerRewrite(target, state, currentKey);
         EnsureExpected(state, currentKey);
         var replacement = new ValueState { Exists = true, Value = $"\"{fullPath}\",0", Kind = RegistryValueKind.String };
         foreach (var entry in state.Entries)
@@ -152,7 +153,10 @@ public sealed class DesktopIconManager
         if (state == null) return false;
         string path = IconKey(target);
         using (var current = root.OpenSubKey(path))
+        {
+            AcceptExplorerRewrite(target, state, current);
             EnsureExpected(state, current);
+        }
         foreach (var entry in state.Entries)
             entry.Allowed.Add(entry.Original);
         WriteState(target, state);
@@ -209,7 +213,7 @@ public sealed class DesktopIconManager
             };
         }
         EnsureExpected(state, currentKey);
-        var replacement = new ValueState { Exists = true, Value = $"{fullPath},0", Kind = RegistryValueKind.String };
+        var replacement = new ValueState { Exists = true, Value = fullPath.Contains(',') ? $"\"{fullPath}\",0" : $"{fullPath},0", Kind = RegistryValueKind.String };
         state.Entries[0].Allowed.Add(replacement);
         WriteShellIconState(target, state);
 
@@ -272,7 +276,7 @@ public sealed class DesktopIconManager
         if (key.GetValueKind(target.Index) != RegistryValueKind.String ||
             key.GetValue(target.Index) is not string json)
             throw new InvalidDataException("Invalid shell icon restore record.");
-        var state = JsonSerializer.Deserialize<RestoreState>(json) ?? throw new InvalidDataException("Invalid shell icon restore record.");
+        var state = ParseState(json, "Invalid shell icon restore record.");
         if (state.Version != 1 || state.Entries == null || state.Entries.Count != 1 ||
             !string.Equals(state.Entries[0]?.Name, target.Index, StringComparison.Ordinal) ||
             state.Entries[0].Original == null || state.Entries[0].Allowed == null || state.Entries[0].Allowed.Count == 0 ||
@@ -303,13 +307,32 @@ public sealed class DesktopIconManager
         if (key.GetValueKind(target.ClassId) != RegistryValueKind.String ||
             key.GetValue(target.ClassId) is not string json)
             throw new InvalidDataException("Invalid desktop icon restore record.");
-        var state = JsonSerializer.Deserialize<RestoreState>(json) ?? throw new InvalidDataException("Invalid desktop icon restore record.");
+        var state = ParseState(json, "Invalid desktop icon restore record.");
         if (state.Version != 1 || state.Entries == null || state.Entries.Count != Names(target).Length ||
             !state.Entries.Select(e => e?.Name).SequenceEqual(Names(target)) ||
             state.Entries.Any(e => e.Original == null || e.Allowed == null || e.Allowed.Count == 0 ||
                 !ValidValue(e.Original) || e.Allowed.Any(v => !ValidValue(v))))
             throw new InvalidDataException("Invalid desktop icon restore record.");
         return state;
+    }
+
+    private static RestoreState ParseState(string json, string error)
+    {
+        try { return JsonSerializer.Deserialize<RestoreState>(json) ?? throw new InvalidDataException(error); }
+        catch (JsonException ex) { throw new InvalidDataException(error, ex); }
+    }
+
+    // Explorer rewrites the Recycle Bin's default value from "empty" or "full" whenever its contents change.
+    private static void AcceptExplorerRewrite(DesktopIconTarget target, RestoreState state, RegistryKey? key)
+    {
+        if (!target.RecycleBin || key == null) return;
+        var entry = state.Entries[0];
+        var current = ReadValue(key, entry.Name);
+        if (!current.Exists || entry.Allowed.Any(v => Same(v, current))) return;
+        static string Normalize(string? v) => Environment.ExpandEnvironmentVariables(v ?? "").Replace("\"", "").Trim();
+        bool known = state.Entries.Skip(1).SelectMany(e => e.Allowed.Append(e.Original))
+            .Any(v => v.Exists && string.Equals(Normalize(v.Value), Normalize(current.Value), StringComparison.OrdinalIgnoreCase));
+        if (known) entry.Allowed.Add(current);
     }
 
     private static bool ValidValue(ValueState? value) => value != null &&

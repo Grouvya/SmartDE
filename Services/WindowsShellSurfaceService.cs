@@ -36,7 +36,10 @@ namespace GrouvyaDesktop.Services
         private static extern bool IsWindowVisible(IntPtr hwnd);
 
         [DllImport("user32.dll")]
-        private static extern bool ShowWindow(IntPtr hwnd, int command);
+        // Async so a hung Explorer cannot freeze Smart DE or block crash cleanup.
+        private static extern bool ShowWindowAsync(IntPtr hwnd, int command);
+
+        private static bool _active;
 
         public static void Start()
         {
@@ -47,6 +50,7 @@ namespace GrouvyaDesktop.Services
                     _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
                     _timer.Tick += (_, _) => HideExplorerDesktopIcons();
                 }
+                lock (Sync) _active = true;
                 HideExplorerDesktopIcons();
                 _timer.Start();
             }
@@ -58,12 +62,13 @@ namespace GrouvyaDesktop.Services
 
         public static void Stop()
         {
+            lock (Sync) _active = false;
             try
             {
                 if (_timer?.Dispatcher.CheckAccess() == true)
                     _timer.Stop();
                 else if (_timer != null && !_timer.Dispatcher.HasShutdownStarted && !_timer.Dispatcher.HasShutdownFinished)
-                    _timer.Dispatcher.Invoke(_timer.Stop, DispatcherPriority.Send, TimeSpan.FromMilliseconds(500));
+                    _timer.Dispatcher.BeginInvoke(DispatcherPriority.Send, () => { lock (Sync) if (!_active) _timer.Stop(); });
             }
             catch { }
             lock (Sync)
@@ -71,7 +76,7 @@ namespace GrouvyaDesktop.Services
                 foreach (var pair in OriginalVisibility)
                 {
                     if (!IsWindow(pair.Key)) continue;
-                    ShowWindow(pair.Key, pair.Value ? SW_SHOWNOACTIVATE : SW_HIDE);
+                    ShowWindowAsync(pair.Key, pair.Value ? SW_SHOWNOACTIVATE : SW_HIDE);
                 }
                 OriginalVisibility.Clear();
             }
@@ -86,9 +91,14 @@ namespace GrouvyaDesktop.Services
 
                 lock (Sync)
                 {
+                    if (!_active) return;
                     if (!OriginalVisibility.ContainsKey(iconList))
+                    {
+                        foreach (var dead in new List<IntPtr>(OriginalVisibility.Keys))
+                            if (!IsWindow(dead)) OriginalVisibility.Remove(dead);
                         OriginalVisibility[iconList] = IsWindowVisible(iconList);
-                    if (IsWindowVisible(iconList)) ShowWindow(iconList, SW_HIDE);
+                    }
+                    if (IsWindowVisible(iconList)) ShowWindowAsync(iconList, SW_HIDE);
                 }
             }
             catch (Exception ex)
@@ -102,8 +112,11 @@ namespace GrouvyaDesktop.Services
             try
             {
                 IntPtr iconList = FindDesktopIconList();
-                if (iconList != IntPtr.Zero && IsWindow(iconList))
-                    ShowWindow(iconList, SW_SHOWNOACTIVATE);
+                if (iconList == IntPtr.Zero || !IsWindow(iconList) || IsWindowVisible(iconList)) return;
+                // Respect the user's own "Show desktop icons" choice in Explorer.
+                using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced");
+                if (key?.GetValue("HideIcons") is int hidden && hidden == 1) return;
+                ShowWindowAsync(iconList, SW_SHOWNOACTIVATE);
             }
             catch { }
         }

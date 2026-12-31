@@ -131,6 +131,7 @@ namespace GrouvyaDesktop.Views
             try { _cachedWindows = Win32ShellService.GetOpenWindows(includeIcons: false); } catch { _cachedWindows = new(); }
             _txtSearch.Text = "";
             Filter("");
+            ContentAwareWindowHelper.KeepInsideWorkArea(this);
             Show();
             UiAnimationHelper.AnimatePopIn(this, 140);
             Activate();
@@ -264,8 +265,7 @@ namespace GrouvyaDesktop.Views
                         foreach (var clip in ClipboardService.GetHistory().Where(c => !c.IsImage && !string.IsNullOrWhiteSpace(c.Text)).Take(5).Reverse())
                         {
                             string txt = clip.Text;
-                            string prev = txt.Replace("\r", " ").Replace("\n", " ").Trim();
-                            if (prev.Length > 52) prev = prev[..52] + "…";
+                            string prev = ClipboardService.Preview(txt, 52);
                             _filtered.Insert(0, (prev, "Clipboard", () =>
                             {
                                 ClipboardService.CopyToClipboard(txt);
@@ -350,7 +350,7 @@ namespace GrouvyaDesktop.Views
             {
                 await System.Threading.Tasks.Task.Delay(TimeSpan.FromMinutes(minutes));
                 try { System.Media.SystemSounds.Exclamation.Play(); } catch { }
-                NotificationService.AddToast("Timer Finished", $"{minutes}m Countdown Done!", "Time's up.");
+                NotificationService.AddPriorityToast("Timer Finished", $"{minutes}m Countdown Done!", "Time's up.");
             });
         }
 

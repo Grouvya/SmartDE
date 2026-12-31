@@ -32,25 +32,38 @@ namespace GrouvyaDesktop.Views
                 else if (e.Key == Key.C)
                 {
                     string css = $"--accent: #{_currentColor.R:X2}{_currentColor.G:X2}{_currentColor.B:X2};";
-                    try { Clipboard.SetText(css); } catch { }
-                    NotificationService.AddToast("Color Picker", "CSS Variable Copied", css);
+                    CopyAndReport("Color Picker", "CSS Variable Copied", css);
                     HideOverlay();
                 }
             };
+            MouseRightButtonUp += (_, _) =>
+            {
+                string rgb = $"rgb({_currentColor.R}, {_currentColor.G}, {_currentColor.B})";
+                CopyAndReport("Color Picker", "RGB Copied", rgb);
+                HideOverlay();
+            };
+            LostMouseCapture += (_, _) => _dragging = false;
             MouseMove += OnMouseMove;
             MouseLeftButtonDown += OnMouseLeftDown;
             MouseLeftButtonUp += OnMouseLeftUp;
-            MouseRightButtonDown += (_, _) =>
-            {
-                string rgb = $"rgb({_currentColor.R}, {_currentColor.G}, {_currentColor.B})";
-                try { Clipboard.SetText(rgb); } catch { }
-                NotificationService.AddToast("Color Picker", "RGB Copied", rgb);
-                HideOverlay();
-            };
+        }
+
+        private static void CopyAndReport(string app, string title, string text, string? detail = null)
+        {
+            if (ClipboardService.CopyToClipboard(text)) NotificationService.AddToast(app, title, detail ?? text);
+            else NotificationService.AddToast(app, "Copy Failed", $"The clipboard was busy. Value: {text}");
+        }
+
+        private void ClearRulerTicks()
+        {
+            foreach (var tk in _rulerTicks) OverlayCanvas.Children.Remove(tk);
+            _rulerTicks.Clear();
         }
 
         public void BeginPick()
         {
+            // A second press would otherwise capture the picker's own overlay.
+            if (IsVisible) return;
             try
             {
                 var vs = System.Windows.Forms.SystemInformation.VirtualScreen;
@@ -66,41 +79,26 @@ namespace GrouvyaDesktop.Views
 
                 ImgBackdrop.Source = BitmapToImageSource(_screenBmp);
 
-                var src = PresentationSource.FromVisual(this)
-                    ?? (Application.Current?.MainWindow != null ? PresentationSource.FromVisual(Application.Current.MainWindow) : null);
-                _dpiX = src?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
-                _dpiY = src?.CompositionTarget?.TransformToDevice.M22 ?? 1.0;
-
-                Left = vs.Left / _dpiX;
-                Top = vs.Top / _dpiY;
-                Width = vs.Width / _dpiX;
-                Height = vs.Height / _dpiY;
-
+                ScreenCaptureHelper.CoverPixels(this, vs);
                 _dragging = false;
                 RulerBox.Visibility = Visibility.Collapsed;
                 RulerLine.Visibility = Visibility.Collapsed;
+                ClearRulerTicks();
                 Show();
-                var liveSrc = PresentationSource.FromVisual(this);
-                if (liveSrc?.CompositionTarget != null)
-                {
-                    double lx = liveSrc.CompositionTarget.TransformToDevice.M11;
-                    double ly = liveSrc.CompositionTarget.TransformToDevice.M22;
-                    if (Math.Abs(lx - _dpiX) > 0.001 || Math.Abs(ly - _dpiY) > 0.001)
-                    {
-                        _dpiX = lx;
-                        _dpiY = ly;
-                        Left = vs.Left / _dpiX;
-                        Top = vs.Top / _dpiY;
-                        Width = vs.Width / _dpiX;
-                        Height = vs.Height / _dpiY;
-                    }
-                }
+                ScreenCaptureHelper.CoverPixels(this, vs);
+                (_dpiX, _dpiY) = ScreenCaptureHelper.Scale(this);
+                UpdateLayout();
                 Activate();
                 Focus();
+
+                // Sample right away so a click or key press before any mouse move uses the right color.
+                var cursor = System.Windows.Forms.Cursor.Position;
+                UpdateAt(new System.Windows.Point((cursor.X - _virtLeft) / _dpiX, (cursor.Y - _virtTop) / _dpiY));
             }
-            catch
+            catch (Exception ex)
             {
                 HideOverlay();
+                NotificationService.AddToast("Color Picker", "Could not read the screen", ex.Message);
             }
         }
 
@@ -113,6 +111,7 @@ namespace GrouvyaDesktop.Views
             _screenBmp = null;
             ImgBackdrop.Source = null;
             ImgZoom.Source = null;
+            ClearRulerTicks();
         }
 
         private void OnMouseLeftDown(object sender, MouseButtonEventArgs e)
@@ -136,11 +135,11 @@ namespace GrouvyaDesktop.Views
             {
                 double dist = Math.Sqrt(dx * dx + dy * dy);
                 string measure = $"{dx:F0} × {dy:F0} px (dist {dist:F1} px)";
-                try { Clipboard.SetText(measure); } catch { }
-                NotificationService.AddToast("Pixel Ruler", "Measurement Copied", measure);
+                CopyAndReport("Pixel Ruler", "Measurement Copied", measure);
             }
             else
             {
+                UpdateAt(end);
                 string hex = $"#{_currentColor.R:X2}{_currentColor.G:X2}{_currentColor.B:X2}";
                 if (Keyboard.Modifiers == ModifierKeys.Control)
                 {
@@ -152,28 +151,28 @@ namespace GrouvyaDesktop.Views
                 else if (Keyboard.Modifiers == ModifierKeys.Shift)
                 {
                     string rgb = $"rgb({_currentColor.R}, {_currentColor.G}, {_currentColor.B})";
-                    try { Clipboard.SetText(rgb); } catch { }
-                    NotificationService.AddToast("Color Picker", "RGB Color Copied", rgb);
+                    CopyAndReport("Color Picker", "RGB Color Copied", rgb);
                 }
                 else
                 {
-                    try { Clipboard.SetText(hex); } catch { }
-                    NotificationService.AddToast("Color Picker", "HEX Color Copied", $"{hex}  •  rgb({_currentColor.R}, {_currentColor.G}, {_currentColor.B})");
+                    CopyAndReport("Color Picker", "HEX Color Copied", hex, $"{hex}  •  rgb({_currentColor.R}, {_currentColor.G}, {_currentColor.B})");
                 }
             }
             HideOverlay();
         }
 
-        private void OnMouseMove(object sender, MouseEventArgs e)
+        private void OnMouseMove(object sender, MouseEventArgs e) => UpdateAt(e.GetPosition(OverlayCanvas));
+
+        private void UpdateAt(System.Windows.Point pos)
         {
             if (_screenBmp == null) return;
-            var pos = e.GetPosition(OverlayCanvas);
+            (_dpiX, _dpiY) = ScreenCaptureHelper.Scale(this);
             int px, py;
             try
             {
                 var screenPt = OverlayCanvas.PointToScreen(pos);
-                px = Math.Clamp((int)Math.Round(screenPt.X - _virtLeft), 0, _screenBmp.Width - 1);
-                py = Math.Clamp((int)Math.Round(screenPt.Y - _virtTop), 0, _screenBmp.Height - 1);
+                px = Math.Clamp((int)Math.Floor(screenPt.X - _virtLeft + 0.01), 0, _screenBmp.Width - 1);
+                py = Math.Clamp((int)Math.Floor(screenPt.Y - _virtTop + 0.01), 0, _screenBmp.Height - 1);
             }
             catch
             {
@@ -196,10 +195,16 @@ namespace GrouvyaDesktop.Views
 
             // 15x11 zoomed patch
             int cropW = 15, cropH = 11;
-            int sx = Math.Clamp(px - cropW / 2, 0, Math.Max(0, _screenBmp.Width - cropW));
-            int sy = Math.Clamp(py - cropH / 2, 0, Math.Max(0, _screenBmp.Height - cropH));
-            using (var patch = _screenBmp.Clone(new Rectangle(sx, sy, Math.Min(cropW, _screenBmp.Width - sx), Math.Min(cropH, _screenBmp.Height - sy)), PixelFormat.Format32bppArgb))
+            // Always center the sampled pixel under the crosshair, also at screen edges.
+            using (var patch = new Bitmap(cropW, cropH, PixelFormat.Format32bppArgb))
             {
+                var want = new Rectangle(px - cropW / 2, py - cropH / 2, cropW, cropH);
+                var have = Rectangle.Intersect(want, new Rectangle(0, 0, _screenBmp.Width, _screenBmp.Height));
+                using (var g = Graphics.FromImage(patch))
+                {
+                    g.Clear(System.Drawing.Color.Black);
+                    g.DrawImage(_screenBmp, new Rectangle(have.X - want.X, have.Y - want.Y, have.Width, have.Height), have, GraphicsUnit.Pixel);
+                }
                 ImgZoom.Source = BitmapToImageSource(patch);
             }
 
@@ -259,14 +264,18 @@ namespace GrouvyaDesktop.Views
                 _rulerTicks.Clear();
             }
 
-            double cardW = LoupeCard.ActualWidth > 10 ? LoupeCard.ActualWidth : 230;
-            double cardH = LoupeCard.ActualHeight > 10 ? LoupeCard.ActualHeight : 230;
+            LoupeCard.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+            double cardW = LoupeCard.DesiredSize.Width > 10 ? LoupeCard.DesiredSize.Width : 230;
+            double cardH = LoupeCard.DesiredSize.Height > 10 ? LoupeCard.DesiredSize.Height : 230;
+            var screenPt2 = new System.Drawing.Point(px + _virtLeft, py + _virtTop);
+            var area = ScreenCaptureHelper.ToDip(System.Windows.Forms.Screen.FromPoint(screenPt2).Bounds,
+                new Rectangle(_virtLeft, _virtTop, _screenBmp.Width, _screenBmp.Height), _dpiX, _dpiY);
             double cardLeft = pos.X + 20;
             double cardTop = pos.Y + 20;
-            if (cardLeft + cardW + 8 > ActualWidth) cardLeft = pos.X - cardW - 14;
-            if (cardTop + cardH + 8 > ActualHeight) cardTop = pos.Y - cardH - 14;
-            Canvas.SetLeft(LoupeCard, Math.Clamp(cardLeft, 4, Math.Max(4, ActualWidth - cardW - 4)));
-            Canvas.SetTop(LoupeCard, Math.Clamp(cardTop, 4, Math.Max(4, ActualHeight - cardH - 4)));
+            if (cardLeft + cardW + 8 > area.Right) cardLeft = pos.X - cardW - 14;
+            if (cardTop + cardH + 8 > area.Bottom) cardTop = pos.Y - cardH - 14;
+            Canvas.SetLeft(LoupeCard, Math.Clamp(cardLeft, area.Left + 4, Math.Max(area.Left + 4, area.Right - cardW - 4)));
+            Canvas.SetTop(LoupeCard, Math.Clamp(cardTop, area.Top + 4, Math.Max(area.Top + 4, area.Bottom - cardH - 4)));
         }
 
         private static double RelativeLuminance(System.Drawing.Color c)

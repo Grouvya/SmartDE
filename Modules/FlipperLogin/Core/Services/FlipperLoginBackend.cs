@@ -53,7 +53,8 @@ public sealed class FlipperLoginBackend
             ? keys[0].Label
             : (flipper.IsFlipperConnected ? flipper.DisplayName : authConfig.PrimaryDeviceName);
 
-        bool hasVault = DpapiVault.HasStoredCredential(Username) || authConfig.VaultLinked;
+        bool hasVault = DpapiVault.HasStoredCredential(Username) ||
+                        (authConfig.VaultLinked && ConfigBelongsToUser(authConfig));
         bool hasPin = DpapiVault.HasWindowsHelloPin();
         var storedKind = string.Equals(authConfig.CredentialType, "pin", StringComparison.OrdinalIgnoreCase)
             ? CredentialSecretKind.Pin
@@ -94,6 +95,9 @@ public sealed class FlipperLoginBackend
                 "Administrator privileges are required on Windows 10/11 to register a FIDO U2F key directly over HID. " +
                 "Click 'Restart as Administrator' or accept the UAC prompt.");
         }
+
+        // Fail before asking for a button press when the new key could not be stored.
+        ConfigStore.EnsureKeysStoreWritable();
 
         var reg = await U2fProtocol.RegisterAsync(
             flipper.DevicePath,
@@ -160,7 +164,41 @@ public sealed class FlipperLoginBackend
         if (!CredentialProviderRegistrar.IsElevated())
             throw new UnauthorizedAccessException("Administrator privileges are required to modify registered keys.");
 
+        if ((CredentialProviderRegistrar.IsCredentialProviderRegistered() ||
+             CredentialProviderRegistrar.IsCredentialProviderFilterRegistered()) &&
+            WouldRemoveLastKey(ConfigStore.LoadUserKeys(Username), keyId))
+        {
+            throw new InvalidOperationException(
+                "This is your only registered key and Windows Login is still enabled. " +
+                "Register another key, or restore default Windows login, before removing it.");
+        }
+
         ConfigStore.RemoveKey(Username, keyId);
+    }
+
+    public static bool WouldRemoveLastKey(IReadOnlyCollection<KeyRecord> keys, string keyId) =>
+        keys.Count > 0 && keys.All(k => string.Equals(k.Id, keyId, StringComparison.OrdinalIgnoreCase));
+
+    private bool ConfigBelongsToUser(SystemAuthConfig config) =>
+        string.IsNullOrWhiteSpace(config.TargetUsername) ||
+        string.Equals(config.TargetUsername, Username, StringComparison.OrdinalIgnoreCase);
+
+    private string DefaultDomain =>
+        string.IsNullOrWhiteSpace(Domain) ||
+        string.Equals(Domain, Environment.MachineName, StringComparison.OrdinalIgnoreCase)
+            ? "."
+            : Domain;
+
+    /// <summary>
+    /// Keeps the domain that was verified when the credential was linked. Without one, the stored
+    /// value is only the "." default, which is wrong for domain accounts.
+    /// </summary>
+    public static string ResolveTargetDomain(SystemAuthConfig existing, string username, string defaultDomain)
+    {
+        bool sameUser = string.Equals(existing.TargetUsername, username, StringComparison.OrdinalIgnoreCase);
+        return sameUser && existing.VaultLinked && !string.IsNullOrWhiteSpace(existing.TargetDomain)
+            ? existing.TargetDomain
+            : defaultDomain;
     }
 
     public bool RenameKey(string keyId, string newLabel)
@@ -178,10 +216,7 @@ public sealed class FlipperLoginBackend
         if (!CredentialProviderRegistrar.IsElevated())
             throw new UnauthorizedAccessException("Administrator privileges are required to save Windows logon credentials.");
 
-        string defaultDomain = string.IsNullOrWhiteSpace(Domain) ||
-            string.Equals(Domain, Environment.MachineName, StringComparison.OrdinalIgnoreCase)
-            ? "."
-            : Domain;
+        string defaultDomain = DefaultDomain;
         string savedDomain = defaultDomain;
 
         if (kind == CredentialSecretKind.Pin)
@@ -243,13 +278,14 @@ public sealed class FlipperLoginBackend
                 "Or switch to Two-Factor (2FA) mode which requires no stored credential.");
         }
 
+        if (anyProviderEnabled)
+            CredentialProviderRegistrar.ValidateProviderSource();
+
         var existing = ConfigStore.LoadSystemConfig();
-        string targetDomain = !string.IsNullOrWhiteSpace(existing.TargetDomain)
-            ? existing.TargetDomain
-            : (string.IsNullOrWhiteSpace(Domain) ||
-               string.Equals(Domain, Environment.MachineName, StringComparison.OrdinalIgnoreCase)
-                ? "."
-                : Domain);
+        string targetDomain = ResolveTargetDomain(existing, Username, DefaultDomain);
+        bool sameUser = ConfigBelongsToUser(existing);
+        bool wasRegistered = CredentialProviderRegistrar.IsCredentialProviderRegistered();
+        bool filterWasRegistered = CredentialProviderRegistrar.IsCredentialProviderFilterRegistered();
 
         var config = new SystemAuthConfig
         {
@@ -262,18 +298,35 @@ public sealed class FlipperLoginBackend
             PrimaryDeviceName = string.IsNullOrWhiteSpace(primaryDeviceName) ? "Flipper Zero" : primaryDeviceName,
             TargetUsername = Username,
             TargetDomain = targetDomain,
-            CredentialType = existing.CredentialType,
-            VaultLinked = DpapiVault.HasStoredCredential(Username) || existing.VaultLinked
+            CredentialType = sameUser ? existing.CredentialType : "password",
+            VaultLinked = DpapiVault.HasStoredCredential(Username) || (sameUser && existing.VaultLinked)
         };
         ConfigStore.SaveSystemConfig(config);
 
-        if (anyProviderEnabled)
+        try
         {
-            CredentialProviderRegistrar.InstallAndRegister(enableStandaloneFilter: mode == AuthMode.Standalone);
+            if (anyProviderEnabled)
+            {
+                CredentialProviderRegistrar.InstallAndRegister(enableStandaloneFilter: mode == AuthMode.Standalone);
+            }
+            else
+            {
+                CredentialProviderRegistrar.RestoreDefaultWindowsLogin(wipeStoredCredentials: false);
+            }
         }
-        else
+        catch when (anyProviderEnabled)
         {
-            CredentialProviderRegistrar.RestoreDefaultWindowsLogin(wipeStoredCredentials: false);
+            // Put back the previous state so the saved settings match what Windows will actually load.
+            try
+            {
+                if (!wasRegistered)
+                    CredentialProviderRegistrar.RestoreDefaultWindowsLogin(wipeStoredCredentials: false);
+                else if (!filterWasRegistered)
+                    CredentialProviderRegistrar.UnregisterFilterOnly();
+            }
+            catch { }
+            try { ConfigStore.SaveSystemConfig(existing); } catch { }
+            throw;
         }
     }
 
@@ -321,6 +374,10 @@ public sealed class FlipperLoginBackend
         }
     }
 
+    // Self-contained so it works from an elevated cmd or PowerShell prompt in Safe Mode without extra files.
     public static string EmergencyRestoreCommand =>
-        "powershell -ExecutionPolicy Bypass -File \"C:\\Program Files\\Flipper Login\\scripts\\emergency_restore.ps1\"";
+        "reg delete \"HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Authentication\\Credential Provider Filters\\" +
+        AppConstants.CredentialProviderFilterClsid + "\" /f" + Environment.NewLine +
+        "reg delete \"HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Authentication\\Credential Providers\\" +
+        AppConstants.CredentialProviderClsid + "\" /f";
 }

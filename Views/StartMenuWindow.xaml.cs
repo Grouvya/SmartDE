@@ -73,6 +73,8 @@ namespace GrouvyaDesktop.Views
             InitializeComponent();
             AppsCategoriesPanel.RowFactory = CreateMenuRowControl;
             ContentAwareWindowHelper.Attach(this, preferredWidth: 810, preferredHeight: 696);
+            SizeChanged += (_, _) => ApplyMenuWidth();
+            Loaded += (_, _) => ApplyMenuWidth();
             _searchDebounce = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
             _searchDebounce.Tick += (_, _) =>
             {
@@ -187,6 +189,25 @@ namespace GrouvyaDesktop.Views
                 });
             }
             return copy;
+        }
+
+        internal void Prewarm()
+        {
+            if (IsLoaded || IsVisible) return;
+            if (AppDiscoveryService.TryGetCachedApps() is { } cached)
+            {
+                _allApps = WithBuiltInSmartDeApps(cached);
+                FilterApps("");
+            }
+            ContentAwareWindowHelper.Prewarm(this);
+        }
+
+        private void ApplyMenuWidth()
+        {
+            double width = ActualWidth > 0 ? ActualWidth : Width;
+            if (QuickSystemGrid != null) QuickSystemGrid.Columns = width < 760 ? 3 : 6;
+            if (PlacesCol != null) PlacesCol.Width = new GridLength(width < 760 ? 132 : 174);
+            if (TxtSearchPlaceholder != null) TxtSearchPlaceholder.TextTrimming = TextTrimming.CharacterEllipsis;
         }
 
         public void OpenMenu(bool focusSearch)

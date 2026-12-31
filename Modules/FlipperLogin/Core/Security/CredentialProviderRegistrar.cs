@@ -20,6 +20,9 @@ public static class CredentialProviderRegistrar
     private const string FilterRegRoot =
         @"SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Provider Filters";
 
+    // HKCR can redirect to a per-user key that LogonUI never reads.
+    private const string ClassesRoot = @"SOFTWARE\Classes";
+
     private const string RunRegKey =
         @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
 
@@ -111,29 +114,29 @@ public static class CredentialProviderRegistrar
         ConfigStore.EnsureSecureSystemDataDirectory();
         DpapiVault.EnsureSecureVaultStorage();
 
-        string? sourceDll = FindBundledProviderDll();
-        if (string.IsNullOrEmpty(sourceDll))
-        {
-            throw new FileNotFoundException(
-                "FlipperCredentialProvider.dll was not found alongside FlipperLogin. Build the native provider DLL first.");
-        }
-        EnsureProtectedProviderSource(sourceDll);
+        string sourceDll = ValidateProviderSource();
 
         // Copy into System32 if not already pointing at System32
         if (!string.Equals(Path.GetFullPath(sourceDll), Path.GetFullPath(SystemDllPath), StringComparison.OrdinalIgnoreCase))
         {
             if (File.Exists(SystemDllPath))
             {
-                if (!FilesHaveSameContent(sourceDll, SystemDllPath) && !IsProviderRegisteredAtSystemPath())
-                    throw new IOException($"Refusing to replace an existing unregistered file at {SystemDllPath}.");
                 if (!FilesHaveSameContent(sourceDll, SystemDllPath))
-                    File.Copy(sourceDll, SystemDllPath, overwrite: true);
+                {
+                    if (!IsProviderRegisteredAtSystemPath() && !IsLeftoverProviderDll(sourceDll))
+                        throw new IOException($"Refusing to replace an existing unregistered file at {SystemDllPath}.");
+                    ReplaceSystemDll(sourceDll);
+                }
             }
             else
             {
                 File.Copy(sourceDll, SystemDllPath, overwrite: false);
             }
         }
+
+        // Leaving Standalone mode: drop the filter before touching anything else.
+        if (!enableStandaloneFilter)
+            UnregisterFilterOnly();
 
         // Register COM InprocServer32 for Credential Provider
         RegisterComClass(AppConstants.CredentialProviderClsid, "Flipper Login Credential Provider", SystemDllPath);
@@ -149,16 +152,88 @@ public static class CredentialProviderRegistrar
             using var filterKey = Registry.LocalMachine.CreateSubKey($@"{FilterRegRoot}\{AppConstants.CredentialProviderFilterClsid}");
             filterKey.SetValue(null, "Flipper Login Credential Provider Filter");
         }
-        else
-        {
-            UnregisterFilterOnly();
-        }
 
-        if (!File.Exists(SystemDllPath) || !IsCredentialProviderRegistered())
+        if (!File.Exists(SystemDllPath) || !IsCredentialProviderRegistered() ||
+            IsCredentialProviderFilterRegistered() != enableStandaloneFilter)
         {
             throw new InvalidOperationException(
                 "Credential Provider registration could not be verified in System32/HKLM.");
         }
+    }
+
+    /// <summary>Returns the DLL to install, throwing before any change is made when it cannot be trusted.</summary>
+    public static string ValidateProviderSource()
+    {
+        string? sourceDll = FindBundledProviderDll();
+        if (string.IsNullOrEmpty(sourceDll))
+        {
+            if (File.Exists(SystemDllPath) && IsProviderRegisteredAtSystemPath())
+                return SystemDllPath;
+            throw new FileNotFoundException(
+                "FlipperCredentialProvider.dll was not found alongside FlipperLogin. Build the native provider DLL first.");
+        }
+        EnsureProtectedProviderSource(sourceDll);
+        return sourceDll;
+    }
+
+    // Restoring default login leaves the DLL behind in System32; a later upgrade must still be able to replace it.
+    private static bool IsLeftoverProviderDll(string sourceDll)
+    {
+        try
+        {
+            // The native DLL has no version resource; both builds embed the same vault marker.
+            return ContainsProviderMarker(File.ReadAllBytes(SystemDllPath)) &&
+                   ContainsProviderMarker(File.ReadAllBytes(sourceDll));
+        }
+        catch { return false; }
+    }
+
+    public static bool ContainsProviderMarker(byte[] image)
+    {
+        const string marker = "FlipperLogin.Windows.CredentialVault";
+        return image.AsSpan().IndexOf(System.Text.Encoding.ASCII.GetBytes(marker)) >= 0 ||
+               image.AsSpan().IndexOf(System.Text.Encoding.Unicode.GetBytes(marker)) >= 0;
+    }
+
+    private static void ReplaceSystemDll(string sourceDll)
+    {
+        try
+        {
+            File.Copy(sourceDll, SystemDllPath, overwrite: true);
+        }
+        catch (IOException)
+        {
+            // A loaded DLL cannot be overwritten, but it can be renamed out of the way.
+            string retired = $"{SystemDllPath}.{Guid.NewGuid():N}.old";
+            File.Move(SystemDllPath, retired);
+            try
+            {
+                File.Copy(sourceDll, SystemDllPath, overwrite: false);
+            }
+            catch
+            {
+                try { File.Delete(SystemDllPath); File.Move(retired, SystemDllPath); } catch { }
+                throw;
+            }
+            MoveFileEx(retired, null, 0x4); // MOVEFILE_DELAY_UNTIL_REBOOT
+        }
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool MoveFileEx(string existingFileName, string? newFileName, int flags);
+
+    /// <summary>
+    /// True when an access mask allows changing, deleting or re-permissioning the object.
+    /// Composite masks such as Modify and FullControl include read bits, so only individual bits are tested.
+    /// </summary>
+    public static bool GrantsWriteAccess(FileSystemRights rights)
+    {
+        const int genericAll = 0x10000000, genericWrite = 0x40000000;
+        const int writeBits = (int)(FileSystemRights.WriteData | FileSystemRights.AppendData |
+            FileSystemRights.WriteExtendedAttributes | FileSystemRights.WriteAttributes |
+            FileSystemRights.Delete | FileSystemRights.DeleteSubdirectoriesAndFiles |
+            FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership) | genericAll | genericWrite;
+        return ((int)rights & writeBits) != 0;
     }
 
     private static void EnsureProtectedProviderSource(string sourceDll)
@@ -213,16 +288,12 @@ public static class CredentialProviderRegistrar
             if (security.GetOwner(typeof(SecurityIdentifier)) is SecurityIdentifier owner && writablePrincipals.Contains(owner))
                 throw new UnauthorizedAccessException("The credential-provider DLL or one of its parent directories is owned by a non-admin user.");
 
-            const FileSystemRights writeRights = FileSystemRights.WriteData | FileSystemRights.AppendData |
-                FileSystemRights.CreateFiles | FileSystemRights.CreateDirectories | FileSystemRights.Delete |
-                FileSystemRights.DeleteSubdirectoriesAndFiles | FileSystemRights.Modify |
-                FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership | FileSystemRights.FullControl;
             AuthorizationRuleCollection rules = security.GetAccessRules(includeExplicit: true, includeInherited: true,
                 targetType: typeof(SecurityIdentifier));
             foreach (FileSystemAccessRule rule in rules)
                 if (rule.AccessControlType == AccessControlType.Allow &&
                     rule.IdentityReference is SecurityIdentifier sid && writablePrincipals.Contains(sid) &&
-                    (rule.FileSystemRights & writeRights) != 0)
+                    GrantsWriteAccess(rule.FileSystemRights))
                     throw new UnauthorizedAccessException("The credential-provider DLL or one of its parent directories grants write access to a non-admin user or group.");
 
             if (string.Equals(current.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), protectedRoot,
@@ -243,7 +314,7 @@ public static class CredentialProviderRegistrar
     public static void UnregisterFilterOnly()
     {
         Registry.LocalMachine.DeleteSubKeyTree($@"{FilterRegRoot}\{AppConstants.CredentialProviderFilterClsid}", throwOnMissingSubKey: false);
-        Registry.ClassesRoot.DeleteSubKeyTree($@"CLSID\{AppConstants.CredentialProviderFilterClsid}", throwOnMissingSubKey: false);
+        Registry.LocalMachine.DeleteSubKeyTree($@"{ClassesRoot}\CLSID\{AppConstants.CredentialProviderFilterClsid}", throwOnMissingSubKey: false);
     }
 
     /// <summary>
@@ -254,10 +325,11 @@ public static class CredentialProviderRegistrar
         if (!IsElevated())
             throw new UnauthorizedAccessException("Administrator privileges are required to restore Windows login settings.");
 
-        Registry.LocalMachine.DeleteSubKeyTree($@"{ProviderRegRoot}\{AppConstants.CredentialProviderClsid}", throwOnMissingSubKey: false);
+        // The filter goes first so an interrupted restore never leaves it hiding the standard sign-in options.
         Registry.LocalMachine.DeleteSubKeyTree($@"{FilterRegRoot}\{AppConstants.CredentialProviderFilterClsid}", throwOnMissingSubKey: false);
-        Registry.ClassesRoot.DeleteSubKeyTree($@"CLSID\{AppConstants.CredentialProviderClsid}", throwOnMissingSubKey: false);
-        Registry.ClassesRoot.DeleteSubKeyTree($@"CLSID\{AppConstants.CredentialProviderFilterClsid}", throwOnMissingSubKey: false);
+        Registry.LocalMachine.DeleteSubKeyTree($@"{ProviderRegRoot}\{AppConstants.CredentialProviderClsid}", throwOnMissingSubKey: false);
+        Registry.LocalMachine.DeleteSubKeyTree($@"{ClassesRoot}\CLSID\{AppConstants.CredentialProviderClsid}", throwOnMissingSubKey: false);
+        Registry.LocalMachine.DeleteSubKeyTree($@"{ClassesRoot}\CLSID\{AppConstants.CredentialProviderFilterClsid}", throwOnMissingSubKey: false);
 
         if (wipeStoredCredentials)
             DpapiVault.DeleteAllCredentials();
@@ -267,7 +339,7 @@ public static class CredentialProviderRegistrar
     {
         try
         {
-            using var key = Registry.ClassesRoot.OpenSubKey($@"CLSID\{AppConstants.CredentialProviderClsid}\InprocServer32");
+            using var key = Registry.LocalMachine.OpenSubKey($@"{ClassesRoot}\CLSID\{AppConstants.CredentialProviderClsid}\InprocServer32");
             string? rawPath = key?.GetValue(null) as string;
             if (string.IsNullOrWhiteSpace(rawPath)) return false;
             string path = Environment.ExpandEnvironmentVariables(rawPath.Trim().Trim('"'));
@@ -354,7 +426,7 @@ public static class CredentialProviderRegistrar
 
     private static void RegisterComClass(string clsid, string description, string dllPath)
     {
-        using var clsidKey = Registry.ClassesRoot.CreateSubKey($@"CLSID\{clsid}");
+        using var clsidKey = Registry.LocalMachine.CreateSubKey($@"{ClassesRoot}\CLSID\{clsid}");
         clsidKey.SetValue(null, description);
 
         using var inproc = clsidKey.CreateSubKey("InprocServer32");

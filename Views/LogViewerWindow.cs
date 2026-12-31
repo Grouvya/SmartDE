@@ -28,6 +28,10 @@ namespace GrouvyaDesktop.Views
         private readonly Action _themeChangedHandler;
         private bool _paused;
         private int _refreshGeneration;
+        private readonly DispatcherTimer _searchDebounce = new() { Interval = TimeSpan.FromMilliseconds(180) };
+        private (long Length, DateTime Written, string Filter, string Query)? _shownKey;
+        private string _shownText = "";
+        private const int MaxLines = 250;
 
         public LogViewerWindow()
         {
@@ -70,7 +74,7 @@ namespace GrouvyaDesktop.Views
             var titleRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
             var logIcon = new Image
             {
-                Source = new System.Windows.Media.Imaging.BitmapImage(new Uri("pack://application:,,,/Assets/FileManager/fm-logs.png")),
+                Source = EmptyStateCard.GetIcon("fm-logs.png"),
                 Width = 22,
                 Height = 22,
                 Margin = new Thickness(0, 0, 8, 0),
@@ -103,7 +107,8 @@ namespace GrouvyaDesktop.Views
                 BorderThickness = new Thickness(1),
                 ToolTip = "Filter log lines by keyword..."
             };
-            _txtSearch.TextChanged += (_, _) => RefreshLog();
+            _searchDebounce.Tick += (_, _) => { _searchDebounce.Stop(); RefreshLog(); };
+            _txtSearch.TextChanged += (_, _) => { _searchDebounce.Stop(); _searchDebounce.Start(); };
             var searchHost = new Grid { Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center };
             searchHost.Children.Add(_txtSearch);
             var searchIcon = EmptyStateCard.MakeIcon("fm-search.png", 12);
@@ -120,7 +125,7 @@ namespace GrouvyaDesktop.Views
             filterIcon.VerticalAlignment = VerticalAlignment.Center;
             filterHost.Children.Add(filterIcon);
             _cmbFilter = new ComboBox { Width = 120, Padding = new Thickness(6, 4, 6, 4) };
-            foreach (var f in new[] { "All", "Errors", "WiFi", "Bluetooth", "WorkAreaGuard", "Config" })
+            foreach (var f in new[] { "All", "Errors", "WiFi", "Bluetooth", "WorkAreaGuard", "Config", "Performance" })
                 _cmbFilter.Items.Add(f);
             _cmbFilter.SelectedIndex = 0;
             _cmbFilter.SelectionChanged += (_, _) => RefreshLog();
@@ -146,6 +151,7 @@ namespace GrouvyaDesktop.Views
             {
                 _paused = !_paused;
                 System.Threading.Interlocked.Increment(ref _refreshGeneration);
+                _shownKey = null;
                 if (btnPause.Content is StackPanel sp && sp.Children.Count == 2)
                 {
                     if (sp.Children[0] is Image pi) pi.Source = EmptyStateCard.GetIcon(_paused ? "fm-play.png" : "fm-pause.png");
@@ -159,10 +165,10 @@ namespace GrouvyaDesktop.Views
             btnCopy.Margin = new Thickness(0, 0, 6, 0);
             btnCopy.Click += (_, _) =>
             {
-                if (string.IsNullOrEmpty(_txtLog?.Text)) return;
+                if (string.IsNullOrEmpty(_shownText)) return;
                 try
                 {
-                    Clipboard.SetText(_txtLog.Text);
+                    Clipboard.SetText(_shownText);
                     NotificationService.AddToast("Diagnostics", "Log Copied", "Filtered log lines copied to clipboard.");
                 }
                 catch (Exception ex) { NotificationService.AddToast("Diagnostics", "Copy failed", ex.Message); }
@@ -173,7 +179,7 @@ namespace GrouvyaDesktop.Views
             btnFolder.Margin = new Thickness(0, 0, 6, 0);
             btnFolder.Click += (_, _) =>
             {
-                if (File.Exists(_logPath)) Win32ShellService.Launch("explorer.exe", $"/select,\"{_logPath}\"");
+                if (File.Exists(_logPath)) Win32ShellService.RevealInFileManager(_logPath);
             };
             controls.Children.Add(btnFolder);
 
@@ -214,7 +220,8 @@ namespace GrouvyaDesktop.Views
                 Foreground = ThemeEngine.TextBrush,
                 BorderBrush = ThemeEngine.BorderBrush,
                 BorderThickness = new Thickness(1),
-                Padding = new Thickness(8)
+                Padding = new Thickness(8),
+                IsUndoEnabled = false
             };
             Grid.SetRow(_txtLog, 1);
             grid.Children.Add(_txtLog);
@@ -233,12 +240,13 @@ namespace GrouvyaDesktop.Views
             Content = _root;
 
             _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
-            _timer.Tick += (_, _) => { if (!_paused) RefreshLog(); };
+            _timer.Tick += (_, _) => { if (!_paused && !_searchDebounce.IsEnabled) RefreshLog(auto: true); };
             _themeChangedHandler = () => Dispatcher.BeginInvoke(ApplyTheme);
             ThemeEngine.ThemeChanged += _themeChangedHandler;
             ApplyTheme();
-            Loaded += (_, _) => { RefreshLog(); _timer.Start(); };
-            Closed += (_, _) => { System.Threading.Interlocked.Increment(ref _refreshGeneration); _timer.Stop(); ThemeEngine.ThemeChanged -= _themeChangedHandler; };
+            RefreshLog(); // Read while the window is being created.
+            Loaded += (_, _) => _timer.Start();
+            Closed += (_, _) => { System.Threading.Interlocked.Increment(ref _refreshGeneration); _timer.Stop(); _searchDebounce.Stop(); ThemeEngine.ThemeChanged -= _themeChangedHandler; };
             MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed) try { DragMove(); } catch { } };
             KeyDown += (_, e) => { if (e.Key == Key.Escape) Close(); };
             SourceInitialized += (_, _) => { Win32ShellService.PinToAllWorkspaces(this); ThemeEngine.ApplyGlassBackdrop(this, rounded: !ThemeEngine.IsClassicRetroMode); };
@@ -291,63 +299,107 @@ namespace GrouvyaDesktop.Views
             return b;
         }
 
-        private void RefreshLog()
+        private static bool IsError(string l) =>
+            l.Contains("Exception", StringComparison.OrdinalIgnoreCase)
+            || l.Contains("FAILED", StringComparison.OrdinalIgnoreCase)
+            || l.Contains("error", StringComparison.OrdinalIgnoreCase);
+
+        private static bool Matches(string l, string filter, string q) => (filter switch
+        {
+            "Errors" => IsError(l),
+            "WiFi" => l.Contains("WiFi", StringComparison.OrdinalIgnoreCase) || l.Contains("Wi-Fi", StringComparison.OrdinalIgnoreCase),
+            "Bluetooth" => l.Contains("Bluetooth", StringComparison.OrdinalIgnoreCase),
+            "WorkAreaGuard" => l.Contains("WorkAreaGuard", StringComparison.OrdinalIgnoreCase),
+            "Config" => l.Contains("Config:", StringComparison.OrdinalIgnoreCase),
+            "Performance" => l.Contains("Slow operation", StringComparison.OrdinalIgnoreCase),
+            _ => true
+        }) && (q.Length == 0 || l.Contains(q, StringComparison.OrdinalIgnoreCase));
+
+        /// <summary>Returns the newest matching lines, reading backward from the end of the log in growing chunks.</summary>
+        internal static System.Collections.Generic.List<string> ReadTail(Stream fs, string filter, string q, int max, Func<bool>? cancelled = null)
+        {
+            long length = fs.Length;
+            for (long chunk = 128 * 1024; ; chunk *= 4)
+            {
+                long start = Math.Max(0, length - chunk);
+                fs.Position = start;
+                var bytes = new byte[length - start];
+                int read = fs.ReadAtLeast(bytes, bytes.Length, throwOnEndOfStream: false);
+                using var sr = new StreamReader(new MemoryStream(bytes, 0, read));
+                if (start > 0) sr.ReadLine(); // Probably cut mid-line.
+                var tail = new System.Collections.Generic.Queue<string>(max + 1);
+                while (sr.ReadLine() is string line)
+                {
+                    if (cancelled?.Invoke() == true) return new();
+                    if (line.Length == 0 || !Matches(line, filter, q)) continue;
+                    tail.Enqueue(line);
+                    if (tail.Count > max) tail.Dequeue();
+                }
+                if (start == 0 || tail.Count >= max) return tail.ToList();
+            }
+        }
+
+        private void RefreshLog(bool auto = false)
         {
             int gen = System.Threading.Interlocked.Increment(ref _refreshGeneration);
             string filter = _cmbFilter.SelectedItem?.ToString() ?? "All";
             string q = _txtSearch.Text.Trim();
             string logPath = _logPath;
+            var shownKey = _shownKey;
+            bool Cancelled() => gen != System.Threading.Volatile.Read(ref _refreshGeneration);
 
             _ = System.Threading.Tasks.Task.Run(() =>
             {
                 try
                 {
-                    if (!File.Exists(logPath))
+                    var info = new FileInfo(logPath);
+                    if (!info.Exists)
                     {
                         Dispatcher.BeginInvoke(() =>
                         {
-                            if (gen == System.Threading.Volatile.Read(ref _refreshGeneration) && IsLoaded)
-                                _txtLog.Text = "No log file exists yet.";
+                            if (Cancelled()) return;
+                            _shownKey = null;
+                            _shownText = "";
+                            _txtLog.Text = "No log file exists yet.";
+                            _footer.Text = logPath;
                         });
                         return;
                     }
+                    var key = (info.Length, info.LastWriteTimeUtc, filter, q);
+                    if (auto && shownKey == key) return;
+
                     using var fs = new FileStream(logPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                    using var sr = new StreamReader(fs);
-                    System.Collections.Generic.IEnumerable<string> Lines()
-                    {
-                        while (gen == System.Threading.Volatile.Read(ref _refreshGeneration) && sr.ReadLine() is string line)
-                            if (line.Length != 0) yield return line;
-                    }
-
-                    var filtered = Lines().Where(l => (filter switch
-                    {
-                        "Errors" => l.Contains("Exception", StringComparison.OrdinalIgnoreCase)
-                                 || l.Contains("FAILED", StringComparison.OrdinalIgnoreCase)
-                                 || l.Contains("error", StringComparison.OrdinalIgnoreCase),
-                        "WiFi" => l.Contains("WiFi", StringComparison.OrdinalIgnoreCase),
-                        "Bluetooth" => l.Contains("Bluetooth", StringComparison.OrdinalIgnoreCase),
-                        "WorkAreaGuard" => l.Contains("WorkAreaGuard", StringComparison.OrdinalIgnoreCase),
-                        "Config" => l.Contains("Config:", StringComparison.OrdinalIgnoreCase),
-                        _ => true
-                    }) && (string.IsNullOrEmpty(q) || l.Contains(q, StringComparison.OrdinalIgnoreCase))).TakeLast(250).ToList();
-
-                    int errCount = filtered.Count(l => l.Contains("Exception", StringComparison.OrdinalIgnoreCase) || l.Contains("FAILED", StringComparison.OrdinalIgnoreCase) || l.Contains("error", StringComparison.OrdinalIgnoreCase));
+                    var filtered = ReadTail(fs, filter, q, MaxLines, Cancelled);
+                    if (Cancelled()) return;
+                    int errCount = filtered.Count(IsError);
                     string joined = string.Join(Environment.NewLine, filtered);
+                    bool empty = fs.Length == 0;
 
                     Dispatcher.BeginInvoke(() =>
                     {
-                        if (gen != System.Threading.Volatile.Read(ref _refreshGeneration) || !IsLoaded) return;
+                        if (Cancelled()) return;
+                        _shownKey = key;
                         _footer.Text = $"{filtered.Count} lines  •  {errCount} error(s)  •  {logPath}";
-                        if (!string.Equals(_txtLog.Text, joined, StringComparison.Ordinal))
-                            _txtLog.Text = joined;
-                        if (!_paused) _txtLog.ScrollToEnd();
+                        string display = joined.Length > 0 ? joined : empty ? "The log is empty." : "No log lines match this filter.";
+                        // Follow new lines only while the reader is at the bottom and not selecting text.
+                        bool follow = !auto || (_txtLog.SelectionLength == 0 &&
+                            _txtLog.VerticalOffset + _txtLog.ViewportHeight >= _txtLog.ExtentHeight - 24);
+                        if (auto && _txtLog.SelectionLength > 0) { _shownKey = null; return; }
+                        _shownText = joined;
+                        if (!string.Equals(_txtLog.Text, display, StringComparison.Ordinal))
+                        {
+                            double offset = _txtLog.VerticalOffset;
+                            _txtLog.Text = display;
+                            if (!follow) _txtLog.ScrollToVerticalOffset(offset);
+                        }
+                        if (follow && (!_paused || !auto)) _txtLog.ScrollToEnd();
                     });
                 }
                 catch (Exception ex)
                 {
                     Dispatcher.BeginInvoke(() =>
                     {
-                        if (IsLoaded && gen == _refreshGeneration) _footer.Text = $"Could not read log: {ex.Message}";
+                        if (!Cancelled()) _footer.Text = $"Could not read log: {ex.Message}";
                     });
                 }
             });

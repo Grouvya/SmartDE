@@ -19,9 +19,22 @@ namespace GrouvyaDesktop.Views
     {
         private static readonly List<ToastBannerWindow> _activeBanners = new();
         private readonly DispatcherTimer _closeTimer;
+        private readonly NotificationItem _item;
+        private readonly Border _timeoutBar;
+        private readonly double _timeoutTrack;
+        private readonly TimeSpan _lifetime;
+        private bool _dismissed;
+
+        internal static bool IsErrorText(string text)
+        {
+            foreach (var word in new[] { "error", "fail", "mismatch", "not found", "timeout", "timed out", "couldn't", "could not", "denied", "unavailable" })
+                if (text.Contains(word, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
 
         private ToastBannerWindow(NotificationItem item)
         {
+            _item = item;
             WindowStyle = WindowStyle.None;
             AllowsTransparency = true;
             Background = Brushes.Transparent;
@@ -29,21 +42,18 @@ namespace GrouvyaDesktop.Views
             ShowInTaskbar = false;
             ShowActivated = false;
             ResizeMode = ResizeMode.NoResize;
-            Width = 449;
+            var toastArea = ContentAwareWindowHelper.GetWorkAreaDip();
+            Width = Math.Min(449, Math.Max(240, toastArea.Width - 24));
             SizeToContent = SizeToContent.Height;
 
             bool classic = ThemeEngine.IsClassicRetroMode;
             string combined = $"{item.AppName} {item.Title} {item.Body}";
-            bool isErr = combined.Contains("error", StringComparison.OrdinalIgnoreCase)
-                      || combined.Contains("fail", StringComparison.OrdinalIgnoreCase)
-                      || combined.Contains("mismatch", StringComparison.OrdinalIgnoreCase)
-                      || combined.Contains("not found", StringComparison.OrdinalIgnoreCase)
-                      || combined.Contains("timeout", StringComparison.OrdinalIgnoreCase)
-                      || combined.Contains("couldn't", StringComparison.OrdinalIgnoreCase)
-                      || combined.Contains("could not", StringComparison.OrdinalIgnoreCase)
-                      || combined.Contains("denied", StringComparison.OrdinalIgnoreCase)
-                      || combined.Contains("unavailable", StringComparison.OrdinalIgnoreCase);
+            bool isErr = IsErrorText(combined);
             bool isWarn = !isErr && (combined.Contains("connecting", StringComparison.OrdinalIgnoreCase)
+                      || combined.Contains("not installed", StringComparison.OrdinalIgnoreCase)
+                      || combined.Contains("blocked", StringComparison.OrdinalIgnoreCase)
+                      || combined.Contains("busy", StringComparison.OrdinalIgnoreCase)
+                      || combined.Contains("stopped early", StringComparison.OrdinalIgnoreCase)
                       || combined.Contains("checking", StringComparison.OrdinalIgnoreCase)
                       || combined.Contains("waiting", StringComparison.OrdinalIgnoreCase)
                       || combined.Contains("cannot remove", StringComparison.OrdinalIgnoreCase)
@@ -144,7 +154,9 @@ namespace GrouvyaDesktop.Views
                 FontSize = 14.375,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = ThemeEngine.TextSecondaryBrush,
-                VerticalAlignment = VerticalAlignment.Center
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Margin = new Thickness(0, 0, 8, 0)
             };
             header.Children.Add(appLabel);
 
@@ -191,7 +203,9 @@ namespace GrouvyaDesktop.Views
                 Foreground = statusBrush,
                 TextWrapping = TextWrapping.Wrap,
                 VerticalAlignment = VerticalAlignment.Center,
-                MaxWidth = 362
+                MaxWidth = 362,
+                MaxHeight = 74,
+                TextTrimming = TextTrimming.CharacterEllipsis
             });
             contentGrid.Children.Add(titleRow);
 
@@ -203,7 +217,7 @@ namespace GrouvyaDesktop.Views
                     FontSize = 15.625,
                     Foreground = ThemeEngine.TextBrush,
                     TextWrapping = TextWrapping.Wrap,
-                    MaxHeight = 56,
+                    MaxHeight = isErr ? 84 : 63,
                     TextTrimming = TextTrimming.CharacterEllipsis,
                     Margin = new Thickness(0, 4, 0, 0)
                 });
@@ -227,61 +241,78 @@ namespace GrouvyaDesktop.Views
                 actionBtn.Click += (_, e) =>
                 {
                     e.Handled = true;
-                    try { item.ActionCallback(); } catch { }
                     Dismiss();
+                    NotificationService.InvokeAction(item);
                 };
                 contentGrid.Children.Add(actionBtn);
             }
 
             rootStack.Children.Add(contentGrid);
 
+            _timeoutTrack = Math.Max(40, Width - 16);
             var timeoutBar = new Border
             {
                 Height = 4,
                 Background = statusBrush,
                 CornerRadius = new CornerRadius(0, 2, 2, 0),
                 HorizontalAlignment = HorizontalAlignment.Left,
-                Width = 433
+                Width = _timeoutTrack
             };
             rootStack.Children.Add(timeoutBar);
 
             root.Child = rootStack;
             Content = root;
 
-            _closeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3.5) };
+            _timeoutBar = timeoutBar;
+            // Errors and banners with a button need more time to read and reach.
+            _lifetime = TimeSpan.FromSeconds(item.ActionCallback != null ? 8 : isErr ? 6 : 3.5);
+            _closeTimer = new DispatcherTimer { Interval = _lifetime };
             _closeTimer.Tick += (_, _) => Dismiss();
-            Loaded += (_, _) =>
-            {
-                var shrink = new System.Windows.Media.Animation.DoubleAnimation(433, 0, TimeSpan.FromSeconds(3.5));
-                timeoutBar.BeginAnimation(WidthProperty, shrink);
-            };
+            Loaded += (_, _) => RestartCountdown();
 
             MouseLeftButtonUp += (_, _) => Dismiss();
             MouseRightButtonUp += (_, _) => DismissAll();
-            MouseEnter += (_, _) => _closeTimer.Stop();
-            MouseLeave += (_, _) => { if (IsLoaded && IsVisible) _closeTimer.Start(); };
+            MouseEnter += (_, _) =>
+            {
+                _closeTimer.Stop();
+                _timeoutBar.BeginAnimation(WidthProperty, null);
+            };
+            MouseLeave += (_, _) => { if (IsLoaded && IsVisible) RestartCountdown(); };
             SourceInitialized += (_, _) => Win32ShellService.PinToAllWorkspaces(this);
             SizeChanged += (_, _) => ReflowAll();
             Closed += (_, _) =>
             {
+                _dismissed = true;
                 _closeTimer.Stop();
-                _activeBanners.Remove(this);
+                if (_activeBanners.Remove(this)) ReflowAll();
             };
+        }
+
+        private void RestartCountdown()
+        {
+            if (_dismissed) return;
+            _closeTimer.Stop();
+            _timeoutBar.BeginAnimation(WidthProperty, new System.Windows.Media.Animation.DoubleAnimation(_timeoutTrack, 0, _lifetime));
+            _closeTimer.Start();
+        }
+
+        /// <summary>Keeps visible banners out of a screenshot taken while they are up.</summary>
+        internal static void HideFromCapture()
+        {
+            foreach (var b in _activeBanners) ScreenCaptureHelper.ExcludeFromCapture(b);
+            if (_activeBanners.Count > 0) ScreenCaptureHelper.Flush();
         }
 
         public static void DismissAll()
         {
-            foreach (var b in _activeBanners.ToArray())
-            {
-                b._closeTimer.Stop();
-                _activeBanners.Remove(b);
-                try { b.Close(); } catch { }
-            }
+            foreach (var b in _activeBanners.ToArray()) b.Dismiss();
         }
 
         private void Dismiss()
         {
             _closeTimer.Stop();
+            if (_dismissed) return;
+            _dismissed = true;
             _activeBanners.Remove(this);
             try { Close(); } catch { }
             ReflowAll();
@@ -293,11 +324,7 @@ namespace GrouvyaDesktop.Views
             {
                 var wa = System.Windows.Forms.Screen.PrimaryScreen?.WorkingArea
                     ?? new System.Drawing.Rectangle(0, 0, 1920, 1080);
-                var src = Application.Current?.MainWindow != null
-                    ? PresentationSource.FromVisual(Application.Current.MainWindow)
-                    : null;
-                double sx = src?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
-                double sy = src?.CompositionTarget?.TransformToDevice.M22 ?? 1.0;
+                double sx = MonitorPlacement.GetScale(wa), sy = sx;
 
                 double topY = Math.Max((wa.Top / sy) + 6, Win32ShellService.EffectiveTopBarHeightDip + 8);
                 foreach (var b in _activeBanners)
@@ -312,22 +339,34 @@ namespace GrouvyaDesktop.Views
 
         public static void ShowToast(NotificationItem item)
         {
+            ToastBannerWindow? banner = null;
             try
             {
                 if (App.IsShuttingDown || Application.Current == null) return;
+                if (item.ActionCallback == null)
+                    foreach (var b in _activeBanners)
+                        if (b._item.ActionCallback == null && b._item.AppName == item.AppName && b._item.Title == item.Title && b._item.Body == item.Body)
+                        {
+                            if (!b.IsMouseOver) b.RestartCountdown();
+                            return;
+                        }
                 while (_activeBanners.Count >= 4)
                     _activeBanners[0].Dismiss();
 
-                var banner = new ToastBannerWindow(item);
+                banner = new ToastBannerWindow(item);
                 _activeBanners.Add(banner);
                 ReflowAll();
 
                 UiAnimationHelper.AnimatePopIn(banner, 125, slideY: -8);
                 banner.Show();
                 ReflowAll();
-                banner._closeTimer.Start();
+                if (!banner._dismissed) banner._closeTimer.Start();
             }
-            catch { }
+            catch (Exception ex)
+            {
+                AppLog.Write($"Toast banner failed: {ex.Message}");
+                banner?.Dismiss();
+            }
         }
     }
 }

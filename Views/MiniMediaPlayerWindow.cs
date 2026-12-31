@@ -63,9 +63,11 @@ namespace GrouvyaDesktop.Views
             Grid.SetColumn(stack, 1);
             mainGrid.Children.Add(stack);
 
-            var top = new Grid { Margin = new Thickness(0, 0, 0, 4), Cursor = Cursors.SizeAll };
-            top.MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed) try { DragMove(); } catch { } };
-            var textStack = new StackPanel { Margin = new Thickness(0, 0, 22, 0) };
+            var top = new Grid { Margin = new Thickness(0, 0, 0, 4), Cursor = Cursors.SizeAll, Background = Brushes.Transparent };
+            top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            _root.MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed) try { DragMove(); } catch { } };
+            var textStack = new StackPanel { Margin = new Thickness(0, 0, 6, 0) };
             _track = new TextBlock { Text = "Media Controls", FontSize = 14.375, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
             _artist = new TextBlock { Text = "", FontSize = 12.5, TextTrimming = TextTrimming.CharacterEllipsis };
             textStack.Children.Add(_track);
@@ -74,14 +76,16 @@ namespace GrouvyaDesktop.Views
             double[] opacities = { 1.0, 0.75, 0.55 };
             int opIdx = 0;
             var opBtn = new Button { Content = "100%", FontSize = 11.875, Padding = new Thickness(5, 1, 5, 1), Margin = new Thickness(0, 0, 4, 0), Background = Brushes.Transparent, BorderThickness = new Thickness(0), Cursor = Cursors.Hand, ToolTip = "Cycle player opacity" };
-            opBtn.Click += (_, _) => { opIdx = (opIdx + 1) % opacities.Length; Opacity = opacities[opIdx]; opBtn.Content = $"{(int)(opacities[opIdx] * 100)}%"; };
+            opBtn.Click += (_, _) => { opIdx = (opIdx + 1) % opacities.Length; _root.Opacity = opacities[opIdx]; opBtn.Content = $"{Math.Round(opacities[opIdx] * 100)}%"; };
             var minBtn = new Button { Content = EmptyStateCard.MakeIcon("fm-minimize.png", 10), Padding = new Thickness(4, 2, 4, 2), Margin = new Thickness(0, 0, 4, 0), Background = Brushes.Transparent, BorderThickness = new Thickness(0), Cursor = Cursors.Hand, ToolTip = "Minimize" };
-            minBtn.Click += (_, _) => WindowState = WindowState.Minimized;
+            // With no taskbar button, a minimized player would be stranded; hiding lets "Pop Out" bring it back.
+            minBtn.Click += (_, _) => Hide();
             var close = new Button { Content = EmptyStateCard.MakeIcon("fm-close.png", 10), Padding = new Thickness(2), Background = Brushes.Transparent, BorderThickness = new Thickness(0), Cursor = Cursors.Hand, ToolTip = "Close" };
             close.Click += (_, _) => Close();
             hdrBtns.Children.Add(opBtn);
             hdrBtns.Children.Add(minBtn);
             hdrBtns.Children.Add(close);
+            Grid.SetColumn(hdrBtns, 1);
             top.Children.Add(textStack);
             top.Children.Add(hdrBtns);
             stack.Children.Add(top);
@@ -105,8 +109,10 @@ namespace GrouvyaDesktop.Views
             _root.Child = mainGrid;
             Content = _root;
 
+            string playIcon = "fm-play.png";
             void ApplyTheme()
             {
+                _root.CornerRadius = new CornerRadius(ThemeEngine.IsClassicRetroMode ? 0 : 14);
                 _root.Background = ThemeEngine.BlendedBgBrush;
                 _root.BorderBrush = ThemeEngine.BorderBrush;
                 _track.Foreground = ThemeEngine.TextBrush;
@@ -115,7 +121,7 @@ namespace GrouvyaDesktop.Views
                 minBtn.Foreground = ThemeEngine.TextSecondaryBrush;
                 close.Foreground = ThemeEngine.TextSecondaryBrush;
                 imgPrev.Source = EmptyStateCard.GetIcon("fm-prev.png");
-                imgPlay.Source = EmptyStateCard.GetIcon("fm-play.png");
+                imgPlay.Source = EmptyStateCard.GetIcon(playIcon);
                 imgNext.Source = EmptyStateCard.GetIcon("fm-next.png");
                 foreach (var b in new[] { bPrev, bPlay, bNext })
                 {
@@ -127,8 +133,10 @@ namespace GrouvyaDesktop.Views
 
             void RefreshMedia()
             {
-                var smtc = MediaService.GetCachedSmtc();
                 var info = MediaService.GetNowPlayingInfo();
+                var smtc = MediaService.GetCachedSmtc();
+                string icon = smtc.HasSession && smtc.IsPlaying ? "fm-pause.png" : "fm-play.png";
+                if (icon != playIcon) { playIcon = icon; imgPlay.Source = EmptyStateCard.GetIcon(icon); }
                 if (smtc.HasSession && !string.IsNullOrWhiteSpace(smtc.Title))
                 {
                     _track.Text = smtc.Title;
@@ -138,22 +146,35 @@ namespace GrouvyaDesktop.Views
                 }
                 else
                 {
-                    _track.Text = MediaService.GetNowPlayingLabel();
+                    _track.Text = info.HasMedia ? info.Label : "Media Controls";
                     _artist.Visibility = Visibility.Collapsed;
                     _artImg.Source = info.Icon;
                 }
+                _track.ToolTip = _track.Text;
+                artBorder.Visibility = _artImg.Source == null ? Visibility.Collapsed : Visibility.Visible;
             }
 
+            VolumeOsdWindow? osd = null;
             MouseWheel += (_, e) =>
             {
-                var (vol, _) = AudioService.GetMasterVolume();
+                if (e.Delta == 0) return;
+                var (vol, muted) = AudioService.GetMasterVolume();
                 int next = Math.Clamp(vol + (e.Delta > 0 ? 4 : -4), 0, 100);
+                if (muted && e.Delta > 0) { AudioService.SetMute(false); muted = false; }
                 AudioService.SetMasterVolume(next);
+                (osd ??= new VolumeOsdWindow()).ShowVolume(next, muted);
+            };
+            KeyDown += (_, e) =>
+            {
+                if (e.Key == Key.Escape) Close();
+                else if (e.Key == Key.Space && Keyboard.FocusedElement is not Button) { e.Handled = true; MediaService.PlayPause(); }
             };
 
             ApplyTheme();
             Action themeHandler = () => Dispatcher.BeginInvoke(ApplyTheme);
             ThemeEngine.ThemeChanged += themeHandler;
+            Action mediaHandler = () => Dispatcher.BeginInvoke(RefreshMedia);
+            MediaService.Changed += mediaHandler;
             SourceInitialized += (_, _) =>
             {
                 Win32ShellService.PinToAllWorkspaces(this);
@@ -165,10 +186,16 @@ namespace GrouvyaDesktop.Views
             _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) };
             _timer.Tick += (_, _) => RefreshMedia();
             Loaded += (_, _) => { RefreshMedia(); _timer.Start(); UiAnimationHelper.AnimatePopIn(this, 140); };
+            IsVisibleChanged += (_, _) =>
+            {
+                if (!IsLoaded) return;
+                if (IsVisible) { RefreshMedia(); _timer.Start(); } else _timer.Stop();
+            };
             Closed += (_, _) =>
             {
                 _timer.Stop();
                 ThemeEngine.ThemeChanged -= themeHandler;
+                MediaService.Changed -= mediaHandler;
             };
         }
     }

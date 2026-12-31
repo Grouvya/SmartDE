@@ -2839,6 +2839,7 @@ namespace EmojiFolderIcon.UI
 
             foreach (string folder in targets)
             {
+                string? createdIcon = null;
                 try
                 {
                     if (!portable)
@@ -2846,19 +2847,19 @@ namespace EmojiFolderIcon.UI
                         if (sharedIconPath == null)
                         {
                             string cacheKey = BuildIconCacheKey(emoji, imagePath, imageOptions, badge, monogram);
-                            sharedIconPath = IconStorage.CreateCachedIconPath(cacheKey);
-                            if (!File.Exists(sharedIconPath))
-                                GenerateIconFile(sharedIconPath, emoji, imagePath, imageOptions, badge, monogram);
+                            string cachedPath = IconStorage.CreateCachedIconPath(cacheKey);
+                            if (!IconStorage.IsUsableIcon(cachedPath))
+                                GenerateIconFile(cachedPath, emoji, imagePath, imageOptions, badge, monogram);
+                            sharedIconPath = cachedPath;
                         }
                         _shellManager.SetFolderIcon(folder, sharedIconPath, false);
                     }
                     else
                     {
-                        string iconPath = Path.Combine(folder, $"EmojiFolderIcon_{Guid.NewGuid():N}.ico");
+                        string iconPath = createdIcon = Path.Combine(folder, $"EmojiFolderIcon_{Guid.NewGuid():N}.ico");
                         if (masterPortableIcon == null)
                         {
                             GenerateIconFile(iconPath, emoji, imagePath, imageOptions, badge, monogram);
-                            masterPortableIcon = iconPath;
                         }
                         else
                         {
@@ -2866,12 +2867,14 @@ namespace EmojiFolderIcon.UI
                             File.SetAttributes(iconPath, File.GetAttributes(iconPath) | FileAttributes.Hidden);
                         }
                         _shellManager.SetFolderIcon(folder, iconPath, true);
+                        masterPortableIcon ??= iconPath;
                     }
                     applied++;
                 }
                 catch (Exception ex)
                 {
                     failures.Add($"{folder}: {ex.Message}");
+                    if (createdIcon != null) ShellManager.DiscardUnusedIcon(folder, createdIcon);
                 }
                 done++;
                 progress?.Report(done);

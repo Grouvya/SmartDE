@@ -8,7 +8,7 @@
         ShowInTaskbar="False"
         ResizeMode="NoResize"
         Cursor="Cross"
-        KeyDown="Window_KeyDown"
+        PreviewKeyDown="Window_KeyDown"
         MouseLeftButtonDown="Canvas_MouseDown"
         MouseMove="Canvas_MouseMove"
         MouseLeftButtonUp="Canvas_MouseUp">

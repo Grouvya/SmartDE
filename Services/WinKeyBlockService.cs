@@ -205,6 +205,8 @@ namespace GrouvyaDesktop.Services
         private static bool _comboMode;
         private static bool _ctrlEscHeld;
         private static uint _lastWinDownTime;
+        private static bool _hotkeyConsumed;
+        private static int _hotkeyVk;
 
         /// <summary>Applies the saved setting at startup (called once
         /// from App.OnStartup).</summary>
@@ -298,7 +300,8 @@ namespace GrouvyaDesktop.Services
                     try { UnhookWindowsHookEx(_hookHandle); } catch { }
                     _hookHandle = IntPtr.Zero;
                 }
-                _lWinHeld = _rWinHeld = _comboMode = _ctrlEscHeld = false;
+                _lWinHeld = _rWinHeld = _comboMode = _ctrlEscHeld = _hotkeyConsumed = false;
+                _hotkeyVk = 0;
                 // If the hook could not be installed (or the loop ended
                 // on its own), free the slot so a later Start() can try
                 // again instead of no-oping on a dead thread reference.
@@ -355,6 +358,11 @@ namespace GrouvyaDesktop.Services
                             if (!_lWinHeld && !_rWinHeld) _comboMode = false;
                             else return CallNextHookEx(_hookHandle, nCode, wParam, lParam);
                         }
+                        if ((!_lWinHeld && !_rWinHeld) || unchecked(data.time - _lastWinDownTime) > 3000)
+                        {
+                            _hotkeyConsumed = false;
+                            _hotkeyVk = 0;
+                        }
                         if (vk == VK_LWIN) _lWinHeld = true; else _rWinHeld = true;
                         _lastWinDownTime = data.time;
                         return (IntPtr)1;
@@ -374,6 +382,27 @@ namespace GrouvyaDesktop.Services
                     {
                         // A held key auto-repeats at least once a second, so this press is stale.
                         _lWinHeld = _rWinHeld = false;
+                    }
+
+                    if ((_lWinHeld || _rWinHeld) && ConfigService.Current.UseWindowsShellIntegration)
+                    {
+                        uint mods = 0x0008; // MOD_WIN
+                        if ((GetAsyncKeyState(0x12) & 0x8000) != 0) mods |= 0x0001;
+                        if ((GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0) mods |= 0x0002;
+                        if ((GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0) mods |= 0x0004;
+                        if (HotkeyService.TryInvokeHooked(mods, (uint)vk, invoke: _hotkeyVk != vk))
+                        {
+                            if (_comboMode && _hotkeyVk != vk)
+                            {
+                                // An unassigned key stops Windows from opening Start when Win is released.
+                                var mask = new[] { KeyInput(0xE8, 0, 0), KeyInput(0xE8, 0, KEYEVENTF_KEYUP) };
+                                SendInput(2, mask, Marshal.SizeOf<INPUT>());
+                            }
+                            _hotkeyVk = vk;
+                            _hotkeyConsumed = true;
+                            _lastWinDownTime = data.time;
+                            return (IntPtr)1;
+                        }
                     }
 
                     if ((_lWinHeld || _rWinHeld) && !_comboMode)
@@ -412,8 +441,9 @@ namespace GrouvyaDesktop.Services
                     {
                         // SOLO Win press: swallow the release — the
                         // key-up is the event the Start menu opens on.
-                        if (ConfigService.Current.UseWindowsShellIntegration)
+                        if (ConfigService.Current.UseWindowsShellIntegration && !_hotkeyConsumed && !anyStillHeld)
                             SoloWindowsKeyPressed?.Invoke();
+                        if (!anyStillHeld) _hotkeyConsumed = false;
                         return (IntPtr)1;
                     }
 
@@ -421,6 +451,12 @@ namespace GrouvyaDesktop.Services
                     // mid-press): pass it through so no modifier can
                     // ever appear stuck.
                     return CallNextHookEx(_hookHandle, nCode, wParam, lParam);
+                }
+
+                if (isUp && vk == _hotkeyVk && _hotkeyVk != 0)
+                {
+                    _hotkeyVk = 0;
+                    return (IntPtr)1;
                 }
 
                 if (isUp && vk == VK_ESCAPE && _ctrlEscHeld)

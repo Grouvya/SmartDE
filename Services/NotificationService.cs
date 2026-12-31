@@ -4,7 +4,9 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 using System.Windows.Automation;
 using System.Xml.Linq;
 using GrouvyaDesktop.Models;
@@ -16,105 +18,135 @@ namespace GrouvyaDesktop.Services
         [DllImport("user32.dll")]
         private static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
 
+        private const int MaxNotifications = 200;
         private static readonly object _notifLock = new();
         private static readonly List<NotificationItem> _notifications = new();
+        private static readonly HashSet<NotificationItem> _unread = new();
         private static readonly HashSet<string> _seenSignatures = new();
+        private static readonly object _listenerLock = new();
         private static bool _listenerStarted = false;
+        private static volatile bool _stopped;
         private static AutomationEventHandler? _uiaWindowOpenedHandler;
         private static System.Windows.Threading.DispatcherTimer? _wslBridgeTimer;
+        private static int _wslPollActive;
+        private static volatile bool _focusMode;
 
         public static void StartWslNotificationBridge()
         {
             if (_wslBridgeTimer != null) return;
+            var dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
             _wslBridgeTimer = new System.Windows.Threading.DispatcherTimer
             {
                 Interval = TimeSpan.FromSeconds(2)
             };
-            _wslBridgeTimer.Tick += (_, _) => PollWslNotifications();
+            // Checking a path inside WSL can take seconds, so poll off the UI thread.
+            _wslBridgeTimer.Tick += (_, _) =>
+            {
+                if (System.Threading.Interlocked.Exchange(ref _wslPollActive, 1) == 1) return;
+                _ = Task.Run(() =>
+                {
+                    try { PollWslNotifications(dispatcher); }
+                    finally { System.Threading.Interlocked.Exchange(ref _wslPollActive, 0); }
+                });
+            };
             _wslBridgeTimer.Start();
         }
 
         public static void Stop()
         {
+            _stopped = true;
             try { _wslBridgeTimer?.Stop(); } catch { }
             _wslBridgeTimer = null;
-            if (_uiaWindowOpenedHandler != null)
+            var handler = _uiaWindowOpenedHandler;
+            _uiaWindowOpenedHandler = null;
+            _listenerStarted = false;
+            if (handler != null)
             {
-                try
+                // UI Automation calls belong off the UI thread and can hang during shutdown.
+                Task.Run(() =>
                 {
-                    Automation.RemoveAutomationEventHandler(
-                        WindowPattern.WindowOpenedEvent,
-                        AutomationElement.RootElement,
-                        _uiaWindowOpenedHandler);
-                }
-                catch { }
-                _uiaWindowOpenedHandler = null;
-                _listenerStarted = false;
+                    try { Automation.RemoveAutomationEventHandler(WindowPattern.WindowOpenedEvent, AutomationElement.RootElement, handler); }
+                    catch { }
+                }).Wait(500);
             }
         }
 
-        private static readonly HashSet<string> BlockedWslOpenExtensions = new(StringComparer.OrdinalIgnoreCase)
-        {
-            ".exe", ".com", ".bat", ".cmd", ".ps1", ".psm1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh",
-            ".msi", ".msp", ".msu", ".scr", ".pif", ".hta", ".cpl", ".msc", ".reg", ".lnk", ".url",
-            ".jar", ".dll", ".ocx", ".sys", ".drv", ".inf", ".appref-ms", ".application", ".gadget", ".chm"
-        };
+        // Only document, media and source types open directly. Anything else could run code.
+        private static readonly HashSet<string> SafeWslOpenExtensions = new(
+            (".txt .md .markdown .log .csv .tsv .json .xml .yaml .yml .toml .ini .conf .cfg .rst .diff .patch " +
+             ".pdf .rtf .docx .xlsx .pptx .odt .ods .odp .epub .html .htm " +
+             ".png .jpg .jpeg .gif .bmp .webp .svg .ico .tif .tiff .avif .heic " +
+             ".mp3 .wav .flac .ogg .opus .m4a .aac .mp4 .mkv .webm .mov .avi .m4v " +
+             ".zip .tar .gz .tgz .xz .bz2 .7z .zst " +
+             ".c .h .cpp .hpp .cc .cs .go .rs .java .kt .swift .ts .tsx .jsx .css .scss .sql .lua .dart .zig .vue .svelte")
+            .Split(' '), StringComparer.OrdinalIgnoreCase);
 
-        private static bool IsSafeWslOpenTarget(string target)
+        /// <summary>Returns the normalized target to open, or null when it is not allowed.</summary>
+        internal static string? ResolveWslOpenTarget(string target)
         {
-            if (string.IsNullOrWhiteSpace(target)) return false;
+            if (string.IsNullOrWhiteSpace(target)) return null;
             string trimmed = target.Trim();
+            if (trimmed.Any(char.IsControl) || trimmed.Contains('"')) return null;
 
-            if (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri))
+            if (Regex.IsMatch(trimmed, @"^(https?|mailto):", RegexOptions.IgnoreCase))
             {
-                if (uri.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase) ||
-                    uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase) ||
-                    uri.Scheme.Equals("mailto", StringComparison.OrdinalIgnoreCase))
-                    return true;
-
-                if (uri.IsFile && !uri.IsUnc)
-                {
-                    trimmed = uri.LocalPath;
-                }
-                else
-                {
-                    return false;
-                }
+                if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var web)) return null;
+                if (web.Scheme == "mailto") return web.AbsoluteUri;
+                return (web.Scheme == Uri.UriSchemeHttp || web.Scheme == Uri.UriSchemeHttps) && web.Host.Length > 0 ? web.AbsoluteUri : null;
+            }
+            if (trimmed.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var fileUri) || !fileUri.IsFile) return null;
+                trimmed = fileUri.LocalPath;
             }
 
-            // Reject UNC paths (\\server\share) and non-rooted relative command strings
-            if (trimmed.StartsWith(@"\\", StringComparison.Ordinal) || !Path.IsPathRooted(trimmed))
-                return false;
-
-            if (Directory.Exists(trimmed)) return true;
-            if (!File.Exists(trimmed)) return false;
-
-            string ext = Path.GetExtension(trimmed);
-            if (string.IsNullOrEmpty(ext)) return true;
-            return !BlockedWslOpenExtensions.Contains(ext);
-        }
-
-        private static bool TryConsumeJsonFile(string file, out string json)
-        {
-            json = "";
+            string path;
             try
             {
+                trimmed = trimmed.Replace('/', '\\');
+                if (!IsAllowedWslRoot(trimmed)) return null;
+                path = Path.GetFullPath(trimmed);
+            }
+            catch { return null; }
+            if (!IsAllowedWslRoot(path)) return null;
+            // Launch expands %VARIABLES%, which would open something other than what was checked.
+            if (path.Contains('%') && Environment.ExpandEnvironmentVariables(path) != path) return null;
+
+            if (Directory.Exists(path)) return path;
+            if (!File.Exists(path)) return null;
+            return SafeWslOpenExtensions.Contains(Path.GetExtension(path)) ? path : null;
+        }
+
+        /// <summary>Local drive paths and WSL's own shares only; other network and device paths are refused.</summary>
+        internal static bool IsAllowedWslRoot(string path)
+        {
+            if (Regex.IsMatch(path, @"^[A-Za-z]:\\")) return path.IndexOf(':', 2) < 0;
+            return Regex.IsMatch(path, @"^\\\\(wsl\.localhost|wsl\$)\\[A-Za-z0-9._-]+(\\|$)", RegexOptions.IgnoreCase) && !path.Contains(':');
+        }
+
+        private static bool TryConsumeJsonFile(string file, out string json, out TimeSpan age)
+        {
+            json = "";
+            age = TimeSpan.Zero;
+            try
+            {
+                var info = new FileInfo(file);
+                age = DateTime.UtcNow - info.LastWriteTimeUtc;
+                if (info.Length > 256 * 1024) { File.Delete(file); return false; }
                 json = File.ReadAllText(file);
                 if (string.IsNullOrWhiteSpace(json))
                 {
                     // Drop empty stale files older than 5s; otherwise retry next tick in case WSL is mid-write
-                    if ((DateTime.UtcNow - File.GetLastWriteTimeUtc(file)).TotalSeconds > 5)
-                        try { File.Delete(file); } catch { }
+                    if (age.TotalSeconds > 5) try { File.Delete(file); } catch { }
                     return false;
                 }
-                using (System.Text.Json.JsonDocument.Parse(json)) { }
+                using (JsonDocument.Parse(json)) { }
                 File.Delete(file);
                 return true;
             }
-            catch (System.Text.Json.JsonException)
+            catch (JsonException)
             {
-                if ((DateTime.UtcNow - File.GetLastWriteTimeUtc(file)).TotalSeconds > 5)
-                    try { File.Delete(file); } catch { }
+                if (age.TotalSeconds > 5) try { File.Delete(file); } catch { }
                 return false;
             }
             catch
@@ -123,49 +155,68 @@ namespace GrouvyaDesktop.Services
             }
         }
 
-        private static void PollWslNotifications()
+        private static string JsonText(JsonElement root, string name, string fallback, int max)
+        {
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty(name, out var v)) return fallback;
+            string s = v.ValueKind switch
+            {
+                JsonValueKind.String => v.GetString() ?? "",
+                JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False => v.GetRawText(),
+                _ => ""
+            };
+            if (string.IsNullOrWhiteSpace(s)) return fallback;
+            return s.Length > max ? s[..max] + "…" : s;
+        }
+
+        private static void PollWslNotifications(System.Windows.Threading.Dispatcher dispatcher)
         {
             try
             {
-                string dir = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                    "GrouvyaDesktop", "wsl_notifications");
+                string rootDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GrouvyaDesktop");
+                string dir = Path.Combine(rootDir, "wsl_notifications");
                 if (Directory.Exists(dir))
                 {
-                    foreach (var file in Directory.EnumerateFiles(dir, "*.json"))
+                    // File names start with a timestamp, so this keeps arrival order.
+                    foreach (var file in Directory.EnumerateFiles(dir, "*.json").OrderBy(f => f, StringComparer.Ordinal).Take(10))
                     {
-                        if (!TryConsumeJsonFile(file, out string json)) continue;
+                        if (!TryConsumeJsonFile(file, out string json, out var age)) continue;
                         try
                         {
-                            using var doc = System.Text.Json.JsonDocument.Parse(json);
+                            using var doc = JsonDocument.Parse(json);
                             var root = doc.RootElement;
-                            string app = root.TryGetProperty("app", out var a) ? a.GetString() ?? "WSL Linux" : "WSL Linux";
-                            string title = root.TryGetProperty("title", out var t) ? t.GetString() ?? "Notification" : "Notification";
-                            string body = root.TryGetProperty("body", out var b) ? b.GetString() ?? "" : "";
-                            AddToast(app, title, body);
+                            if (root.ValueKind != JsonValueKind.Object) continue;
+                            string app = JsonText(root, "app", "WSL Linux", 80);
+                            string title = JsonText(root, "title", "Notification", 300);
+                            string body = JsonText(root, "body", "", 4000);
+                            // A backlog from while Smart DE was closed goes to history without a burst of banners.
+                            Add(app, title, body, null, null, banner: age < TimeSpan.FromMinutes(5));
                         }
                         catch { }
                     }
                 }
 
-                string openDir = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                    "GrouvyaDesktop", "wsl_open");
+                string openDir = Path.Combine(rootDir, "wsl_open");
                 if (Directory.Exists(openDir))
                 {
-                    foreach (var file in Directory.EnumerateFiles(openDir, "*.json"))
+                    foreach (var file in Directory.EnumerateFiles(openDir, "*.json").OrderBy(f => f, StringComparer.Ordinal).Take(5))
                     {
-                        if (!TryConsumeJsonFile(file, out string json)) continue;
+                        if (!TryConsumeJsonFile(file, out string json, out var age)) continue;
                         try
                         {
-                            using var doc = System.Text.Json.JsonDocument.Parse(json);
-                            if (doc.RootElement.TryGetProperty("target", out var t))
+                            if (age > TimeSpan.FromMinutes(2))
                             {
-                                string? target = t.GetString();
-                                if (!string.IsNullOrWhiteSpace(target) && IsSafeWslOpenTarget(target))
-                                    Win32ShellService.Launch(target);
-                                else if (!string.IsNullOrWhiteSpace(target))
-                                    AppLog.Write($"NotificationService: blocked unsafe wsl_open target '{target}'.");
+                                AppLog.Write("NotificationService: ignored a stale wsl_open request.");
+                                continue;
+                            }
+                            using var doc = JsonDocument.Parse(json);
+                            string target = JsonText(doc.RootElement, "target", "", 8192);
+                            if (target.Length == 0) continue;
+                            string? safe = ResolveWslOpenTarget(target);
+                            if (safe != null) dispatcher.BeginInvoke(() => Win32ShellService.Launch(safe));
+                            else
+                            {
+                                AppLog.Write($"NotificationService: blocked unsafe wsl_open target '{target}'.");
+                                AddToast("WSL", "Open request blocked", $"Smart DE does not open this from WSL: {target}");
                             }
                         }
                         catch { }
@@ -177,8 +228,23 @@ namespace GrouvyaDesktop.Services
 
         public static event Action? NotificationsChanged;
         public static event Action<NotificationItem>? ToastAdded;
-        public static int UnreadCount { get; private set; }
-        public static bool IsFocusMode { get; set; } = false;
+        public static int UnreadCount { get { lock (_notifLock) return _unread.Count; } }
+        public static bool IsFocusMode
+        {
+            get => _focusMode;
+            set
+            {
+                if (_focusMode == value) return;
+                _focusMode = value;
+                RaiseChanged();
+            }
+        }
+
+        private static void RaiseChanged()
+        {
+            try { NotificationsChanged?.Invoke(); }
+            catch (Exception ex) { AppLog.Write($"NotificationService: listener failed: {ex.Message}"); }
+        }
 
         public static IReadOnlyList<NotificationItem> GetNotifications()
         {
@@ -187,8 +253,12 @@ namespace GrouvyaDesktop.Services
 
         public static void MarkAllRead()
         {
-            lock (_notifLock) UnreadCount = 0;
-            NotificationsChanged?.Invoke();
+            lock (_notifLock)
+            {
+                if (_unread.Count == 0) return;
+                _unread.Clear();
+            }
+            RaiseChanged();
         }
 
         public static void ClearAll()
@@ -196,40 +266,98 @@ namespace GrouvyaDesktop.Services
             lock (_notifLock)
             {
                 _notifications.Clear();
-                UnreadCount = 0;
+                _unread.Clear();
             }
-            NotificationsChanged?.Invoke();
+            RaiseChanged();
         }
 
         public static void RemoveNotification(NotificationItem item)
         {
-            lock (_notifLock) _notifications.Remove(item);
-            NotificationsChanged?.Invoke();
+            lock (_notifLock)
+            {
+                if (!_notifications.Remove(item)) return;
+                _unread.Remove(item);
+            }
+            RaiseChanged();
+        }
+
+        public static void RemoveNotifications(IEnumerable<NotificationItem> items)
+        {
+            lock (_notifLock)
+                foreach (var item in items) { _notifications.Remove(item); _unread.Remove(item); }
+            RaiseChanged();
+        }
+
+        /// <summary>Runs a notification's action once, whether chosen from the banner or the history.</summary>
+        public static void InvokeAction(NotificationItem item)
+        {
+            Action? action;
+            lock (_notifLock) { action = item.ActionCallback; item.ActionCallback = null; }
+            if (action == null) return;
+            try { action(); }
+            catch (Exception ex) { AppLog.Write($"Notification action '{item.ActionLabel}' failed: {ex.Message}"); }
+            RaiseChanged();
+        }
+
+        private static void Insert(NotificationItem item, bool unread, int index = 0)
+        {
+            _notifications.Insert(index, item);
+            if (unread) _unread.Add(item);
+            while (_notifications.Count > MaxNotifications)
+            {
+                _unread.Remove(_notifications[^1]);
+                _notifications.RemoveAt(_notifications.Count - 1);
+            }
+        }
+
+        private static bool Remember(string sig)
+        {
+            if (_seenSignatures.Count > 1000) _seenSignatures.Clear();
+            return _seenSignatures.Add(sig);
         }
 
         public static void AddToast(string appName, string title, string body, string? actionLabel = null, Action? actionCallback = null)
+            => Add(appName, title, body, actionLabel, actionCallback, banner: true);
+
+        /// <summary>For alerts about focus mode itself, which must show even while others are silenced.</summary>
+        public static void AddPriorityToast(string appName, string title, string body, string? actionLabel = null, Action? actionCallback = null)
+            => Add(appName, title, body, actionLabel, actionCallback, banner: true, priority: true);
+
+        private static void Add(string appName, string title, string body, string? actionLabel, Action? actionCallback, bool banner, bool priority = false)
         {
             var item = new NotificationItem
             {
-                AppName = appName,
-                Title = title,
-                Body = body,
+                AppName = string.IsNullOrWhiteSpace(appName) ? "Smart DE" : appName,
+                Title = title ?? "",
+                Body = body ?? "",
                 Timestamp = DateTime.Now,
                 ActionLabel = actionLabel,
                 ActionCallback = actionCallback
             };
             lock (_notifLock)
             {
-                _notifications.Insert(0, item);
-                if (_notifications.Count > 200) _notifications.RemoveRange(200, _notifications.Count - 200);
-                if (!IsFocusMode) UnreadCount++;
+                // Collapse an identical message repeated within a few seconds.
+                if (actionCallback == null && _notifications.Count > 0 && _notifications[0] is var last &&
+                    last.ActionLabel == null && last.AppName == item.AppName && last.Title == item.Title && last.Body == item.Body &&
+                    (item.Timestamp - last.Timestamp).TotalSeconds < 5)
+                {
+                    _notifications.RemoveAt(0);
+                    _unread.Remove(last);
+                }
+                // Silenced notifications still count as unread so they can be found later.
+                Insert(item, unread: true);
             }
-            NotificationsChanged?.Invoke();
-            if (!IsFocusMode) ToastAdded?.Invoke(item);
+            RaiseChanged();
+            if (banner && (priority || !IsFocusMode))
+            {
+                try { ToastAdded?.Invoke(item); }
+                catch (Exception ex) { AppLog.Write($"NotificationService: banner failed: {ex.Message}"); }
+            }
         }
 
         public static void Start()
         {
+            _stopped = false;
             LoadFromWindowsDatabase();
             StartLiveToastListener();
         }
@@ -237,15 +365,17 @@ namespace GrouvyaDesktop.Services
         public static void OpenWindowsNotificationCenter()
         {
             const byte VK_LWIN = 0x5B;
-            const byte VK_N = 0x4E;
+            byte key = Environment.OSVersion.Version.Build >= 22000 ? (byte)0x4E /* N */ : (byte)0x41 /* A */;
             const uint KEYEVENTF_KEYUP = 0x0002;
             keybd_event(VK_LWIN, 0, 0, UIntPtr.Zero);
-            keybd_event(VK_N, 0, 0, UIntPtr.Zero);
-            keybd_event(VK_N, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+            keybd_event(key, 0, 0, UIntPtr.Zero);
+            keybd_event(key, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
             keybd_event(VK_LWIN, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
         }
 
-        private static IEnumerable<string> ReadRecentToastXml(Stream source)
+        private static readonly Regex ToastXml = new(@"<toast\b(?:(?!<toast\b)[\s\S]){10,4000}?</toast>", RegexOptions.Compiled);
+
+        internal static IEnumerable<string> ReadRecentToastXml(Stream source)
         {
             // Bound memory and keep XML that spans two reads. The longest
             // supported match is 4,014 characters including the tags.
@@ -257,7 +387,7 @@ namespace GrouvyaDesktop.Services
             while ((read = reader.ReadBlock(buffer, 0, buffer.Length)) > 0)
             {
                 string block = carry + new string(buffer, 0, read);
-                foreach (Match match in Regex.Matches(block, @"<toast\b[\s\S]{10,4000}?</toast>"))
+                foreach (Match match in ToastXml.Matches(block))
                 {
                     if (match.Index + match.Length <= carry.Length) continue;
                     if (recent.Count == 25) recent.Dequeue();
@@ -266,6 +396,20 @@ namespace GrouvyaDesktop.Services
                 carry = block.Length > 4096 ? block[^4096..] : block;
             }
             return recent;
+        }
+
+        internal static (string Title, string Body)? ParseToastXml(string xml)
+        {
+            try
+            {
+                var texts = XDocument.Parse(xml).Descendants("text")
+                    .Where(x => (string?)x.Attribute("placement") != "attribution")
+                    .Select(x => x.Value.Trim())
+                    .Where(s => s.Length > 0 && !(s.StartsWith('{') && s.EndsWith('}')))
+                    .ToList();
+                return texts.Count == 0 ? null : (texts[0], string.Join(" — ", texts.Skip(1)));
+            }
+            catch { return null; }
         }
 
         public static void LoadFromWindowsDatabase()
@@ -278,120 +422,114 @@ namespace GrouvyaDesktop.Services
 
                 if (!File.Exists(dbPath)) return;
 
-                IEnumerable<string> matches;
-                using (var src = new FileStream(dbPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
-                    matches = ReadRecentToastXml(src);
-                int added = 0;
-                foreach (string xml in matches)
+                var matches = new List<string>();
+                // The newest notifications often sit only in the write-ahead log.
+                foreach (var path in new[] { dbPath, dbPath + "-wal" })
                 {
                     try
                     {
-                        var doc = XDocument.Parse(xml);
-                        var texts = doc.Descendants("text")
-                            .Select(x => x.Value.Trim())
-                            .Where(s => !string.IsNullOrWhiteSpace(s))
-                            .ToList();
-                        if (texts.Count == 0) continue;
-
-                        string title = texts[0];
-                        string body = texts.Count > 1 ? string.Join(" — ", texts.Skip(1)) : "";
-                        string sig = $"{title}|{body}";
-                        lock (_notifLock)
-                        {
-                            if (_seenSignatures.Count > 1000) _seenSignatures.Clear();
-                            if (_seenSignatures.Add(sig))
-                            {
-                                _notifications.Insert(0, new NotificationItem
-                                {
-                                    AppName = "Windows History",
-                                    Title = title,
-                                    Body = body,
-                                    Timestamp = File.GetLastWriteTime(dbPath)
-                                });
-                                if (_notifications.Count > 200)
-                                    _notifications.RemoveRange(200, _notifications.Count - 200);
-                                added++;
-                            }
-                        }
+                        if (!File.Exists(path)) continue;
+                        using var src = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                        matches.AddRange(ReadRecentToastXml(src));
                     }
-                    catch { }
+                    catch (IOException) { }
+                }
+                var stamp = File.GetLastWriteTime(dbPath);
+                int added = 0;
+                foreach (string xml in matches.TakeLast(25))
+                {
+                    if (ParseToastXml(xml) is not { } parsed) continue;
+                    lock (_notifLock)
+                    {
+                        if (!Remember($"{parsed.Title}|{parsed.Body}")) continue;
+                        // Keep imported history below notifications from this session.
+                        int at = _notifications.FindIndex(n => n.AppName == "Windows History");
+                        Insert(new NotificationItem
+                        {
+                            AppName = "Windows History",
+                            Title = parsed.Title,
+                            Body = parsed.Body,
+                            Timestamp = stamp
+                        }, unread: false, at < 0 ? _notifications.Count : at);
+                        added++;
+                    }
                 }
 
-                if (added > 0)
-                {
-                    // Historical Windows DB items should populate history without inflating unread badge count
-                    NotificationsChanged?.Invoke();
-                }
+                // Historical Windows DB items populate history without inflating the unread badge.
+                if (added > 0) RaiseChanged();
             }
             catch { }
         }
 
+        internal static bool IsToastWindow(string cls, string name)
+        {
+            if (cls != "Windows.UI.Core.CoreWindow") return false;
+            // The notification center lists many old items and is not a new toast.
+            if (name.Contains("center", StringComparison.OrdinalIgnoreCase) || name.Contains("centre", StringComparison.OrdinalIgnoreCase)) return false;
+            return name.Contains("notification", StringComparison.OrdinalIgnoreCase) ||
+                   name.Contains("toast", StringComparison.OrdinalIgnoreCase);
+        }
+
         private static void StartLiveToastListener()
         {
-            if (_listenerStarted) return;
-            try
+            lock (_listenerLock)
             {
-                _uiaWindowOpenedHandler = (sender, _) =>
+                if (_listenerStarted || _stopped) return;
+                try
                 {
-                    try
+                    AutomationEventHandler handler = (sender, _) =>
                     {
-                        if (sender is not AutomationElement el) return;
-                        string cls = el.Current.ClassName ?? "";
-                        string name = el.Current.Name ?? "";
-                        if (cls == "Windows.UI.Core.CoreWindow" &&
-                            (name.Contains("notification", StringComparison.OrdinalIgnoreCase) ||
-                             name.Contains("toast", StringComparison.OrdinalIgnoreCase)))
+                        try
                         {
-                            var textEls = el.FindAll(TreeScope.Descendants,
-                                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text));
-                            var lines = new List<string>();
-                            foreach (AutomationElement te in textEls)
-                            {
-                                string t = te.Current.Name?.Trim() ?? "";
-                                if (!string.IsNullOrWhiteSpace(t)) lines.Add(t);
-                            }
+                            if (_stopped || sender is not AutomationElement el) return;
+                            if (!IsToastWindow(el.Current.ClassName ?? "", el.Current.Name ?? "")) return;
 
-                            if (lines.Count > 0)
+                            var lines = new List<string>();
+                            // Toast content is often filled in just after the window opens.
+                            for (int attempt = 0; attempt < 3 && lines.Count == 0; attempt++)
                             {
-                                string title = lines[0];
-                                string body = lines.Count > 1 ? string.Join(" — ", lines.Skip(1)) : "";
-                                string sig = $"{title}|{body}|{DateTime.Now:HHmm}";
-                                bool inserted = false;
-                                lock (_notifLock)
+                                if (attempt > 0) System.Threading.Thread.Sleep(250);
+                                var textEls = el.FindAll(TreeScope.Descendants,
+                                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text));
+                                foreach (AutomationElement te in textEls)
                                 {
-                                    if (_seenSignatures.Count > 1000) _seenSignatures.Clear();
-                                    if (_seenSignatures.Add(sig))
-                                    {
-                                        _notifications.Insert(0, new NotificationItem
-                                        {
-                                            AppName = "Windows Toast",
-                                            Title = title,
-                                            Body = body,
-                                            Timestamp = DateTime.Now
-                                        });
-                                        if (_notifications.Count > 200)
-                                            _notifications.RemoveRange(200, _notifications.Count - 200);
-                                        if (!IsFocusMode) UnreadCount++;
-                                        inserted = true;
-                                    }
+                                    string t = te.Current.Name?.Trim() ?? "";
+                                    if (t.Length > 0 && !lines.Contains(t)) lines.Add(t);
                                 }
-                                if (inserted) NotificationsChanged?.Invoke();
                             }
+                            if (lines.Count == 0) return;
+
+                            string title = lines[0];
+                            string body = string.Join(" — ", lines.Skip(1));
+                            lock (_notifLock)
+                            {
+                                if (!Remember($"{title}|{body}|{DateTime.Now:yyyyMMddHHmm}")) return;
+                                Remember($"{title}|{body}"); // so the database import does not repeat it
+                                Insert(new NotificationItem
+                                {
+                                    AppName = "Windows Toast",
+                                    Title = title,
+                                    Body = body,
+                                    Timestamp = DateTime.Now
+                                }, unread: true);
+                            }
+                            RaiseChanged();
                         }
-                    }
-                    catch { }
-                };
-                Automation.AddAutomationEventHandler(
-                    WindowPattern.WindowOpenedEvent,
-                    AutomationElement.RootElement,
-                    TreeScope.Children,
-                    _uiaWindowOpenedHandler);
-                _listenerStarted = true;
-            }
-            catch
-            {
-                _uiaWindowOpenedHandler = null;
-                _listenerStarted = false;
+                        catch { }
+                    };
+                    Automation.AddAutomationEventHandler(
+                        WindowPattern.WindowOpenedEvent,
+                        AutomationElement.RootElement,
+                        TreeScope.Children,
+                        handler);
+                    _uiaWindowOpenedHandler = handler;
+                    _listenerStarted = true;
+                }
+                catch
+                {
+                    _uiaWindowOpenedHandler = null;
+                    _listenerStarted = false;
+                }
             }
         }
     }

@@ -31,6 +31,19 @@ namespace GrouvyaDesktop
 
         private System.Threading.EventWaitHandle? _flipperHelperMarker;
         private int _cleanedUp;
+        private static volatile bool _crashed;
+        private static bool _sessionEnding;
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern int GetSystemMetrics(int index);
+
+        private static bool IsWindowsShuttingDown => _sessionEnding || GetSystemMetrics(0x2000 /* SM_SHUTTINGDOWN */) != 0;
+
+        protected override void OnSessionEnding(SessionEndingCancelEventArgs e)
+        {
+            base.OnSessionEnding(e);
+            _sessionEnding = !e.Cancel;
+        }
 
         private TopBarWindow? _topBar;
         private DockWindow? _dock;
@@ -81,6 +94,7 @@ namespace GrouvyaDesktop
                 StartupCrashLog.WriteCrash("App.DispatcherUnhandledException", args.Exception);
                 Log($"DispatcherUnhandledException (unhandled; shutting down for watchdog recovery): {args.Exception}");
                 Environment.ExitCode = -1;
+                _crashed = true;
             };
             try
             {
@@ -205,8 +219,27 @@ namespace GrouvyaDesktop
             AppDomain.CurrentDomain.UnhandledException += (_, args) =>
             {
                 Environment.ExitCode = -1;
+                _crashed = true;
                 Log($"FATAL UnhandledException: {args.ExceptionObject}");
-                CleanupShell();
+                // A hung cleanup would keep the dead process alive and block watchdog recovery.
+                var cleanup = new System.Threading.Thread(CleanupShell) { IsBackground = true, Name = "CrashCleanup" };
+                if (Dispatcher.CheckAccess())
+                {
+                    var guard = new System.Threading.Thread(() =>
+                    {
+                        System.Threading.Thread.Sleep(8000);
+                        try { if (!_isTestRun) Win32ShellService.EnsureTaskbarRestored(); } catch { }
+                        try { System.Diagnostics.Process.GetCurrentProcess().Kill(); } catch { }
+                    }) { IsBackground = true };
+                    guard.Start();
+                    CleanupShell();
+                }
+                else
+                {
+                    cleanup.Start();
+                    if (!cleanup.Join(8000))
+                        try { if (!_isTestRun) Win32ShellService.EnsureTaskbarRestored(); } catch { }
+                }
             };
             System.Threading.Tasks.TaskScheduler.UnobservedTaskException += (_, args) =>
             {
@@ -239,6 +272,13 @@ namespace GrouvyaDesktop
             }
             GlobalWindowMotionService.Start(this);
             SmartDeServiceState watchdogState = ServiceManager.GetState();
+            // Right after sign-in the watchdog can still be starting; don't drop the saved setting for that.
+            for (int i = 0; i < 25 && ConfigService.Current.UseWindowsShellIntegration &&
+                 watchdogState is SmartDeServiceState.StartPending or SmartDeServiceState.Unknown; i++)
+            {
+                System.Threading.Thread.Sleep(200);
+                watchdogState = ServiceManager.GetState();
+            }
             if (!isSmoke && watchdogState == SmartDeServiceState.Running &&
                 Win32ShellService.HasLegacyStartWithWindows())
             {
@@ -361,6 +401,7 @@ namespace GrouvyaDesktop
                     _widgets.Show();
                     _widgets.StartFocusTimerIfStopped();
                 }
+                else _widgets.StopAutoStartedFocusTimer();
             };
 
             _startMenu.PinToDockRequested += app => _dock.PinApp(app.Name, app.TargetPath, app.Arguments);
@@ -532,6 +573,12 @@ namespace GrouvyaDesktop
             {
                 PowerPlanService.RefreshPowerPlans();
                 AppDiscoveryService.GetAllApps();
+                _ = Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
+                {
+                    if (IsShuttingDown) return;
+                    try { _startMenu?.Prewarm(); }
+                    catch (Exception ex) { Log($"Start menu warm-up skipped: {ex.Message}"); }
+                }));
                 AppDiscoveryService.StartAutoDiscovery();
             });
 
@@ -547,7 +594,7 @@ namespace GrouvyaDesktop
             Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
             {
                 if (IsShuttingDown) return;
-                _ = ResourceMonitorView;
+                ContentAwareWindowHelper.Prewarm(ResourceMonitorView);
             }));
 
             if (openTerminal)
@@ -627,6 +674,9 @@ namespace GrouvyaDesktop
                             ov.Show();
                             await ov.WindowRefresh.WaitAsync(TimeSpan.FromSeconds(15));
                             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                            var overviewArea = ContentAwareWindowHelper.GetWorkAreaDip(ov);
+                            if (ov.ActualWidth > overviewArea.Width + 1 || ov.ActualHeight > overviewArea.Height + 1)
+                                throw new InvalidOperationException("Workspace overview exceeded the work area.");
                             ov.Close();
                             var panelTimer = System.Diagnostics.Stopwatch.StartNew();
                             void RecordPanel(string panel)
@@ -639,12 +689,23 @@ namespace GrouvyaDesktop
                             lv.Close();
                             RecordPanel("log viewer");
                             _startMenu.OpenMenu(focusSearch: true);
+                            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                            var menuArea = ContentAwareWindowHelper.GetWorkAreaDip(_startMenu);
+                            if (menuArea.Width >= 860 && Math.Abs(_startMenu.Width - 810) > 2)
+                                throw new InvalidOperationException("Start menu lost its designed width.");
+                            if (_startMenu.Top + 1 < Win32ShellService.EffectiveTopBarHeightDip)
+                                throw new InvalidOperationException("Start menu opened under the top bar.");
                             _startMenu.Hide();
                             RecordPanel("Start menu");
                             ResourceMonitorView.OpenNearTopRight();
                             ResourceMonitorView.Hide();
                             RecordPanel("Resources");
                             SettingsView.Show();
+                            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                            var settingsArea = ContentAwareWindowHelper.GetWorkAreaDip(SettingsView);
+                            if (settingsArea.Width >= 1200 && settingsArea.Height >= 760 &&
+                                (Math.Abs(SettingsView.Width - 1154) > 2 || Math.Abs(SettingsView.Height - 644) > 2))
+                                throw new InvalidOperationException("Settings lost its designed size.");
                             RecordPanel("Settings");
                             await SettingsView.ExercisePagesAsync();
                             SettingsView.Hide();
@@ -652,12 +713,22 @@ namespace GrouvyaDesktop
                             OpenFileManager(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
                             RecordPanel("Files");
                             if (_fileManager == null) throw new InvalidOperationException("Files failed to open.");
+                            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                            var filesArea = ContentAwareWindowHelper.GetWorkAreaDip(_fileManager);
+                            if (filesArea.Width >= 1280 && filesArea.Height >= 860 &&
+                                (_fileManager.Width < 1100 || _fileManager.Height < 700))
+                                throw new InvalidOperationException("Files window was clamped below its designed size.");
+                            if (_fileManager.Top + 1 < Win32ShellService.EffectiveTopBarHeightDip)
+                                throw new InvalidOperationException("Files window opened under the top bar.");
                             await _fileManager.RunSelfTestAsync();
                             _fileManager?.Hide();
                             await TerminalView.ExerciseShellsAsync();
                             Log("StressTest: PowerShell and CMD output checks passed.");
                             SwitcherView.OpenSwitcher();
                             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                            var switchArea = ContentAwareWindowHelper.GetWorkAreaDip(SwitcherView);
+                            if (switchArea.Width >= 1220 && Math.Abs(SwitcherView.Width - 1172) > 2)
+                                throw new InvalidOperationException("Window switcher lost its designed width.");
                             SwitcherView.HideSwitcher();
                             // Verify global AppColorEmojiService detection & inline rendering across the UI
                             if (!AppColorEmojiService.ContainsColorEmoji("📁 Emoji Folder Icon") ||
@@ -698,6 +769,17 @@ namespace GrouvyaDesktop
                             OpenFlipperLogin();
                             OpenAniviaLight();
                             OpenHardwareInfo();
+                            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                            var moduleArea = ContentAwareWindowHelper.GetWorkAreaDip();
+                            if (_emojiFolderIcon != null && moduleArea.Width >= 1140 && moduleArea.Height >= 820 &&
+                                (Math.Abs(_emojiFolderIcon.Width - 1080) > 2 || Math.Abs(_emojiFolderIcon.Height - 700) > 2))
+                                throw new InvalidOperationException("Emoji window lost its designed size.");
+                            if (_hardwareInfo != null && moduleArea.Width >= 1220 && moduleArea.Height >= 800 &&
+                                (Math.Abs(_hardwareInfo.Width - 1160) > 2 || Math.Abs(_hardwareInfo.Height - 680) > 2))
+                                throw new InvalidOperationException("Hardware Info lost its designed size.");
+                            if (_topBar != null && Math.Abs(_topBar.Height - Win32ShellService.EffectiveTopBarHeightDip) > 1)
+                                throw new InvalidOperationException("Top bar height drifted from the reserved height.");
+                            Log("StressTest: live window sizes passed.");
                             RunDialogView.OpenDialog();
                             RunDialogView.Hide();
                             OpenBatchRename();
@@ -911,6 +993,7 @@ namespace GrouvyaDesktop
             palette.RegisterCommand("Open Window Switcher", "Windows", () => SwitcherView.OpenSwitcher());
             palette.RegisterCommand("Restore All Ghost Windows", "Windows", () => Win32ShellService.RestoreAllGhostWindows());
             palette.RegisterCommand("Ambient Noise: Brown", "Focus", () => AmbientSoundService.Play("Brown"));
+            palette.RegisterCommand("Ambient Noise: Pink", "Focus", () => AmbientSoundService.Play("Pink"));
             palette.RegisterCommand("Ambient Noise: Rain", "Focus", () => AmbientSoundService.Play("Rain"));
             palette.RegisterCommand("Ambient Noise: Stop", "Focus", () => AmbientSoundService.Stop());
             return palette;
@@ -1134,7 +1217,7 @@ namespace GrouvyaDesktop
                 };
                 _hardwareInfo.HostNotificationRequested += (appName, title, body) =>
                     NotificationService.AddToast(appName, title, body);
-                ContentAwareWindowHelper.Attach(_hardwareInfo, preferredWidth: 1160, preferredHeight: 760);
+                ContentAwareWindowHelper.Attach(_hardwareInfo);
                 SyncHardwareInfoTheme();
             }
             catch (Exception ex)
@@ -1204,7 +1287,7 @@ namespace GrouvyaDesktop
                                 ThemeEngine.SetTheme(selectedTheme);
                             }
                         });
-                        ContentAwareWindowHelper.Attach(_emojiFolderIcon, preferredWidth: 1080, preferredHeight: 780);
+                        ContentAwareWindowHelper.Attach(_emojiFolderIcon);
                         _emojiFolderIcon.FolderIconChanged += () => Dispatcher.BeginInvoke(() =>
                         {
                             _desktop?.RefreshIcons();
@@ -1253,6 +1336,12 @@ namespace GrouvyaDesktop
             }
             if (Dispatcher.CheckAccess()) Run();
             else Dispatcher.BeginInvoke(Run);
+        }
+
+        internal void FindDuplicatesIn(string path)
+        {
+            OpenFileManager(path);
+            _fileManager?.FindDuplicates(path);
         }
 
         public static void RequestShutdown()
@@ -1369,7 +1458,7 @@ namespace GrouvyaDesktop
         {
             var screens = System.Windows.Forms.Screen.AllScreens.Where(screen => !screen.Primary).ToArray();
             string signature = string.Join("|", screens.Select(screen =>
-                $"{screen.DeviceName}:{screen.Bounds.Left},{screen.Bounds.Top},{screen.Bounds.Width},{screen.Bounds.Height}"));
+                $"{screen.DeviceName}:{screen.Bounds.Left},{screen.Bounds.Top},{screen.Bounds.Width},{screen.Bounds.Height}@{MonitorPlacement.GetScale(screen.Bounds)}"));
             if (!force && signature.Equals(_secondaryDisplaySignature, StringComparison.OrdinalIgnoreCase)) return;
             _secondaryDisplaySignature = signature;
 
@@ -1410,6 +1499,7 @@ namespace GrouvyaDesktop
                     catch (Exception ex) { Log($"Exit cleanup step '{name}' failed: {ex}"); }
                 }
 
+                RunCleanupStep("finish screen recording", ScreenshotOverlayWindow.StopActiveRecording);
                 RunCleanupStep("stop ambient audio", AmbientSoundService.Stop);
                 RunCleanupStep("stop app discovery", AppDiscoveryService.StopAutoDiscovery);
                 RunCleanupStep("stop wallpaper slideshow", () => _slideshowTimer?.Stop());
@@ -1471,6 +1561,8 @@ namespace GrouvyaDesktop
                 RunCleanupStep("restore ghost windows", Win32ShellService.RestoreAllGhostWindows);
                 RunCleanupStep("save last session", () =>
                 {
+                    // Never write settings from a crashed process.
+                    if (_crashed) return;
                     var openExes = Win32ShellService.GetOpenWindows()
                         .Where(w => !w.ProcessName.Equals("GrouvyaDesktop", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(w.ExecutablePath) && File.Exists(w.ExecutablePath))
                         .Select(w => w.ExecutablePath)
@@ -1525,7 +1617,8 @@ namespace GrouvyaDesktop
                 try
                 {
                     restoreTaskbar = !IsDesktopReplacementActive() ||
-                        ServiceManager.GetState() != SmartDeServiceState.Running;
+                        ServiceManager.GetState() != SmartDeServiceState.Running ||
+                        !ServiceManager.WatchesThisExecutable();
                 }
                 catch { /* Without verified recovery, leave Explorer visible. */ }
                 if (!_isTestRun && restoreTaskbar)
@@ -1553,6 +1646,9 @@ namespace GrouvyaDesktop
                 return;
             }
 
+            // Windows stops services during shutdown; that must not erase the saved desktop setting.
+            if (IsShuttingDown || IsWindowsShuttingDown) return;
+
             SmartDeServiceState state = ServiceManager.GetState();
             if (state == SmartDeServiceState.Running)
             {
@@ -1560,8 +1656,9 @@ namespace GrouvyaDesktop
                 return;
             }
             // Pending is transient. A stalled start must not bypass recovery forever.
-            if ((state is SmartDeServiceState.StartPending or SmartDeServiceState.Unknown)
-                && ++_watchdogUnavailableSamples < 3) return;
+            // A stop can also be the first sign of Windows shutting down, so confirm it once more.
+            int allowed = state is SmartDeServiceState.StartPending or SmartDeServiceState.Unknown ? 3 : 2;
+            if (state != SmartDeServiceState.NotInstalled && ++_watchdogUnavailableSamples < allowed) return;
 
             Log($"Watchdog became unavailable ({state}) while taskbar replacement was active; restoring Windows shell surfaces.");
             RestoreDesktopAfterFailure();

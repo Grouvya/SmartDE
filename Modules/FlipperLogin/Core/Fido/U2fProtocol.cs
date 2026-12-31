@@ -154,8 +154,15 @@ public static class U2fProtocol
             }
         };
 
-        using var ecdsa = ECDsa.Create(ecParams);
-        return ecdsa.VerifyData(signedPayload, derSignature, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence);
+        try
+        {
+            using var ecdsa = ECDsa.Create(ecParams);
+            return ecdsa.VerifyData(signedPayload, derSignature, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence);
+        }
+        catch (Exception ex) when (ex is CryptographicException or PlatformNotSupportedException)
+        {
+            return false; // The stored point is not on the P-256 curve.
+        }
     }
 
     /// <summary>
@@ -175,11 +182,11 @@ public static class U2fProtocol
         byte[] appParam = ComputeAppParam(appId);
         byte[] apdu = BuildRegisterApdu(challenge, appParam);
 
-        using var client = await CtapHidClient.OpenAsync(devicePath, cts.Token).ConfigureAwait(false);
         bool prompted = false;
 
         try
         {
+            using var client = await CtapHidClient.OpenAsync(devicePath, cts.Token).ConfigureAwait(false);
             while (!cts.Token.IsCancellationRequested)
             {
                 byte[] rawResp = await client.SendU2fApduAsync(apdu, cts.Token).ConfigureAwait(false);
@@ -231,11 +238,11 @@ public static class U2fProtocol
         byte[] challenge = RandomNumberGenerator.GetBytes(32);
         byte[] appParam = ComputeAppParam(appId);
 
-        using var client = await CtapHidClient.OpenAsync(devicePath, cts.Token).ConfigureAwait(false);
         bool prompted = false;
 
         try
         {
+            using var client = await CtapHidClient.OpenAsync(devicePath, cts.Token).ConfigureAwait(false);
             while (!cts.Token.IsCancellationRequested)
             {
                 bool anyRecognized = false;

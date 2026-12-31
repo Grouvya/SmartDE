@@ -48,7 +48,8 @@ namespace GrouvyaDesktop.Services
             {
                 TaskScheduler.UnobservedTaskException += (_, args) =>
                 {
-                    WriteCrash("TaskScheduler.UnobservedTaskException", args.Exception);
+                    // These do not end the process, so keep them apart from real crashes.
+                    Append("WARN", $"at TaskScheduler.UnobservedTaskException:{Environment.NewLine}{args.Exception}");
                     try { args.SetObserved(); } catch { }
                 };
             }
@@ -80,14 +81,25 @@ namespace GrouvyaDesktop.Services
                 byte[] tail = new byte[tailLength];
                 int read = file.Read(tail, 0, tail.Length);
                 string text = System.Text.Encoding.UTF8.GetString(tail, 0, read);
-                int crashAt = text.LastIndexOf("[CRASH]", StringComparison.OrdinalIgnoreCase);
-                if (crashAt < 0) return "No startup exception logged.";
-                string detail = text[crashAt..].Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries)
-                    .Skip(1).FirstOrDefault()?.Trim() ?? "Exception details were not recorded.";
+                string? detail = FindLatestCrash(text);
+                if (detail == null) return "No startup exception logged.";
                 detail = string.Join(" ", detail.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
                 return detail.Length > 130 ? detail[..127] + "…" : detail;
             }
             catch (Exception ex) { return $"Startup log unavailable: {ex.Message}"; }
+        }
+
+        internal static string? FindLatestCrash(string text)
+        {
+            int crashAt = text.LastIndexOf("[CRASH]", StringComparison.OrdinalIgnoreCase);
+            while (crashAt >= 0)
+            {
+                var lines = text[crashAt..].Split(new[] { "\r\n", "\n" }, 3, StringSplitOptions.RemoveEmptyEntries);
+                if (!lines[0].Contains("UnobservedTaskException", StringComparison.Ordinal))
+                    return lines.Length > 1 ? lines[1].Trim() : "Exception details were not recorded.";
+                crashAt = crashAt == 0 ? -1 : text.LastIndexOf("[CRASH]", crashAt - 1, StringComparison.OrdinalIgnoreCase);
+            }
+            return null;
         }
 
         /// <summary>Full exception dump: type, message, stack trace and
@@ -104,10 +116,13 @@ namespace GrouvyaDesktop.Services
                 $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] [{kind}] {text}{Environment.NewLine}";
             foreach (string path in TargetPaths())
             {
+                if (path.Length == 0) continue;
                 try
                 {
                     lock (_lock)
                     {
+                        if (kind == "LAUNCH" && new FileInfo(path) is { Exists: true, Length: > 1024 * 1024 })
+                            File.Move(path, path + ".old", overwrite: true);
                         File.AppendAllText(path, line);
                     }
                 }

@@ -97,7 +97,16 @@ namespace HardwareInfoApp
                     "GlassOpacity=" + GlassOpacity.ToString() + Environment.NewLine +
                     "AccentKey=" + AccentKey + Environment.NewLine;
 
-                File.WriteAllText(path, content);
+                string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                try
+                {
+                    File.WriteAllText(temp, content);
+                    File.Move(temp, path, true);
+                }
+                finally
+                {
+                    try { if (File.Exists(temp)) File.Delete(temp); } catch { }
+                }
             }
             catch
             {

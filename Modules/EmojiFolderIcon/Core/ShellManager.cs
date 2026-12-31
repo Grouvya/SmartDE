@@ -71,26 +71,45 @@ namespace EmojiFolderIcon.Core
             }
 
             string reference = source;
+            string? createdCopy = null;
             bool relative = string.Equals(Path.GetDirectoryName(source), folder, StringComparison.OrdinalIgnoreCase);
+            if (source.IndexOfAny(new[] { '\r', '\n' }) >= 0)
+                throw new ArgumentException("Icon paths cannot contain line breaks.", nameof(iconPath));
             if (portable && !relative)
             {
-                reference = Path.Combine(folder, $"EmojiFolderIcon_{Guid.NewGuid():N}.ico");
+                reference = createdCopy = Path.Combine(folder, $"EmojiFolderIcon_{Guid.NewGuid():N}.ico");
                 File.Copy(source, reference, false);
                 File.SetAttributes(reference, File.GetAttributes(reference) | FileAttributes.Hidden);
                 relative = true;
             }
             if (relative) reference = Path.GetFileName(reference);
-            if (reference.IndexOfAny(new[] { '\r', '\n' }) >= 0)
-                throw new ArgumentException("Icon paths cannot contain line breaks.", nameof(iconPath));
-            byte[] updated = UpdateIni(current, reference, relative);
 
-            // Record both sides before changing desktop.ini so interrupted writes remain recoverable.
             var history = new List<byte[]?>(state.History!);
-            history.Add(current);
-            state.PendingHistory = history;
-            state.Expected = new byte[]?[] { current, updated };
-            WriteState(statePath, state);
-            ReplaceBytes(ini, updated);
+            byte[] updated;
+            try
+            {
+                updated = UpdateIni(current, reference, relative);
+                // Applying the same icon again must not add an undo step that does nothing.
+                if (SameBytes(current, updated) && history.Count > 0)
+                {
+                    File.SetAttributes(ini, File.GetAttributes(ini) | FileAttributes.Hidden | FileAttributes.System);
+                    SetReadOnly(folder, true);
+                    NotifyShellFolder(folder);
+                    return;
+                }
+
+                // Record both sides before changing desktop.ini so interrupted writes remain recoverable.
+                history.Add(current);
+                state.PendingHistory = history;
+                state.Expected = new byte[]?[] { current, updated };
+                WriteState(statePath, state);
+                ReplaceBytes(ini, updated);
+            }
+            catch
+            {
+                DeleteUnusedCopy(createdCopy, ini);
+                throw;
+            }
             File.SetAttributes(ini, File.GetAttributes(ini) | FileAttributes.Hidden | FileAttributes.System);
             SetReadOnly(folder, true);
             state.History = history;
@@ -204,10 +223,46 @@ namespace EmojiFolderIcon.Core
                 ? Path.Combine(folder, $"EmojiFolderIcon_{Guid.NewGuid():N}.ico")
                 : createCentralPath();
             File.Copy(sourcePath, targetPath, false);
-            File.SetAttributes(targetPath, File.GetAttributes(targetPath) | FileAttributes.Hidden);
-
-            SetFolderIcon(folder, targetPath, toPortable);
+            try
+            {
+                File.SetAttributes(targetPath, (File.GetAttributes(targetPath) & ~FileAttributes.ReadOnly) | FileAttributes.Hidden);
+                SetFolderIcon(folder, targetPath, toPortable);
+            }
+            catch
+            {
+                DeleteUnusedCopy(targetPath, ini);
+                throw;
+            }
             return true;
+        }
+
+        /// <summary>Removes an icon generated for a folder when applying it failed.</summary>
+        public static void DiscardUnusedIcon(string folderPath, string iconPath)
+        {
+            if (File.Exists(iconPath)) DeleteUnusedCopy(iconPath, Path.Combine(folderPath, "desktop.ini"));
+        }
+
+        private static void DeleteUnusedCopy(string? copy, string ini)
+        {
+            if (copy == null) return;
+            try
+            {
+                if (File.Exists(ini) && DecodeIniBytes(File.ReadAllBytes(ini)).Contains(Path.GetFileName(copy), StringComparison.OrdinalIgnoreCase))
+                    return;
+                File.SetAttributes(copy, FileAttributes.Normal);
+                File.Delete(copy);
+            }
+            catch { }
+        }
+
+        // Heuristic for BOM-less UTF-16 LE desktop.ini
+        private static bool IsBomlessUtf16(byte[] bytes)
+        {
+            int nulOdd = 0;
+            int sample = Math.Min(bytes.Length, 64);
+            for (int i = 1; i < sample; i += 2)
+                if (bytes[i] == 0) nulOdd++;
+            return sample >= 8 && bytes.Length % 2 == 0 && nulOdd >= sample / 4;
         }
 
         private static string DecodeIniBytes(byte[] iniBytes)
@@ -219,15 +274,15 @@ namespace EmojiFolderIcon.Core
             if (iniBytes.Length >= 3 && iniBytes[0] == 0xEF && iniBytes[1] == 0xBB && iniBytes[2] == 0xBF)
                 return Encoding.UTF8.GetString(iniBytes, 3, iniBytes.Length - 3);
 
-            // Heuristic for BOM-less UTF-16 LE desktop.ini
-            int nulOdd = 0;
-            int sample = Math.Min(iniBytes.Length, 64);
-            for (int i = 1; i < sample; i += 2)
-                if (iniBytes[i] == 0) nulOdd++;
-            if (sample >= 8 && nulOdd >= sample / 4)
+            if (IsBomlessUtf16(iniBytes))
                 return Encoding.Unicode.GetString(iniBytes);
 
-            return Encoding.UTF8.GetString(iniBytes);
+            try { return new UTF8Encoding(false, true).GetString(iniBytes); }
+            catch (DecoderFallbackException)
+            {
+                Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+                return Encoding.GetEncoding(System.Globalization.CultureInfo.CurrentCulture.TextInfo.ANSICodePage).GetString(iniBytes);
+            }
         }
 
         private static string? ExtractIconReference(byte[] iniBytes, out bool isRelative)
@@ -236,21 +291,21 @@ namespace EmojiFolderIcon.Core
             string text = DecodeIniBytes(iniBytes);
             foreach (string raw in text.Split(new[] { "\r\n", "\n", "\r" }, StringSplitOptions.RemoveEmptyEntries))
             {
-                string line = raw.Trim();
-                if (line.StartsWith("IconFile=", StringComparison.OrdinalIgnoreCase))
+                int equals = raw.IndexOf('=');
+                if (equals < 0) continue;
+                string key = raw[..equals].Trim();
+                string val = raw[(equals + 1)..].Trim();
+                if (key.Equals("IconResource", StringComparison.OrdinalIgnoreCase))
                 {
-                    string val = line["IconFile=".Length..].Trim().Trim('"');
-                    isRelative = !Path.IsPathRooted(val);
-                    return val;
-                }
-                if (line.StartsWith("IconResource=", StringComparison.OrdinalIgnoreCase))
-                {
-                    string val = line["IconResource=".Length..].Trim();
+                    // Only a trailing number is an index; the path itself may contain commas.
                     int comma = val.LastIndexOf(',');
-                    string pathPart = (comma > 0 ? val[..comma] : val).Trim().Trim('"');
-                    isRelative = !Path.IsPathRooted(pathPart);
-                    return pathPart;
+                    if (comma > 0 && int.TryParse(val[(comma + 1)..].Trim(), out _)) val = val[..comma];
                 }
+                else if (!key.Equals("IconFile", StringComparison.OrdinalIgnoreCase)) continue;
+
+                val = Environment.ExpandEnvironmentVariables(val.Trim().Trim('"'));
+                isRelative = !Path.IsPathRooted(val);
+                return val;
             }
             return null;
         }
@@ -287,7 +342,8 @@ namespace EmojiFolderIcon.Core
                 RestoreState state = ReadState(statePath);
                 byte[]? current = hasIni ? File.ReadAllBytes(ini) : null;
                 ResolveHistory(state, current);
-                bool canUndo = state.History != null && state.History.Count > 0;
+                bool canUndo = state.History != null && state.History.Count > 0 &&
+                               state.Expected.Any(expected => SameBytes(expected, current));
                 return new FolderIconStatus(true, canUndo, hasIni, resolvedIcon);
             }
             catch
@@ -398,6 +454,7 @@ namespace EmojiFolderIcon.Core
             else if (bytes.AsSpan().StartsWith(new byte[] { 0xFF, 0xFE })) { encoding = new UnicodeEncoding(false, true, true); preamble = 2; }
             else if (bytes.AsSpan().StartsWith(new byte[] { 0xFE, 0xFF })) { encoding = new UnicodeEncoding(true, true, true); preamble = 2; }
             else if (bytes.AsSpan().StartsWith(new byte[] { 0xEF, 0xBB, 0xBF })) { encoding = new UTF8Encoding(true, true); preamble = 3; }
+            else if (IsBomlessUtf16(bytes)) { encoding = new UnicodeEncoding(false, false, true); preamble = 0; }
             else { encoding = new UTF8Encoding(false, true); preamble = 0; }
             string text;
             try { text = bytes == null ? "" : encoding.GetString(bytes, preamble, bytes.Length - preamble); }
@@ -409,7 +466,10 @@ namespace EmojiFolderIcon.Core
                 text = encoding.GetString(bytes!);
             }
             string newline = text.Contains("\r\n") ? "\r\n" : text.Contains('\n') ? "\n" : "\r\n";
-            string entries = relative ? $"IconFile={reference}{newline}IconIndex=0{newline}" : $"IconResource={reference}{newline}";
+            // IconResource treats text after the last comma as an index, so paths with commas use IconFile.
+            string entries = relative || reference.Contains(',')
+                ? $"IconFile={reference}{newline}IconIndex=0{newline}"
+                : $"IconResource={reference}{newline}";
             var output = new StringBuilder();
             bool inShell = false, inserted = false;
             foreach (Match match in Regex.Matches(text, @"[^\r\n]+(?:\r\n|\r|\n)?|\r\n|\r|\n"))
@@ -435,6 +495,13 @@ namespace EmojiFolderIcon.Core
             {
                 if (output.Length > 0 && output[output.Length - 1] != '\n' && output[output.Length - 1] != '\r') output.Append(newline);
                 output.Append("[.ShellClassInfo]").Append(newline).Append(entries);
+            }
+            // Windows reads BOM-less desktop.ini as ANSI, so non-ASCII text needs UTF-16 with a BOM.
+            bool unicode = encoding is UnicodeEncoding && preamble == 2;
+            if (!unicode && (encoding is UnicodeEncoding || reference.Any(c => c > 127)))
+            {
+                encoding = new UnicodeEncoding(false, true, true);
+                preamble = 2;
             }
             byte[] body = encoding.GetBytes(output.ToString());
             byte[] prefix = preamble == 0 ? Array.Empty<byte>() : encoding.GetPreamble();

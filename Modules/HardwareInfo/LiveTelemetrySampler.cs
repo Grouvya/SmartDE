@@ -46,19 +46,21 @@ namespace HardwareInfoApp
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool GlobalMemoryStatusEx([In, Out] MEMORYSTATUSEX lpBuffer);
 
-        private bool _initialized;
+        private bool _hasCpuBaseline;
         private ulong _prevIdle;
         private ulong _prevKernel;
         private ulong _prevUser;
-        private long _prevRxBytes;
-        private long _prevTxBytes;
-        private DateTime _prevTime;
-        private readonly object _gpuLock = new object();
-        private bool _gpuInitStarted;
-        private DateTime _lastGpuRefreshUtc = DateTime.MinValue;
-        private int _gpuRefreshInFlight;
-        private List<PerformanceCounter> _gpuEngineCounters = new List<PerformanceCounter>();
-        private List<PerformanceCounter> _gpuMemCounters = new List<PerformanceCounter>();
+        private double _lastCpuPct;
+
+        private Dictionary<string, long[]> _prevNet;
+        private long _prevNetTicks;
+        private double _lastDown;
+        private double _lastUp;
+
+        private PerformanceCounterCategory _gpuEngineCategory;
+        private PerformanceCounterCategory _gpuMemCategory;
+        private bool _gpuChecked;
+        private Dictionary<string, CounterSample> _prevGpu = new Dictionary<string, CounterSample>();
         private volatile float _lastGpuPct;
         private long _lastGpuVramBytes;
         private int _gpuSampleBusy;
@@ -66,176 +68,95 @@ namespace HardwareInfoApp
 
         public void Dispose()
         {
-            if (_disposed) return;
             _disposed = true;
-            lock (_gpuLock)
-            {
-                foreach (PerformanceCounter pc in _gpuEngineCounters)
-                {
-                    try { pc.Dispose(); } catch { }
-                }
-                _gpuEngineCounters.Clear();
-                foreach (PerformanceCounter pc in _gpuMemCounters)
-                {
-                    try { pc.Dispose(); } catch { }
-                }
-                _gpuMemCounters.Clear();
-            }
         }
 
-        private void EnsureGpuCountersAsync(bool forceRefresh = false)
+        public static double ComputeCpuPercent(ulong idleDelta, ulong kernelDelta, ulong userDelta)
         {
-            if (_disposed) return;
-            if (!forceRefresh && _gpuInitStarted) return;
-            if (Interlocked.CompareExchange(ref _gpuRefreshInFlight, 1, 0) != 0) return;
-            _gpuInitStarted = true;
-            _lastGpuRefreshUtc = DateTime.UtcNow;
+            // Kernel time includes idle time, and the two can disagree slightly over short windows.
+            ulong total = kernelDelta + userDelta;
+            if (total == 0 || idleDelta >= total) return 0.0;
+            return Math.Min(100.0, (double)(total - idleDelta) * 100.0 / (double)total);
+        }
 
-            Task.Factory.StartNew(delegate
+        // Counts only adapters seen in both samples, so a reconnecting adapter's lifetime total is ignored.
+        public static long SumNetworkDelta(Dictionary<string, long[]> previous, Dictionary<string, long[]> current, int index)
+        {
+            long sum = 0;
+            foreach (KeyValuePair<string, long[]> kv in current)
             {
-                try
-                {
-                    if (_disposed) return;
-                    if (PerformanceCounterCategory.Exists("GPU Engine"))
-                    {
-                        PerformanceCounterCategory cat = new PerformanceCounterCategory("GPU Engine");
-                        string[] names = cat.GetInstanceNames();
-                        List<PerformanceCounter> list = new List<PerformanceCounter>();
-                        foreach (string n in names)
-                        {
-                            if (_disposed) break;
-                            if (n.IndexOf("engtype_3D", StringComparison.OrdinalIgnoreCase) >= 0)
-                            {
-                                PerformanceCounter pc = null;
-                                try
-                                {
-                                    pc = new PerformanceCounter("GPU Engine", "Utilization Percentage", n, true);
-                                    pc.NextValue();
-                                    list.Add(pc);
-                                    pc = null;
-                                }
-                                catch
-                                {
-                                    if (pc != null) { try { pc.Dispose(); } catch { } }
-                                }
-                            }
-                        }
-                        List<PerformanceCounter> oldEngine = null;
-                        lock (_gpuLock)
-                        {
-                            if (_disposed)
-                            {
-                                oldEngine = list;
-                            }
-                            else
-                            {
-                                oldEngine = _gpuEngineCounters;
-                                _gpuEngineCounters = list;
-                            }
-                        }
-                        if (oldEngine != null)
-                        {
-                            foreach (PerformanceCounter pc in oldEngine) { try { pc.Dispose(); } catch { } }
-                        }
-                    }
+                long[] before;
+                if (previous.TryGetValue(kv.Key, out before) && kv.Value[index] > before[index])
+                    sum += kv.Value[index] - before[index];
+            }
+            return sum;
+        }
 
-                    if (!_disposed && PerformanceCounterCategory.Exists("GPU Adapter Memory"))
-                    {
-                        PerformanceCounterCategory memCat = new PerformanceCounterCategory("GPU Adapter Memory");
-                        string[] names = memCat.GetInstanceNames();
-                        List<PerformanceCounter> mlist = new List<PerformanceCounter>();
-                        foreach (string n in names)
-                        {
-                            if (_disposed) break;
-                            PerformanceCounter pc = null;
-                            try
-                            {
-                                pc = new PerformanceCounter("GPU Adapter Memory", "Dedicated Usage", n, true);
-                                pc.NextValue();
-                                mlist.Add(pc);
-                                pc = null;
-                            }
-                            catch
-                            {
-                                if (pc != null) { try { pc.Dispose(); } catch { } }
-                            }
-                        }
-                        List<PerformanceCounter> oldMem = null;
-                        lock (_gpuLock)
-                        {
-                            if (_disposed)
-                            {
-                                oldMem = mlist;
-                            }
-                            else
-                            {
-                                oldMem = _gpuMemCounters;
-                                _gpuMemCounters = mlist;
-                            }
-                        }
-                        if (oldMem != null)
-                        {
-                            foreach (PerformanceCounter pc in oldMem) { try { pc.Dispose(); } catch { } }
-                        }
-                    }
-                }
-                catch { }
-                finally
-                {
-                    _lastGpuRefreshUtc = DateTime.UtcNow;
-                    Interlocked.Exchange(ref _gpuRefreshInFlight, 0);
-                }
-            });
+        // Matches Task Manager: add up processes per engine, then report the busiest engine.
+        public static float ComputeGpuPercent(IEnumerable<KeyValuePair<string, float>> instances)
+        {
+            Dictionary<string, float> engines = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
+            float busiest = 0f;
+            foreach (KeyValuePair<string, float> kv in instances)
+            {
+                if (float.IsNaN(kv.Value) || kv.Value <= 0f) continue;
+                int at = kv.Key.IndexOf("luid_", StringComparison.OrdinalIgnoreCase);
+                string engine = at >= 0 ? kv.Key.Substring(at) : kv.Key;
+                float sum;
+                engines.TryGetValue(engine, out sum);
+                sum += kv.Value;
+                engines[engine] = sum;
+                if (sum > busiest) busiest = sum;
+            }
+            return Math.Min(100f, busiest);
         }
 
         private void TriggerGpuSampleAsync()
         {
             if (_disposed) return;
-            if (_gpuInitStarted && (DateTime.UtcNow - _lastGpuRefreshUtc).TotalSeconds >= 10.0)
-            {
-                EnsureGpuCountersAsync(forceRefresh: true);
-            }
             if (Interlocked.CompareExchange(ref _gpuSampleBusy, 1, 0) != 0) return;
-            Task.Factory.StartNew(delegate
+            Task.Run(delegate
             {
                 try
                 {
-                    if (_disposed) return;
-                    float totalPct = 0f;
-                    long maxVram = 0;
-                    lock (_gpuLock)
+                    if (!_gpuChecked)
                     {
-                        if (_disposed) return;
-                        for (int i = _gpuEngineCounters.Count - 1; i >= 0; i--)
+                        _gpuChecked = true;
+                        if (PerformanceCounterCategory.Exists("GPU Engine")) _gpuEngineCategory = new PerformanceCounterCategory("GPU Engine");
+                        if (PerformanceCounterCategory.Exists("GPU Adapter Memory")) _gpuMemCategory = new PerformanceCounterCategory("GPU Adapter Memory");
+                    }
+
+                    // One read of the whole category is far cheaper than a counter per process.
+                    if (_gpuEngineCategory != null && !_disposed)
+                    {
+                        InstanceDataCollection data = _gpuEngineCategory.ReadCategory()["Utilization Percentage"];
+                        if (data != null)
                         {
-                            PerformanceCounter pc = _gpuEngineCounters[i];
-                            try
+                            Dictionary<string, CounterSample> now = new Dictionary<string, CounterSample>(StringComparer.OrdinalIgnoreCase);
+                            List<KeyValuePair<string, float>> values = new List<KeyValuePair<string, float>>();
+                            foreach (InstanceData item in data.Values)
                             {
-                                totalPct += pc.NextValue();
+                                now[item.InstanceName] = item.Sample;
+                                CounterSample before;
+                                if (_prevGpu.TryGetValue(item.InstanceName, out before))
+                                    values.Add(new KeyValuePair<string, float>(item.InstanceName, CounterSample.Calculate(before, item.Sample)));
                             }
-                            catch
-                            {
-                                _gpuEngineCounters.RemoveAt(i);
-                                try { pc.Dispose(); } catch { }
-                            }
-                        }
-                        for (int i = _gpuMemCounters.Count - 1; i >= 0; i--)
-                        {
-                            PerformanceCounter pc = _gpuMemCounters[i];
-                            try
-                            {
-                                long v = (long)pc.NextValue();
-                                if (v > maxVram) maxVram = v;
-                            }
-                            catch
-                            {
-                                _gpuMemCounters.RemoveAt(i);
-                                try { pc.Dispose(); } catch { }
-                            }
+                            _prevGpu = now;
+                            _lastGpuPct = ComputeGpuPercent(values);
                         }
                     }
-                    _lastGpuPct = Math.Max(0f, Math.Min(100f, totalPct));
-                    Interlocked.Exchange(ref _lastGpuVramBytes, maxVram);
+
+                    if (_gpuMemCategory != null && !_disposed)
+                    {
+                        InstanceDataCollection data = _gpuMemCategory.ReadCategory()["Dedicated Usage"];
+                        long maxVram = 0;
+                        if (data != null)
+                        {
+                            foreach (InstanceData item in data.Values)
+                                if (item.RawValue > maxVram) maxVram = item.RawValue;
+                        }
+                        Interlocked.Exchange(ref _lastGpuVramBytes, maxVram);
+                    }
                 }
                 catch { }
                 finally { Interlocked.Exchange(ref _gpuSampleBusy, 0); }
@@ -256,27 +177,24 @@ namespace HardwareInfoApp
                     ulong kernel = ToUInt64(ftKernel);
                     ulong user = ToUInt64(ftUser);
 
-                    if (_initialized)
+                    if (_hasCpuBaseline && idle >= _prevIdle && kernel >= _prevKernel && user >= _prevUser)
                     {
-                        ulong idleDelta = idle >= _prevIdle ? (idle - _prevIdle) : 0;
-                        ulong kernelDelta = kernel >= _prevKernel ? (kernel - _prevKernel) : 0;
-                        ulong userDelta = user >= _prevUser ? (user - _prevUser) : 0;
-                        ulong total = kernelDelta + userDelta;
-                        if (total > 0)
-                        {
-                            double busy = (double)(total - idleDelta) * 100.0 / (double)total;
-                            s.CpuPercent = Math.Max(0.0, Math.Min(100.0, busy));
-                        }
+                        ulong kernelDelta = kernel - _prevKernel;
+                        ulong userDelta = user - _prevUser;
+                        if (kernelDelta + userDelta > 0)
+                            _lastCpuPct = ComputeCpuPercent(idle - _prevIdle, kernelDelta, userDelta);
                     }
 
                     _prevIdle = idle;
                     _prevKernel = kernel;
                     _prevUser = user;
+                    _hasCpuBaseline = true;
                 }
             }
             catch
             {
             }
+            s.CpuPercent = _lastCpuPct;
 
             // 2. RAM % via GlobalMemoryStatusEx
             try
@@ -296,45 +214,41 @@ namespace HardwareInfoApp
             // 3. Network RX/TX speed delta
             try
             {
-                long rx = 0;
-                long tx = 0;
-                foreach (NetworkInterface ni in NetworkInterface.GetAllNetworkInterfaces())
+                double sec = _prevNet == null ? 0 : (Stopwatch.GetTimestamp() - _prevNetTicks) / (double)Stopwatch.Frequency;
+                if (_prevNet == null || sec > 0.1)
                 {
-                    if (ni.OperationalStatus != OperationalStatus.Up) continue;
-                    if (ni.NetworkInterfaceType == NetworkInterfaceType.Loopback ||
-                        ni.NetworkInterfaceType == NetworkInterfaceType.Tunnel) continue;
-                    try
+                    Dictionary<string, long[]> current = new Dictionary<string, long[]>();
+                    foreach (NetworkInterface ni in NetworkInterface.GetAllNetworkInterfaces())
                     {
-                        IPInterfaceStatistics stats = ni.GetIPStatistics();
-                        rx += stats.BytesReceived;
-                        tx += stats.BytesSent;
+                        if (ni.OperationalStatus != OperationalStatus.Up) continue;
+                        if (ni.NetworkInterfaceType == NetworkInterfaceType.Loopback ||
+                            ni.NetworkInterfaceType == NetworkInterfaceType.Tunnel) continue;
+                        try
+                        {
+                            IPInterfaceStatistics stats = ni.GetIPStatistics();
+                            current[ni.Id] = new long[] { stats.BytesReceived, stats.BytesSent };
+                        }
+                        catch { }
                     }
-                    catch { }
-                }
 
-                DateTime now = DateTime.UtcNow;
-                if (_initialized)
-                {
-                    double sec = (now - _prevTime).TotalSeconds;
-                    if (sec > 0.1)
+                    long now = Stopwatch.GetTimestamp();
+                    if (_prevNet != null)
                     {
-                        s.NetDownBytesPerSec = rx >= _prevRxBytes ? (rx - _prevRxBytes) / sec : 0;
-                        s.NetUpBytesPerSec = tx >= _prevTxBytes ? (tx - _prevTxBytes) / sec : 0;
+                        sec = (now - _prevNetTicks) / (double)Stopwatch.Frequency;
+                        _lastDown = SumNetworkDelta(_prevNet, current, 0) / sec;
+                        _lastUp = SumNetworkDelta(_prevNet, current, 1) / sec;
                     }
+                    _prevNet = current;
+                    _prevNetTicks = now;
                 }
-
-                _prevRxBytes = rx;
-                _prevTxBytes = tx;
-                _prevTime = now;
             }
             catch
             {
             }
-
-            _initialized = true;
+            s.NetDownBytesPerSec = _lastDown;
+            s.NetUpBytesPerSec = _lastUp;
 
             // 4. GPU % & Dedicated VRAM Usage (non-blocking background refresh)
-            EnsureGpuCountersAsync();
             TriggerGpuSampleAsync();
             s.GpuPercent = _lastGpuPct;
             long vram = Interlocked.Read(ref _lastGpuVramBytes);
@@ -350,9 +264,11 @@ namespace HardwareInfoApp
 
         public static string FormatRate(double bytesPerSec)
         {
+            if (double.IsNaN(bytesPerSec) || bytesPerSec < 0) bytesPerSec = 0;
             if (bytesPerSec < 1024.0) return string.Format("{0:0} B/s", bytesPerSec);
             if (bytesPerSec < 1024.0 * 1024.0) return string.Format("{0:0.0} KB/s", bytesPerSec / 1024.0);
             return string.Format("{0:0.00} MB/s", bytesPerSec / (1024.0 * 1024.0));
         }
+
     }
 }

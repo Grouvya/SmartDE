@@ -113,7 +113,8 @@ namespace GrouvyaDesktop.Views
             public string TypeText { get; set; } = "";
             public string SizeText { get => _sizeText; set { _sizeText = value; OnPropertyChanged(); } }
             public string DateModifiedText { get; set; } = "";
-            public ImageSource? Icon { get; set; }
+            private ImageSource? _icon;
+            public ImageSource? Icon { get => _icon; set { _icon = value; OnPropertyChanged(); OnPropertyChanged(nameof(DisplayImage)); } }
 
             public ImageSource? Thumbnail { get => _thumbnail; set { _thumbnail = value; OnPropertyChanged(); OnPropertyChanged(nameof(DisplayImage)); } }
             public ImageSource? DisplayImage => Thumbnail ?? Icon;
@@ -214,7 +215,13 @@ namespace GrouvyaDesktop.Views
                 _watcherDebounce.Stop();
                 // Rebuilding the list now would discard the name being typed.
                 if (_renamingEntry != null) { _refreshAfterRename = true; return; }
+                // A closed (hidden) window catches up the next time it opens.
+                if (IsLoaded && !IsVisible) { _refreshWhenShown = true; return; }
                 RefreshCurrentFolder(keepSelection: true);
+            };
+            IsVisibleChanged += (_, _) =>
+            {
+                if (IsVisible && _refreshWhenShown) RefreshCurrentFolder(keepSelection: true);
             };
 
             Closing += (_, e) =>
@@ -230,6 +237,7 @@ namespace GrouvyaDesktop.Views
             Closed += (_, _) =>
             {
                 StopWatcher();
+                _iconCts?.Cancel();
                 try { _watcherDebounce.Stop(); } catch { }
                 foreach (var cts in new[]
                 {
@@ -309,11 +317,15 @@ namespace GrouvyaDesktop.Views
 
             BuildFolderTree();
 
+            // Set the view and sort label first so the first folder is only listed once.
+            if (string.Equals(cfg.FileManagerViewMode, "Grid", StringComparison.OrdinalIgnoreCase))
+                BtnViewMode_Click(this, new RoutedEventArgs());
+            UpdateSortLabel(_sortMode);
 
             if (string.IsNullOrWhiteSpace(initialPath) && cfg.FileManagerSessionTabs.Count > 0)
             {
                 foreach (var t in cfg.FileManagerSessionTabs)
-                    AddNewTab(ResolveInitialPath(t), selectAfter: false);
+                    _tabs.Add(new FmTab { CurrentPath = ResolveInitialPath(t) });
                 _activeTabIndex = 0;
                 LoadDirectory(CurrentTab.CurrentPath);
                 RenderTabs();
@@ -322,11 +334,6 @@ namespace GrouvyaDesktop.Views
             {
                 AddNewTab(ResolveInitialPath(initialPath), selectAfter: true);
             }
-
-            if (string.Equals(cfg.FileManagerViewMode, "Grid", StringComparison.OrdinalIgnoreCase))
-                BtnViewMode_Click(this, new RoutedEventArgs());
-
-            SetSortMode(_sortMode);
         }
 
         private void SaveSessionState()
@@ -371,6 +378,14 @@ namespace GrouvyaDesktop.Views
         {
             string target = ResolveInitialPath(path);
             if (File.Exists(path)) selectItemPath ??= path;
+
+            // Navigating reloads the folder, so skip the catch-up refresh on show.
+            if (_refreshWhenShown && !newTab && _tabs.Count > 0)
+            {
+                _refreshWhenShown = false;
+                if (string.Equals(CurrentTab.CurrentPath, target, StringComparison.OrdinalIgnoreCase))
+                    LoadDirectory(CurrentTab.CurrentPath);
+            }
 
             if (newTab || _tabs.Count == 0)
                 AddNewTab(target, selectAfter: true);
@@ -457,9 +472,12 @@ namespace GrouvyaDesktop.Views
         private static ImageSource? GetFastIcon(string fullPath, bool isDirectory)
         {
             if (isDirectory)
-                return IconHelper.GetDesktopIniFolderIcon(fullPath)
-                       ?? IconHelper.GetIconForPath(fullPath, isDirectory: true)
-                       ?? LoadFmIcon("fm-folder.png");
+            {
+                FileAttributes attrs;
+                try { attrs = File.GetAttributes(fullPath); } catch { attrs = FileAttributes.System; }
+                if (Path.GetPathRoot(fullPath)?.Length >= fullPath.TrimEnd('\\').Length) attrs = FileAttributes.System;
+                return GetFolderIcon(fullPath, attrs);
+            }
 
             string ext = Path.GetExtension(fullPath).ToLowerInvariant();
             if (ext is ".exe" or ".lnk" or ".ico" or ".url")
@@ -476,6 +494,50 @@ namespace GrouvyaDesktop.Views
                 _ => "fm-file.png"
             };
             return LoadFmIcon(asset) ?? IconHelper.GetIconForPath(fullPath, isDirectory: false);
+        }
+
+        private static ImageSource? GetFolderIcon(string fullPath, FileAttributes attrs) =>
+            IconHelper.GetListedFolderIcon(fullPath, attrs) ?? LoadFmIcon("fm-folder.png");
+
+        private static bool HasOwnIcon(string ext) =>
+            ext.Equals(".exe", StringComparison.OrdinalIgnoreCase) || ext.Equals(".lnk", StringComparison.OrdinalIgnoreCase) ||
+            ext.Equals(".ico", StringComparison.OrdinalIgnoreCase) || ext.Equals(".url", StringComparison.OrdinalIgnoreCase);
+
+        private CancellationTokenSource? _iconCts;
+        private bool _refreshWhenShown;
+
+        /// <summary>Fills in per-file shell icons after the listing is on screen.</summary>
+        private void LoadDeferredIcons(List<FileItemEntry> entries)
+        {
+            var cts = _iconCts = new CancellationTokenSource();
+            var token = cts.Token;
+            var ordered = entries.OrderBy(e => e.Name, NaturalNameComparer.Instance).ToList();
+            // Shell icon handlers expect an STA thread.
+            var worker = new Thread(() =>
+            {
+                var batch = new List<(FileItemEntry Entry, ImageSource? Icon)>();
+                var clock = Stopwatch.StartNew();
+                void Flush()
+                {
+                    var ready = batch.ToArray();
+                    batch.Clear();
+                    clock.Restart();
+                    Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+                    {
+                        if (token.IsCancellationRequested) return;
+                        foreach (var (entry, icon) in ready) if (icon != null) entry.Icon = icon;
+                    });
+                }
+                foreach (var entry in ordered)
+                {
+                    if (token.IsCancellationRequested) return;
+                    try { batch.Add((entry, IconHelper.GetIconForPath(entry.FullPath, isDirectory: false))); } catch { }
+                    if (clock.ElapsedMilliseconds > 80) Flush();
+                }
+                if (batch.Count > 0) Flush();
+            }) { IsBackground = true, Name = "Files icons" };
+            worker.SetApartmentState(ApartmentState.STA);
+            worker.Start();
         }
 
         #region Tabs & Navigation
@@ -630,6 +692,9 @@ namespace GrouvyaDesktop.Views
         {
             StopWatcher();
             _watcherDebounce.Stop();
+            _refreshWhenShown = false;
+            _iconCts?.Cancel();
+            _iconCts = null;
             _thumbCts?.Cancel();
             _searchCts?.Cancel();
             _smartFilterCts?.Cancel();
@@ -748,6 +813,7 @@ namespace GrouvyaDesktop.Views
                         AttributesToSkip = _showHidden ? FileAttributes.None : (FileAttributes.Hidden | FileAttributes.System)
                     };
                     var di = new DirectoryInfo(path);
+                    var deferred = new List<FileItemEntry>();
                     foreach (var dir in di.EnumerateDirectories("*", opts))
                     {
                         try
@@ -762,7 +828,7 @@ namespace GrouvyaDesktop.Views
                                 TypeText = "File folder",
                                 SizeText = "",
                                 IconSize = _gridIconSize,
-                                Icon = GetFastIcon(dir.FullName, isDirectory: true)
+                                Icon = GetFolderIcon(dir.FullName, dir.Attributes)
                             });
                         }
                         catch { }
@@ -772,6 +838,14 @@ namespace GrouvyaDesktop.Views
                         try
                         {
                             string ext = file.Extension.TrimStart('.').ToUpperInvariant();
+                            ImageSource? icon;
+                            bool defer = false;
+                            if (!HasOwnIcon(file.Extension)) icon = GetFastIcon(file.FullName, isDirectory: false);
+                            else if (!IconHelper.TryGetCachedFileIcon(file.FullName, out icon))
+                            {
+                                icon = LoadFmIcon("fm-file.png");
+                                defer = true;
+                            }
                             _allEntries.Add(new FileItemEntry
                             {
                                 Name = file.Name,
@@ -783,11 +857,13 @@ namespace GrouvyaDesktop.Views
                                 TypeText = string.IsNullOrEmpty(ext) ? "File" : $"{ext} File",
                                 SizeText = FormatSize(file.Length),
                                 IconSize = _gridIconSize,
-                                Icon = GetFastIcon(file.FullName, isDirectory: false)
+                                Icon = icon
                             });
+                            if (defer) deferred.Add(_allEntries[^1]);
                         }
                         catch { }
                     }
+                    if (deferred.Count > 0) LoadDeferredIcons(deferred);
                     StartWatcher(path);
                     UpdateDriveFreeStatus(path);
                 }
@@ -906,7 +982,7 @@ namespace GrouvyaDesktop.Views
                         return (ImageSource)bi;
                     }
                     catch { return null; }
-                }, ct);
+                });
                 if (ct.IsCancellationRequested) return;
                 if (bmp != null) item.Thumbnail = bmp;
             }
@@ -2990,6 +3066,7 @@ namespace GrouvyaDesktop.Views
                 WindowStartupLocation = WindowStartupLocation.CenterOwner,
                 Owner = this
             };
+            ContentAwareWindowHelper.Attach(dlg);
 
             var root = new Border
             {
@@ -3061,6 +3138,7 @@ namespace GrouvyaDesktop.Views
                 WindowStartupLocation = WindowStartupLocation.CenterOwner,
                 Owner = this
             };
+            ContentAwareWindowHelper.Attach(dlg);
 
             var root = new Border
             {
@@ -3187,6 +3265,7 @@ namespace GrouvyaDesktop.Views
                 WindowStartupLocation = WindowStartupLocation.CenterOwner,
                 Owner = this
             };
+            ContentAwareWindowHelper.Attach(dlg);
 
             var root = new Border
             {
@@ -3274,24 +3353,28 @@ namespace GrouvyaDesktop.Views
 
         private Rect GetSafeShellBounds()
         {
+            // The work area already excludes registered bars. Only reserve a bar that is floating over it.
             var wa = ContentAwareWindowHelper.GetWorkAreaDip(this);
             var cfg = ConfigService.Current;
-            bool onPrimary = true;
+            var screen = System.Windows.Forms.Screen.PrimaryScreen;
             try
             {
                 IntPtr hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
-                if (hwnd != IntPtr.Zero)
-                    onPrimary = System.Windows.Forms.Screen.FromHandle(hwnd).Primary;
+                if (hwnd != IntPtr.Zero) screen = System.Windows.Forms.Screen.FromHandle(hwnd);
             }
             catch { }
 
-            double topBarH = onPrimary
-                ? (Win32ShellService.CurrentTopBarHeightDip > 0 ? Win32ShellService.CurrentTopBarHeightDip : (cfg.CompactTopBar ? 68 : 80))
-                : 34;
-            double safeTop = onPrimary ? Math.Max(wa.Top + 4, topBarH + 6) : wa.Top + topBarH + 6;
-            double dockReserve = (onPrimary && !cfg.AutoHideDock) ? (cfg.DockIconSize + 38) : 8;
-            double safeBottom = Math.Max(safeTop + 360, wa.Bottom - dockReserve);
-            return new Rect(wa.Left + 4, safeTop, Math.Max(600, wa.Width - 8), Math.Max(360, safeBottom - safeTop));
+            double scale = screen == null ? 1 : MonitorPlacement.GetScale(screen.Bounds);
+            double screenTop = screen == null ? wa.Top : screen.Bounds.Top / scale;
+            double screenBottom = screen == null ? wa.Bottom : screen.Bounds.Bottom / scale;
+            bool onPrimary = screen?.Primary ?? true;
+            double topReserve = onPrimary ? Win32ShellService.EffectiveTopBarHeightDip : 48;
+            double bottomReserve = onPrimary ? (cfg.AutoHideDock ? 0 : 82) : 80;
+            double safeTop = Math.Max(wa.Top, screenTop + topReserve) + 4;
+            double safeBottom = Math.Min(wa.Bottom, screenBottom - bottomReserve) - 4;
+            double width = Math.Max(1, wa.Width - 8);
+            double height = Math.Max(1, safeBottom - safeTop);
+            return new Rect(wa.Left + 4, safeTop, width, height);
         }
 
         private void ClampWindowToSafeBounds()
@@ -3888,6 +3971,16 @@ namespace GrouvyaDesktop.Views
         private void SetSortMode(string mode)
         {
             _sortMode = mode;
+            UpdateSortLabel(mode);
+            foreach (var entry in _allEntries) ApplyTagDisplay(entry);
+
+            var selected = GetSelectedEntries().Select(x => x.FullPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            ApplySortAndFilter();
+            if (selected.Count > 0) RestoreSelection(selected);
+        }
+
+        private void UpdateSortLabel(string mode)
+        {
             TxtSortBtn.Text = mode switch
             {
                 "NameDesc" => "Sort: Name ↓",
@@ -3898,11 +3991,6 @@ namespace GrouvyaDesktop.Views
                 "TypeAsc" => "Sort: Type ↑",
                 _ => "Sort: Name ↑"
             };
-            foreach (var entry in _allEntries) ApplyTagDisplay(entry);
-
-            var selected = GetSelectedEntries().Select(x => x.FullPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            ApplySortAndFilter();
-            if (selected.Count > 0) RestoreSelection(selected);
         }
 
         private void BtnSort_Click(object sender, RoutedEventArgs e)
@@ -6046,9 +6134,10 @@ namespace GrouvyaDesktop.Views
             }
         }
 
-        private async void BtnFindDupes_Click(object sender, RoutedEventArgs e)
+        private void BtnFindDupes_Click(object sender, RoutedEventArgs e) => FindDuplicates(CurrentTab.CurrentPath);
+
+        internal async void FindDuplicates(string dir)
         {
-            string dir = CurrentTab.CurrentPath;
             if (dir is ThisPcPath or RecycleBinPath || dir.StartsWith(ZipPrefix) || dir.StartsWith(TagPrefix) || !Directory.Exists(dir))
             {
                 NotificationService.AddToast("Duplicate Finder", "Select a Folder", "Open a folder first.");
@@ -6343,6 +6432,7 @@ namespace GrouvyaDesktop.Views
                 WindowStartupLocation = WindowStartupLocation.CenterOwner,
                 Owner = this
             };
+            ContentAwareWindowHelper.Attach(dlg);
             var root = new Border
             {
                 CornerRadius = new CornerRadius(ThemeEngine.IsClassicRetroMode ? 6 : 12),

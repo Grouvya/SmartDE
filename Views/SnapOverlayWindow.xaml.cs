@@ -18,15 +18,11 @@ namespace GrouvyaDesktop.Views
             var wa = targetWorkArea
                 ?? System.Windows.Forms.Screen.PrimaryScreen?.WorkingArea
                 ?? new System.Drawing.Rectangle(0, 42, 1920, 1000);
-            var src = PresentationSource.FromVisual(this)
-                ?? (Application.Current?.MainWindow != null ? PresentationSource.FromVisual(Application.Current.MainWindow) : null);
-            double sx = src?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
-            double sy = src?.CompositionTarget?.TransformToDevice.M22 ?? 1.0;
-
-            Left = (wa.Left + wa.Width * xRatio) / sx;
-            Top = (wa.Top + wa.Height * yRatio) / sy;
-            Width = (wa.Width * wRatio) / sx;
-            Height = (wa.Height * hRatio) / sy;
+            var zone = new System.Drawing.Rectangle(
+                (int)System.Math.Round(wa.Left + wa.Width * xRatio), (int)System.Math.Round(wa.Top + wa.Height * yRatio),
+                (int)System.Math.Round(wa.Width * wRatio), (int)System.Math.Round(wa.Height * hRatio));
+            WindowStartupLocation = WindowStartupLocation.Manual;
+            MonitorPlacement.Place(this, zone);
 
             GhostBorder.Background = ThemeEngine.BrushFromHex(ThemeEngine.AccentHex, 0.19);
             GhostBorder.BorderBrush = ThemeEngine.AccentBrush;
@@ -39,7 +35,11 @@ namespace GrouvyaDesktop.Views
                 : $"{char.ToUpperInvariant(side[0])}{side[1..]} half";
             TxtZonePct.Text = $"{label}  ·  {areaPct}%";
 
-            if (!IsVisible) Show();
+            if (!IsVisible)
+            {
+                Show();
+                MonitorPlacement.Place(this, zone);
+            }
         }
 
         public void HideZone()

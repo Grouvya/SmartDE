@@ -82,8 +82,8 @@ namespace GrouvyaDesktop.Services
 
             _stopEvent.WaitOne();
 
-            SetStatus(SERVICE_STOP_PENDING, 3000);
-            try { _worker.Join(4000); } catch { }
+            SetStatus(SERVICE_STOP_PENDING, 8000);
+            try { _worker.Join(7000); } catch { }
             SetStatus(SERVICE_STOPPED);
             ServiceManager.Log("Service stopped.");
         }
@@ -94,7 +94,7 @@ namespace GrouvyaDesktop.Services
             {
                 case SERVICE_CONTROL_STOP:
                 case SERVICE_CONTROL_SHUTDOWN:
-                    SetStatus(SERVICE_STOP_PENDING, 3000);
+                    SetStatus(SERVICE_STOP_PENDING, 8000);
                     _stopEvent.Set();
                     return NO_ERROR;
                 case SERVICE_CONTROL_INTERROGATE:
@@ -103,7 +103,9 @@ namespace GrouvyaDesktop.Services
                     if (lpEventData != IntPtr.Zero)
                     {
                         uint sessionId = (uint)Marshal.ReadInt32(lpEventData, 4); // WTSSESSION_NOTIFICATION.dwSessionId
-                        HandleSessionChange(dwEventType, sessionId);
+                        // An exception escaping a native callback would kill the watchdog.
+                        try { HandleSessionChange(dwEventType, sessionId); }
+                        catch (Exception ex) { ServiceManager.Log($"Session change error: {ex.Message}"); }
                     }
                     return NO_ERROR;
                 default:
@@ -118,9 +120,12 @@ namespace GrouvyaDesktop.Services
                 switch (eventType)
                 {
                     case WTS_CONSOLE_CONNECT:
+                    case WTS_REMOTE_CONNECT:
                     case WTS_SESSION_LOGON:
                     case WTS_SESSION_UNLOCK:
                         _watchedSessions.Add(sessionId);
+                        // Unlocking while Smart DE is healthy must not cancel a pending restart backoff.
+                        if (_uiProcesses.TryGetValue(sessionId, out var live) && !HasExitedSafe(live)) break;
                         _deliberateExitSessions.Remove(sessionId);
                         _fastExitCounts.Remove(sessionId);
                         _safeRecoverySessions.Remove(sessionId);
@@ -131,6 +136,7 @@ namespace GrouvyaDesktop.Services
                         break;
                     case WTS_SESSION_LOGOFF:
                     case WTS_CONSOLE_DISCONNECT:
+                    case WTS_REMOTE_DISCONNECT:
                         _watchedSessions.Remove(sessionId);
                         if (_uiProcesses.Remove(sessionId, out var disconnectedUi))
                         {
@@ -159,6 +165,8 @@ namespace GrouvyaDesktop.Services
                 {
                     lock (_sessionLock) _watchedSessions.Add(console);
                 }
+                foreach (uint remote in ActiveSessions())
+                    lock (_sessionLock) _watchedSessions.Add(remote);
             }
             catch { }
 
@@ -175,6 +183,7 @@ namespace GrouvyaDesktop.Services
             if (string.IsNullOrWhiteSpace(uiExe) || !File.Exists(uiExe)) return;
 
             var launches = new List<(uint SessionId, bool SafeRecovery)>();
+            var restores = new List<uint>();
 
             lock (_sessionLock)
             {
@@ -210,6 +219,8 @@ namespace GrouvyaDesktop.Services
                         if (manuallyStartedUi == null) continue;
                         _deliberateExitSessions.Remove(sessionId);
                         _restartAttempts.Remove(sessionId);
+                        _fastExitCounts.Remove(sessionId);
+                        _safeRecoveryAttemptedSessions.Remove(sessionId);
                         _nextLaunchUtc.Remove(sessionId);
                         _uiProcesses[sessionId] = manuallyStartedUi;
                         _uiStartedUtc[sessionId] = DateTime.UtcNow;
@@ -219,12 +230,14 @@ namespace GrouvyaDesktop.Services
 
                     if (_uiProcesses.TryGetValue(sessionId, out var tracked))
                     {
-                        if (!tracked.HasExited) continue;
+                        if (!HasExitedSafe(tracked)) continue;
 
                         int exitCode;
                         try { exitCode = tracked.ExitCode; } catch { exitCode = -1; }
                         DateTime started = _uiStartedUtc.TryGetValue(sessionId, out var st) ? st : DateTime.MinValue;
-                        double aliveSeconds = (DateTime.UtcNow - started).TotalSeconds;
+                        DateTime ended = DateTime.UtcNow;
+                        try { ended = tracked.ExitTime.ToUniversalTime(); } catch { }
+                        double aliveSeconds = Math.Max(0, (ended - started).TotalSeconds);
                         _uiProcesses.Remove(sessionId);
                         try { tracked.Dispose(); } catch { }
                         ServiceManager.Log($"Session {sessionId}: UI process exited (code {exitCode}, ran {aliveSeconds:F0}s).");
@@ -244,34 +257,37 @@ namespace GrouvyaDesktop.Services
                         {
                             ServiceManager.Log($"Session {sessionId}: clean exit (code 0) — not restarting.");
                             _deliberateExitSessions.Add(sessionId);
+                            // A clean exit in desktop mode leaves the taskbar to the watchdog.
+                            restores.Add(sessionId);
                             continue;
                         }
 
-                        if (aliveSeconds < 5)
-                        {
-                            int count = _fastExitCounts.TryGetValue(sessionId, out var c) ? c + 1 : 1;
-                            _fastExitCounts[sessionId] = count;
-                            if (count >= 3)
-                            {
-                                if (!_safeRecoveryAttemptedSessions.Contains(sessionId))
-                                {
-                                    _safeRecoverySessions.Add(sessionId);
-                                    ServiceManager.Log($"Session {sessionId}: UI exited quickly {count} times in a row — scheduling one safe recovery launch.");
-                                }
-                                else
-                                {
-                                    ServiceManager.Log($"Session {sessionId}: UI still exits quickly after safe recovery — stopping automatic launches until the next logon/unlock.");
-                                }
-                                _deliberateExitSessions.Add(sessionId);
-                                continue;
-                            }
-                        }
-                        else _fastExitCounts.Remove(sessionId);
-
-                        int attempts = aliveSeconds >= 30 ? 1 :
-                            (_restartAttempts.TryGetValue(sessionId, out var previous) ? previous + 1 : 1);
+                        int attempts = NextAttempt(aliveSeconds, _restartAttempts.TryGetValue(sessionId, out var previous) ? previous : 0);
                         _restartAttempts[sessionId] = attempts;
+                        if (aliveSeconds >= StableRunSeconds) _safeRecoveryAttemptedSessions.Remove(sessionId);
+
+                        var decision = DecideRecovery(aliveSeconds,
+                            _fastExitCounts.TryGetValue(sessionId, out var c) ? c : 0, _safeRecoveryAttemptedSessions.Contains(sessionId));
+                        _fastExitCounts[sessionId] = decision.FastExits;
+                        if (decision.Action == RecoveryAction.SafeRecovery)
+                        {
+                            _safeRecoverySessions.Add(sessionId);
+                            ServiceManager.Log($"Session {sessionId}: UI exited quickly {decision.FastExits} times in a row — scheduling one safe recovery launch.");
+                            _deliberateExitSessions.Add(sessionId);
+                            continue;
+                        }
+                        if (decision.Action == RecoveryAction.GiveUp)
+                        {
+                            ServiceManager.Log($"Session {sessionId}: UI still exits quickly after safe recovery — giving up until the next logon/unlock.");
+                            _deliberateExitSessions.Add(sessionId);
+                            restores.Add(sessionId);
+                            continue;
+                        }
+
                         int delaySeconds = attempts switch { 1 => 3, 2 => 6, 3 => 9, 4 => 15, _ => 30 };
+                        // Windows uses this code while ending a session; give the logoff notice time to arrive.
+                        if (exitCode == DbgTerminateProcess) delaySeconds = Math.Max(delaySeconds, 10);
+                        else restores.Add(sessionId);
                         _nextLaunchUtc[sessionId] = DateTime.UtcNow.AddSeconds(delaySeconds);
                         ServiceManager.Log($"Session {sessionId}: restart scheduled in {delaySeconds}s after crash (retry {attempts}).");
                     }
@@ -281,6 +297,7 @@ namespace GrouvyaDesktop.Services
                     {
                         _uiProcesses[sessionId] = existingUi;
                         _uiStartedUtc[sessionId] = DateTime.UtcNow;
+                        _nextLaunchUtc.Remove(sessionId);
                         continue;
                     }
                     if (!HasUserToken(sessionId)) continue;
@@ -297,10 +314,89 @@ namespace GrouvyaDesktop.Services
 
             // Perform blocking process launches + taskbar restore waits OUTSIDE _sessionLock
             // so SCM HandlerEx session-change notifications never stall.
+            foreach (uint sessionId in restores)
+            {
+                if (_stopEvent.WaitOne(0)) return;
+                // Restore the Windows taskbar right away instead of leaving none during the backoff.
+                using var again = FindUiProcessInSession(sessionId);
+                if (again == null && HasUserToken(sessionId))
+                    LaunchSessionProcess(sessionId, uiExe, "--restore-taskbar", waitForExit: true, trackAsUi: false);
+            }
             foreach (var (sessionId, safeRecovery) in launches)
             {
+                if (_stopEvent.WaitOne(0)) return;
                 LaunchUiInSession(sessionId, uiExe, safeRecovery);
             }
+        }
+
+        private const int DbgTerminateProcess = 0x40010004;
+        // Real crash loops have lasted around 20 seconds per run, so the window must be wider than startup itself.
+        internal const double CrashLoopSeconds = 60;
+        private const double StableRunSeconds = 300;
+
+        internal enum RecoveryAction { Restart, SafeRecovery, GiveUp }
+
+        internal static int NextAttempt(double aliveSeconds, int previous) =>
+            aliveSeconds >= CrashLoopSeconds ? 1 : previous + 1;
+
+        internal static (RecoveryAction Action, int FastExits) DecideRecovery(double aliveSeconds, int previousFastExits, bool safeRecoveryTried)
+        {
+            if (aliveSeconds >= CrashLoopSeconds) return (RecoveryAction.Restart, 0);
+            int count = previousFastExits + 1;
+            if (safeRecoveryTried) return (count >= 2 ? RecoveryAction.GiveUp : RecoveryAction.Restart, count);
+            return (count >= 3 ? RecoveryAction.SafeRecovery : RecoveryAction.Restart, count);
+        }
+
+        private static bool HasExitedSafe(Process p)
+        {
+            try { return p.HasExited; } catch { return true; }
+        }
+
+        private static readonly string[] HelperModes =
+        {
+            "--open-folder", "--restore-taskbar", "--restore-native-shell", "--enable-desktop-replacement",
+            "--clean-user-data", "--install-wsl-connector", "--install-service", "--uninstall-service",
+            "--start-service", "--stop-service", "--service", "--flipper-admin", "--smoke-test", "--stress-test"
+        };
+
+        /// <summary>True for one-off helper runs of the same exe, such as a standalone file manager window.</summary>
+        internal static bool IsHelperCommandLine(string commandLine)
+        {
+            var args = commandLine.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries).Select(a => a.Trim('"'));
+            return args.Any(a => HelperModes.Contains(a, StringComparer.OrdinalIgnoreCase));
+        }
+
+        internal static string ReadCommandLine(IntPtr process)
+        {
+            const int ProcessCommandLineInformation = 60;
+            NtQueryInformationProcess(process, ProcessCommandLineInformation, IntPtr.Zero, 0, out int size);
+            if (size <= 0 || size > 256 * 1024) return "";
+            IntPtr buffer = Marshal.AllocHGlobal(size);
+            try
+            {
+                if (NtQueryInformationProcess(process, ProcessCommandLineInformation, buffer, size, out _) != 0) return "";
+                int bytes = (ushort)Marshal.ReadInt16(buffer);
+                IntPtr text = Marshal.ReadIntPtr(buffer, IntPtr.Size);
+                return text == IntPtr.Zero ? "" : Marshal.PtrToStringUni(text, bytes / 2);
+            }
+            finally { Marshal.FreeHGlobal(buffer); }
+        }
+
+        private static List<uint> ActiveSessions()
+        {
+            var result = new List<uint>();
+            if (!WTSEnumerateSessions(IntPtr.Zero, 0, 1, out IntPtr list, out int count)) return result;
+            try
+            {
+                int size = Marshal.SizeOf<WTS_SESSION_INFO>();
+                for (int i = 0; i < count; i++)
+                {
+                    var info = Marshal.PtrToStructure<WTS_SESSION_INFO>(list + i * size);
+                    if (info.State == 0 /* WTSActive */ && info.SessionId != 0) result.Add(info.SessionId);
+                }
+            }
+            finally { WTSFreeMemory(list); }
+            return result;
         }
 
         private static Process? FindUiProcessInSession(uint sessionId)
@@ -322,7 +418,11 @@ namespace GrouvyaDesktop.Services
                                 continue;
                             }
                             // Hold a process handle while it is alive so ExitCode remains available.
-                            _ = p.Handle;
+                            if (p.HasExited || IsHelperCommandLine(ReadCommandLine(p.Handle)))
+                            {
+                                p.Dispose();
+                                continue;
+                            }
                             found = p;
                             continue;
                         }
@@ -348,21 +448,43 @@ namespace GrouvyaDesktop.Services
             // Safe on a first launch (the Windows taskbar is already visible)
             // and guarantees recovery when an untracked or crashed UI left it hidden.
             LaunchSessionProcess(sessionId, uiExe, "--restore-taskbar", waitForExit: true, trackAsUi: false);
+            if (_stopEvent.WaitOne(0)) return;
+            lock (_sessionLock) if (!_watchedSessions.Contains(sessionId)) return;
+            // The user may have started Smart DE while the taskbar was being restored.
+            if (FindUiProcessInSession(sessionId) is { } manual)
+            {
+                lock (_sessionLock)
+                {
+                    _uiProcesses[sessionId] = manual;
+                    _uiStartedUtc[sessionId] = DateTime.UtcNow;
+                }
+                return;
+            }
             string arguments = safeRecovery ? "--from-service --safe-recovery" : "--from-service";
-            LaunchSessionProcess(sessionId, uiExe, arguments, waitForExit: false, trackAsUi: true);
+            if (LaunchSessionProcess(sessionId, uiExe, arguments, waitForExit: false, trackAsUi: true)) return;
+
+            lock (_sessionLock)
+            {
+                int attempts = NextAttempt(0, _restartAttempts.TryGetValue(sessionId, out var prev) ? prev : 0);
+                _restartAttempts[sessionId] = attempts;
+                if (safeRecovery) _safeRecoveryAttemptedSessions.Remove(sessionId);
+                int delay = Math.Min(60, 5 * attempts);
+                _nextLaunchUtc[sessionId] = DateTime.UtcNow.AddSeconds(delay);
+                ServiceManager.Log($"Session {sessionId}: launch failed — restart scheduled in {delay}s (retry {attempts}).");
+            }
         }
 
-        private static void LaunchSessionProcess(uint sessionId, string uiExe, string arguments, bool waitForExit, bool trackAsUi)
+        private static bool LaunchSessionProcess(uint sessionId, string uiExe, string arguments, bool waitForExit, bool trackAsUi)
         {
             if (string.IsNullOrWhiteSpace(uiExe) || !File.Exists(uiExe))
             {
                 ServiceManager.Log($"Session {sessionId}: UI executable not found ('{uiExe}').");
-                return;
+                return false;
             }
             if (!WTSQueryUserToken(sessionId, out IntPtr userToken))
             {
                 ServiceManager.Log($"Session {sessionId}: no user token (error {Marshal.GetLastWin32Error()}) — nobody signed in.");
-                return;
+                return false;
             }
             IntPtr primaryToken = IntPtr.Zero;
             IntPtr envBlock = IntPtr.Zero;
@@ -382,7 +504,7 @@ namespace GrouvyaDesktop.Services
                 {
                     int environmentError = Marshal.GetLastWin32Error();
                     ServiceManager.Log($"Session {sessionId}: could not create the user's environment block (error {environmentError}); skipping launch rather than starting Smart DE with the LocalSystem environment.");
-                    return;
+                    return false;
                 }
 
                 var si = new STARTUPINFO();
@@ -395,40 +517,41 @@ namespace GrouvyaDesktop.Services
                         CREATE_UNICODE_ENVIRONMENT, envBlock, workDir, ref si, out PROCESS_INFORMATION pi))
                 {
                     ServiceManager.Log($"Session {sessionId}: CreateProcessAsUser failed (error {Marshal.GetLastWin32Error()}).");
-                    return;
+                    return false;
                 }
 
                 try
                 {
-                    var proc = Process.GetProcessById((int)pi.dwProcessId);
-                    _ = proc.Handle;
                     if (waitForExit)
                     {
-                        try
+                        if (WaitForSingleObject(pi.hProcess, 5000) != 0)
                         {
-                            if (!proc.WaitForExit(5000))
-                            {
-                                try { proc.Kill(); } catch { }
-                                ServiceManager.Log($"Session {sessionId}: taskbar restore helper timed out.");
-                            }
-                            else ServiceManager.Log($"Session {sessionId}: taskbar restore helper completed before Smart DE launch.");
+                            TerminateProcess(pi.hProcess, 1);
+                            ServiceManager.Log($"Session {sessionId}: taskbar restore helper timed out.");
                         }
-                        finally { proc.Dispose(); }
+                        else ServiceManager.Log($"Session {sessionId}: taskbar restore helper completed.");
+                        return true;
                     }
-                    else
+                    var proc = Process.GetProcessById((int)pi.dwProcessId);
+                    _ = proc.Handle;
+                    lock (_sessionLock)
                     {
-                        lock (_sessionLock)
-                        {
-                            _uiProcesses[sessionId] = proc;
-                            _uiStartedUtc[sessionId] = DateTime.UtcNow;
-                        }
-                        ServiceManager.Log($"Session {sessionId}: launched Smart DE UI (pid {pi.dwProcessId}).");
+                        _uiProcesses[sessionId] = proc;
+                        _uiStartedUtc[sessionId] = DateTime.UtcNow;
                     }
+                    ServiceManager.Log($"Session {sessionId}: launched Smart DE UI (pid {pi.dwProcessId}).");
+                    return true;
                 }
-                catch (Exception ex) { ServiceManager.Log($"Session {sessionId}: launched process could not be tracked: {ex.Message}"); }
-
-                CloseHandle(pi.hThread);
-                CloseHandle(pi.hProcess);
+                catch (Exception ex)
+                {
+                    ServiceManager.Log($"Session {sessionId}: launched process could not be tracked: {ex.Message}");
+                    return false;
+                }
+                finally
+                {
+                    CloseHandle(pi.hThread);
+                    CloseHandle(pi.hProcess);
+                }
             }
             finally
             {
@@ -444,7 +567,7 @@ namespace GrouvyaDesktop.Services
             {
                 dwServiceType = SERVICE_WIN32_OWN_PROCESS,
                 dwCurrentState = state,
-                dwControlsAccepted = SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN | SERVICE_ACCEPT_SESSIONCHANGE,
+                dwControlsAccepted = state == SERVICE_RUNNING ? SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN | SERVICE_ACCEPT_SESSIONCHANGE : 0,
                 dwWin32ExitCode = 0,
                 dwServiceSpecificExitCode = 0,
                 dwCheckPoint = (state == SERVICE_START_PENDING || state == SERVICE_STOP_PENDING) ? ++_checkPoint : 0,
@@ -476,6 +599,8 @@ namespace GrouvyaDesktop.Services
 
         private const uint WTS_CONSOLE_CONNECT = 1;
         private const uint WTS_CONSOLE_DISCONNECT = 2;
+        private const uint WTS_REMOTE_CONNECT = 3;
+        private const uint WTS_REMOTE_DISCONNECT = 4;
         private const uint WTS_SESSION_LOGON = 5;
         private const uint WTS_SESSION_LOGOFF = 6;
         private const uint WTS_SESSION_UNLOCK = 8;
@@ -567,5 +692,23 @@ namespace GrouvyaDesktop.Services
 
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool CloseHandle(IntPtr hObject);
+
+        [DllImport("kernel32.dll")]
+        private static extern uint WaitForSingleObject(IntPtr handle, uint ms);
+
+        [DllImport("kernel32.dll")]
+        private static extern bool TerminateProcess(IntPtr handle, uint exitCode);
+
+        [DllImport("ntdll.dll")]
+        private static extern int NtQueryInformationProcess(IntPtr process, int infoClass, IntPtr info, int length, out int returned);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct WTS_SESSION_INFO { public uint SessionId; public IntPtr WinStationName; public int State; }
+
+        [DllImport("wtsapi32.dll", EntryPoint = "WTSEnumerateSessionsW", SetLastError = true)]
+        private static extern bool WTSEnumerateSessions(IntPtr server, int reserved, int version, out IntPtr info, out int count);
+
+        [DllImport("wtsapi32.dll")]
+        private static extern void WTSFreeMemory(IntPtr memory);
     }
 }

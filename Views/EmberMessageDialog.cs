@@ -31,7 +31,7 @@ namespace GrouvyaDesktop.Views
             Background = Brushes.Transparent;
             ResizeMode = ResizeMode.NoResize;
             SizeToContent = SizeToContent.Height;
-            Width = 520;
+            Width = Math.Min(520, Math.Max(280, ContentAwareWindowHelper.GetWorkAreaDip().Width - 32));
             ShowInTaskbar = false;
             Topmost = true;
             Title = title;
@@ -117,7 +117,7 @@ namespace GrouvyaDesktop.Views
                 FontWeight = FontWeights.SemiBold,
                 Foreground = danger ? ThemeEngine.DangerBrush : ThemeEngine.TextBrush,
                 TextWrapping = TextWrapping.Wrap,
-                MaxWidth = 432,
+                MaxWidth = Math.Max(180, Width - 88),
                 VerticalAlignment = VerticalAlignment.Center
             };
             titleRow.Children.Add(titleTb);

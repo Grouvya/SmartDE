@@ -122,16 +122,17 @@ public static partial class FlipperUsbDetector
                     }
                 }
 
+                bool isFido = usagePage == AppConstants.FidoUsagePage;
+                bool isFlipperU2f = attrs.VendorID == AppConstants.FlipperVid && attrs.ProductID == AppConstants.FlipperU2fPid;
+                // Querying strings on every unrelated HID device each second is slow and can stall on some hardware.
+                if (!isFido && !isFlipperU2f)
+                    continue;
+
                 string mfr = GetHidString(queryHandle, HidD_GetManufacturerString);
                 string prod = GetHidString(queryHandle, HidD_GetProductString);
                 string serial = GetHidString(queryHandle, HidD_GetSerialNumberString);
 
-                bool isFido = usagePage == AppConstants.FidoUsagePage;
-                bool isFlipper = IsFlipperIdentity(attrs.VendorID, mfr, prod, serial)
-                    || (attrs.VendorID == AppConstants.FlipperVid && attrs.ProductID == AppConstants.FlipperU2fPid);
-
-                if (!isFido && !(attrs.VendorID == AppConstants.FlipperVid && attrs.ProductID == AppConstants.FlipperU2fPid))
-                    continue;
+                bool isFlipper = isFlipperU2f || IsFlipperIdentity(attrs.VendorID, mfr, prod, serial);
 
                 // Check whether current process can open for RW (elevated/SYSTEM required on Win10 1903+)
                 bool accessible = CanOpenHidReadWrite(devicePath);

@@ -58,8 +58,10 @@ namespace GrouvyaDesktop.Views
         {
             try
             {
-                var wa = SystemParameters.WorkArea;
-                MaxWidth = Math.Max(420, wa.Width - 32);
+                var wa = ContentAwareWindowHelper.GetWorkAreaDip(this);
+                MinWidth = Math.Min(MinWidth, Math.Max(280, wa.Width - 32));
+                MaxWidth = Math.Max(MinWidth, wa.Width - 32);
+                Width = Math.Min(520, MaxWidth);
                 MaxHeight = Math.Max(220, wa.Height - 32);
                 UpdateLayout();
                 Left = wa.Left + Math.Max(16, (wa.Width - ActualWidth) / 2.0);

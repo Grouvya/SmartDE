@@ -14,11 +14,12 @@ namespace GrouvyaDesktop.Views
         public bool AllowHostClose { get; set; }
         private readonly Border _pill;
         private readonly StackPanel _icons;
-        private readonly System.Windows.Forms.Screen _screen;
+        private readonly Action _reposition;
+        private double _dockHeight = 80;
 
         public SecondaryDockWindow(System.Windows.Forms.Screen screen)
         {
-            _screen = screen;
+            ShowActivated = false;
             WindowStyle = WindowStyle.None;
             AllowsTransparency = true;
             Background = Brushes.Transparent;
@@ -43,16 +44,23 @@ namespace GrouvyaDesktop.Views
                 Padding = new Thickness(10, 6, 10, 6),
                 Child = pillWrap
             };
-            Content = new Grid { Children = { _pill } };
+            // Shrinks the row when more apps are pinned than fit across the monitor.
+            var fit = new Viewbox
+            {
+                Child = _pill, Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly,
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom
+            };
+            Content = new Grid { Children = { fit } };
 
             Closing += (_, e) => { if (!AllowHostClose && !App.IsShuttingDown) e.Cancel = true; };
             SourceInitialized += (_, _) =>
             {
                 Win32ShellService.PinToAllWorkspaces(this);
                 ThemeEngine.ApplyGlassBackdrop(this, rounded: false);
-                PositionToScreen();
             };
-            Loaded += (_, _) => PositionToScreen();
+            var bounds = screen.Bounds;
+            _reposition = MonitorPlacement.Pin(this, () =>
+                MonitorPlacement.EdgeStrip(bounds, _dockHeight, MonitorPlacement.GetScale(bounds), bottom: true));
 
             ApplyTheme();
             RenderPinned();
@@ -71,16 +79,6 @@ namespace GrouvyaDesktop.Views
         {
             AllowHostClose = true;
             Close();
-        }
-
-        private void PositionToScreen()
-        {
-            var src = PresentationSource.FromVisual(this);
-            double sx = src?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
-            double sy = src?.CompositionTarget?.TransformToDevice.M22 ?? 1.0;
-            Left = _screen.Bounds.Left / sx;
-            Width = _screen.Bounds.Width / sx;
-            Top = (_screen.Bounds.Bottom / sy) - Height;
         }
 
         public void ApplyTheme()
@@ -103,6 +101,12 @@ namespace GrouvyaDesktop.Views
             _icons.Children.Clear();
             int sz = Math.Clamp(ConfigService.Current.DockIconSize, 38, 64);
             int imgSz = Math.Max(22, sz - 18);
+            double needed = Math.Max(80, sz + 24); // padding, border and margin around the tiles
+            if (needed != _dockHeight)
+            {
+                _dockHeight = needed;
+                if (IsLoaded) _reposition();
+            }
             foreach (var pin in ConfigService.Current.PinnedApps)
             {
                 if (pin == null || string.IsNullOrWhiteSpace(pin.ExecutablePath)) continue;
@@ -153,6 +157,7 @@ namespace GrouvyaDesktop.Views
                 };
                 _icons.Children.Add(tile);
             }
+            _pill.Visibility = _icons.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         }
     }
 }

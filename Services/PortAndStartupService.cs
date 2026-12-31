@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Text.RegularExpressions;
 using Microsoft.Win32;
 
 namespace GrouvyaDesktop.Services
@@ -23,10 +22,15 @@ namespace GrouvyaDesktop.Services
         public string Command { get; set; } = "";
         public string Source { get; set; } = "HKCU Run";
         public bool CanRemove { get; set; }
+        public bool DisabledInWindows { get; set; }
     }
 
     public static class PortAndStartupService
     {
+        private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        private const string Run32Key = @"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run";
+        private const string ApprovedKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\";
+
         public static List<PortEntry> GetListeningPorts()
         {
             var result = new List<PortEntry>();
@@ -50,7 +54,7 @@ namespace GrouvyaDesktop.Services
                     }
                 }
 
-                var psi = new ProcessStartInfo("netstat", "-ano")
+                var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "netstat.exe"), "-ano")
                 {
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,
@@ -63,162 +67,203 @@ namespace GrouvyaDesktop.Services
                 {
                     var outTask = proc.StandardOutput.ReadToEndAsync();
                     _ = proc.StandardError.ReadToEndAsync();
-                    if (!proc.WaitForExit(3000))
+                    if (!proc.WaitForExit(8000))
                     {
                         try { proc.Kill(entireProcessTree: true); } catch { }
                     }
                     output = outTask.Wait(1000) ? outTask.Result : "";
                 }
 
-                var rx = new Regex(@"^\s*(TCP|UDP)\s+(\S+):(\d+)\s+\S+\s+(LISTENING)?\s*(\d+)\s*$", RegexOptions.IgnoreCase);
                 foreach (var rawLine in output.Split('\n'))
                 {
-                    var m = rx.Match(rawLine.Trim());
-                    if (!m.Success) continue;
-                    string proto = m.Groups[1].Value.ToUpperInvariant();
-                    if (proto == "TCP" && string.IsNullOrEmpty(m.Groups[4].Value)) continue;
-                    if (!int.TryParse(m.Groups[3].Value, out int port)) continue;
-                    if (!int.TryParse(m.Groups[5].Value, out int pid)) continue;
-
-                    result.Add(new PortEntry
-                    {
-                        Protocol = proto,
-                        LocalAddress = m.Groups[2].Value,
-                        Port = port,
-                        Pid = pid,
-                        ProcessName = procMap.TryGetValue(pid, out var pname) ? pname : $"PID {pid}"
-                    });
+                    var entry = ParseNetstatLine(rawLine);
+                    if (entry == null) continue;
+                    entry.ProcessName = procMap.TryGetValue(entry.Pid, out var pname) ? pname : $"PID {entry.Pid}";
+                    result.Add(entry);
                 }
             }
-            catch { }
+            catch (Exception ex) { AppLog.Write($"Port scan failed: {ex.Message}"); }
 
             return result
                 .GroupBy(p => (p.Protocol, p.Port, p.Pid))
-                .Select(g => g.First())
+                // Prefer the address that shows the widest exposure.
+                .Select(g => g.OrderBy(p => IsLoopback(p.LocalAddress) ? 1 : 0).First())
                 .OrderBy(p => p.Port)
+                .ThenBy(p => p.Protocol)
                 .ToList();
         }
 
+        private static bool IsLoopback(string address) =>
+            address.StartsWith("127.", StringComparison.Ordinal) || address == "[::1]";
+
+        /// <summary>Windows translates the state column, so a listening TCP socket is recognized by its empty remote address.</summary>
+        internal static PortEntry? ParseNetstatLine(string line)
+        {
+            var parts = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length < 4) return null;
+            string proto = parts[0].ToUpperInvariant();
+            if (proto == "TCP")
+            {
+                if (parts.Length < 5 || parts[2] is not ("0.0.0.0:0" or "[::]:0")) return null;
+            }
+            else if (proto != "UDP" || parts.Length != 4) return null;
+
+            int colon = parts[1].LastIndexOf(':');
+            if (colon <= 0 || !int.TryParse(parts[1][(colon + 1)..], out int port) || !int.TryParse(parts[^1], out int pid)) return null;
+            return new PortEntry { Protocol = proto, LocalAddress = parts[1][..colon], Port = port, Pid = pid };
+        }
+
+        /// <summary>A wildcard bind address can't be connected to, so offer the loopback address.</summary>
+        internal static string ConnectableEndpoint(PortEntry p) => p.LocalAddress switch
+        {
+            "0.0.0.0" => $"127.0.0.1:{p.Port}",
+            "[::]" => $"[::1]:{p.Port}",
+            _ => $"{p.LocalAddress}:{p.Port}"
+        };
+
         private static readonly HashSet<string> ProtectedSystemProcesses = new(StringComparer.OrdinalIgnoreCase)
         {
-            "system", "idle", "registry", "smss", "csrss", "wininit", "winlogon",
+            "system", "idle", "registry", "secure system", "smss", "csrss", "wininit", "winlogon",
             "services", "lsass", "lsaiso", "svchost", "dwm", "fontdrvhost",
             "memory compression", "explorer", "sihost", "taskhostw"
         };
 
-        public static bool KillProcess(int pid)
+        public static bool IsProtected(int pid, string name) =>
+            pid <= 4 || pid == Environment.ProcessId || ProtectedSystemProcesses.Contains(name);
+
+        public static bool KillProcess(int pid) => TryEndProcess(pid, null, out _);
+
+        /// <summary>Ends a process and waits briefly for it to exit. Blocks, so call it off the UI thread.</summary>
+        public static bool TryEndProcess(int pid, string? expectedName, out string error)
         {
-            if (pid <= 4 || pid == Environment.ProcessId) return false;
+            error = "";
+            if (pid == Environment.ProcessId) { error = "Smart DE can't end itself from here."; return false; }
+            if (pid <= 4) { error = "This is a protected Windows process."; return false; }
             try
             {
                 using var p = Process.GetProcessById(pid);
-                if (ProtectedSystemProcesses.Contains(p.ProcessName))
+                string name = p.ProcessName;
+                // Windows reuses process IDs, so make sure this is still the process the user picked.
+                if (expectedName != null && !name.Equals(expectedName, StringComparison.OrdinalIgnoreCase))
+                {
+                    error = $"{expectedName} has already exited.";
                     return false;
+                }
+                if (ProtectedSystemProcesses.Contains(name))
+                {
+                    error = $"{name} is a protected Windows process.";
+                    return false;
+                }
                 p.Kill();
+                p.WaitForExit(3000);
                 return true;
             }
-            catch { return false; }
+            catch (ArgumentException) { error = $"{expectedName ?? "The process"} has already exited."; }
+            catch (InvalidOperationException) { error = $"{expectedName ?? "The process"} has already exited."; }
+            catch (System.ComponentModel.Win32Exception) { error = $"Windows denied access to {expectedName ?? "the process"}. It may be running as administrator."; }
+            catch (Exception ex) { error = ex.Message; }
+            return false;
         }
 
         public static List<StartupEntry> GetStartupEntries()
         {
             var list = new List<StartupEntry>();
+            AddRunEntries(list, Registry.CurrentUser, RunKey, "Run", "HKCU Run", true);
+            AddRunEntries(list, Registry.LocalMachine, RunKey, "Run", "HKLM Run", false);
+            AddRunEntries(list, Registry.LocalMachine, Run32Key, "Run32", "HKLM Run (32-bit)", false);
+            AddFolderEntries(list, Environment.SpecialFolder.Startup, Registry.CurrentUser, "Startup Folder", true);
+            AddFolderEntries(list, Environment.SpecialFolder.CommonStartup, Registry.LocalMachine, "Startup Folder (all users)", false);
+            return list.OrderBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+        }
+
+        /// <summary>Task Manager marks a disabled startup item with an odd first byte.</summary>
+        internal static bool IsDisabledFlag(object? value) => value is byte[] { Length: > 0 } b && (b[0] & 1) == 1;
+
+        private static bool IsDisabled(RegistryKey hive, string approved, string name)
+        {
             try
             {
-                using var hkcu = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", false);
-                if (hkcu != null)
+                using var key = hive.OpenSubKey(ApprovedKey + approved, false);
+                return IsDisabledFlag(key?.GetValue(name));
+            }
+            catch { return false; }
+        }
+
+        private static void AddRunEntries(List<StartupEntry> list, RegistryKey hive, string path, string approved, string source, bool canRemove)
+        {
+            try
+            {
+                using var key = hive.OpenSubKey(path, false);
+                if (key == null) return;
+                foreach (var name in key.GetValueNames())
                 {
-                    foreach (var name in hkcu.GetValueNames())
+                    if (string.IsNullOrEmpty(name)) continue;
+                    list.Add(new StartupEntry
                     {
-                        list.Add(new StartupEntry
-                        {
-                            Name = name,
-                            Command = hkcu.GetValue(name)?.ToString() ?? "",
-                            Source = "HKCU Run",
-                            CanRemove = true
-                        });
-                    }
+                        Name = name,
+                        Command = key.GetValue(name)?.ToString() ?? "",
+                        Source = source,
+                        CanRemove = canRemove,
+                        DisabledInWindows = IsDisabled(hive, approved, name)
+                    });
                 }
             }
             catch { }
+        }
 
+        private static void AddFolderEntries(List<StartupEntry> list, Environment.SpecialFolder folder, RegistryKey hive, string source, bool canRemove)
+        {
             try
             {
-                using var hklm = Registry.LocalMachine.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", false);
-                if (hklm != null)
+                string startupDir = Environment.GetFolderPath(folder);
+                if (string.IsNullOrEmpty(startupDir) || !Directory.Exists(startupDir)) return;
+                foreach (var f in Directory.GetFiles(startupDir))
                 {
-                    foreach (var name in hklm.GetValueNames())
+                    string fileName = Path.GetFileName(f);
+                    if (fileName.EndsWith(".ini", StringComparison.OrdinalIgnoreCase)) continue;
+                    try
                     {
-                        list.Add(new StartupEntry
-                        {
-                            Name = name,
-                            Command = hklm.GetValue(name)?.ToString() ?? "",
-                            Source = "HKLM Run",
-                            CanRemove = false
-                        });
+                        if ((File.GetAttributes(f) & (FileAttributes.Hidden | FileAttributes.System)) != 0) continue;
                     }
+                    catch { }
+
+                    list.Add(new StartupEntry
+                    {
+                        Name = Path.GetFileNameWithoutExtension(f),
+                        Command = f,
+                        Source = source,
+                        CanRemove = canRemove,
+                        DisabledInWindows = IsDisabled(hive, "StartupFolder", fileName)
+                    });
                 }
             }
             catch { }
-
-            try
-            {
-                string startupDir = Environment.GetFolderPath(Environment.SpecialFolder.Startup);
-                if (Directory.Exists(startupDir))
-                {
-                    foreach (var f in Directory.GetFiles(startupDir))
-                    {
-                        string fileName = Path.GetFileName(f);
-                        if (fileName.Equals("desktop.ini", StringComparison.OrdinalIgnoreCase) ||
-                            fileName.EndsWith(".ini", StringComparison.OrdinalIgnoreCase))
-                            continue;
-                        try
-                        {
-                            var attrs = File.GetAttributes(f);
-                            if ((attrs & (FileAttributes.Hidden | FileAttributes.System)) != 0)
-                                continue;
-                        }
-                        catch { }
-
-                        list.Add(new StartupEntry
-                        {
-                            Name = Path.GetFileNameWithoutExtension(f),
-                            Command = f,
-                            Source = "Startup Folder",
-                            CanRemove = true
-                        });
-                    }
-                }
-            }
-            catch { }
-
-            return list.OrderBy(x => x.Name).ToList();
         }
 
         public static bool RemoveStartupEntry(StartupEntry entry)
         {
             try
             {
-                if (entry.Source == "HKCU Run")
+                if (entry.Source == "HKCU Run" && !string.IsNullOrEmpty(entry.Name))
                 {
-                    using var hkcu = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true);
-                    hkcu?.DeleteValue(entry.Name, false);
+                    using var hkcu = Registry.CurrentUser.OpenSubKey(RunKey, true);
+                    if (hkcu == null) return false;
+                    hkcu.DeleteValue(entry.Name, false);
                     return true;
                 }
-                if (entry.Source == "Startup Folder" && !string.IsNullOrWhiteSpace(entry.Command) && File.Exists(entry.Command))
+                if (entry.Source == "Startup Folder" && !string.IsNullOrWhiteSpace(entry.Command))
                 {
                     string startupDir = Path.GetFullPath(Environment.GetFolderPath(Environment.SpecialFolder.Startup));
                     string target = Path.GetFullPath(entry.Command);
-                    string fileName = Path.GetFileName(target);
-                    if (fileName.Equals("desktop.ini", StringComparison.OrdinalIgnoreCase))
+                    if (Path.GetFileName(target).Equals("desktop.ini", StringComparison.OrdinalIgnoreCase))
                         return false;
-                    if (!target.StartsWith(startupDir.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                    if (!string.Equals(Path.GetDirectoryName(target), startupDir.TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase))
                         return false;
                     File.Delete(target);
                     return true;
                 }
             }
-            catch { }
+            catch (Exception ex) { AppLog.Write($"Removing startup entry failed: {ex.Message}"); }
             return false;
         }
     }
