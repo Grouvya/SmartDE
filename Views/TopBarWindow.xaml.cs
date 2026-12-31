@@ -7838,12 +7838,15 @@ namespace GrouvyaDesktop.Views
             b.Content = MakeIconLabel(text, fileName, iconSize);
         }
 
-        private static Button? FindBarButton(DependencyObject? source)
+        internal static Button? FindBarButton(DependencyObject? source)
         {
             while (source != null)
             {
                 if (source is Button button) return button;
-                source = VisualTreeHelper.GetParent(source);
+                // OriginalSource may be a Run or Span inside the button label.
+                source = source is Visual or System.Windows.Media.Media3D.Visual3D
+                    ? VisualTreeHelper.GetParent(source) ?? LogicalTreeHelper.GetParent(source)
+                    : LogicalTreeHelper.GetParent(source);
             }
             return null;
         }

@@ -2,6 +2,8 @@ using System;
 using System.Text;
 using System.IO;
 using System.Linq;
+using System.Windows.Controls;
+using System.Windows.Documents;
 using GrouvyaDesktop.Services;
 using GrouvyaDesktop.Views;
 
@@ -9,6 +11,32 @@ namespace GrouvyaDesktop;
 
 public partial class App
 {
+    private static void ExerciseTopBarHitTesting()
+    {
+        var run = new Run("12:34");
+        var label = new TextBlock(new Span(run));
+        var icon = new Image();
+        var panel = new StackPanel();
+        panel.Children.Add(icon);
+        panel.Children.Add(label);
+        var button = new Button { Content = panel };
+        button.ApplyTemplate();
+        button.Measure(new System.Windows.Size(240, 60));
+        var outside = new Run("status");
+        var status = new TextBlock(outside);
+        for (int i = 0; i < 100; i++)
+        {
+            if (TopBarWindow.FindBarButton(run) != button ||
+                TopBarWindow.FindBarButton(icon) != button ||
+                TopBarWindow.FindBarButton(button) != button ||
+                TopBarWindow.FindBarButton(outside) != null ||
+                TopBarWindow.FindBarButton(null) != null)
+                throw new InvalidOperationException("Top bar click resolved to the wrong button.");
+        }
+        GC.KeepAlive(status);
+        Log("StressTest: top bar inline text, icon and non-button hit testing passed.");
+    }
+
     private static void ExerciseArchiveSafety(string dir)
     {
         string source = Directory.CreateDirectory(Path.Combine(dir, "source")).FullName;

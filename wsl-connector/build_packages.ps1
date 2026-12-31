@@ -1,7 +1,7 @@
 $buildId = [guid]::NewGuid().ToString("N")
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
-$ver = "19.9.248"
+$ver = "19.9.249"
 $assetsDir = Join-Path $root "Assets\WslConnector"
 $distDir = Join-Path $root "dist"
 New-Item -ItemType Directory -Force -Path $assetsDir | Out-Null

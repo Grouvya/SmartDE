@@ -1,3 +1,7 @@
+## What's new in 19.9.249
+
+- Fixed a desktop crash when clicking formatted text in the top bar. Added repeated checks for button labels, icons and text outside buttons.
+
 ## What's new in 19.9.248
 
 - WSL Connector 19.9.248 matches the app version. Doctor can repair Wayland and handlers, queries use the local daemon when it is running, notification actions open allowed targets, and WSL Control can sync look, clipboard, logs, reveal, and file drop.

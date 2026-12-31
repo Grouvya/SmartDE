@@ -632,6 +632,7 @@ namespace GrouvyaDesktop
                     try
                     {
                         Log("StressTest: starting...");
+                        await Dispatcher.InvokeAsync(ExerciseTopBarHitTesting);
                         for (int i = 0; i < 20; i++) ConfigService.Save();
                         if (ConfigService.LastSaveError != null || !File.Exists(ConfigService.LastKnownGoodBackupPath))
                             throw new InvalidOperationException("Stress settings backup failed: " + ConfigService.LastSaveError);
