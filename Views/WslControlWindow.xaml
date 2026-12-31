@@ -9,7 +9,10 @@
         AllowsTransparency="True"
         Background="Transparent"
         Topmost="True"
-        ShowInTaskbar="False">
+        ShowInTaskbar="False"
+        AllowDrop="True"
+        Drop="Window_Drop"
+        DragOver="Window_DragOver">
     <WindowChrome.WindowChrome>
         <WindowChrome CaptionHeight="0" ResizeBorderThickness="6" GlassFrameThickness="0" UseAeroCaptionButtons="False"/>
     </WindowChrome.WindowChrome>
@@ -430,6 +433,30 @@
                                             <Image Source="pack://application:,,,/Assets/FileManager/fm-shield.png" Width="13" Height="13" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
                                             <TextBlock Text="Doctor" VerticalAlignment="Center"/>
                                         </StackPanel>
+                                    </Button>
+                                    <Button Click="BtnConnRepair_Click" Padding="10,5" Margin="0,0,6,6" BorderThickness="1" Cursor="Hand">
+                                        <TextBlock Text="Repair" VerticalAlignment="Center"/>
+                                    </Button>
+                                    <Button Click="BtnConnCapabilities_Click" Padding="10,5" Margin="0,0,6,6" BorderThickness="1" Cursor="Hand">
+                                        <TextBlock Text="Capabilities" VerticalAlignment="Center"/>
+                                    </Button>
+                                    <Button Click="BtnConnClipboard_Click" Padding="10,5" Margin="0,0,6,6" BorderThickness="1" Cursor="Hand">
+                                        <TextBlock Text="Linux Clipboard" VerticalAlignment="Center"/>
+                                    </Button>
+                                    <Button Click="BtnConnPushClipboard_Click" Padding="10,5" Margin="0,0,6,6" BorderThickness="1" Cursor="Hand">
+                                        <TextBlock Text="Send Clipboard" VerticalAlignment="Center"/>
+                                    </Button>
+                                    <Button Click="BtnConnOpenPort_Click" Padding="10,5" Margin="0,0,6,6" BorderThickness="1" Cursor="Hand">
+                                        <TextBlock Text="Open Port" VerticalAlignment="Center"/>
+                                    </Button>
+                                    <Button Click="BtnConnAppearance_Click" Padding="10,5" Margin="0,0,6,6" BorderThickness="1" Cursor="Hand">
+                                        <TextBlock Text="Sync Look" VerticalAlignment="Center"/>
+                                    </Button>
+                                    <Button Click="BtnConnFollowLogs_Click" Padding="10,5" Margin="0,0,6,6" BorderThickness="1" Cursor="Hand">
+                                        <TextBlock Text="Follow Logs" VerticalAlignment="Center"/>
+                                    </Button>
+                                    <Button Click="BtnConnReveal_Click" Padding="10,5" Margin="0,0,6,6" BorderThickness="1" Cursor="Hand">
+                                        <TextBlock Text="Reveal Distro" VerticalAlignment="Center"/>
                                     </Button>
                                     <Button Click="BtnConnGpu_Click" Padding="10,5" Margin="0,0,6,6" BorderThickness="1" Cursor="Hand">
                                         <StackPanel Orientation="Horizontal">

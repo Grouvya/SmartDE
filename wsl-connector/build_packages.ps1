@@ -1,7 +1,7 @@
 $buildId = [guid]::NewGuid().ToString("N")
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
-$ver = "19.9.245"
+$ver = "19.9.248"
 $assetsDir = Join-Path $root "Assets\WslConnector"
 $distDir = Join-Path $root "dist"
 New-Item -ItemType Directory -Force -Path $assetsDir | Out-Null
@@ -25,6 +25,8 @@ mkdir -p /tmp/smartde-deb-$buildId/usr/bin
 mkdir -p /tmp/smartde-deb-$buildId/etc/profile.d
 mkdir -p /tmp/smartde-deb-$buildId/usr/share/xsessions
 mkdir -p /tmp/smartde-deb-$buildId/usr/share/wayland-sessions
+mkdir -p /tmp/smartde-deb-$buildId/usr/share/xdg-desktop-portal/portals
+mkdir -p /tmp/smartde-deb-$buildId/usr/share/dbus-1/services
 
 tr -d '\r' < '$wslRoot/bin/smartde-wsl-connector' > /tmp/smartde-deb-$buildId/usr/bin/smartde-wsl-connector
 chmod 0755 /tmp/smartde-deb-$buildId/usr/bin/smartde-wsl-connector
@@ -41,6 +43,10 @@ chmod 0644 /tmp/smartde-deb-$buildId/etc/profile.d/smartde-wsl.sh
 tr -d '\r' < '$wslRoot/xdg/smartde.desktop' > /tmp/smartde-deb-$buildId/usr/share/xsessions/smartde.desktop
 cp /tmp/smartde-deb-$buildId/usr/share/xsessions/smartde.desktop /tmp/smartde-deb-$buildId/usr/share/wayland-sessions/smartde.desktop
 chmod 0644 /tmp/smartde-deb-$buildId/usr/share/xsessions/smartde.desktop /tmp/smartde-deb-$buildId/usr/share/wayland-sessions/smartde.desktop
+
+tr -d '\r' < '$wslRoot/xdg/smartde.portal' > /tmp/smartde-deb-$buildId/usr/share/xdg-desktop-portal/portals/smartde.portal
+tr -d '\r' < '$wslRoot/xdg/org.freedesktop.impl.portal.desktop.smartde.service' > /tmp/smartde-deb-$buildId/usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.smartde.service
+chmod 0644 /tmp/smartde-deb-$buildId/usr/share/xdg-desktop-portal/portals/smartde.portal /tmp/smartde-deb-$buildId/usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.smartde.service
 
 cat << 'EOF' > /tmp/smartde-deb-$buildId/DEBIAN/control
 Package: smartde-wsl-connector
@@ -73,6 +79,8 @@ mkdir -p /tmp/smartde-rpmbuild-$buildId/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
 tr -d '\r' < '$wslRoot/bin/smartde-wsl-connector' > /tmp/smartde-rpmbuild-$buildId/SOURCES/smartde-wsl-connector
 tr -d '\r' < '$wslRoot/profile.d/smartde-wsl.sh' > /tmp/smartde-rpmbuild-$buildId/SOURCES/smartde-wsl.sh
 tr -d '\r' < '$wslRoot/xdg/smartde.desktop' > /tmp/smartde-rpmbuild-$buildId/SOURCES/smartde.desktop
+tr -d '\r' < '$wslRoot/xdg/smartde.portal' > /tmp/smartde-rpmbuild-$buildId/SOURCES/smartde.portal
+tr -d '\r' < '$wslRoot/xdg/org.freedesktop.impl.portal.desktop.smartde.service' > /tmp/smartde-rpmbuild-$buildId/SOURCES/org.freedesktop.impl.portal.desktop.smartde.service
 
 cat << 'EOF' > /tmp/smartde-rpmbuild-$buildId/SPECS/smartde-wsl-connector.spec
 Name:           smartde-wsl-connector
@@ -91,12 +99,16 @@ mkdir -p %{buildroot}/usr/bin
 mkdir -p %{buildroot}/etc/profile.d
 mkdir -p %{buildroot}/usr/share/xsessions
 mkdir -p %{buildroot}/usr/share/wayland-sessions
+mkdir -p %{buildroot}/usr/share/xdg-desktop-portal/portals
+mkdir -p %{buildroot}/usr/share/dbus-1/services
 install -m 0755 %{_sourcedir}/smartde-wsl-connector %{buildroot}/usr/bin/smartde-wsl-connector
 printf '#!/bin/sh\nexec /usr/bin/smartde-wsl-connector open "`$1"\n' > %{buildroot}/usr/bin/smartde-wsl-open
 chmod 0755 %{buildroot}/usr/bin/smartde-wsl-open
 install -m 0644 %{_sourcedir}/smartde-wsl.sh %{buildroot}/etc/profile.d/smartde-wsl.sh
 install -m 0644 %{_sourcedir}/smartde.desktop %{buildroot}/usr/share/xsessions/smartde.desktop
 install -m 0644 %{_sourcedir}/smartde.desktop %{buildroot}/usr/share/wayland-sessions/smartde.desktop
+install -m 0644 %{_sourcedir}/smartde.portal %{buildroot}/usr/share/xdg-desktop-portal/portals/smartde.portal
+install -m 0644 %{_sourcedir}/org.freedesktop.impl.portal.desktop.smartde.service %{buildroot}/usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.smartde.service
 
 %files
 /usr/bin/smartde-wsl-connector
@@ -104,6 +116,8 @@ install -m 0644 %{_sourcedir}/smartde.desktop %{buildroot}/usr/share/wayland-ses
 /etc/profile.d/smartde-wsl.sh
 /usr/share/xsessions/smartde.desktop
 /usr/share/wayland-sessions/smartde.desktop
+/usr/share/xdg-desktop-portal/portals/smartde.portal
+/usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.smartde.service
 
 EOF
 

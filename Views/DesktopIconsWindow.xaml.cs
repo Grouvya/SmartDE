@@ -135,7 +135,11 @@ namespace GrouvyaDesktop.Views
             }
             catch (Exception ex)
             {
-                if (request == _wallpaperRequest) AppLog.Write($"Wallpaper load failed: {ex.GetType().Name}");
+                if (request == _wallpaperRequest)
+                {
+                    AppLog.Write($"Wallpaper load failed: {ex.GetType().Name}");
+                    NotificationService.AddToast("Desktop", "Wallpaper Failed", "The selected wallpaper could not be loaded. The previous desktop image was kept.");
+                }
                 return;
             }
             if (request != _wallpaperRequest || App.IsShuttingDown) return;
@@ -214,19 +218,7 @@ namespace GrouvyaDesktop.Views
         private string? _placedScreen;
 
         private static System.Windows.Forms.Screen? GetTargetScreen()
-        {
-            var screens = System.Windows.Forms.Screen.AllScreens;
-            System.Windows.Forms.Screen? targetScreen = System.Windows.Forms.Screen.PrimaryScreen;
-            string wpType = ConfigService.Current.DesktopWallpaperType;
-            int monIdx = ConfigService.Current.WallpaperMonitorIndex;
-            if ((wpType.Equals("Picture", StringComparison.OrdinalIgnoreCase) ||
-                 wpType.Equals("Video", StringComparison.OrdinalIgnoreCase)) &&
-                monIdx >= 0 && monIdx < screens.Length)
-            {
-                targetScreen = screens[monIdx];
-            }
-            return targetScreen;
-        }
+            => System.Windows.Forms.Screen.PrimaryScreen;
 
         public void PositionToWorkArea()
         {
@@ -337,7 +329,15 @@ namespace GrouvyaDesktop.Views
             GetWidgetReservedLanes(out double widgetLeftLane, out double widgetRightLane);
             double originX = 18 + widgetLeftLane;
             double safeRight = Math.Max(originX + gridW, Width - 14 - widgetRightLane);
-            double maxIconX = Math.Max(originX, safeRight - gridW);
+            int driveColumns = 0;
+            if (drives.Count > 0)
+            {
+                double previewMaxHeight = Height > 200 ? Height - 96 : 750;
+                int rowsPerColumn = Math.Max(1, (int)Math.Floor((previewMaxHeight - 16) / gridH) + 1);
+                driveColumns = (int)Math.Ceiling(drives.Count / (double)rowsPerColumn);
+            }
+            double iconRight = Math.Max(originX + gridW, safeRight - driveColumns * gridW);
+            double maxIconX = Math.Max(originX, iconRight - gridW);
             const double originY = 16;
             double maxHeight = Height > 200 ? Height - 96 : 750;
 
@@ -362,12 +362,20 @@ namespace GrouvyaDesktop.Views
                 foreach (var f in ConfigService.Current.DesktopFences)
                 {
                     double oldX = f.X;
+                    double oldY = f.Y;
                     double oldWidth = f.Width;
                     double maxFenceWidth = Math.Max(188, safeRight - originX - 12);
                     f.Width = double.IsFinite(f.Width) ? Math.Clamp(f.Width, 188, maxFenceWidth) : Math.Min(340, maxFenceWidth);
                     f.X = Math.Clamp(f.X, originX, Math.Max(originX, safeRight - f.Width - 12));
+                    double maxFenceY = Math.Max(0, (Height > 200 ? Height : 750) - 80);
+                    f.Y = double.IsFinite(f.Y) ? Math.Clamp(f.Y, 0, maxFenceY) : 56;
+                    double oldHeight = f.Height;
+                    double maxFenceHeight = Math.Max(150, (Height > 200 ? Height : 750) - f.Y);
+                    f.Height = double.IsFinite(f.Height) ? Math.Clamp(f.Height, 150, maxFenceHeight) : 230;
                     pruned |= Math.Abs(oldX - f.X) > 0.1;
+                    pruned |= Math.Abs(oldY - f.Y) > 0.1;
                     pruned |= Math.Abs(oldWidth - f.Width) > 0.1;
+                    pruned |= Math.Abs(oldHeight - f.Height) > 0.1;
                     // Never wipe Store/virtual/temporarily-unmounted fence members; only prune real desktop files that no longer exist.
                     if (desktopAccessible)
                     {
@@ -412,7 +420,7 @@ namespace GrouvyaDesktop.Views
                 foreach (var grp in groups)
                 {
                     var stackTile = CreateSmartStackTile(grp.Key, grp.ToList());
-                    Canvas.SetLeft(stackTile, colX);
+                    Canvas.SetLeft(stackTile, Math.Min(colX, maxIconX));
                     Canvas.SetTop(stackTile, rowY);
                     DesktopCanvas.Children.Add(stackTile);
 
@@ -532,6 +540,12 @@ namespace GrouvyaDesktop.Views
             double minX = SafeDesktopLeftX();
             double maxX = Math.Max(minX, SafeDesktopRightX() - fenceWidth - 12);
             return Math.Clamp(x, minX, maxX);
+        }
+
+        private double ClampFenceY(double y)
+        {
+            double maxY = Math.Max(0, (Height > 200 ? Height : 750) - 80);
+            return Math.Clamp(y, 0, maxY);
         }
 
         private static double SnapX(double x, double originX, double gridW)
@@ -673,6 +687,7 @@ namespace GrouvyaDesktop.Views
             stack.Children.Add(previewHost);
             stack.Children.Add(lbl);
             card.Child = stack;
+            card.Tag = string.Join(" ", groupItems.Select(i => i.Name));
 
             card.MouseEnter += (_, _) =>
             {
@@ -950,6 +965,7 @@ namespace GrouvyaDesktop.Views
                 dragActive = false;
                 lockNotified = false;
                 _lastClickedPath = item.FullPath;
+                if (Application.Current is App app) app.FollowQuickLookSelection(item.FullPath);
                 // 19.9.2: double-click detection via ClickCount, not
                 // the old manual 450 ms timer. The timer LAUNCHED the
                 // app when the user pressed-and-dragged within 450 ms
@@ -1201,8 +1217,10 @@ namespace GrouvyaDesktop.Views
                 menu.Items.Add(Mk("Copy", () => { SetDesktopClipboardFiles(new[] { item.FullPath }, cut: false); CloseStackIfNeeded(); }, "fm-copy.png"));
                 menu.Items.Add(Mk("Copy as Path", () =>
                 {
-                    ClipboardService.CopyToClipboard($"\"{item.FullPath}\"");
-                    NotificationService.AddToast("Desktop", "Path Copied", item.FullPath);
+                    if (ClipboardService.CopyToClipboard($"\"{item.FullPath}\""))
+                        NotificationService.AddToast("Desktop", "Path Copied", item.FullPath);
+                    else
+                        NotificationService.AddToast("Desktop", "Copy Failed", "The clipboard is in use by another app. Try again.");
                     CloseStackIfNeeded();
                 }, "fm-copy.png"));
 
@@ -1220,8 +1238,10 @@ namespace GrouvyaDesktop.Views
                                 string hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(fs)).ToLowerInvariant();
                                 Dispatcher.BeginInvoke(() =>
                                 {
-                                    ClipboardService.CopyToClipboard(hash);
-                                    NotificationService.AddToast("SHA-256 Copied", Path.GetFileName(p), hash[..Math.Min(16, hash.Length)] + "…");
+                                    if (ClipboardService.CopyToClipboard(hash))
+                                        NotificationService.AddToast("SHA-256 Copied", Path.GetFileName(p), hash[..Math.Min(16, hash.Length)] + "…");
+                                    else
+                                        NotificationService.AddToast("SHA-256", "Copy Failed", "The clipboard is in use by another app. Try again.");
                                 });
                             }
                             catch (Exception ex)
@@ -1306,17 +1326,8 @@ namespace GrouvyaDesktop.Views
 
         private static void SetDesktopClipboardFiles(IEnumerable<string> paths, bool cut)
         {
-            try
-            {
-                var sc = new System.Collections.Specialized.StringCollection();
-                foreach (var p in paths) sc.Add(p);
-                var data = new DataObject();
-                data.SetFileDropList(sc);
-                var ms = new MemoryStream(BitConverter.GetBytes(cut ? 2 : 5));
-                data.SetData("Preferred DropEffect", ms);
-                Clipboard.SetDataObject(data, true);
-            }
-            catch { }
+            if (!ClipboardService.CopyFilesToClipboard(paths, cut))
+                NotificationService.AddToast("Desktop", cut ? "Cut Failed" : "Copy Failed", "The clipboard is in use by another app. Try again.");
         }
 
         private void PromptRenameDesktopItem(DesktopIconItem item)
@@ -1563,6 +1574,7 @@ namespace GrouvyaDesktop.Views
                 return;
             }
             fence.IconPaths.RemoveAt(oldIndex);
+            if (newIndex > oldIndex) newIndex--;
             fence.IconPaths.Insert(Math.Clamp(newIndex, 0, fence.IconPaths.Count), item.FullPath);
             ConfigService.Save();
             AppLog.Write($"Drag: '{item.Name}' repositioned inside fence '{fence.Title}' (index {oldIndex} → {newIndex}).");
@@ -1588,7 +1600,9 @@ namespace GrouvyaDesktop.Views
                 .Cast<DesktopIconItem>()
                 .ToList();
             var sorted = SortDesktopItems(members, ConfigService.Current.DesktopSortBy);
-            fence.IconPaths = sorted.Select(i => i.FullPath).ToList();
+            var kept = new HashSet<string>(sorted.Select(i => i.FullPath), StringComparer.OrdinalIgnoreCase);
+            var unresolved = fence.IconPaths.Where(p => !kept.Contains(p)).ToList();
+            fence.IconPaths = sorted.Select(i => i.FullPath).Concat(unresolved).ToList();
             ConfigService.Save();
             RefreshIcons();
         }
@@ -1904,7 +1918,7 @@ namespace GrouvyaDesktop.Views
                 if (headerDragStart == null || e.LeftButton != MouseButtonState.Pressed) return;
                 var pos = e.GetPosition(DesktopCanvas);
                 fence.X = ClampFenceX(fenceStartX + (pos.X - headerDragStart.Value.X), fence.Width);
-                fence.Y = Math.Max(0, fenceStartY + (pos.Y - headerDragStart.Value.Y));
+                fence.Y = ClampFenceY(fenceStartY + (pos.Y - headerDragStart.Value.Y));
                 Canvas.SetLeft(root, fence.X);
                 Canvas.SetTop(root, fence.Y);
             };
@@ -1914,7 +1928,7 @@ namespace GrouvyaDesktop.Views
                 headerDragStart = null;
                 header.ReleaseMouseCapture();
                 fence.X = ClampFenceX(SnapX(fence.X, SafeDesktopLeftX(), 94), fence.Width);
-                fence.Y = SnapY(fence.Y, 16, 98);
+                fence.Y = ClampFenceY(SnapY(fence.Y, 16, 98));
                 Canvas.SetLeft(root, fence.X);
                 Canvas.SetTop(root, fence.Y);
                 ConfigService.Save();
@@ -2028,7 +2042,7 @@ namespace GrouvyaDesktop.Views
                         Math.Max(188, SafeDesktopRightX() - fence.X - 12));
                     root.Width = fence.Width;
                 }
-                if (resizeH)
+                if (resizeH && !fence.IsCollapsed)
                 {
                     fence.Height = Math.Clamp(startH + (pos.Y - start.Value.Y), 150,
                         Math.Max(150, DesktopCanvas.ActualHeight - fence.Y));
@@ -2043,9 +2057,10 @@ namespace GrouvyaDesktop.Views
                 double right = Math.Min(SafeDesktopRightX() - 12, SnapX(fence.X + fence.Width, SafeDesktopLeftX(), 94));
                 double bottom = SnapY(fence.Y + fence.Height, 16, 98);
                 fence.Width = Math.Max(188, right - fence.X);
-                fence.Height = Math.Max(150, bottom - fence.Y);
+                if (!fence.IsCollapsed)
+                    fence.Height = Math.Clamp(bottom - fence.Y, 150, Math.Max(150, (Height > 200 ? Height : 750) - fence.Y));
                 root.Width = fence.Width;
-                root.Height = fence.Height;
+                root.Height = fence.IsCollapsed ? double.NaN : fence.Height;
                 ConfigService.Save();
             };
         }
@@ -2135,8 +2150,10 @@ namespace GrouvyaDesktop.Views
                             string hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(fs)).ToLowerInvariant();
                             Dispatcher.BeginInvoke(() =>
                             {
-                                ClipboardService.CopyToClipboard(hash);
-                                NotificationService.AddToast("SHA-256 Copied", Path.GetFileName(p), hash[..Math.Min(16, hash.Length)] + "…");
+                                if (ClipboardService.CopyToClipboard(hash))
+                                    NotificationService.AddToast("SHA-256 Copied", Path.GetFileName(p), hash[..Math.Min(16, hash.Length)] + "…");
+                                else
+                                    NotificationService.AddToast("SHA-256", "Copy Failed", "The clipboard is in use by another app. Try again.");
                             });
                         }
                         catch (Exception ex) { Dispatcher.BeginInvoke(() => NotificationService.AddToast("SHA-256 Failed", Path.GetFileName(p), ex.Message)); }
@@ -2175,8 +2192,10 @@ namespace GrouvyaDesktop.Views
             }));
             tools.Add(NativeMenuExtraItem.Item("Copy as Path", () =>
             {
-                ClipboardService.CopyToClipboard($"\"{item.FullPath}\"");
-                NotificationService.AddToast("Desktop", "Path Copied", item.FullPath);
+                if (ClipboardService.CopyToClipboard($"\"{item.FullPath}\""))
+                    NotificationService.AddToast("Desktop", "Path Copied", item.FullPath);
+                else
+                    NotificationService.AddToast("Desktop", "Copy Failed", "The clipboard is in use by another app. Try again.");
                 CloseStackIfNeeded();
             }));
 
@@ -2776,6 +2795,8 @@ namespace GrouvyaDesktop.Views
                     continue;
                 }
                 string label = ExtractChildText(child);
+                if (child is FrameworkElement fe && fe.Tag is string extra && extra.Length > 0)
+                    label += " " + extra;
                 child.Opacity = label.Contains(q, StringComparison.OrdinalIgnoreCase) ? 1.0 : 0.22;
             }
         }

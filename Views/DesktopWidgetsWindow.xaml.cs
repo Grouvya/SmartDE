@@ -676,7 +676,8 @@ namespace GrouvyaDesktop.Views
                     }
                     _lastPingUtc = DateTime.UtcNow;
                 }
-                TxtWidgetNetPing.Text = $"↓ {snapshot.NetworkDownMbps:F1} Mbps  ↑ {snapshot.NetworkUpMbps:F1} Mbps  •  Ping {_lastPingResult}";
+                if (IsVisible && !App.IsShuttingDown)
+                    TxtWidgetNetPing.Text = $"↓ {snapshot.NetworkDownMbps:F1} Mbps  ↑ {snapshot.NetworkUpMbps:F1} Mbps  •  Ping {_lastPingResult}";
             }
             catch (Exception ex)
             {
@@ -724,7 +725,9 @@ namespace GrouvyaDesktop.Views
                 ? $"{snapshot.Location} · {WeatherService.ConvertTemp(snapshot.TempC):F0}{WeatherService.UnitSuffix} · {snapshot.Condition}"
                 : "Weather unavailable";
             var next = snapshot.Forecast.FirstOrDefault();
-            TxtWeatherDetail.Text = next == null ? "Set a city in Weather settings" : $"Next: {next.DateLabel} · {next.Condition} · {WeatherService.ConvertTemp(next.MinTempC):F0}–{WeatherService.ConvertTemp(next.MaxTempC):F0}{WeatherService.UnitSuffix}";
+            TxtWeatherDetail.Text = !snapshot.IsLoaded
+                ? (string.IsNullOrWhiteSpace(ConfigService.Current.WeatherCity) ? "Check network or weather settings" : "Could not load the chosen city")
+                : next == null ? "Set a city in Weather settings" : $"Next: {next.DateLabel} · {next.Condition} · {WeatherService.ConvertTemp(next.MinTempC):F0}–{WeatherService.ConvertTemp(next.MaxTempC):F0}{WeatherService.UnitSuffix}";
             WeatherForecastStrip.Children.Clear();
             var days = snapshot.Forecast.Take(5).ToList();
             if (days.Count > 0)
@@ -760,9 +763,12 @@ namespace GrouvyaDesktop.Views
                     return;
                 }
                 BatteryCard.Visibility = ConfigService.Current.WidgetVisibility.GetValueOrDefault("Battery", true) ? Visibility.Visible : Visibility.Collapsed;
-                int pct = float.IsFinite(status.BatteryLifePercent) ? (int)Math.Clamp(Math.Round(status.BatteryLifePercent * 100), 0, 100) : 0;
+                bool known = float.IsFinite(status.BatteryLifePercent) && status.BatteryLifePercent >= 0f && status.BatteryLifePercent <= 1f;
+                int pct = known ? (int)Math.Round(status.BatteryLifePercent * 100) : -1;
                 bool charging = status.BatteryChargeStatus.HasFlag(System.Windows.Forms.BatteryChargeStatus.Charging);
-                TxtBatterySummary.Text = $"{pct}% · {(charging ? "Charging" : "On battery")}";
+                TxtBatterySummary.Text = pct < 0
+                    ? $"Unknown · {(charging ? "Charging" : "On battery")}"
+                    : $"{pct}% · {(charging ? "Charging" : "On battery")}";
                 TxtBatteryDetail.Text = status.BatteryLifeRemaining > 0
                     ? $"About {status.BatteryLifeRemaining / 3600}h {(status.BatteryLifeRemaining % 3600) / 60}m remaining"
                     : "Time remaining unavailable";
@@ -1031,8 +1037,10 @@ namespace GrouvyaDesktop.Views
         private void BtnNoteCopy_Click(object sender, RoutedEventArgs e)
         {
             if (string.IsNullOrWhiteSpace(TxtStickyNote.Text)) return;
-            ClipboardService.CopyToClipboard(TxtStickyNote.Text);
-            NotificationService.AddToast("Sticky Note", "Note Copied", "Copied to clipboard.");
+            if (ClipboardService.CopyToClipboard(TxtStickyNote.Text))
+                NotificationService.AddToast("Sticky Note", "Note Copied", "Copied to clipboard.");
+            else
+                NotificationService.AddToast("Sticky Note", "Copy Failed", "The clipboard is in use by another app. Try again.");
         }
 
         private void BtnNoteSaveMd_Click(object sender, RoutedEventArgs e)
@@ -1046,7 +1054,10 @@ namespace GrouvyaDesktop.Views
                 System.IO.File.WriteAllText(dest, TxtStickyNote.Text);
                 NotificationService.AddToast("Sticky Note", "Exported to Desktop", System.IO.Path.GetFileName(dest));
             }
-            catch { }
+            catch (Exception ex)
+            {
+                NotificationService.AddToast("Sticky Note", "Export Failed", ex.Message);
+            }
         }
 
         private void BtnNoteTab_Click(object sender, RoutedEventArgs e)
@@ -1263,8 +1274,10 @@ namespace GrouvyaDesktop.Views
         private void BtnMiniCalcResult_Click(object sender, RoutedEventArgs e)
         {
             if (string.IsNullOrEmpty(_miniCalcCopyVal)) return;
-            ClipboardService.CopyToClipboard(_miniCalcCopyVal);
-            NotificationService.AddToast("Calculator", "Result Copied", _miniCalcCopyVal);
+            if (ClipboardService.CopyToClipboard(_miniCalcCopyVal))
+                NotificationService.AddToast("Calculator", "Result Copied", _miniCalcCopyVal);
+            else
+                NotificationService.AddToast("Calculator", "Copy Failed", "The clipboard is in use by another app. Try again.");
         }
 
         private void RenderToday()
@@ -1292,7 +1305,7 @@ namespace GrouvyaDesktop.Views
             }
 
             var reminders = ConfigService.Current.Reminders.Where(r => !r.Done)
-                .OrderBy(r => DateTime.TryParse(r.Date, out var due) ? due : DateTime.MaxValue).Take(3).ToList();
+                .OrderBy(r => DateTime.TryParseExact(r.Date, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var due) ? due : DateTime.MaxValue).Take(3).ToList();
             foreach (var reminder in reminders)
             {
                 var row = new Grid { Margin = new Thickness(0, 1, 0, 1) };
@@ -1373,6 +1386,11 @@ namespace GrouvyaDesktop.Views
                 RefreshSeconds = interval
             });
             ConfigService.Save();
+            if (ConfigService.LastSaveError != null)
+            {
+                NotificationService.AddToast("Custom Widgets", "Could Not Save", ConfigService.LastSaveError);
+                return;
+            }
             TxtWidgetCmdTitle.Text = "";
             TxtWidgetCmd.Text = "";
             RefreshCustomWidgetsAsync(force: true);
@@ -1519,7 +1537,13 @@ namespace GrouvyaDesktop.Views
                 };
                 RenderOptions.SetBitmapScalingMode(copyImg, BitmapScalingMode.HighQuality);
                 var copy = new Button { Content = copyImg, Background = Brushes.Transparent, Foreground = ThemeEngine.TextSecondaryBrush, BorderThickness = new Thickness(0), Padding = new Thickness(4, 2, 4, 2), Cursor = Cursors.Hand, ToolTip = "Copy widget output" };
-                copy.Click += (_, _) => ClipboardService.CopyToClipboard(capturedOutput);
+                copy.Click += (_, _) =>
+                {
+                    if (ClipboardService.CopyToClipboard(capturedOutput))
+                        NotificationService.AddToast("Widget", "Copied", "Widget output copied.");
+                    else
+                        NotificationService.AddToast("Widget", "Copy Failed", "The clipboard is in use by another app. Try again.");
+                };
                 actions.Children.Add(copy);
                 var delete = new Button { Content = EmptyStateCard.MakeIcon("fm-trash.png", 11), Background = Brushes.Transparent, Foreground = ThemeEngine.DangerBrush, BorderThickness = new Thickness(0), Padding = new Thickness(4, 2, 4, 2), Cursor = Cursors.Hand, VerticalAlignment = VerticalAlignment.Top, ToolTip = "Remove widget" };
                 delete.Click += (_, _) =>

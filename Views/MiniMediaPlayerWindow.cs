@@ -137,11 +137,11 @@ namespace GrouvyaDesktop.Views
                 var smtc = MediaService.GetCachedSmtc();
                 string icon = smtc.HasSession && smtc.IsPlaying ? "fm-pause.png" : "fm-play.png";
                 if (icon != playIcon) { playIcon = icon; imgPlay.Source = EmptyStateCard.GetIcon(icon); }
-                if (smtc.HasSession && !string.IsNullOrWhiteSpace(smtc.Title))
+                if (smtc.HasSession)
                 {
-                    _track.Text = smtc.Title;
+                    _track.Text = !string.IsNullOrWhiteSpace(smtc.Title) ? smtc.Title : info.Label;
                     _artist.Text = smtc.Artist;
-                    _artist.Visibility = string.IsNullOrWhiteSpace(smtc.Artist) ? Visibility.Collapsed : Visibility.Visible;
+                    _artist.Visibility = string.IsNullOrWhiteSpace(smtc.Artist) || string.Equals(_track.Text, smtc.Artist, StringComparison.Ordinal) ? Visibility.Collapsed : Visibility.Visible;
                     _artImg.Source = smtc.Thumbnail ?? info.Icon;
                 }
                 else
@@ -159,16 +159,35 @@ namespace GrouvyaDesktop.Views
             {
                 if (e.Delta == 0) return;
                 var (vol, muted) = AudioService.GetMasterVolume();
+                if (!AudioService.HasMasterVolume) return;
                 int next = Math.Clamp(vol + (e.Delta > 0 ? 4 : -4), 0, 100);
                 if (muted && e.Delta > 0) { AudioService.SetMute(false); muted = false; }
                 AudioService.SetMasterVolume(next);
-                (osd ??= new VolumeOsdWindow()).ShowVolume(next, muted);
+                var applied = AudioService.GetMasterVolume();
+                (osd ??= new VolumeOsdWindow()).ShowVolume(applied.Percent, applied.IsMuted);
             };
             KeyDown += (_, e) =>
             {
                 if (e.Key == Key.Escape) Close();
                 else if (e.Key == Key.Space && Keyboard.FocusedElement is not Button) { e.Handled = true; MediaService.PlayPause(); }
             };
+
+            void PlaceOnCursorMonitor()
+            {
+                var screen = System.Windows.Forms.Screen.FromPoint(System.Windows.Forms.Cursor.Position);
+                var wa = screen.WorkingArea;
+                double scale = MonitorPlacement.GetScale(screen.Bounds);
+                int w = Math.Max(1, (int)Math.Round(Width * scale));
+                int h = Math.Max(1, (int)Math.Round(Height * scale));
+                int inset = Math.Max(1, (int)Math.Round(20 * scale));
+                int reservedTop = screen.Primary
+                    ? screen.Bounds.Top + (int)Math.Round(Win32ShellService.EffectiveTopBarHeightDip * scale)
+                    : screen.Bounds.Top + (int)Math.Round(48 * scale);
+                int left = Math.Max(wa.Left + inset, wa.Right - w - inset);
+                int top = Math.Max(wa.Top, reservedTop) + Math.Max(1, (int)Math.Round(8 * scale));
+                if (top + h > wa.Bottom - inset) top = Math.Max(wa.Top + inset, wa.Bottom - h - inset);
+                MonitorPlacement.Place(this, new System.Drawing.Rectangle(left, top, w, h));
+            }
 
             ApplyTheme();
             Action themeHandler = () => Dispatcher.BeginInvoke(ApplyTheme);
@@ -178,9 +197,7 @@ namespace GrouvyaDesktop.Views
             SourceInitialized += (_, _) =>
             {
                 Win32ShellService.PinToAllWorkspaces(this);
-                var waDip = ContentAwareWindowHelper.GetWorkAreaDip(this);
-                Left = Math.Max(waDip.Left + 12, waDip.Right - Width - 20);
-                Top = Math.Max(waDip.Top + 6, Win32ShellService.EffectiveTopBarHeightDip + 8);
+                PlaceOnCursorMonitor();
             };
 
             _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) };

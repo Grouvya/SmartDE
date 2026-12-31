@@ -63,17 +63,20 @@ namespace GrouvyaDesktop.Services
         /// <summary>Keeps a window on the given bounds across creation, first show and scale changes.</summary>
         public static Action Pin(Window window, Func<Rectangle> bounds)
         {
-            bool closed = false, queued = false;
+            bool closed = false, queued = false, applying = false;
             void Apply()
             {
-                if (closed) return;
+                if (closed || applying) return;
+                applying = true;
                 try { Place(window, bounds()); }
                 catch (Exception ex) { AppLog.Write($"Monitor placement failed: {ex.Message}"); }
+                finally { applying = false; }
             }
             window.WindowStartupLocation = WindowStartupLocation.Manual;
             window.SourceInitialized += (_, _) => Apply();
             window.Loaded += (_, _) => Apply();
             window.IsVisibleChanged += (_, e) => { if (e.NewValue is true) Apply(); };
+            window.SizeChanged += (_, _) => Apply();
             window.DpiChanged += (_, _) =>
             {
                 if (queued) return;

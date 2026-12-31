@@ -605,18 +605,7 @@ namespace GrouvyaDesktop.Services
                         }
                     }
                 }
-                if (!string.IsNullOrWhiteSpace(name))
-                {
-                    var siblings = Process.GetProcessesByName(name);
-                    try
-                    {
-                        foreach (var s in siblings) set.Add(s.Id);
-                    }
-                    finally
-                    {
-                        foreach (var s in siblings) try { s.Dispose(); } catch { }
-                    }
-                }
+                // Keep the clicked process only. Same-name siblings can own unrelated popups.
             }
             catch { }
             return set;
@@ -891,7 +880,7 @@ namespace GrouvyaDesktop.Services
 
                 if (buttonName.StartsWith(needle, StringComparison.OrdinalIgnoreCase))
                     best = Math.Max(best, 85);
-                else if (buttonName.Contains(needle, StringComparison.OrdinalIgnoreCase))
+                else if (ContainsToken(buttonName, needle))
                     best = Math.Max(best, 70);
                 else if (needle.Contains(buttonName, StringComparison.OrdinalIgnoreCase) && buttonName.Length >= 4)
                     best = Math.Max(best, 65);
@@ -901,11 +890,26 @@ namespace GrouvyaDesktop.Services
                 {
                     if (normBtn == normNeedle)
                         best = Math.Max(best, 95);
-                    else if (normBtn.Contains(normNeedle) || normNeedle.Contains(normBtn))
+                    else if (ContainsToken(normBtn, normNeedle) || ContainsToken(normNeedle, normBtn))
                         best = Math.Max(best, 60);
                 }
             }
             return best;
+        }
+
+        private static bool ContainsToken(string haystack, string needle)
+        {
+            if (string.IsNullOrEmpty(haystack) || string.IsNullOrEmpty(needle)) return false;
+            int index = 0;
+            while ((index = haystack.IndexOf(needle, index, StringComparison.OrdinalIgnoreCase)) >= 0)
+            {
+                bool left = index == 0 || !char.IsLetterOrDigit(haystack[index - 1]);
+                int end = index + needle.Length;
+                bool right = end >= haystack.Length || !char.IsLetterOrDigit(haystack[end]);
+                if (left && right) return true;
+                index++;
+            }
+            return false;
         }
 
         private static string NormalizeAlphaNum(string s)

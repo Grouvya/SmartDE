@@ -80,7 +80,7 @@ namespace GrouvyaDesktop.Services
                 string rawPkgs = q.Substring(4).Trim();
                 string mgr = q.StartsWith("apt:", StringComparison.OrdinalIgnoreCase) ? "sudo apt-get update && sudo apt-get install -y" : "sudo dnf install -y";
                 var tokens = rawPkgs.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
-                if (tokens.Length > 0 && tokens.All(t => Regex.IsMatch(t, @"^[a-zA-Z0-9][a-zA-Z0-9.+\-:_]*$")))
+                if (tokens.Length > 0 && tokens.All(t => Regex.IsMatch(t, @"^[a-zA-Z0-9][a-zA-Z0-9.+\-:_]*$") && !t.EndsWith('-')))
                 {
                     string safePkgs = string.Join(" ", tokens);
                     return new SpotlightResult
@@ -159,7 +159,9 @@ namespace GrouvyaDesktop.Services
 
             // 1. Calculator: "= 2+2" or pure math expression containing an operator
             string expr = q.StartsWith("=") ? q.Substring(1).Trim() : q;
-            if ((q.StartsWith("=") || expr.Any(c => c is '+' or '-' or '*' or '/' or '%')) &&
+            bool explicitCalc = q.StartsWith("=");
+            bool hyphenOnly = expr.Contains('-') && !expr.Any(c => c is '+' or '*' or '/' or '%') && !explicitCalc;
+            if ((explicitCalc || (!hyphenOnly && expr.Any(c => c is '+' or '-' or '*' or '/' or '%'))) &&
                 MathLike.IsMatch(expr) && expr.Any(char.IsDigit))
             {
                 try

@@ -11,7 +11,7 @@
         MinHeight="300"
         Width="1172"
         Height="423"
-        WindowStartupLocation="CenterScreen"
+        WindowStartupLocation="Manual"
         PreviewKeyDown="Window_KeyDown">
     <WindowChrome.WindowChrome>
         <WindowChrome CaptionHeight="0" ResizeBorderThickness="6" GlassFrameThickness="0" UseAeroCaptionButtons="False"/>

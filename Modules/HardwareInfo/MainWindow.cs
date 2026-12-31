@@ -109,6 +109,7 @@ namespace HardwareInfoApp
         private List<PingResultInfo> _pingResults;
         private bool _pingRunning;
         private bool _scanInProgress;
+        private Action _afterScan;
         private bool _isClosing;
         private System.Windows.Forms.NotifyIcon _trayIcon;
         private CompactHudWindow _activeHud;
@@ -301,7 +302,7 @@ namespace HardwareInfoApp
                 Topmost = false;
                 Focus();
 
-                if (_snapshot == null && !_scanInProgress)
+                if (!_scanInProgress && (_snapshot == null || (DateTime.Now - _snapshot.CollectedAt).TotalSeconds > 20))
                 {
                     LoadHardwareAsync();
                 }
@@ -333,7 +334,7 @@ namespace HardwareInfoApp
         public void CopyReportFromHost()
         {
             if (_isClosing) return;
-            if (_snapshot != null)
+            if (_snapshot != null && (DateTime.Now - _snapshot.CollectedAt).TotalSeconds <= 20)
             {
                 OnCopyReportClick(null, null);
                 return;
@@ -1944,7 +1945,9 @@ namespace HardwareInfoApp
             hud.Closed += delegate
             {
                 if (_activeHud == hud) _activeHud = null;
-                if (!_isClosing && !_embeddedInHost && !IsVisible)
+                if (_isClosing || IsVisible) return;
+                if (_embeddedInHost) OpenForHost();
+                else
                 {
                     Show();
                     Activate();
@@ -1966,6 +1969,13 @@ namespace HardwareInfoApp
         private void OnExportClick(object sender, RoutedEventArgs e)
         {
             if (_snapshot == null) return;
+            if ((DateTime.Now - _snapshot.CollectedAt).TotalSeconds > 20 || _scanInProgress)
+            {
+                _afterScan = () => OnExportClick(sender, e);
+                LoadHardwareAsync();
+                _statusText.Text = Localization.T("QueryingSensors");
+                return;
+            }
             try
             {
                 SaveFileDialog dlg = new SaveFileDialog
@@ -2131,9 +2141,29 @@ namespace HardwareInfoApp
         private void OnCopyReportClick(object sender, RoutedEventArgs e)
         {
             if (_snapshot == null) return;
+            if ((DateTime.Now - _snapshot.CollectedAt).TotalSeconds > 20 || _scanInProgress)
+            {
+                _afterScan = () => OnCopyReportClick(sender, e);
+                LoadHardwareAsync();
+                _statusText.Text = Localization.T("QueryingSensors");
+                return;
+            }
             try
             {
-                Clipboard.SetText(HardwareCollector.BuildTextSummary(_snapshot, _privacyMode));
+                string report = HardwareCollector.BuildTextSummary(_snapshot, _privacyMode);
+                bool copied = false;
+                for (int attempt = 0; attempt < 2 && !copied; attempt++)
+                {
+                    try { Clipboard.SetText(report); copied = true; }
+                    catch { }
+                }
+                if (!copied)
+                {
+                    _statusText.Text = "Clipboard is in use by another app. Try again.";
+                    Action<string, string, string> failed = HostNotificationRequested;
+                    if (failed != null) failed("Hardware Info", "Copy Failed", "The clipboard is in use by another app. Try again.");
+                    return;
+                }
                 SetIconButtonText(_copyBtn, Localization.T("Copied"), GreenColorBrush);
                 Action<string, string, string> notify = HostNotificationRequested;
                 if (notify != null) notify("Hardware Info", Localization.T("Copied"), "Hardware specs report copied to clipboard.");
@@ -2207,9 +2237,13 @@ namespace HardwareInfoApp
                             _snapshot = t.Result;
                             _statusText.Text = Localization.T("UpdatedAt") + _snapshot.CollectedAt.ToString("HH:mm:ss");
                             RenderActiveSection();
+                            Action next = _afterScan;
+                            _afterScan = null;
+                            next?.Invoke();
                         }
                         else
                         {
+                            _afterScan = null;
                             _statusText.Text = Localization.T("ScanFailed");
                         }
                     }));
@@ -2219,6 +2253,8 @@ namespace HardwareInfoApp
         private void RenderActiveSection()
         {
             if (_contentHost == null) return;
+            // A theme refresh during the first scan must not wipe the loading panel.
+            if (_snapshot == null && _scanInProgress) return;
             _contentHost.Children.Clear();
             _liveGrid = null;
             _summaryGrid = null;
@@ -2942,7 +2978,7 @@ namespace HardwareInfoApp
 
             if (_pingRunning)
             {
-                foreach (var (lbl, host) in new[] { ("Cloudflare DNS", "1.1.1.1"), ("Google DNS", "8.8.8.8") })
+                foreach (var (lbl, host) in new[] { ("Cloudflare DNS", "1.1.1.1"), ("Google DNS", "8.8.8.8"), ("Quad9 DNS", "9.9.9.9") })
                 {
                     Grid pRow = new Grid { Margin = new Thickness(0, 6, 0, 6) };
                     pRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(160) });

@@ -14,6 +14,7 @@ namespace GrouvyaDesktop.Views
         private readonly double _maxHeightLimit;
         private readonly double _requestedWidth;
         public bool SuppressCloseOnDeactivate { get; set; }
+        private bool _activatedOnce;
 
         public QuickFlyoutWindow(UIElement content, double width = 320, double maxHeight = 520)
         {
@@ -72,7 +73,8 @@ namespace GrouvyaDesktop.Views
             Closed += (_, _) => ThemeEngine.ThemeChanged -= _themeChangedHandler;
 
             SourceInitialized += (_, _) => { Win32ShellService.PinToAllWorkspaces(this); ThemeEngine.ApplyGlassBackdrop(this, rounded: !ThemeEngine.IsClassicRetroMode); UiAnimationHelper.AnimateFlyoutIn(this); };
-            Deactivated += (_, _) => { if (!SuppressCloseOnDeactivate) CloseSafe(); };
+            Activated += (_, _) => _activatedOnce = true;
+            Deactivated += (_, _) => { if (_activatedOnce && !SuppressCloseOnDeactivate) CloseSafe(); };
         }
 
         public void ApplyTheme()

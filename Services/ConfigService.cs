@@ -223,6 +223,13 @@ namespace GrouvyaDesktop.Services
                 using var reader = new StreamReader(boundedCopy, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true),
                     detectEncodingFromByteOrderMarks: true, bufferSize: 4096, leaveOpen: true);
                 var json = reader.ReadToEnd();
+                using (var document = JsonDocument.Parse(json))
+                {
+                    if (document.RootElement.ValueKind != JsonValueKind.Object ||
+                        (!document.RootElement.TryGetProperty("ConfigSchemaVersion", out _) &&
+                         !document.RootElement.TryGetProperty("PinnedApps", out _)))
+                        return false;
+                }
                 var loaded = DeserializeConfig(json, out _);
                 var imported = NormalizeConfig(loaded);
                 if (imported.CustomWidgets.Count > 8)
@@ -425,7 +432,12 @@ namespace GrouvyaDesktop.Services
 
             cfg.WindowRules.RemoveAll(rule => rule is null || string.IsNullOrWhiteSpace(rule.ProcessName));
             foreach (var rule in cfg.WindowRules)
+            {
                 rule.SnapZone = string.IsNullOrWhiteSpace(rule.SnapZone) ? "None" : rule.SnapZone;
+                rule.TargetWorkspace = Math.Max(0, rule.TargetWorkspace);
+                if (rule.OpacityPercent <= 0) rule.OpacityPercent = 100;
+                else rule.OpacityPercent = Math.Clamp(rule.OpacityPercent, 25, 100);
+            }
 
             cfg.QuickScripts.RemoveAll(script => script is null || string.IsNullOrWhiteSpace(script.Command));
             foreach (var script in cfg.QuickScripts)
@@ -439,7 +451,7 @@ namespace GrouvyaDesktop.Services
             {
                 reminder.Id = string.IsNullOrWhiteSpace(reminder.Id) ? Guid.NewGuid().ToString("N") : reminder.Id;
                 reminder.Title ??= "Reminder";
-                reminder.Date = string.IsNullOrWhiteSpace(reminder.Date) ? DateTime.Today.ToString("yyyy-MM-dd") : reminder.Date;
+                reminder.Date = string.IsNullOrWhiteSpace(reminder.Date) ? DateTime.Today.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) : reminder.Date;
             }
 
             cfg.CustomWidgets.RemoveAll(widget => widget is null);
@@ -523,7 +535,7 @@ namespace GrouvyaDesktop.Services
                 cfg.ScheduledTasks.RemoveRange(32, cfg.ScheduledTasks.Count - 32);
             foreach (var task in cfg.ScheduledTasks)
             {
-                task.TimeHHmm = string.IsNullOrWhiteSpace(task.TimeHHmm) ? "09:00" : task.TimeHHmm;
+                task.TimeHHmm = NormalizeScheduledTime(task.TimeHHmm);
                 task.Command ??= "";
                 task.LastRunDate ??= "";
             }
@@ -558,7 +570,9 @@ namespace GrouvyaDesktop.Services
             }
 
             cfg.FileManagerBookmarks ??= new();
+            cfg.FileManagerBookmarks.RemoveAll(string.IsNullOrWhiteSpace);
             cfg.FileManagerSessionTabs ??= new();
+            cfg.FileManagerSessionTabs.RemoveAll(string.IsNullOrWhiteSpace);
             cfg.FileManagerTags = cfg.FileManagerTags == null
                 ? new(StringComparer.OrdinalIgnoreCase)
                 : new Dictionary<string, string>(cfg.FileManagerTags, StringComparer.OrdinalIgnoreCase);
@@ -593,6 +607,14 @@ namespace GrouvyaDesktop.Services
                 if (!double.IsFinite(fence.Height) || fence.Height < 90) fence.Height = 230;
             }
             return cfg;
+        }
+
+        internal static string NormalizeScheduledTime(string? time)
+        {
+            if (TimeOnly.TryParseExact(time?.Trim(), "HH:mm", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var parsed) ||
+                TimeOnly.TryParseExact(time?.Trim(), "H:mm", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out parsed))
+                return parsed.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+            return "09:00";
         }
 
         private sealed class FileManagerStateSnapshot
@@ -637,7 +659,11 @@ namespace GrouvyaDesktop.Services
                 var snap = JsonSerializer.Deserialize<FileManagerStateSnapshot>(json, JsonOptions);
                 if (snap == null) return false;
 
-                if (snap.Bookmarks != null) Current.FileManagerBookmarks = snap.Bookmarks;
+                if (snap.Bookmarks != null)
+                {
+                    Current.FileManagerBookmarks = snap.Bookmarks;
+                    Current.FileManagerBookmarks.RemoveAll(string.IsNullOrWhiteSpace);
+                }
                 if (snap.Tags != null) Current.FileManagerTags = new Dictionary<string, string>(snap.Tags, StringComparer.OrdinalIgnoreCase);
                 if (snap.TabWorkspaces != null) Current.FileManagerTabWorkspaces = new Dictionary<string, List<string>>(snap.TabWorkspaces, StringComparer.OrdinalIgnoreCase);
                 if (snap.SmartSearches != null && snap.SmartSearches.Count > 0)

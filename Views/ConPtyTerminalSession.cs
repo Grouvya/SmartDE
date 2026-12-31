@@ -112,7 +112,7 @@ internal sealed class ConPtyTerminalSession : IDisposable
                 return;
             }
         }
-        catch (ObjectDisposedException) { }
+        catch (Exception) { }
     }
 
     private void CloseConsoleOnce()

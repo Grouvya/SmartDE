@@ -23,6 +23,7 @@ namespace GrouvyaDesktop.Services
         private static readonly List<NotificationItem> _notifications = new();
         private static readonly HashSet<NotificationItem> _unread = new();
         private static readonly HashSet<string> _seenSignatures = new();
+        private static readonly Dictionary<string, long> _recentSignatures = new();
         private static readonly object _listenerLock = new();
         private static bool _listenerStarted = false;
         private static volatile bool _stopped;
@@ -188,10 +189,26 @@ namespace GrouvyaDesktop.Services
                             string app = JsonText(root, "app", "WSL Linux", 80);
                             string title = JsonText(root, "title", "Notification", 300);
                             string body = JsonText(root, "body", "", 4000);
+                            string? actionLabel = null;
+                            Action? actionCallback = null;
+                            if (root.TryGetProperty("actions", out var actions) && actions.ValueKind == JsonValueKind.Array)
+                            {
+                                foreach (var action in actions.EnumerateArray())
+                                {
+                                    if (action.ValueKind != JsonValueKind.Object) continue;
+                                    string label = JsonText(action, "label", "", 40);
+                                    string target = JsonText(action, "target", "", 8192);
+                                    string? safe = ResolveWslOpenTarget(target);
+                                    if (label.Length == 0 || safe == null) continue;
+                                    actionLabel = label;
+                                    actionCallback = () => Win32ShellService.Launch(safe);
+                                    break;
+                                }
+                            }
                             // A backlog from while Smart DE was closed goes to history without a burst of banners.
-                            Add(app, title, body, null, null, banner: age < TimeSpan.FromMinutes(5));
+                            Add(app, title, body, actionLabel, actionCallback, banner: age < TimeSpan.FromMinutes(5));
                         }
-                        catch { }
+                        catch (Exception ex) { AppLog.Write($"NotificationService: WSL notification failed: {ex.Message}"); }
                     }
                 }
 
@@ -219,11 +236,11 @@ namespace GrouvyaDesktop.Services
                                 AddToast("WSL", "Open request blocked", $"Smart DE does not open this from WSL: {target}");
                             }
                         }
-                        catch { }
+                        catch (Exception ex) { AppLog.Write($"NotificationService: WSL open request failed: {ex.Message}"); }
                     }
                 }
             }
-            catch { }
+            catch (Exception ex) { AppLog.Write($"NotificationService: WSL poll failed: {ex.Message}"); }
         }
 
         public static event Action? NotificationsChanged;
@@ -314,6 +331,20 @@ namespace GrouvyaDesktop.Services
         {
             if (_seenSignatures.Count > 1000) _seenSignatures.Clear();
             return _seenSignatures.Add(sig);
+        }
+
+        private static bool RememberRecent(string sig, TimeSpan window)
+        {
+            long now = Environment.TickCount64;
+            if (_recentSignatures.Count > 200)
+            {
+                foreach (var old in _recentSignatures.Where(kv => now - kv.Value > 60_000).Select(kv => kv.Key).ToList())
+                    _recentSignatures.Remove(old);
+            }
+            if (_recentSignatures.TryGetValue(sig, out long seen) && now - seen < window.TotalMilliseconds)
+                return false;
+            _recentSignatures[sig] = now;
+            return true;
         }
 
         public static void AddToast(string appName, string title, string body, string? actionLabel = null, Action? actionCallback = null)
@@ -449,7 +480,7 @@ namespace GrouvyaDesktop.Services
                             AppName = "Windows History",
                             Title = parsed.Title,
                             Body = parsed.Body,
-                            Timestamp = stamp
+                            Timestamp = DateTime.MinValue
                         }, unread: false, at < 0 ? _notifications.Count : at);
                         added++;
                     }
@@ -458,7 +489,7 @@ namespace GrouvyaDesktop.Services
                 // Historical Windows DB items populate history without inflating the unread badge.
                 if (added > 0) RaiseChanged();
             }
-            catch { }
+            catch (Exception ex) { AppLog.Write($"NotificationService: Windows history load failed: {ex.Message}"); }
         }
 
         internal static bool IsToastWindow(string cls, string name)
@@ -501,9 +532,16 @@ namespace GrouvyaDesktop.Services
 
                             string title = lines[0];
                             string body = string.Join(" — ", lines.Skip(1));
+                            int toastHwnd = 0;
+                            try { toastHwnd = el.Current.NativeWindowHandle; } catch { }
                             lock (_notifLock)
                             {
-                                if (!Remember($"{title}|{body}|{DateTime.Now:yyyyMMddHHmm}")) return;
+                                // The same toast window can be reported again after its text finishes loading.
+                                if (toastHwnd != 0)
+                                {
+                                    if (!RememberRecent($"hwnd|{toastHwnd}", TimeSpan.FromSeconds(20))) return;
+                                }
+                                else if (!Remember($"{title}|{body}|{DateTime.Now:yyyyMMddHHmmss}")) return;
                                 Remember($"{title}|{body}"); // so the database import does not repeat it
                                 Insert(new NotificationItem
                                 {
@@ -515,7 +553,7 @@ namespace GrouvyaDesktop.Services
                             }
                             RaiseChanged();
                         }
-                        catch { }
+                        catch (Exception ex) { AppLog.Write($"NotificationService: toast read failed: {ex.Message}"); }
                     };
                     Automation.AddAutomationEventHandler(
                         WindowPattern.WindowOpenedEvent,
@@ -525,10 +563,15 @@ namespace GrouvyaDesktop.Services
                     _uiaWindowOpenedHandler = handler;
                     _listenerStarted = true;
                 }
-                catch
+                catch (Exception ex)
                 {
+                    AppLog.Write($"NotificationService: live toast listener failed: {ex.Message}");
                     _uiaWindowOpenedHandler = null;
                     _listenerStarted = false;
+                    _ = Task.Delay(3000).ContinueWith(_ =>
+                    {
+                        if (!_stopped) StartLiveToastListener();
+                    });
                 }
             }
         }

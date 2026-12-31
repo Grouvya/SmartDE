@@ -155,7 +155,7 @@ namespace GrouvyaDesktop.Services
         }
 
         private static (bool Exited, int ExitCode, string StdOut, string StdErr) RunProcessCapture(
-            ProcessStartInfo psi, int timeoutMs, string? stdinText = null)
+            ProcessStartInfo psi, int timeoutMs, string? stdinText = null, bool appendStdinNewline = true)
         {
             PrepareWslProcess(psi);
             using var p = Process.Start(psi);
@@ -173,7 +173,7 @@ namespace GrouvyaDesktop.Services
                 try
                 {
                     if (!string.IsNullOrEmpty(stdinText))
-                        p.StandardInput.Write(stdinText + "\n");
+                        p.StandardInput.Write(appendStdinNewline ? stdinText + "\n" : stdinText);
                     p.StandardInput.Close();
                 }
                 catch { }
@@ -304,8 +304,8 @@ namespace GrouvyaDesktop.Services
                     {
                         list.Add(new WslDistroInfo
                         {
-                            Name = parts[0],
-                            State = string.Join(" ", parts[1..^1]),
+                            Name = string.Join(" ", parts[..^2]),
+                            State = parts[^2],
                             Version = parts[^1],
                             IsDefault = isDefault
                         });
@@ -319,6 +319,10 @@ namespace GrouvyaDesktop.Services
                 {
                     _cachedDistros = list;
                     _cachedDistrosAt = DateTime.UtcNow;
+                }
+                else if (_cachedDistros != null)
+                {
+                    return new List<WslDistroInfo>(_cachedDistros);
                 }
             }
             return list;
@@ -437,10 +441,10 @@ namespace GrouvyaDesktop.Services
                     lock (_wslAppLock)
                         _cachedPerDistroApps.TryGetValue(d.Name, out existing);
 
-                    // Avoid cold-booting stopped distros on periodic refreshes once we already have their app list
-                    if (!isRunning && !rescanStopped && existing != null)
+                    // Never wake a stopped distro just to list desktop apps.
+                    if (!isRunning)
                     {
-                        result.AddRange(existing);
+                        if (existing != null) result.AddRange(existing);
                         continue;
                     }
 
@@ -480,7 +484,7 @@ namespace GrouvyaDesktop.Services
                 foreach (var raw in output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
                 {
                     string clean = new string(raw.Where(c => !char.IsControl(c) && c != '\uFEFF' && c != '\0').ToArray()).Trim();
-                    if (!string.IsNullOrWhiteSpace(clean) && !clean.Contains(' ') &&
+                    if (!string.IsNullOrWhiteSpace(clean) &&
                         !clean.StartsWith("docker-desktop", StringComparison.OrdinalIgnoreCase))
                     {
                         running.Add(clean);
@@ -702,6 +706,31 @@ for d in dirs:
             }
             catch { }
 
+            if (list.Count == 0)
+                list.AddRange(ScanDistroAppsFromUnc(distro));
+            return list;
+        }
+
+        private static List<WslDesktopApp> ScanDistroAppsFromUnc(string distro)
+        {
+            var list = new List<WslDesktopApp>();
+            try
+            {
+                string uncRoot = GetWslUncRoot(distro);
+                if (!Directory.Exists(uncRoot)) return list;
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var dir in GetDistroApplicationDirs(uncRoot))
+                {
+                    if (!Directory.Exists(dir)) continue;
+                    foreach (var file in Directory.EnumerateFiles(dir, "*.desktop"))
+                    {
+                        var app = ParseDesktopFile(file, distro, uncRoot);
+                        if (app == null || !seen.Add(app.Name)) continue;
+                        list.Add(app);
+                    }
+                }
+            }
+            catch { }
             return list;
         }
 
@@ -1029,7 +1058,7 @@ for d in dirs:
         }
 
 
-        public static void LaunchWslAppWithSudo(string distro, string execCommand, string password, bool isTerminal = false)
+        public static bool LaunchWslAppWithSudo(string distro, string execCommand, string password, bool isTerminal = false)
         {
             try
             {
@@ -1039,20 +1068,27 @@ for d in dirs:
                 if (string.IsNullOrWhiteSpace(innerCmd))
                 {
                     AppLog.Write($"LaunchWslAppWithSudo refused invalid WSL Exec command for '{distro}'.");
-                    return;
+                    return false;
                 }
 
                 if (isTerminal)
                 {
                     string distroArg = DistroArg(distro);
+                    string terminalSudo = string.IsNullOrEmpty(password) ? "sudo -n -E" : "sudo -S -p '' -E";
                     var psi = new ProcessStartInfo
                     {
                         FileName = wslExe,
-                        Arguments = $"{distroArg}--cd ~ --exec bash -lc {QuoteWinArg($"sudo -E {innerCmd}; exec bash")}",
-                        UseShellExecute = true
+                        Arguments = $"{distroArg}--cd ~ --exec bash -lc {QuoteWinArg($"{terminalSudo} {innerCmd}; exec bash")}",
+                        UseShellExecute = false,
+                        RedirectStandardInput = true,
+                        CreateNoWindow = false
                     };
-                    using var _ = Process.Start(psi);
-                    return;
+                    var terminalProc = Process.Start(psi);
+                    if (terminalProc == null) return false;
+                    if (!string.IsNullOrEmpty(password))
+                        terminalProc.StandardInput.Write(password + "\n");
+                    terminalProc.StandardInput.Close();
+                    return true;
                 }
 
                 // Allow local root X11 connections (needed for GTK/X11 admin tools like synaptic/gparted),
@@ -1094,16 +1130,16 @@ for d in dirs:
                 psiGui.ArgumentList.Add(shellScript);
 
                 using var proc = Process.Start(psiGui);
-                if (proc != null)
-                {
-                    if (!string.IsNullOrEmpty(password))
-                        proc.StandardInput.Write(password + "\n");
-                    proc.StandardInput.Close();
-                }
+                if (proc == null) return false;
+                if (!string.IsNullOrEmpty(password))
+                    proc.StandardInput.Write(password + "\n");
+                proc.StandardInput.Close();
+                return true;
             }
             catch (Exception ex)
             {
                 AppLog.Write($"WSL administrator launch failed ({ex.GetType().Name}, 0x{ex.HResult:X8}).");
+                return false;
             }
         }
 
@@ -1255,7 +1291,7 @@ for d in dirs:
             }
         }
 
-        public const string ConnectorVersion = "19.9.245";
+        public const string ConnectorVersion = "19.9.248";
 
         private static (bool Exited, string? Version) ProbeInstalledConnectorVersion(string distro)
         {
@@ -1295,6 +1331,8 @@ for d in dirs:
                 foreach (var d in GetDistros())
                 {
                     if (d.Name.StartsWith("docker-desktop", StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    if (!d.State.Equals("Running", StringComparison.OrdinalIgnoreCase))
                         continue;
                     var (exited, ver) = ProbeInstalledConnectorVersion(d.Name);
                     if (!exited)
@@ -1440,6 +1478,9 @@ for d in dirs:
                 {
                     AppLog.Write($"WslConnector: installed in '{distro}' (exit={exitCode}).");
                     SyncThemeToWsl(distro);
+                    InstallConnectorHandlers(distro);
+                    RunConnectorCommand(distro, 4000, "daemon-start");
+                    RunConnectorCommand(distro, 4000, "portal-start");
                     return (true, $"Installed Smart DE WSL Connector in {distro}.");
                 }
                 string err = !exited
@@ -1487,9 +1528,9 @@ for d in dirs:
             return false;
         }
 
-        public static void TerminateDistro(string distro)
+        public static bool TerminateDistro(string distro)
         {
-            if (string.IsNullOrWhiteSpace(distro)) return;
+            if (string.IsNullOrWhiteSpace(distro)) return false;
             try
             {
                 var psi = new ProcessStartInfo
@@ -1500,11 +1541,12 @@ for d in dirs:
                 };
                 psi.ArgumentList.Add("--terminate");
                 psi.ArgumentList.Add(distro);
-                RunProcessCapture(psi, 15000);
+                var (exited, exitCode, _, _) = RunProcessCapture(psi, 15000);
                 InvalidateDistroCache();
                 InvalidateAppCache();
+                return exited && exitCode == 0;
             }
-            catch { }
+            catch { return false; }
         }
 
         public static List<(int Port, string Process)> GetWslListeningPorts(string distro)
@@ -1686,6 +1728,7 @@ for d in dirs:
                     if (!exited) return (false, $"Export timed out for {distro}.");
                     if (exitCode != 0) return (false, WslError(stdout, err, $"Export failed for {distro}."));
                     File.Move(staging, tarPath, overwrite: true);
+                    RememberDistroBackup(distro);
                     return (true, $"Exported {distro} to {tarPath}");
                 }
                 finally { try { if (File.Exists(staging)) File.Delete(staging); } catch { } }
@@ -2974,6 +3017,151 @@ for d in dirs:
         public static (bool Ok, string Json, string Error) GetConnectorDoctorJson(string distro)
             => RunConnectorCommand(distro, 15000, "doctor");
 
+        public static (bool Ok, string Json, string Error) RepairConnectorDoctor(string distro)
+            => RunConnectorCommand(distro, 20000, "doctor-repair");
+
+        public static (bool Ok, string Json, string Error) GetConnectorCapabilitiesJson(string distro)
+            => RunConnectorCommand(distro, 5000, "capabilities");
+
+        public static (bool Ok, string Output, string Error) SyncAppearanceToWsl(string distro, string layout, int scale)
+            => RunConnectorCommand(distro, 8000, "sync-appearance", "--layout", layout ?? "", "--scale", Math.Clamp(scale, 1, 4).ToString());
+
+        public static (bool Ok, string Output, string Error) ReadLinuxClipboard(string distro)
+            => RunConnectorCommand(distro, 5000, "clipboard", "get");
+
+        public static (bool Ok, string Output, string Error) WriteLinuxClipboard(string distro, string text)
+        {
+            if (string.IsNullOrWhiteSpace(distro)) return (false, "", "Invalid distro.");
+            try
+            {
+                var psi = WslExec(distro, false, "smartde-wsl-connector", "clipboard", "set");
+                psi.RedirectStandardInput = true;
+                var (exited, exitCode, stdout, stderr) = RunProcessCapture(psi, Math.Max(5000, QueryMs), text ?? "", appendStdinNewline: false);
+                if (!exited) return (false, stdout, "Timed out writing the Linux clipboard.");
+                if (exitCode == 0) return (true, stdout, stderr);
+                return (false, stdout, WslError(stdout, stderr, $"Exited with code {exitCode}."));
+            }
+            catch (Exception ex) { return (false, "", ex.Message); }
+        }
+
+        public static (bool Ok, string Json, string Error) FollowConnectorLogs(string distro, string unit = "", int lines = 40)
+            => GetConnectorLogsJson(distro, unit, lines);
+
+        public static string DistroUncRoot(string distro)
+            => string.IsNullOrWhiteSpace(distro) ? "" : @"\\wsl.localhost\" + distro.Trim();
+
+        public static (bool Ok, string Message) RevealDistroPath(string distro, string linuxPath = "/")
+        {
+            string root = DistroUncRoot(distro);
+            if (root.Length == 0) return (false, "Select a WSL distribution first.");
+            string rel = (linuxPath ?? "/").Replace('/', '\\').TrimStart('\\');
+            string win = string.IsNullOrEmpty(rel) ? root + "\\" : Path.Combine(root, rel);
+            try
+            {
+                if (!Directory.Exists(win) && !File.Exists(win)) return (false, $"Path not found: {win}");
+                Win32ShellService.Launch(Directory.Exists(win) ? win : Path.GetDirectoryName(win) ?? win);
+                return (true, win);
+            }
+            catch (Exception ex) { return (false, ex.Message); }
+        }
+
+        public static (bool Ok, string Message) CopyDroppedFilesToDistro(string distro, IEnumerable<string> paths)
+        {
+            string root = DistroUncRoot(distro);
+            if (root.Length == 0) return (false, "Select a WSL distribution first.");
+            string dest = Path.Combine(root, "tmp", "smartde-drop");
+            try
+            {
+                Directory.CreateDirectory(dest);
+                int copied = 0;
+                foreach (var path in paths)
+                {
+                    if (string.IsNullOrWhiteSpace(path)) continue;
+                    string name = Path.GetFileName(path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                    if (string.IsNullOrEmpty(name) || name is "." or "..") continue;
+                    string target = Path.Combine(dest, name);
+                    if (Directory.Exists(path))
+                    {
+                        CopyDirectory(path, target);
+                        copied++;
+                    }
+                    else if (File.Exists(path))
+                    {
+                        File.Copy(path, target, overwrite: true);
+                        copied++;
+                    }
+                }
+                if (copied == 0) return (false, "No files were dropped.");
+                Win32ShellService.Launch(dest);
+                return (true, $"Copied {copied} item(s) to {dest}");
+            }
+            catch (Exception ex) { return (false, ex.Message); }
+        }
+
+        private static void CopyDirectory(string source, string dest)
+        {
+            Directory.CreateDirectory(dest);
+            foreach (var file in Directory.GetFiles(source))
+                File.Copy(file, Path.Combine(dest, Path.GetFileName(file)), overwrite: true);
+            foreach (var dir in Directory.GetDirectories(source))
+                CopyDirectory(dir, Path.Combine(dest, Path.GetFileName(dir)));
+        }
+
+        public static string KeyboardLayoutFromShortCode(string? shortCode) => (shortCode ?? "").ToUpperInvariant() switch
+        {
+            "DEU" => "de", "FRA" => "fr", "SPA" => "es", "ITA" => "it", "POR" => "pt",
+            "NLD" => "nl", "POL" => "pl", "RUS" => "ru", "UKR" => "uk", "TUR" => "tr",
+            "SWE" => "se", "NOR" => "no", "DAN" => "dk", "FIN" => "fi", "CES" => "cz",
+            "HUN" => "hu", "RON" => "ro", "ELL" => "gr", "JPN" => "jp", "KOR" => "kr",
+            "ZHO" => "cn", "ARA" => "ara", "HEB" => "il", _ => "us",
+        };
+
+        private static string BackupStampPath => Path.Combine(ConfigService.SettingsDirectory, "wsl_backups.json");
+
+        private static void RememberDistroBackup(string distro)
+        {
+            try
+            {
+                var map = ReadBackupStamps();
+                map[distro] = DateTime.UtcNow;
+                File.WriteAllText(BackupStampPath, System.Text.Json.JsonSerializer.Serialize(map));
+            }
+            catch { }
+        }
+
+        internal static Dictionary<string, DateTime> ReadBackupStamps()
+        {
+            try
+            {
+                if (!File.Exists(BackupStampPath)) return new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+                return System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, DateTime>>(File.ReadAllText(BackupStampPath))
+                    ?? new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+            }
+            catch { return new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase); }
+        }
+
+        public static bool IsLocalPortOpen(int port)
+        {
+            if (port is < 1 or > 65535) return false;
+            try
+            {
+                // Probe off the caller thread so a UI click cannot deadlock on ConnectAsync's captured context,
+                // and observe the connect so a timed-out attempt cannot surface later as an unobserved socket abort.
+                return System.Threading.Tasks.Task.Run(async () =>
+                {
+                    using var client = new System.Net.Sockets.TcpClient();
+                    using var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromMilliseconds(400));
+                    try
+                    {
+                        await client.ConnectAsync(System.Net.IPAddress.Loopback, port, cts.Token).ConfigureAwait(false);
+                        return client.Connected;
+                    }
+                    catch { return false; }
+                }).GetAwaiter().GetResult();
+            }
+            catch { return false; }
+        }
+
         public static (bool Ok, string Json, string Error) GetConnectorMetricsJson(string distro)
             => RunConnectorCommand(distro, 4000, "metrics");
 
@@ -3056,6 +3244,8 @@ for d in dirs:
         {
             if (string.IsNullOrWhiteSpace(distro) || string.IsNullOrWhiteSpace(command))
                 return (false, "", "Invalid distro or command.");
+            var queried = RunConnectorCommand(distro, 4500, "query", command);
+            if (queried.Ok) return queried;
             return RunConnectorCommand(distro, 4500, command);
         }
     }

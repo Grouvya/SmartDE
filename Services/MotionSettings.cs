@@ -11,6 +11,8 @@ namespace GrouvyaDesktop.Services
         private static volatile bool _hooked;
         private static UserPreferenceChangedEventHandler? _prefHandler;
 
+        public static event Action? Changed;
+
         public static bool AnimationsEnabled
         {
             get
@@ -24,6 +26,11 @@ namespace GrouvyaDesktop.Services
 
         public static TimeSpan Duration(double milliseconds)
             => AnimationsEnabled ? TimeSpan.FromMilliseconds(milliseconds) : TimeSpan.Zero;
+
+        public static void NotifyChanged()
+        {
+            try { Changed?.Invoke(); } catch { }
+        }
 
         private static void EnsureHooked()
         {
@@ -65,8 +72,10 @@ namespace GrouvyaDesktop.Services
 
         private static void Refresh()
         {
+            bool previous = _windowsAnimations;
             try { _windowsAnimations = SystemParameters.ClientAreaAnimation; }
             catch { _windowsAnimations = true; }
+            if (previous != _windowsAnimations) NotifyChanged();
         }
     }
 }

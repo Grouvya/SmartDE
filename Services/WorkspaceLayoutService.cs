@@ -58,7 +58,6 @@ internal static class WorkspaceLayoutService
             int restored = await Task.Run(async () =>
             {
                 var used = new HashSet<IntPtr>();
-                var attempted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 var open = Win32ShellService.GetOpenWindows(includeIcons: false);
                 // Claim exact title matches first so another entry can't take that window.
                 var claimed = new Dictionary<SnapshotWindowEntry, RunningWindowInfo>(ReferenceEqualityComparer.Instance);
@@ -78,7 +77,6 @@ internal static class WorkspaceLayoutService
                     if (entry.Width <= 0 || entry.Height <= 0 || (entry.X == -32000 && entry.Y == -32000)) continue;
                     var match = claimed.GetValueOrDefault(entry) ?? TakeMatch(entry, open);
                     if (match == null && !IsSharedHost(entry) && Path.IsPathFullyQualified(entry.ExecutablePath) &&
-                        attempted.Add(entry.ExecutablePath) &&
                         (File.Exists(entry.ExecutablePath) || Win32ShellService.FindUpdatedVersionPath(entry.ExecutablePath) != null))
                     {
                         Win32ShellService.Launch(entry.ExecutablePath);

@@ -68,6 +68,11 @@ namespace GrouvyaDesktop.Services
                 try
                 {
                     var session = TryGetCurrentSession();
+                    if (session == null)
+                    {
+                        await RefreshSmtcAsync().ConfigureAwait(false);
+                        session = TryGetCurrentSession();
+                    }
                     bool done = false;
                     if (session != null)
                     {
@@ -113,8 +118,12 @@ namespace GrouvyaDesktop.Services
 
         public static async Task<SmtcMediaInfo> RefreshSmtcAsync()
         {
-            if (Interlocked.CompareExchange(ref _smtcRefreshInFlight, 1, 0) != 0)
-                return _cachedSmtc;
+            long waitStarted = Environment.TickCount64;
+            while (Interlocked.CompareExchange(ref _smtcRefreshInFlight, 1, 0) != 0)
+            {
+                if (Environment.TickCount64 - waitStarted > 4500) return _cachedSmtc;
+                await Task.Delay(40).ConfigureAwait(false);
+            }
             try
             {
                 var mgr = _sessionMgr ??= await Bounded(GlobalSystemMediaTransportControlsSessionManager.RequestAsync()).ConfigureAwait(false);
@@ -209,11 +218,15 @@ namespace GrouvyaDesktop.Services
                 _ = Task.Run(RefreshSmtcAsync);
 
             var smtc = _cachedSmtc;
-            if (smtc.HasSession && !string.IsNullOrWhiteSpace(smtc.Title))
+            if (smtc.HasSession)
             {
-                string label = string.IsNullOrWhiteSpace(smtc.Artist)
-                    ? smtc.Title
-                    : $"{smtc.Title} — {smtc.Artist}";
+                string title = !string.IsNullOrWhiteSpace(smtc.Title) ? smtc.Title
+                    : !string.IsNullOrWhiteSpace(smtc.Artist) ? smtc.Artist
+                    : !string.IsNullOrWhiteSpace(smtc.AlbumTitle) ? smtc.AlbumTitle
+                    : "Media playing";
+                string label = string.IsNullOrWhiteSpace(smtc.Artist) || string.Equals(title, smtc.Artist, StringComparison.Ordinal)
+                    ? title
+                    : $"{title} — {smtc.Artist}";
                 return (label, smtc.Thumbnail, IntPtr.Zero, true);
             }
 
@@ -259,6 +272,36 @@ namespace GrouvyaDesktop.Services
         {
             var info = GetNowPlayingInfo();
             return info.HasMedia ? info.Label : "Media Controls";
+        }
+
+        public static bool TryFocusCurrent()
+        {
+            IntPtr hwnd = IntPtr.Zero;
+            try
+            {
+                var windows = Win32ShellService.GetOpenWindows();
+                var smtc = _cachedSmtc;
+                if (smtc.HasSession && !string.IsNullOrWhiteSpace(smtc.AppId))
+                {
+                    var match = windows.FirstOrDefault(w =>
+                        !string.IsNullOrWhiteSpace(w.ProcessName) &&
+                        smtc.AppId.Contains(w.ProcessName, StringComparison.OrdinalIgnoreCase));
+                    if (match != null) hwnd = match.Hwnd;
+                }
+                if (hwnd == IntPtr.Zero)
+                {
+                    lock (_fallbackLock) hwnd = _cachedWindowFallback.Hwnd;
+                }
+                if (hwnd == IntPtr.Zero)
+                {
+                    var media = windows.FirstOrDefault(w => LooksLikeMediaWindow(w.ProcessName, w.Title));
+                    if (media != null) hwnd = media.Hwnd;
+                }
+            }
+            catch { }
+            if (hwnd == IntPtr.Zero) return false;
+            Win32ShellService.FocusWindow(hwnd);
+            return true;
         }
     }
 }

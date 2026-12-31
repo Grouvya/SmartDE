@@ -37,6 +37,8 @@ namespace GrouvyaDesktop.Views
             SourceInitialized += (_, _) =>
             {
                 Services.Win32ShellService.PinToAllWorkspaces(this);
+                // The warm tint is for the eyes, not for screenshots or the color picker.
+                Services.ScreenCaptureHelper.ExcludeFromCapture(this);
                 IntPtr hwnd = new WindowInteropHelper(this).Handle;
                 if (hwnd != IntPtr.Zero)
                 {

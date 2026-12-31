@@ -43,6 +43,8 @@ namespace GrouvyaDesktop.Views
         private sealed record MenuSectionHeader(string Text);
         private sealed record MenuNotice(string Text);
         private List<AppEntry> _visibleAppRows = new();
+        private bool _staggerOnOpen;
+        private int _staggerIndex;
 
         private void LoadFooterUser()
         {
@@ -247,8 +249,11 @@ namespace GrouvyaDesktop.Views
             Left = Math.Clamp(wa.Left + 16, wa.Left + 8, Math.Max(wa.Left + 8, wa.Right - Width - 8));
             Top = wa.Top + 8;
 
+            _staggerOnOpen = MotionSettings.AnimationsEnabled;
+            _staggerIndex = 0;
             UiAnimationHelper.AnimateFlyoutIn(this);
             Show();
+            Dispatcher.BeginInvoke(() => _staggerOnOpen = false, System.Windows.Threading.DispatcherPriority.ContextIdle);
             if (!Activate()) Win32ShellService.FocusWindow(new System.Windows.Interop.WindowInteropHelper(this).Handle);
             if (focusSearch) TxtSearch.Focus();
         }
@@ -515,8 +520,24 @@ namespace GrouvyaDesktop.Views
         /// fade/slide in ~20 ms apart (total capped). Typing, filtering and
         /// theme re-renders never stagger — the flag is set only by
         /// OpenMenu and consumed here.</summary>
-        private void ApplyOpenStagger()
+        private void ApplyOpenStagger(FrameworkElement tile)
         {
+            if (!_staggerOnOpen || !MotionSettings.AnimationsEnabled || tile == null) return;
+            int index = _staggerIndex++;
+            if (index > 12) return;
+            var trans = new TranslateTransform(0, 8);
+            tile.RenderTransform = trans;
+            var slide = new DoubleAnimation(8, 0, TimeSpan.FromMilliseconds(UiAnimationHelper.StandardMs))
+            {
+                BeginTime = TimeSpan.FromMilliseconds(index * 20),
+                EasingFunction = UiAnimationHelper.SharedEase
+            };
+            slide.Completed += (_, _) =>
+            {
+                trans.BeginAnimation(TranslateTransform.YProperty, null);
+                tile.RenderTransform = Transform.Identity;
+            };
+            trans.BeginAnimation(TranslateTransform.YProperty, slide);
         }
 
         private int _selectedAppIndex = -1;
@@ -677,14 +698,19 @@ namespace GrouvyaDesktop.Views
                 var qr = QrCodeHelper.GenerateQr(_spotlightAction.CopyValue, 220);
                 if (qr != null)
                 {
-                    ClipboardService.CopyImageToClipboard(qr);
-                    NotificationService.AddToast("QR Generator", "QR Code Copied", _spotlightAction.CopyValue);
+                    if (ClipboardService.CopyImageToClipboard(qr))
+                        NotificationService.AddToast("QR Generator", "QR Code Copied", _spotlightAction.CopyValue);
+                    else
+                        NotificationService.AddToast("QR Generator", "Copy Failed", "The clipboard is in use by another app. Try again.");
                 }
                 else NotificationService.AddToast("QR Generator", "Text too long", QrCodeHelper.LengthHint);
             }
             else if (_spotlightAction.IsCopyAction)
             {
-                ClipboardService.CopyToClipboard(_spotlightAction.CopyValue);
+                if (ClipboardService.CopyToClipboard(_spotlightAction.CopyValue))
+                    NotificationService.AddToast("Start Menu", "Copied", _spotlightAction.CopyValue);
+                else
+                    NotificationService.AddToast("Start Menu", "Copy Failed", "The clipboard is in use by another app. Try again.");
             }
             else if (_spotlightAction.IsScriptAction)
             {
@@ -723,8 +749,11 @@ namespace GrouvyaDesktop.Views
                         try { p.Dispose(); } catch { }
                     }
                 }
-                NotificationService.AddToast("Start Menu", failed > 0 ? "Some processes are still running" : "Processes ended",
-                    failed > 0 ? $"Ended {killed}. Windows refused to end {failed}." : $"Ended {string.Join(", ", targets)}.");
+                if (killed == 0 && failed == 0)
+                    NotificationService.AddToast("Start Menu", "No matching processes", string.Join(", ", targets));
+                else
+                    NotificationService.AddToast("Start Menu", failed > 0 ? "Some processes are still running" : "Processes ended",
+                        failed > 0 ? $"Ended {killed}. Windows refused to end {failed}." : $"Ended {string.Join(", ", targets)}.");
             }
             else if (!string.IsNullOrEmpty(_spotlightAction.ActionTarget))
             {
@@ -1166,6 +1195,7 @@ namespace GrouvyaDesktop.Views
                 tileStack.Children.Add(badge);
             }
             card.Child = tileStack;
+            ApplyOpenStagger(card);
 
             card.MouseEnter += (_, _) =>
             {
@@ -1349,8 +1379,10 @@ namespace GrouvyaDesktop.Views
                     var miCopyPath = new MenuItem { Header = "Copy Path", Icon = EmptyStateCard.MakeIcon("fm-copy.png") };
                     miCopyPath.Click += (_, _) =>
                     {
-                        ClipboardService.CopyToClipboard(app.TargetPath);
-                        NotificationService.AddToast("Start Menu", "Path Copied", app.TargetPath);
+                        if (ClipboardService.CopyToClipboard(app.TargetPath))
+                            NotificationService.AddToast("Start Menu", "Path Copied", app.TargetPath);
+                        else
+                            NotificationService.AddToast("Start Menu", "Copy Failed", "The clipboard is in use by another app. Try again.");
                     };
                     menu.Items.Add(miCopyPath);
                 }
@@ -1407,8 +1439,26 @@ namespace GrouvyaDesktop.Views
         private void BtnSysCmdPalette_Click(object sender, RoutedEventArgs e) { Hide(); CommandPaletteRequested?.Invoke(); }
         private void BtnPowerLock_Click(object sender, RoutedEventArgs e) { Hide(); Win32ShellService.LockScreen(); }
         private void BtnPowerSleep_Click(object sender, RoutedEventArgs e) { Hide(); Win32ShellService.Sleep(); }
-        private void BtnPowerSignOut_Click(object sender, RoutedEventArgs e) { Hide(); Win32ShellService.SignOut(); }
-        private void BtnPowerRestart_Click(object sender, RoutedEventArgs e) { Hide(); Win32ShellService.Restart(); }
-        private void BtnPowerShutdown_Click(object sender, RoutedEventArgs e) { Hide(); Win32ShellService.Shutdown(); }
+        private void BtnPowerSignOut_Click(object sender, RoutedEventArgs e)
+        {
+            Hide();
+            if (EmberMessageDialog.Show("Sign out of Windows? Unsaved work in open apps will be lost.",
+                "Sign out?", MessageBoxButton.YesNo, MessageBoxImage.Warning, origin: "Power", isDanger: true) == MessageBoxResult.Yes)
+                Win32ShellService.SignOut();
+        }
+        private void BtnPowerRestart_Click(object sender, RoutedEventArgs e)
+        {
+            Hide();
+            if (EmberMessageDialog.Show("Restart this PC? Save your work before continuing.",
+                "Restart?", MessageBoxButton.YesNo, MessageBoxImage.Warning, origin: "Power", isDanger: true) == MessageBoxResult.Yes)
+                Win32ShellService.Restart();
+        }
+        private void BtnPowerShutdown_Click(object sender, RoutedEventArgs e)
+        {
+            Hide();
+            if (EmberMessageDialog.Show("Shut down this PC? Save your work before continuing.",
+                "Shut down?", MessageBoxButton.YesNo, MessageBoxImage.Warning, origin: "Power", isDanger: true) == MessageBoxResult.Yes)
+                Win32ShellService.Shutdown();
+        }
     }
 }

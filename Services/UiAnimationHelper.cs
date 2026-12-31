@@ -64,8 +64,49 @@ namespace GrouvyaDesktop.Services
 
         private static void AnimateEntrance(Window window, double durationMs, double slideY, IEasingFunction? translateEase = null)
         {
-            // Window entrances are owned by GlobalWindowMotionService so
-            // callers cannot stack separate animations on the same window.
+            // Activatable app windows are owned by GlobalWindowMotionService so
+            // callers cannot stack a second entrance on the same window.
+            if (window == null || GlobalWindowMotionService.HandlesWindow(window)) return;
+            try
+            {
+                void Start()
+                {
+                    if (window.Content is not FrameworkElement fe) return;
+                    fe.BeginAnimation(UIElement.OpacityProperty, null);
+                    fe.Opacity = 1;
+                    window.Opacity = 1;
+                    if (!MotionSettings.AnimationsEnabled)
+                    {
+                        fe.RenderTransform = Transform.Identity;
+                        return;
+                    }
+                    int generation = (int)fe.GetValue(AnimationGenerationProperty) + 1;
+                    fe.SetValue(AnimationGenerationProperty, generation);
+                    var trans = new TranslateTransform(0, slideY);
+                    fe.RenderTransform = trans;
+                    var slide = CreateAnim(slideY, 0, TimeSpan.FromMilliseconds(Math.Max(1, durationMs)), translateEase ?? SharedEase);
+                    slide.Completed += (_, _) =>
+                    {
+                        if ((int)fe.GetValue(AnimationGenerationProperty) != generation) return;
+                        trans.BeginAnimation(TranslateTransform.YProperty, null);
+                        fe.RenderTransform = Transform.Identity;
+                    };
+                    trans.BeginAnimation(TranslateTransform.YProperty, slide, HandoffBehavior.SnapshotAndReplace);
+                }
+
+                if (window.IsLoaded) Start();
+                else
+                {
+                    RoutedEventHandler? handler = null;
+                    handler = (_, _) =>
+                    {
+                        window.Loaded -= handler;
+                        Start();
+                    };
+                    window.Loaded += handler;
+                }
+            }
+            catch { }
         }
 
         public static void AnimateFlyoutIn(Window window, double durationMs = StandardMs)
@@ -142,6 +183,8 @@ namespace GrouvyaDesktop.Services
         {
             try
             {
+                if (target == null) return;
+                StopGentlePulse(target);
                 if (!MotionSettings.AnimationsEnabled) return;
                 var scale = new ScaleTransform(1, 1);
                 target.RenderTransform = scale;
@@ -155,6 +198,20 @@ namespace GrouvyaDesktop.Services
                 Timeline.SetDesiredFrameRate(anim, GpuAccelerationService.TargetFrameRate);
                 scale.BeginAnimation(ScaleTransform.ScaleXProperty, anim);
                 scale.BeginAnimation(ScaleTransform.ScaleYProperty, anim);
+            }
+            catch { }
+        }
+
+        public static void StopGentlePulse(FrameworkElement target)
+        {
+            try
+            {
+                if (target?.RenderTransform is ScaleTransform scale)
+                {
+                    scale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                    scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                }
+                if (target != null) target.RenderTransform = Transform.Identity;
             }
             catch { }
         }

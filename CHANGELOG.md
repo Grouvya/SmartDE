@@ -1,3 +1,11 @@
+## What's new in 19.9.248
+
+- WSL Connector 19.9.248 matches the app version. Doctor can repair Wayland and handlers, queries use the local daemon when it is running, notification actions open allowed targets, and WSL Control can sync look, clipboard, logs, reveal, and file drop.
+- Window rules match an app by its exact process name and move a matching window to the saved virtual desktop. Saving a rule records the desktop that is currently active. Per-app snap rules use the same exact match.
+- Screenshot regions and annotations follow the real screen pixels. The color picker hides toasts before it reads the screen. The recording stop control appears on the monitor being recorded, and a pinned capture uses the window's display scale.
+- Clipboard copy and paste report a busy clipboard, and paste restores a minimized target window. Drop shelf Drag All starts a real drag of files that still exist, and missing items are marked. Scratchpad saves keep an earlier desktop file and report a failed write.
+- The built-in stress test covers these areas.
+
 ## What's new in 19.9.247
 
 - Flipper Login registers the credential provider more reliably, keeps the stored login and USB or Bluetooth lock checks consistent, and reports diagnostics accurately.

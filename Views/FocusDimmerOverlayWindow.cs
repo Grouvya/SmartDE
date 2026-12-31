@@ -63,6 +63,8 @@ namespace GrouvyaDesktop.Views
             SourceInitialized += (_, _) =>
             {
                 Services.Win32ShellService.PinToAllWorkspaces(this);
+                // The shade is a viewing aid; captures should keep the real desktop colors.
+                Services.ScreenCaptureHelper.ExcludeFromCapture(this);
                 IntPtr hwnd = new WindowInteropHelper(this).Handle;
                 if (hwnd != IntPtr.Zero)
                 {

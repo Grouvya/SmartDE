@@ -22,6 +22,7 @@ namespace GrouvyaDesktop.Views
         private Rectangle _screenBounds;
         private Rectangle _pendingRegion;
         private string? _lastCaptureError;
+        private int _captureGeneration;
         private enum AnnotTool { None, Pen, Highlight }
         private AnnotTool _annotTool = AnnotTool.None;
         private System.Windows.Shapes.Polyline? _activeStroke;
@@ -56,6 +57,7 @@ namespace GrouvyaDesktop.Views
 
         public void BeginCapture()
         {
+            _captureGeneration++;
             ApplyTheme();
             _screenBounds = System.Windows.Forms.SystemInformation.VirtualScreen;
             if (_screenBounds.Width <= 0 || _screenBounds.Height <= 0)
@@ -70,6 +72,7 @@ namespace GrouvyaDesktop.Views
             ActionBar.Visibility = Visibility.Collapsed;
             HintPill.Visibility = Visibility.Collapsed;
             _recordMode = false;
+            RbAreaRegion.IsChecked = true;
             PopulateScreenOptions();
             ModePickerCard.Visibility = Visibility.Visible;
             Cursor = Cursors.Arrow;
@@ -105,6 +108,8 @@ namespace GrouvyaDesktop.Views
             _activeStroke = null;
             if (IsMouseCaptured) ReleaseMouseCapture();
         }
+
+        public void CancelCapture() => Dismiss();
 
         private void Dismiss()
         {
@@ -151,8 +156,10 @@ namespace GrouvyaDesktop.Views
             var target = GetSelectedScreenBounds();
             bool record = _recordMode;
             var strokes = SnapshotStrokes();
+            int generation = _captureGeneration;
             Dismiss();
             await ScreenCaptureHelper.WaitForOverlayHiddenAsync();
+            if (generation != _captureGeneration || IsVisible) return;
             if (record) StartRecordingRegion(target);
             else SaveAndReport(target, strokes, "Screen Saved");
         }
@@ -200,7 +207,7 @@ namespace GrouvyaDesktop.Views
             }
             else if (e.Key == Key.F && !e.IsRepeat)
             {
-                if (ModePickerCard.Visibility == Visibility.Visible) return;
+                if (ModePickerCard.Visibility == Visibility.Visible || ActionBar.Visibility == Visibility.Visible) return;
                 e.Handled = true;
                 await CaptureSelectedScreenAsync();
             }
@@ -243,6 +250,21 @@ namespace GrouvyaDesktop.Views
         }
 
         private Rect SelectionDip => new(Canvas.GetLeft(SelectionRect), Canvas.GetTop(SelectionRect), SelectionRect.Width, SelectionRect.Height);
+
+        private Rectangle RegionFromDip(Rect sel)
+        {
+            try
+            {
+                var topLeft = OverlayCanvas.PointToScreen(new Point(sel.Left, sel.Top));
+                var bottomRight = OverlayCanvas.PointToScreen(new Point(sel.Right, sel.Bottom));
+                return ScreenCaptureHelper.FromScreenPoints(topLeft, bottomRight, _screenBounds);
+            }
+            catch
+            {
+                var (sx, sy) = ScreenCaptureHelper.Scale(this);
+                return ScreenCaptureHelper.ToPixels(sel, _screenBounds, sx, sy);
+            }
+        }
 
         private Point ClampToSelection(Point p)
         {
@@ -325,8 +347,7 @@ namespace GrouvyaDesktop.Views
                 return;
             }
 
-            var (sx, sy) = ScreenCaptureHelper.Scale(this);
-            _pendingRegion = ScreenCaptureHelper.ToPixels(sel, _screenBounds, sx, sy);
+            _pendingRegion = RegionFromDip(sel);
             if (_pendingRegion.Width <= 0 || _pendingRegion.Height <= 0)
             {
                 Dismiss();
@@ -336,8 +357,10 @@ namespace GrouvyaDesktop.Views
             if (_recordMode)
             {
                 var region = _pendingRegion;
+                int generation = _captureGeneration;
                 Dismiss();
                 await ScreenCaptureHelper.WaitForOverlayHiddenAsync();
+                if (generation != _captureGeneration || IsVisible) return;
                 StartRecordingRegion(region);
                 return;
             }
@@ -419,12 +442,14 @@ namespace GrouvyaDesktop.Views
 
         private void BtnCapCancel_Click(object sender, RoutedEventArgs e) => Dismiss();
 
-        private async Task<(Rectangle Region, List<Stroke> Strokes)> TakeSelectionAsync()
+        private async Task<(Rectangle Region, List<Stroke> Strokes)?> TakeSelectionAsync()
         {
             // Snapshot now, because a new capture may start before this one finishes.
+            int generation = _captureGeneration;
             var taken = (_pendingRegion, SnapshotStrokes());
             Dismiss();
             await ScreenCaptureHelper.WaitForOverlayHiddenAsync();
+            if (generation != _captureGeneration || IsVisible) return null;
             return taken;
         }
 
@@ -439,7 +464,8 @@ namespace GrouvyaDesktop.Views
 
         private async void BtnCapCopy_Click(object sender, RoutedEventArgs e)
         {
-            var (r, strokes) = await TakeSelectionAsync();
+            if (await TakeSelectionAsync() is not { } taken) return;
+            var (r, strokes) = taken;
             var bmp = CaptureRegion(r, strokes);
             if (bmp != null) CopyWithReport(bmp, $"{r.Width} × {r.Height} px");
             else ReportFailure();
@@ -447,18 +473,26 @@ namespace GrouvyaDesktop.Views
 
         private async void BtnCapSave_Click(object sender, RoutedEventArgs e)
         {
-            var (r, strokes) = await TakeSelectionAsync();
-            SaveAndReport(r, strokes, "Screenshot Saved");
+            if (await TakeSelectionAsync() is not { } taken) return;
+            SaveAndReport(taken.Region, taken.Strokes, "Screenshot Saved");
         }
 
         private async void BtnCapDelay_Click(object sender, RoutedEventArgs e)
         {
             var r = _pendingRegion;
             var strokes = SnapshotStrokes();
+            int generation = _captureGeneration;
             Dismiss();
             NotificationService.AddToast("Screenshot", "Delayed Capture", "Capturing region in 3 seconds...");
             await Task.Delay(3000);
             if (App.IsShuttingDown) return;
+            // A new capture started during the wait; do not overwrite it or save the old region.
+            if (generation != _captureGeneration || IsVisible) return;
+            if (System.Windows.Application.Current?.Windows.OfType<ColorPickerOverlayWindow>().Any(w => w.IsVisible) == true)
+            {
+                NotificationService.AddToast("Screenshot", "Delayed Capture Cancelled", "Close the color picker, then capture again.");
+                return;
+            }
             SaveAndReport(r, strokes, "Captured!");
         }
 
@@ -466,7 +500,8 @@ namespace GrouvyaDesktop.Views
         {
             try
             {
-                var (r, _) = await TakeSelectionAsync();
+                if (await TakeSelectionAsync() is not { } taken) return;
+                var r = taken.Region;
                 var bmpSrc = CaptureRegion(r, new List<Stroke>());
                 if (bmpSrc == null) { ReportFailure(); return; }
                 string text = await OcrService.ExtractTextFromImageAsync(bmpSrc);
@@ -485,8 +520,8 @@ namespace GrouvyaDesktop.Views
 
         private async void BtnCapPin_Click(object sender, RoutedEventArgs e)
         {
-            var (r, strokes) = await TakeSelectionAsync();
-            var bmpSrc = CaptureRegion(r, strokes);
+            if (await TakeSelectionAsync() is not { } taken) return;
+            var bmpSrc = CaptureRegion(taken.Region, taken.Strokes);
             if (bmpSrc == null) { ReportFailure(); return; }
             try { ShowPinnedCapture(bmpSrc); }
             catch (Exception ex) { NotificationService.AddToast("Screenshot", "Pin Failed", ex.Message); }
@@ -542,8 +577,8 @@ namespace GrouvyaDesktop.Views
 
         private async void BtnCapRecord_Click(object sender, RoutedEventArgs e)
         {
-            var (r, _) = await TakeSelectionAsync();
-            StartRecordingRegion(r);
+            if (await TakeSelectionAsync() is not { } taken) return;
+            StartRecordingRegion(taken.Region);
         }
 
         private bool RejectSecondRecording()
@@ -661,6 +696,8 @@ namespace GrouvyaDesktop.Views
                 string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "Captures");
                 Directory.CreateDirectory(dir);
                 string outFile = GetUniqueCapturePath(dir, $"SmartDE_{DateTime.Now:yyyyMMdd_HHmmss}", ".mp4");
+                ScreenCaptureHelper.ExcludeShellTintsFromCapture();
+                ScreenCaptureHelper.Flush();
                 var psi = new System.Diagnostics.ProcessStartInfo
                 {
                     FileName = ffmpegExe,
@@ -731,6 +768,7 @@ namespace GrouvyaDesktop.Views
                 ScreenCaptureHelper.ExcludeFromCapture(stopWin);
                 _recorder = rec;
                 stopWin.Show();
+                PlaceStopWindow(stopWin, region);
 
                 _ = proc.WaitForExitAsync().ContinueWith(_ => stopWin.Dispatcher.BeginInvoke(() =>
                 {
@@ -745,6 +783,28 @@ namespace GrouvyaDesktop.Views
                 NotificationService.AddToast("Screen Recorder", "Record Failed", ex.Message);
             }
         }
+
+        private static void PlaceStopWindow(Window stopWin, Rectangle region)
+        {
+            try
+            {
+                var monitor = System.Windows.Forms.Screen.FromPoint(new System.Drawing.Point(
+                    region.Left + Math.Max(0, region.Width / 2),
+                    region.Top + Math.Max(0, region.Height / 2)));
+                var work = monitor.WorkingArea;
+                IntPtr hwnd = new WindowInteropHelper(stopWin).EnsureHandle();
+                int width = Math.Max(1, (int)Math.Round(stopWin.ActualWidth > 1 ? stopWin.ActualWidth : stopWin.Width));
+                int height = Math.Max(1, (int)Math.Round(stopWin.ActualHeight > 1 ? stopWin.ActualHeight : stopWin.Height));
+                double scale = MonitorPlacement.GetScale(monitor.Bounds);
+                width = Math.Max(1, (int)Math.Round(width * scale));
+                height = Math.Max(1, (int)Math.Round(height * scale));
+                SetWindowPos(hwnd, new IntPtr(-1), work.Left + 18, work.Top + 12, width, height, 0x0010);
+            }
+            catch { }
+        }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
 
         private static void ShowPinnedCapture(BitmapSource bmp)
         {
@@ -793,14 +853,14 @@ namespace GrouvyaDesktop.Views
             hdr.Children.Add(pinHdrRow);
             var pinStack = new StackPanel();
             pinStack.Children.Add(hdr);
-            var (sx, sy) = ScreenCaptureHelper.Scale(win);
-            pinStack.Children.Add(new System.Windows.Controls.Image
+            var pinImage = new System.Windows.Controls.Image
             {
                 Source = bmp,
-                MaxWidth = Math.Min(720, bmp.PixelWidth / sx),
-                MaxHeight = Math.Min(520, bmp.PixelHeight / sy),
+                MaxWidth = Math.Min(720, bmp.PixelWidth),
+                MaxHeight = Math.Min(520, bmp.PixelHeight),
                 Stretch = System.Windows.Media.Stretch.Uniform
-            });
+            };
+            pinStack.Children.Add(pinImage);
             var border = new Border
             {
                 CornerRadius = new CornerRadius(ThemeEngine.IsClassicRetroMode ? 0 : 12),
@@ -826,14 +886,28 @@ namespace GrouvyaDesktop.Views
                 else if (ev.Key == Key.C && Keyboard.Modifiers == ModifierKeys.Control) Copy();
             };
             win.Show();
+            var (sx, sy) = ScreenCaptureHelper.Scale(win);
+            pinImage.MaxWidth = Math.Min(720, bmp.PixelWidth / Math.Max(0.5, sx));
+            pinImage.MaxHeight = Math.Min(520, bmp.PixelHeight / Math.Max(0.5, sy));
         }
 
         private List<Stroke> SnapshotStrokes()
         {
-            var (sx, sy) = ScreenCaptureHelper.Scale(this);
+            var (sx, _) = ScreenCaptureHelper.Scale(this);
             return _strokes.Where(s => s.Line.Points.Count >= 2).Select(s => new Stroke(
-                s.Line.Points.Select(p => new System.Drawing.PointF(
-                    (float)(_screenBounds.Left + p.X * sx), (float)(_screenBounds.Top + p.Y * sy))).ToArray(),
+                s.Line.Points.Select(p =>
+                {
+                    try
+                    {
+                        var screen = OverlayCanvas.PointToScreen(p);
+                        return new System.Drawing.PointF((float)screen.X, (float)screen.Y);
+                    }
+                    catch
+                    {
+                        return new System.Drawing.PointF(
+                            (float)(_screenBounds.Left + p.X * sx), (float)(_screenBounds.Top + p.Y * sx));
+                    }
+                }).ToArray(),
                 s.IsHighlight, (float)((s.IsHighlight ? 16 : 3) * sx))).ToList();
         }
 
@@ -858,11 +932,15 @@ namespace GrouvyaDesktop.Views
         private static System.Drawing.Bitmap Grab(Rectangle r, List<Stroke> strokes)
         {
             if (r.Width <= 0 || r.Height <= 0) throw new InvalidOperationException("The selected area is empty.");
+            if (System.Windows.Application.Current?.Windows.OfType<ScreenshotOverlayWindow>().Any(w => w.IsVisible) == true)
+                throw new InvalidOperationException("The screenshot overlay is still visible.");
             var bmp = new System.Drawing.Bitmap(r.Width, r.Height, System.Drawing.Imaging.PixelFormat.Format32bppRgb);
             try
             {
                 using var g = System.Drawing.Graphics.FromImage(bmp);
                 ToastBannerWindow.HideFromCapture();
+                ScreenCaptureHelper.ExcludeShellTintsFromCapture();
+                ScreenCaptureHelper.Flush();
                 g.CopyFromScreen(r.Left, r.Top, 0, 0, r.Size);
                 DrawAnnotations(g, r, strokes);
                 return bmp;

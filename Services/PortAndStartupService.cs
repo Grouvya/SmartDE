@@ -14,6 +14,7 @@ namespace GrouvyaDesktop.Services
         public int Port { get; set; }
         public int Pid { get; set; }
         public string ProcessName { get; set; } = "";
+        public long StartTimeTicks { get; set; }
     }
 
     public class StartupEntry
@@ -31,18 +32,26 @@ namespace GrouvyaDesktop.Services
         private const string Run32Key = @"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run";
         private const string ApprovedKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\";
 
+        public static string? LastPortScanError { get; private set; }
+
         public static List<PortEntry> GetListeningPorts()
         {
             var result = new List<PortEntry>();
+            LastPortScanError = null;
             try
             {
-                var procMap = new Dictionary<int, string>();
+                var procMap = new Dictionary<int, (string Name, long Start)>();
                 var allProcs = Process.GetProcesses();
                 try
                 {
                     foreach (var p in allProcs)
                     {
-                        try { procMap[p.Id] = p.ProcessName; }
+                        try
+                        {
+                            long start = 0;
+                            try { start = p.StartTime.ToUniversalTime().Ticks; } catch { }
+                            procMap[p.Id] = (p.ProcessName, start);
+                        }
                         catch { }
                     }
                 }
@@ -70,19 +79,32 @@ namespace GrouvyaDesktop.Services
                     if (!proc.WaitForExit(8000))
                     {
                         try { proc.Kill(entireProcessTree: true); } catch { }
+                        LastPortScanError = "The port scan timed out.";
                     }
                     output = outTask.Wait(1000) ? outTask.Result : "";
+                    if (LastPortScanError == null && string.IsNullOrWhiteSpace(output))
+                        LastPortScanError = "The port scan returned no output.";
                 }
+                else LastPortScanError = "Windows could not start the port scan.";
 
                 foreach (var rawLine in output.Split('\n'))
                 {
                     var entry = ParseNetstatLine(rawLine);
                     if (entry == null) continue;
-                    entry.ProcessName = procMap.TryGetValue(entry.Pid, out var pname) ? pname : $"PID {entry.Pid}";
+                    if (procMap.TryGetValue(entry.Pid, out var procInfo))
+                    {
+                        entry.ProcessName = procInfo.Name;
+                        entry.StartTimeTicks = procInfo.Start;
+                    }
+                    else entry.ProcessName = $"PID {entry.Pid}";
                     result.Add(entry);
                 }
             }
-            catch (Exception ex) { AppLog.Write($"Port scan failed: {ex.Message}"); }
+            catch (Exception ex)
+            {
+                LastPortScanError = ex.Message;
+                AppLog.Write($"Port scan failed: {ex.Message}");
+            }
 
             return result
                 .GroupBy(p => (p.Protocol, p.Port, p.Pid))
@@ -134,7 +156,10 @@ namespace GrouvyaDesktop.Services
         public static bool KillProcess(int pid) => TryEndProcess(pid, null, out _);
 
         /// <summary>Ends a process and waits briefly for it to exit. Blocks, so call it off the UI thread.</summary>
-        public static bool TryEndProcess(int pid, string? expectedName, out string error)
+        public static bool TryEndProcess(int pid, string? expectedName, out string error) =>
+            TryEndProcess(pid, expectedName, 0, out error);
+
+        public static bool TryEndProcess(int pid, string? expectedName, long expectedStartTicks, out string error)
         {
             error = "";
             if (pid == Environment.ProcessId) { error = "Smart DE can't end itself from here."; return false; }
@@ -149,13 +174,33 @@ namespace GrouvyaDesktop.Services
                     error = $"{expectedName} has already exited.";
                     return false;
                 }
+                if (expectedStartTicks != 0)
+                {
+                    try
+                    {
+                        if (p.StartTime.ToUniversalTime().Ticks != expectedStartTicks)
+                        {
+                            error = $"{expectedName ?? name} has already exited.";
+                            return false;
+                        }
+                    }
+                    catch
+                    {
+                        error = $"Could not verify that {expectedName ?? name} is still the same process.";
+                        return false;
+                    }
+                }
                 if (ProtectedSystemProcesses.Contains(name))
                 {
                     error = $"{name} is a protected Windows process.";
                     return false;
                 }
                 p.Kill();
-                p.WaitForExit(3000);
+                if (!p.WaitForExit(3000))
+                {
+                    error = $"{name} is still running.";
+                    return false;
+                }
                 return true;
             }
             catch (ArgumentException) { error = $"{expectedName ?? "The process"} has already exited."; }

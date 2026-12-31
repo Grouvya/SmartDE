@@ -99,11 +99,14 @@ namespace GrouvyaDesktop.Services
 
                     if (gen != Volatile.Read(ref _applyGeneration)) return;
                     if (SuppressSystemChanges) return;
+                    if (!ConfigService.Current.SyncWindowsBackgroundWithTheme) return;
 
-                    _lastAppliedKey = key;
                     CapturePreviousWallpaperIfNeeded();
                     SetWallpaperFillStyle();
-                    ThemeEngine.SetWindowsWallpaper(pngPath);
+                    if (gen != Volatile.Read(ref _applyGeneration)) return;
+                    if (!ConfigService.Current.SyncWindowsBackgroundWithTheme) return;
+                    if (!ThemeEngine.SetWindowsWallpaper(pngPath)) return;
+                    _lastAppliedKey = key;
                     SyncWindowsLightDarkMode(isLight);
                     PruneOldWallpapers(pngPath);
                 }
@@ -111,19 +114,19 @@ namespace GrouvyaDesktop.Services
             });
         }
 
-        public static void RestorePreviousWindowsWallpaper()
+        public static bool RestorePreviousWindowsWallpaper()
         {
-            if (SuppressSystemChanges) return;
+            Interlocked.Increment(ref _applyGeneration);
+            if (SuppressSystemChanges) return false;
             _lastAppliedKey = "";
             try
             {
                 string prev = ConfigService.Current.PreviousWindowsWallpaperPath;
                 if (!string.IsNullOrWhiteSpace(prev) && File.Exists(prev) && !IsGeneratedThemeWallpaper(prev))
-                {
-                    ThemeEngine.SetWindowsWallpaper(prev);
-                }
+                    return ThemeEngine.SetWindowsWallpaper(prev);
             }
             catch { }
+            return false;
         }
 
         private static bool IsGeneratedThemeWallpaper(string path)

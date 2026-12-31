@@ -33,6 +33,7 @@ public partial class MainWindow : Window
     private SystemSnapshot? _snapshot;
     private FlipperHostThemeSnapshot? _hostTheme;
     private bool _suppressUiEvents;
+    private bool _hostMonitorPaused;
     private bool _isDirty;
     private bool _reallyExiting;
     private bool _pollInFlight;
@@ -120,6 +121,11 @@ public partial class MainWindow : Window
 
     public void OpenForHost()
     {
+        if (_hostMonitorPaused && !_reallyExiting)
+        {
+            _hostMonitorPaused = false;
+            try { _pollTimer.Start(); } catch { }
+        }
         RefreshKeepingEdits();
         Show();
         if (WindowState == WindowState.Minimized)
@@ -278,6 +284,7 @@ public partial class MainWindow : Window
             else if (e.Reason == SessionSwitchReason.SessionUnlock)
             {
                 _isSessionLocked = false;
+                if (_hostMonitorPaused) return;
                 _unplugMonitor.Enabled = _lockOnUnplugEnabled;
                 _unplugMonitor.Update(FlipperUsbDetector.DetectFlipper(), _bleProximity.IsFlipperNearby);
             }
@@ -309,6 +316,23 @@ public partial class MainWindow : Window
             WpfApplication.Current.Shutdown();
         else
             Close();
+    }
+
+    public void PauseBackgroundServicesForHost()
+    {
+        _hostMonitorPaused = true;
+        try { _pollTimer.Stop(); } catch { }
+        try { _unplugMonitor.Enabled = false; } catch { }
+        try { StopBleProximity(); } catch { }
+        try { Hide(); } catch { }
+    }
+
+    public void ResumeBackgroundServicesForHost()
+    {
+        if (_reallyExiting) return;
+        _hostMonitorPaused = false;
+        try { _pollTimer.Start(); } catch { }
+        try { _unplugMonitor.Enabled = _lockOnUnplugEnabled; } catch { }
     }
 
     public void StopBackgroundServicesForHost()
@@ -363,6 +387,7 @@ public partial class MainWindow : Window
     private async void PollUsbAndMonitor()
     {
         if (_pollInFlight || _reallyExiting) return;
+        if (_hostMonitorPaused) return;
         ReloadExternallyChangedSettings();
         // When hidden inside Smart DE with Lock-on-Unplug and BLE both off,
         // skip the periodic 1s USB/disk/DPAPI poll (WM_DEVICECHANGE still wakes us on USB events).
@@ -555,7 +580,7 @@ public partial class MainWindow : Window
             LockOnUnplugToggle.IsChecked = _lockOnUnplugEnabled;
             _unplugMonitor.Debounce = TimeSpan.FromMilliseconds(snap.Settings.UnplugDebounceMs);
             _unplugMonitor.PauseInPresentation = snap.Settings.PauseLockInPresentation;
-            _unplugMonitor.Enabled = _lockOnUnplugEnabled;
+            _unplugMonitor.Enabled = _lockOnUnplugEnabled && !_hostMonitorPaused;
             _tray?.SetUnplugLockChecked(_lockOnUnplugEnabled);
             SelectDebounceCombo(snap.Settings.UnplugDebounceMs);
 
@@ -566,11 +591,13 @@ public partial class MainWindow : Window
             _bleProximity.RssiThreshold = (short)snap.Settings.BleRssiThreshold;
             _bleProximity.TargetBluetoothAddress = snap.Settings.BleDeviceAddress;
             SelectBleRssiCombo(snap.Settings.BleRssiThreshold);
-            if (snap.Settings.EnableBleProximity)
+            if (_hostMonitorPaused)
+                StopBleProximity();
+            else if (snap.Settings.EnableBleProximity)
                 _bleProximity.Start();
             else
                 StopBleProximity();
-            if (!_isSessionLocked)
+            if (!_isSessionLocked && !_hostMonitorPaused)
                 _unplugMonitor.Update(snap.Flipper, _bleProximity.IsFlipperNearby);
             UpdateBleStatusUi(snap.Settings);
 
@@ -1023,7 +1050,7 @@ public partial class MainWindow : Window
     private void ApplyUnplugLockPreference(bool enabled)
     {
         _lockOnUnplugEnabled = enabled;
-        _unplugMonitor.Enabled = enabled;
+        _unplugMonitor.Enabled = enabled && !_hostMonitorPaused;
         _tray?.SetUnplugLockChecked(enabled);
 
         var settings = ConfigStore.LoadUserSettings();

@@ -399,7 +399,12 @@ namespace GrouvyaDesktop.Views
                         {
                             if (stopped)
                             {
-                                await Task.Run(() => WslService.GetWslDefaultUser(dName));
+                                string user = await Task.Run(() => WslService.GetWslDefaultUser(dName));
+                                if (string.IsNullOrWhiteSpace(user))
+                                {
+                                    NotificationService.AddToast("WSL Control", "Start Distro Failed", $"{dName} did not start.");
+                                    return;
+                                }
                                 if (!Equals(CmbDistro.SelectedItem, dName))
                                 {
                                     _loading = true;
@@ -410,7 +415,13 @@ namespace GrouvyaDesktop.Views
                                 await RefreshAllAsync();
                                 return;
                             }
-                            await Task.Run(() => WslService.TerminateDistro(dName));
+                            bool stoppedOk = await Task.Run(() => WslService.TerminateDistro(dName));
+                            if (!stoppedOk)
+                            {
+                                NotificationService.AddToast("WSL Control", "Stop Distro Failed", $"{dName} is still running.");
+                                await RefreshAllAsync();
+                                return;
+                            }
                             // Loading details would boot the distro again.
                             await RefreshAllAsync(keepStopped: Equals(CmbDistro.SelectedItem, dName));
                         }
@@ -866,7 +877,7 @@ namespace GrouvyaDesktop.Views
                 NotificationService.AddToast("WSL Disk", "Compacting VHDX", $"Trimming & compacting {d}...");
                 var (ok, msg) = await Task.Run(() => WslService.CompactDistroVhdx(d));
                 NotificationService.AddToast("WSL Disk", ok ? "Disk Compacted" : "Compact Failed", msg);
-                await RefreshAllAsync(keepStopped: true);
+                await RefreshAllAsync(keepStopped: ok);
             }
             catch (Exception ex)
             {
@@ -1330,7 +1341,13 @@ namespace GrouvyaDesktop.Views
                         Cursor = System.Windows.Input.Cursors.Hand
                     };
                     int capturedPort = port;
-                    openBtn.Click += (_, _) => Win32ShellService.Launch($"http://localhost:{capturedPort}/");
+                    openBtn.Click += (_, _) =>
+                    {
+                        if (WslService.IsLocalPortOpen(capturedPort))
+                            Win32ShellService.Launch($"http://localhost:{capturedPort}/");
+                        else
+                            TxtConnectorDiag.Text = $"localhost:{capturedPort} is not reachable from Windows.";
+                    };
                     DockPanel.SetDock(openBtn, Dock.Right);
                     row.Children.Add(openBtn);
                     row.Children.Add(new TextBlock
@@ -1398,6 +1415,99 @@ namespace GrouvyaDesktop.Views
 
         private void BtnConnDoctor_Click(object sender, RoutedEventArgs e)
             => RunConnectorDiagAsync("Doctor", WslService.GetConnectorDoctorJson);
+
+        private void BtnConnRepair_Click(object sender, RoutedEventArgs e)
+            => RunConnectorDiagAsync("Repair", WslService.RepairConnectorDoctor);
+
+        private void BtnConnCapabilities_Click(object sender, RoutedEventArgs e)
+            => RunConnectorDiagAsync("Capabilities", WslService.GetConnectorCapabilitiesJson);
+
+        private void BtnConnClipboard_Click(object sender, RoutedEventArgs e)
+            => RunConnectorDiagAsync("Linux Clipboard", WslService.ReadLinuxClipboard);
+
+        private void BtnConnPushClipboard_Click(object sender, RoutedEventArgs e)
+            => RunConnectorDiagAsync("Send Clipboard", d =>
+            {
+                string text = "";
+                try { if (System.Windows.Clipboard.ContainsText()) text = System.Windows.Clipboard.GetText(); } catch { }
+                if (string.IsNullOrEmpty(text)) return (false, "", "The Windows clipboard has no text to send.");
+                return WslService.WriteLinuxClipboard(d, text);
+            });
+
+        private void BtnConnOpenPort_Click(object sender, RoutedEventArgs e)
+            => RunConnectorDiagAsync("Open Port", d =>
+            {
+                var ports = WslService.GetConnectorPortsJson(d);
+                if (!ports.Ok) return ports;
+                int port = 0;
+                try
+                {
+                    using var doc = System.Text.Json.JsonDocument.Parse(ports.Json);
+                    if (doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Array)
+                    {
+                        foreach (var item in doc.RootElement.EnumerateArray())
+                        {
+                            if (item.TryGetProperty("port", out var p) && p.TryGetInt32(out int found) && found > 0)
+                            {
+                                port = found;
+                                break;
+                            }
+                        }
+                    }
+                }
+                catch { }
+                if (port <= 0) return (false, ports.Json, "No listening TCP port was found.");
+                var expose = WslService.GetConnectorExposeJson(d, port);
+                bool reachable = WslService.IsLocalPortOpen(port);
+                if (reachable) Win32ShellService.Launch($"http://localhost:{port}/");
+                return (reachable, expose.Json + (reachable ? $"\nOpened http://localhost:{port}/" : $"\nlocalhost:{port} is not reachable from Windows."), reachable ? "" : "The port is not reachable from Windows.");
+            });
+
+        private void BtnConnAppearance_Click(object sender, RoutedEventArgs e)
+        {
+            double scale = PresentationSource.FromVisual(this)?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
+            int factor = Math.Max(1, (int)Math.Round(scale));
+            string layout = "us";
+            try
+            {
+                var lang = Win32ShellService.GetInputLanguages().FirstOrDefault(l => l.IsCurrent) ?? Win32ShellService.GetInputLanguages().FirstOrDefault();
+                if (lang != null) layout = WslService.KeyboardLayoutFromShortCode(lang.ShortCode);
+            }
+            catch { }
+            RunConnectorDiagAsync("Sync Look", d => WslService.SyncAppearanceToWsl(d, layout, factor));
+        }
+
+        private void BtnConnFollowLogs_Click(object sender, RoutedEventArgs e)
+            => RunConnectorDiagAsync("Follow Logs", d => WslService.FollowConnectorLogs(d));
+
+        private void BtnConnReveal_Click(object sender, RoutedEventArgs e)
+        {
+            if (CmbDistro.SelectedItem is not string d)
+            {
+                TxtConnectorDiag.Text = "Select a WSL distribution first.";
+                return;
+            }
+            var (ok, message) = WslService.RevealDistroPath(d);
+            TxtConnectorDiag.Text = ok ? $"Opened {message}" : message;
+        }
+
+        private void Window_DragOver(object sender, System.Windows.DragEventArgs e)
+        {
+            e.Effects = e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop) ? System.Windows.DragDropEffects.Copy : System.Windows.DragDropEffects.None;
+            e.Handled = true;
+        }
+
+        private void Window_Drop(object sender, System.Windows.DragEventArgs e)
+        {
+            if (CmbDistro.SelectedItem is not string d || e.Data.GetData(System.Windows.DataFormats.FileDrop) is not string[] files)
+            {
+                TxtConnectorDiag.Text = "Select a WSL distribution, then drop files to copy them in.";
+                return;
+            }
+            var (ok, message) = WslService.CopyDroppedFilesToDistro(d, files);
+            TxtConnectorDiag.Text = message;
+            if (!ok) NotificationService.AddToast("WSL", "Drop failed", message);
+        }
 
         private void BtnConnGpu_Click(object sender, RoutedEventArgs e)
             => RunConnectorDiagAsync("GPU Info", WslService.GetConnectorGpuInfoJson);

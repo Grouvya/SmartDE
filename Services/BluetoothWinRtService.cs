@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Windows.Devices.Bluetooth;
 using Windows.Devices.Bluetooth.Advertisement;
@@ -300,11 +302,24 @@ namespace GrouvyaDesktop.Services
 
                 if (device.Kind == "LE")
                 {
+                    bool leOk = true;
                     if (device.Address != 0)
-                        await System.Threading.Tasks.Task.Run(() => BluetoothService.SetDeviceServicesEnabled(device.Address, enable: false));
-                    device.IsConnected = false;
-                    LogBt($"Disconnect LE {device.Name}: session closed.");
-                    return "ok";
+                        leOk = await System.Threading.Tasks.Task.Run(() => BluetoothService.SetDeviceServicesEnabled(device.Address, enable: false));
+                    await System.Threading.Tasks.Task.Delay(350);
+                    using (var le = await BluetoothLEDevice.FromIdAsync(device.Id))
+                    {
+                        if (le != null)
+                            device.IsConnected = le.ConnectionStatus == BluetoothConnectionStatus.Connected;
+                        else
+                            device.IsConnected = false;
+                    }
+                    if (!device.IsConnected)
+                    {
+                        LogBt($"Disconnect LE {device.Name}: session closed.");
+                        return "ok";
+                    }
+                    LogBt($"Disconnect LE {device.Name}: still connected (services={leOk}).");
+                    return $"Windows kept '{device.Name}' connected. Use Bluetooth Settings to disconnect system audio devices if needed.";
                 }
 
                 ulong addr = device.Address;
@@ -328,7 +343,8 @@ namespace GrouvyaDesktop.Services
                             if (!device.IsConnected) return "ok";
                         }
                     }
-                    if (ok) { device.IsConnected = false; return "ok"; }
+                    if (ok && !device.IsConnected) return "ok";
+                    if (ok && device.Info == null) { device.IsConnected = false; return "ok"; }
                 }
                 return $"Windows kept '{device.Name}' connected. Use Bluetooth Settings to disconnect system audio devices if needed.";
             }
@@ -382,20 +398,19 @@ namespace GrouvyaDesktop.Services
                         }
 
                         LogBt($"Connect LE {device.Name}: GATT status {gatt.Status}, services {svcCount}.");
-                        if (gatt.Status == GattCommunicationStatus.Success)
+                        if (gatt.Status == GattCommunicationStatus.Success && gattSession != null)
                         {
-                            if (gattSession != null)
+                            _activeLeSessions.AddOrUpdate(device.Id, gattSession, (_, prev) =>
                             {
-                                _activeLeSessions.AddOrUpdate(device.Id, gattSession, (_, prev) =>
-                                {
-                                    if (!ReferenceEquals(prev, gattSession))
-                                        try { prev.MaintainConnection = false; prev.Dispose(); } catch { }
-                                    return gattSession;
-                                });
-                            }
+                                if (!ReferenceEquals(prev, gattSession))
+                                    try { prev.MaintainConnection = false; prev.Dispose(); } catch { }
+                                return gattSession;
+                            });
                             device.IsConnected = true;
                             return "ok";
                         }
+                        if (gatt.Status == GattCommunicationStatus.Success)
+                            return "The device answered, but Windows could not keep the Bluetooth connection open.";
 
                         // Failed to connect — never leave a zombie GattSession marked active.
                         if (gattSession != null)
@@ -460,6 +475,9 @@ namespace GrouvyaDesktop.Services
                                     // Filter selector matches strictly to THIS device's Bluetooth address
                                     // so we never accidentally connect to a different paired device (infos[0]).
                                     string addrHex = device.Address != 0 ? device.Address.ToString("x12") : "";
+                                    string addrColon = device.Address != 0
+                                        ? string.Join(":", Enumerable.Range(0, 6).Select(i => ((device.Address >> (8 * (5 - i))) & 0xFF).ToString("x2")))
+                                        : "";
                                     string selector = RfcommDeviceService.GetDeviceSelector(first.ServiceId);
                                     var infos = await DeviceInformation.FindAllAsync(selector);
                                     LogBt($"Connect classic {device.Name}: service selector matched {infos?.Count ?? 0} device(s).");
@@ -467,7 +485,8 @@ namespace GrouvyaDesktop.Services
                                     {
                                         foreach (var info in infos)
                                         {
-                                            if (info.Id.Contains(addrHex, StringComparison.OrdinalIgnoreCase))
+                                            if (info.Id.Contains(addrHex, StringComparison.OrdinalIgnoreCase) ||
+                                                info.Id.Contains(addrColon, StringComparison.OrdinalIgnoreCase))
                                             {
                                                 var resolved = await RfcommDeviceService.FromIdAsync(info.Id);
                                                 if (resolved != null)
@@ -713,6 +732,12 @@ namespace GrouvyaDesktop.Services
                 {
                     var watcher = DeviceInformation.CreateWatcher(selector);
                     int seenCount = 0;
+                    int enumSignaled = 0;
+                    void SignalEnumerationDone()
+                    {
+                        if (Interlocked.Exchange(ref enumSignaled, 1) == 0 && !_disposed)
+                            EnumerationDone?.Invoke();
+                    }
 
                     TypedEventHandler<DeviceWatcher, DeviceInformation> onAdded = (s, info) =>
                     {
@@ -745,11 +770,12 @@ namespace GrouvyaDesktop.Services
                     TypedEventHandler<DeviceWatcher, object> onEnumCompleted = (s, e) =>
                     {
                         LogBt($"Watcher {kind}/{source}: enumeration completed, Status={s.Status}, {seenCount} device(s) seen.");
-                        if (!_disposed) EnumerationDone?.Invoke();
+                        SignalEnumerationDone();
                     };
                     TypedEventHandler<DeviceWatcher, object> onStopped = (s, e) =>
                     {
                         LogBt($"Watcher {kind}/{source}: stopped, Status={s.Status}.");
+                        SignalEnumerationDone();
                         if (!_disposed && s.Status == DeviceWatcherStatus.Aborted)
                             AccessIssue?.Invoke($"The {kind} device watcher stopped abnormally (Status=Aborted).");
                     };

@@ -69,10 +69,10 @@ namespace GrouvyaDesktop.Services
             string user = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             string[] roots =
             {
-                Path.Combine(user, "Downloads"),
-                Path.Combine(user, "Videos"),
-                Path.Combine(user, "Desktop"),
-                Path.Combine(user, "Documents")
+                SearchActionService.GetDownloadsFolder(),
+                Environment.GetFolderPath(Environment.SpecialFolder.MyVideos),
+                Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+                Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments)
             };
             var found = new List<FolderSizeInfo>();
             foreach (var r in roots)
@@ -134,7 +134,7 @@ namespace GrouvyaDesktop.Services
             catch { return false; }
         }
 
-        public static long GetTempSizeBytes() => TempRoots().Sum(dir => MeasureDirSafe(dir, maxDepth: 3));
+        public static long GetTempSizeBytes() => TempRoots().Sum(dir => MeasureDirSafe(dir, maxDepth: 32));
 
         public static (int DeletedFiles, long FreedBytes) CleanTempFiles()
         {

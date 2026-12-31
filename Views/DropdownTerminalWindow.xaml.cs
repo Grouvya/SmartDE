@@ -153,6 +153,8 @@ namespace GrouvyaDesktop.Views
         private int _nextTabId = 2;
         private readonly List<int> _tabIds = new() { 1 };
         private readonly Dictionary<int, string> _tabNames = new();
+        private readonly Dictionary<int, string> _tabDrafts = new();
+        private readonly Dictionary<int, string> _splitDrafts = new();
         private readonly Dictionary<int, ShellKind> _tabShells = new() { [1] = ShellKind.PowerShell };
         private readonly Dictionary<int, string> _tabDistros = new() { [1] = "" };
         private readonly Dictionary<int, string> _tabWorkingDirectories = new() { [1] = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) };
@@ -503,6 +505,19 @@ namespace GrouvyaDesktop.Views
                 if (_sessions.ContainsKey(previousKey)) SwitchToActiveSession();
                 else UpdateShellButtons();
             }
+        }
+
+        private void SaveActiveTabDrafts()
+        {
+            _tabDrafts[_activeTabId] = TxtCommand.Text ?? "";
+            _splitDrafts[_activeTabId] = TxtSplitCommand.Text ?? "";
+        }
+
+        private void RestoreActiveTabDrafts()
+        {
+            TxtCommand.Text = _tabDrafts.GetValueOrDefault(_activeTabId, "");
+            TxtCommand.CaretIndex = TxtCommand.Text.Length;
+            TxtSplitCommand.Text = _splitDrafts.GetValueOrDefault(_activeTabId, "");
         }
 
         private void SwitchToActiveSession()
@@ -1678,9 +1693,11 @@ namespace GrouvyaDesktop.Views
             }
             catch (Exception ex)
             {
+                TxtCommand.Text = rawCommand;
+                TxtCommand.CaretIndex = TxtCommand.Text.Length;
                 AppendToSession(key, shellSession, "Interactive console unavailable: " + ex.Message);
                 NotificationService.AddToast("Terminal", "Interactive console unavailable", ex.Message);
-                return true;
+                return false;
             }
         }
 
@@ -1778,7 +1795,8 @@ namespace GrouvyaDesktop.Views
             if (!IsInteractiveActive) return;
             if (IsPlainControl && e.Key == Key.C && InteractiveOutput.SelectionLength > 0)
             {
-                ClipboardService.CopyToClipboard(InteractiveOutput.SelectedText);
+                if (!ClipboardService.CopyToClipboard(InteractiveOutput.SelectedText))
+                    NotificationService.AddToast("Terminal", "Copy Failed", "The clipboard is in use by another app. Try again.");
                 InteractiveOutput.Select(InteractiveOutput.Text.Length, 0);
                 e.Handled = true;
                 return;
@@ -3245,10 +3263,11 @@ namespace GrouvyaDesktop.Views
                 {
                     if (Clipboard.ContainsText())
                     {
-                        string clip = Clipboard.GetText().Trim();
-                        if (_currentShell == ShellKind.Wsl && clip.Length >= 2 && char.IsLetter(clip[0]) && clip[1] == ':')
+                        string clip = Clipboard.GetText();
+                        string pathCandidate = clip.Trim();
+                        if (_currentShell == ShellKind.Wsl && pathCandidate.Length >= 2 && char.IsLetter(pathCandidate[0]) && pathCandidate[1] == ':')
                         {
-                            var (_, wslPath) = WslService.WindowsPathToWsl(clip);
+                            var (_, wslPath) = WslService.WindowsPathToWsl(pathCandidate);
                             clip = QuotePathForShell(wslPath, ShellKind.Wsl);
                         }
                         int insertion = TxtCommand.SelectionStart;
@@ -3657,7 +3676,10 @@ namespace GrouvyaDesktop.Views
             {
                 e.Handled = true;
                 if (_interactiveMode && _interactiveTabId == _activeTabId && InteractiveOutput.SelectionLength > 0)
-                    ClipboardService.CopyToClipboard(InteractiveOutput.SelectedText);
+                {
+                    if (!ClipboardService.CopyToClipboard(InteractiveOutput.SelectedText))
+                        NotificationService.AddToast("Terminal", "Copy Failed", "The clipboard is in use by another app. Try again.");
+                }
                 else if (string.IsNullOrWhiteSpace(new TextRange(TxtOutput.Selection.Start, TxtOutput.Selection.End).Text))
                     BtnCopyOutput_Click(sender, e);
                 else
@@ -3814,8 +3836,10 @@ namespace GrouvyaDesktop.Views
         private void BtnCopyCommand_Click(object sender, RoutedEventArgs e)
         {
             if (string.IsNullOrWhiteSpace(TxtCommand.Text)) return;
-            ClipboardService.CopyToClipboard(TxtCommand.Text);
-            NotificationService.AddToast("Terminal", "Command copied", "The current command text was copied.");
+            if (ClipboardService.CopyToClipboard(TxtCommand.Text))
+                NotificationService.AddToast("Terminal", "Command copied", "The current command text was copied.");
+            else
+                NotificationService.AddToast("Terminal", "Copy Failed", "The clipboard is in use by another app. Try again.");
         }
 
         private void BtnCancelCommand_Click(object sender, RoutedEventArgs e) => CancelActiveCommand();
@@ -3990,6 +4014,7 @@ namespace GrouvyaDesktop.Views
         private void StopInteractiveConsoleForActiveTab()
         {
             if (!_interactiveMode || _interactiveTabId != _activeTabId) return;
+            KeepInteractiveOutput(_interactiveScreen);
             StopInteractiveConsole();
             string key = GetSessionKeyForTab(_activeTabId,
                 _tabShells.GetValueOrDefault(_activeTabId, _currentShell),
@@ -4028,8 +4053,10 @@ namespace GrouvyaDesktop.Views
         {
             if (_interactiveMode && _interactiveTabId == _activeTabId && !string.IsNullOrWhiteSpace(InteractiveOutput.Text))
             {
-                ClipboardService.CopyToClipboard(InteractiveOutput.Text);
-                NotificationService.AddToast("Terminal", "Output Copied", "Interactive terminal screen copied to clipboard.");
+                if (ClipboardService.CopyToClipboard(InteractiveOutput.Text))
+                    NotificationService.AddToast("Terminal", "Output Copied", "Interactive terminal screen copied to clipboard.");
+                else
+                    NotificationService.AddToast("Terminal", "Copy Failed", "The clipboard is in use by another app. Try again.");
                 return;
             }
             string key = GetActiveSessionKey();
@@ -4037,8 +4064,10 @@ namespace GrouvyaDesktop.Views
                 ? TokenRegex.Replace(sess.Buffer.ToString(), "")
                 : new TextRange(TxtOutput.Document.ContentStart, TxtOutput.Document.ContentEnd).Text;
             if (string.IsNullOrWhiteSpace(txt)) return;
-            ClipboardService.CopyToClipboard(txt.TrimEnd());
-            NotificationService.AddToast("Terminal", "Output Copied", "Terminal buffer copied to clipboard.");
+            if (ClipboardService.CopyToClipboard(txt.TrimEnd()))
+                NotificationService.AddToast("Terminal", "Output Copied", "Terminal buffer copied to clipboard.");
+            else
+                NotificationService.AddToast("Terminal", "Copy Failed", "The clipboard is in use by another app. Try again.");
         }
 
         private void BtnPauseOutput_Click(object sender, RoutedEventArgs e)
@@ -4158,8 +4187,10 @@ namespace GrouvyaDesktop.Views
             int end = text.IndexOf('\n', match.Start); if (end < 0) end = text.Length;
             for (int i = 0; i < 2 && start > 0; i++) { int prev = text.LastIndexOf('\n', Math.Max(0, start - 2)); start = prev < 0 ? 0 : prev + 1; }
             for (int i = 0; i < 2 && end < text.Length; i++) { int next = text.IndexOf('\n', end + 1); end = next < 0 ? text.Length : next; }
-            ClipboardService.CopyToClipboard(text[start..end].Trim());
-            NotificationService.AddToast("Terminal", "Context copied", "The match and nearby lines were copied.");
+            if (ClipboardService.CopyToClipboard(text[start..end].Trim()))
+                NotificationService.AddToast("Terminal", "Context copied", "The match and nearby lines were copied.");
+            else
+                NotificationService.AddToast("Terminal", "Copy Failed", "The clipboard is in use by another app. Try again.");
         }
 
         private void LstOutputFindResults_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -4212,7 +4243,8 @@ namespace GrouvyaDesktop.Views
         private void CopySelectedOutput()
         {
             string selected = new TextRange(TxtOutput.Selection.Start, TxtOutput.Selection.End).Text;
-            if (!string.IsNullOrWhiteSpace(selected)) ClipboardService.CopyToClipboard(selected);
+            if (!string.IsNullOrWhiteSpace(selected) && !ClipboardService.CopyToClipboard(selected))
+                NotificationService.AddToast("Terminal", "Copy Failed", "The clipboard is in use by another app. Try again.");
         }
 
         private void BtnSaveOutput_Click(object sender, RoutedEventArgs e)
@@ -4224,7 +4256,10 @@ namespace GrouvyaDesktop.Views
             if (string.IsNullOrWhiteSpace(txt)) return;
             try
             {
-                string dest = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), $"Terminal-{DateTime.Now:yyyyMMdd-HHmmss}.txt");
+                string dest = ScreenshotOverlayWindow.GetUniqueCapturePath(
+                    Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+                    $"Terminal-{DateTime.Now.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture)}",
+                    ".txt");
                 File.WriteAllText(dest, txt.TrimEnd());
                 NotificationService.AddToast("Terminal", "Log Saved", Path.GetFileName(dest));
             }
@@ -4779,11 +4814,13 @@ namespace GrouvyaDesktop.Views
                 try { CmbWslDistro.SelectedItem = distro; }
                 finally { _updatingDistros = false; }
             }
+            SaveActiveTabDrafts();
             _tabIds.Add(id);
             _activeTabId = id;
             RenderTabsBar();
             SaveTerminalWorkspace();
             SwitchToActiveSession();
+            RestoreActiveTabDrafts();
             FocusActiveInput();
         }
 
@@ -4889,10 +4926,12 @@ namespace GrouvyaDesktop.Views
                     if (_activeTabId != tabCopy)
                     {
                         if (_rawInputMode) ExitRawInputMode();
+                        SaveActiveTabDrafts();
                         _activeTabId = tabCopy;
                         RenderTabsBar();
                         SaveTerminalWorkspace();
                         SwitchToActiveSession();
+                        RestoreActiveTabDrafts();
                     }
                     FocusActiveInput();
                 };
@@ -4974,7 +5013,7 @@ namespace GrouvyaDesktop.Views
             string name = _tabNames.GetValueOrDefault(tabId, $"Tab {tabId}");
             string workingDirectory = _tabWorkingDirectories.GetValueOrDefault(tabId, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
             string wslWorkingDirectory = _tabWslWorkingDirectories.GetValueOrDefault(tabId, "");
-            bool hasLiveShell = _sessions.Any(pair => pair.Key.EndsWith($"#{tabId}", StringComparison.OrdinalIgnoreCase) &&
+            bool hasLiveShell = _sessions.Any(pair => SessionBelongsToTab(pair.Key, tabId) &&
                 pair.Value.Process is { HasExited: false });
             if (hasLiveShell && ShowTerminalMessage(
                     "Closing this tab stops its shell session and any foreground command. Close it?",
@@ -4992,8 +5031,7 @@ namespace GrouvyaDesktop.Views
                 _splitFontSizes.GetValueOrDefault(tabId, 12),
                 _splitWorkingDirectories.GetValueOrDefault(tabId, workingDirectory),
                 _splitWslWorkingDirectories.GetValueOrDefault(tabId, wslWorkingDirectory)));
-            string suffix = $"#{tabId}";
-            foreach (var k in _sessions.Keys.Where(k => k.EndsWith(suffix, StringComparison.Ordinal)).ToList())
+            foreach (var k in _sessions.Keys.Where(k => SessionBelongsToTab(k, tabId)).ToList())
             {
                 _sessions[k].IsBeingCancelled = true;
                 _sessions[k].Dispose();
@@ -5014,11 +5052,17 @@ namespace GrouvyaDesktop.Views
             _splitFontSizes.Remove(tabId);
             _splitWorkingDirectories.Remove(tabId);
             _splitWslWorkingDirectories.Remove(tabId);
+            _tabDrafts.Remove(tabId);
+            _splitDrafts.Remove(tabId);
             bool wasActive = _activeTabId == tabId;
             if (wasActive) _activeTabId = _tabIds[Math.Clamp(index, 0, _tabIds.Count - 1)];
             RenderTabsBar();
             SaveTerminalWorkspace();
-            if (wasActive) SwitchToActiveSession();
+            if (wasActive)
+            {
+                SwitchToActiveSession();
+                RestoreActiveTabDrafts();
+            }
         }
 
         private string GetSessionKeyForTab(int tabId, ShellKind shell, string distro)
@@ -5031,6 +5075,12 @@ namespace GrouvyaDesktop.Views
                 _ => "PowerShell"
             };
             return $"{shellKey}#{tabId}";
+        }
+
+        private static bool SessionBelongsToTab(string key, int tabId)
+        {
+            int hash = key.LastIndexOf('#');
+            return hash >= 0 && int.TryParse(key[(hash + 1)..], out int id) && id == tabId;
         }
 
         private void StopInteractiveConsole()

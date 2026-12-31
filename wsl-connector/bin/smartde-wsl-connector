@@ -1,0 +1,2107 @@
+#!/usr/bin/env python3
+"""
+Smart DE WSL Connector (smartde-wsl-connector)
+Connects WSL Linux distributions (Ubuntu, Debian, Fedora, openSUSE, Arch, etc.)
+to Smart DE on Windows and forces Smart DE as the default Desktop Environment.
+"""
+import configparser
+import glob
+import json
+import os
+import pwd
+import re
+import shutil
+import subprocess
+import sys
+import time
+import urllib.parse
+import uuid
+from xml.sax.saxutils import escape as xml_escape
+
+VERSION = "19.9.248"
+
+ENV_VARS = {
+    "XDG_CURRENT_DESKTOP": "SmartDE",
+    "XDG_SESSION_DESKTOP": "SmartDE",
+    "DESKTOP_SESSION": "SmartDE",
+    "_JAVA_AWT_WM_NONREPARENTING": "1",
+}
+
+# Legacy vars from older connector builds that forced software Xwayland,
+# stripped Wayland CSD resize handles, and broke xdg-desktop-portal-gtk.
+LEGACY_REMOVE_VARS = {
+    "GDK_BACKEND",
+    "QT_QPA_PLATFORM",
+    "MOZ_ENABLE_WAYLAND",
+    "SDL_VIDEODRIVER",
+    "GTK_CSD",
+    "QT_WAYLAND_DISABLE_WINDOWDECORATION",
+}
+
+
+def get_wslg_display_vars():
+    vars_out = {}
+    if os.path.exists("/mnt/wslg/.X11-unix") or os.path.exists("/tmp/.X11-unix/X0"):
+        vars_out["DISPLAY"] = ":0"
+    if os.path.exists("/mnt/wslg/runtime-dir/wayland-0"):
+        vars_out["WAYLAND_DISPLAY"] = "wayland-0"
+    if os.path.exists("/mnt/wslg/PulseServer"):
+        vars_out["PULSE_SERVER"] = "unix:/mnt/wslg/PulseServer"
+    return vars_out
+
+
+def detect_distro():
+    try:
+        with open("/etc/os-release", "r", encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("PRETTY_NAME="):
+                    return line.split("=", 1)[1].strip().strip('"')
+    except OSError:
+        pass
+    return os.environ.get("WSL_DISTRO_NAME", "Linux")
+
+
+def get_target_homes():
+    """Return list of (home_dir, uid, gid) for root and all /home/* users when running as root."""
+    if os.geteuid() != 0:
+        return [(os.path.expanduser("~"), os.getuid(), os.getgid())]
+
+    targets = [("/root", 0, 0)]
+    if os.path.isdir("/home"):
+        for entry in os.listdir("/home"):
+            h = os.path.join("/home", entry)
+            if os.path.isdir(h):
+                try:
+                    pw = pwd.getpwnam(entry)
+                    targets.append((h, pw.pw_uid, pw.pw_gid))
+                except KeyError:
+                    st = os.stat(h)
+                    targets.append((h, st.st_uid, st.st_gid))
+    return targets
+
+
+def chown_tree(path, uid, gid):
+    """Hand root-owned leftovers back to the user without following symlinks."""
+    if os.geteuid() != 0 or uid == 0:
+        return
+
+    def fix(p):
+        try:
+            if os.lstat(p).st_uid == 0:
+                os.lchown(p, uid, gid)
+        except OSError:
+            pass
+
+    fix(path)
+    if os.path.isdir(path) and not os.path.islink(path):
+        for root_dir, dirs, files in os.walk(path):
+            for name in dirs + files:
+                fix(os.path.join(root_dir, name))
+
+
+def make_user_dirs(path, home, uid, gid):
+    """Create directories inside a home and give each new level to its owner."""
+    os.makedirs(path, exist_ok=True)
+    if os.geteuid() != 0 or uid == 0:
+        return
+    current = path
+    while current.startswith(home + os.sep):
+        try:
+            if os.lstat(current).st_uid == 0:
+                os.lchown(current, uid, gid)
+        except OSError:
+            pass
+        current = os.path.dirname(current)
+
+
+def user_writable(path, home):
+    """Root must not write through a symlink that a user planted in their home."""
+    if os.geteuid() != 0 or home == "/root":
+        return True
+    return os.path.realpath(path) == os.path.join(os.path.realpath(home), os.path.relpath(path, home))
+
+
+def read_text(path):
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def write_text(path, text):
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+
+
+def update_ini(text, section, values):
+    """Set keys in one INI section and leave everything else untouched."""
+    header = f"[{section}]"
+    lines = text.splitlines()
+    start = next((i for i, ln in enumerate(lines) if ln.strip() == header), None)
+    if start is None:
+        if lines and lines[-1].strip():
+            lines.append("")
+        return "\n".join(lines + [header] + [f"{k}={v}" for k, v in values.items()]) + "\n"
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].strip().startswith("[")), len(lines))
+    body = [ln for ln in lines[start + 1:end] if ln.split("=", 1)[0].strip() not in values]
+    merged = lines[:start + 1] + [f"{k}={v}" for k, v in values.items()] + body + lines[end:]
+    return "\n".join(merged) + "\n"
+
+
+def backup_once(path, marker):
+    """Keep the user's original file the first time the connector replaces it."""
+    backup = path + ".smartde-backup"
+    if os.path.isfile(path) and not os.path.lexists(backup) and marker not in read_text(path):
+        try:
+            shutil.copy2(path, backup)
+        except OSError:
+            pass
+
+
+def drop_privs(uid, gid):
+    if os.geteuid() == 0 and uid != 0:
+        def _drop():
+            os.setgroups([gid])
+            os.setgid(gid)
+            os.setuid(uid)
+        return _drop
+    return None
+
+
+def run_quiet(cmd, timeout=5.0, env=None):
+    try:
+        return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                              errors="replace", timeout=timeout, env=env, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def cmd_status():
+    info = {
+        "installed": True,
+        "version": VERSION,
+        "distro": detect_distro(),
+        "wsl_distro_name": os.environ.get("WSL_DISTRO_NAME", ""),
+        "xdg_current_desktop": os.environ.get("XDG_CURRENT_DESKTOP", ""),
+        "gtk_csd": os.environ.get("GTK_CSD", ""),
+        "qt_qpa_platform": os.environ.get("QT_QPA_PLATFORM", ""),
+        "uid": os.geteuid(),
+    }
+    print(json.dumps(info, indent=2))
+
+
+def cmd_doctor():
+    uid = os.geteuid()
+    runtime_dir = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{uid}"
+    wayland_sock = os.path.join(runtime_dir, "wayland-0")
+    wayland_broken_link = os.path.islink(wayland_sock) and not os.path.exists(wayland_sock)
+
+    disk_free_gb = None
+    disk_total_gb = None
+    try:
+        du = shutil.disk_usage("/")
+        disk_free_gb = round(du.free / (1024 ** 3), 2)
+        disk_total_gb = round(du.total / (1024 ** 3), 2)
+    except OSError:
+        pass
+
+    systemd_ok = False
+    if shutil.which("systemctl"):
+        try:
+            r = subprocess.run(
+                ["systemctl", "is-system-running"],
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=2.0
+            )
+            systemd_ok = r.stdout.strip() in ("running", "degraded", "starting")
+        except Exception:
+            pass
+
+    portal_ok = False
+    if shutil.which("systemctl") and os.path.exists(f"/run/user/{uid}/bus"):
+        try:
+            r = subprocess.run(
+                ["systemctl", "--user", "is-active", "xdg-desktop-portal.service"],
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=2.0
+            )
+            portal_ok = r.stdout.strip() == "active"
+        except Exception:
+            pass
+
+    report = {
+        "version": VERSION,
+        "distro": detect_distro(),
+        "wsl_distro_name": os.environ.get("WSL_DISTRO_NAME", ""),
+        "uid": uid,
+        "wslg": {
+            "x11_socket": os.path.exists("/mnt/wslg/.X11-unix") or os.path.exists("/tmp/.X11-unix/X0"),
+            "wayland_socket": os.path.exists("/mnt/wslg/runtime-dir/wayland-0"),
+            "pulse_audio": os.path.exists("/mnt/wslg/PulseServer"),
+            "broken_wayland_symlink": wayland_broken_link,
+        },
+        "dbus_user_bus": os.path.exists(f"/run/user/{uid}/bus"),
+        "systemd_running": systemd_ok,
+        "xdg_desktop_portal_active": portal_ok,
+        "gpu": {
+            "dri_render_node": os.path.exists("/dev/dri/renderD128"),
+            "wsl_d3d12": os.path.exists("/usr/lib/wsl/lib/libd3d12.so"),
+        },
+        "clipboard_tools": {
+            "wl_copy": bool(shutil.which("wl-copy")),
+            "wl_paste": bool(shutil.which("wl-paste")),
+            "xclip": bool(shutil.which("xclip")),
+            "xsel": bool(shutil.which("xsel")),
+        },
+        "gsettings": bool(shutil.which("gsettings")),
+        "disk": {"free_gb": disk_free_gb, "total_gb": disk_total_gb},
+    }
+    print(json.dumps(report, indent=2))
+
+
+def cmd_env():
+    for k, v in ENV_VARS.items():
+        print(f'export {k}="{v}"')
+
+
+def clean_hex(h, fallback):
+    h = (h or "").strip().lstrip("#")
+    return "#" + h.upper() if re.fullmatch(r"[0-9a-fA-F]{6}", h) else fallback
+
+
+def hex_to_rgb(h):
+    h = clean_hex(h, "#1E1E2E")[1:]
+    return f"{int(h[0:2], 16)},{int(h[2:4], 16)},{int(h[4:6], 16)}"
+
+
+def apply_gnome_color_scheme(uid, gid, is_dark, home=None):
+    if not shutil.which("gsettings"):
+        return
+    bus_path = f"/run/user/{uid}/bus"
+    if not os.path.exists(bus_path):
+        return
+    user_env = os.environ.copy()
+    user_env["XDG_RUNTIME_DIR"] = f"/run/user/{uid}"
+    user_env["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={bus_path}"
+    if home:
+        user_env["HOME"] = home
+        user_env.pop("XDG_CONFIG_HOME", None)
+
+    scheme = "prefer-dark" if is_dark == "1" else "prefer-light"
+    try:
+        subprocess.run(
+            ["gsettings", "set", "org.gnome.desktop.interface", "color-scheme", scheme],
+            env=user_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2.0,
+            preexec_fn=drop_privs(uid, gid),
+        )
+    except Exception:
+        pass
+
+
+def cmd_sync_theme(mode="dark", accent="#7C3AED", bg="#1E1E2E", fg="#FFFFFF"):
+    is_dark = "1" if mode.lower() == "dark" else "0"
+    accent = clean_hex(accent, "#7C3AED")
+    bg = clean_hex(bg, "#1E1E2E" if is_dark == "1" else "#FFFFFF")
+    fg = clean_hex(fg, "#FFFFFF" if is_dark == "1" else "#000000")
+    bg_rgb = hex_to_rgb(bg)
+    fg_rgb = hex_to_rgb(fg)
+    acc_rgb = hex_to_rgb(accent)
+
+    for home, uid, gid in get_target_homes():
+        cfg_root = os.path.join(home, ".config")
+        try:
+            for gtk_ver in ("gtk-3.0", "gtk-4.0"):
+                cfg_dir = os.path.join(cfg_root, gtk_ver)
+                ini_path = os.path.join(cfg_dir, "settings.ini")
+                css_path = os.path.join(cfg_dir, "gtk.css")
+                if not (user_writable(ini_path, home) and user_writable(css_path, home)):
+                    continue
+                make_user_dirs(cfg_dir, home, uid, gid)
+                write_text(ini_path, update_ini(read_text(ini_path), "Settings", {
+                    "gtk-application-prefer-dark-theme": is_dark,
+                    "gtk-decoration-layout": "menu:minimize,maximize,close",
+                    "gtk-dialogs-use-header": "false",
+                }))
+                write_text(css_path, merge_css(read_text(css_path), accent, bg, fg))
+                chown_tree(ini_path, uid, gid)
+                chown_tree(css_path, uid, gid)
+
+            kde_cfg = os.path.join(cfg_root, "kdeglobals")
+            if user_writable(kde_cfg, home):
+                make_user_dirs(cfg_root, home, uid, gid)
+                text = update_ini(read_text(kde_cfg), "General", {"AccentColor": acc_rgb})
+                text = update_ini(text, "Colors:Window", {
+                    "BackgroundNormal": bg_rgb, "ForegroundNormal": fg_rgb, "DecorationFocus": acc_rgb})
+                write_text(kde_cfg, text)
+                chown_tree(kde_cfg, uid, gid)
+        except OSError as ex:
+            print(f"Skipped {home}: {ex}", file=sys.stderr)
+        apply_gnome_color_scheme(uid, gid, is_dark, home)
+
+    reload_theme_clients()
+    print(f"Synced Smart DE theme ({mode}, accent={accent}) to GTK 3/4, portal color-scheme, and KDE/Qt.")
+
+
+CSS_BEGIN = "/* Managed by Smart DE WSL Connector */"
+CSS_END = "/* End Smart DE WSL Connector */"
+
+
+def merge_css(existing, accent, bg, fg):
+    """Replace only the connector's block so the user's own CSS survives."""
+    rest = re.sub(re.escape(CSS_BEGIN) + r".*?" + re.escape(CSS_END) + r"\n?", "", existing, flags=re.S)
+    rest = re.sub(re.escape(CSS_BEGIN) + r"\n(@define-color (accent_bg|window_bg|window_fg)_color [^\n]*\n?){0,3}", "", rest)
+    block = (f"{CSS_BEGIN}\n@define-color accent_bg_color {accent};\n"
+             f"@define-color window_bg_color {bg};\n@define-color window_fg_color {fg};\n{CSS_END}\n")
+    # @import rules must stay first, so append after existing content.
+    return (rest.rstrip("\n") + "\n" + block) if rest.strip() else block
+
+
+def cmd_sync_fonts(dpi="96", body_font="Segoe UI", mono_font="Cascadia Code"):
+    try:
+        dpi_val = max(72, min(384, int(float(dpi))))
+    except (ValueError, OverflowError):
+        dpi_val = 96
+    scale = max(1, int(dpi_val / 96.0 + 0.5))
+    body_font = re.sub(r"[\r\n]", "", body_font).strip() or "Segoe UI"
+    mono_font = re.sub(r"[\r\n]", "", mono_font).strip() or "Cascadia Code"
+    expose_windows_fonts([body_font, mono_font])
+
+    for home, uid, gid in get_target_homes():
+        xres_path = os.path.join(home, ".Xresources")
+        lines = [ln for ln in read_text(xres_path).splitlines() if not ln.strip().startswith("Xft.dpi")]
+        lines.append(f"Xft.dpi: {dpi_val}")
+        write_text(xres_path, "\n".join(lines) + "\n")
+        chown_tree(xres_path, uid, gid)
+
+        # fontconfig applies earlier files first; 99-* runs after the defaults have won.
+        fc_dir = os.path.join(home, ".config", "fontconfig", "conf.d")
+        make_user_dirs(fc_dir, home, uid, gid)
+        try:
+            os.unlink(os.path.join(fc_dir, "99-smartde.conf"))
+        except OSError:
+            pass
+        fc_path = os.path.join(fc_dir, "10-smartde.conf")
+        with open(fc_path, "w", encoding="utf-8") as f:
+            f.write(
+                '<?xml version="1.0"?>\n'
+                '<!DOCTYPE fontconfig SYSTEM "fonts.dtd">\n'
+                "<fontconfig>\n"
+                f'  <alias><family>sans-serif</family><prefer><family>{xml_escape(body_font)}</family></prefer></alias>\n'
+                f'  <alias><family>monospace</family><prefer><family>{xml_escape(mono_font)}</family></prefer></alias>\n'
+                "</fontconfig>\n"
+            )
+        chown_tree(os.path.join(home, ".config", "fontconfig"), uid, gid)
+
+        for gtk_ver in ("gtk-3.0", "gtk-4.0"):
+            ini_path = os.path.join(home, ".config", gtk_ver, "settings.ini")
+            make_user_dirs(os.path.dirname(ini_path), home, uid, gid)
+            write_text(ini_path, update_ini(read_text(ini_path), "Settings", {"gtk-font-name": f"{body_font} 10"}))
+            chown_tree(ini_path, uid, gid)
+
+        env_d = os.path.join(home, ".config", "environment.d", "98-smartde-dpi.conf")
+        make_user_dirs(os.path.dirname(env_d), home, uid, gid)
+        with open(env_d, "w", encoding="utf-8") as f:
+            f.write(f"GDK_SCALE={scale}\n")
+            f.write(f"QT_SCALE_FACTOR={dpi_val / 96.0:.2f}\n")
+        chown_tree(env_d, uid, gid)
+
+    print(f"Synced Smart DE fonts (dpi={dpi_val}, scale={scale}, body={body_font}, mono={mono_font}).")
+
+
+def expose_windows_fonts(families):
+    """Link just the requested Windows font files; scanning all of them is slow."""
+    prefixes = {"Segoe UI": ("segoeui", "seguis", "seguib", "seguil"), "Cascadia Code": ("CascadiaCode", "CascadiaMono")}
+    target = os.path.join(os.path.expanduser("~"), ".local", "share", "fonts", "smartde")
+    changed = False
+    for family in families:
+        for prefix in prefixes.get(family, ()):
+            for src in glob.glob(f"/mnt/c/Windows/Fonts/{prefix}*.ttf"):
+                dst = os.path.join(target, os.path.basename(src))
+                if os.path.lexists(dst):
+                    continue
+                try:
+                    os.makedirs(target, exist_ok=True)
+                    os.symlink(src, dst)
+                    changed = True
+                except OSError:
+                    pass
+    if changed and shutil.which("fc-cache"):
+        run_quiet(["fc-cache", target], timeout=8.0)
+
+
+def cmd_clipboard(args):
+    action = args[0] if args else "get"
+    env = os.environ.copy()
+    env.update(get_wslg_display_vars())
+    if action == "get":
+        if env.get("WAYLAND_DISPLAY") and shutil.which("wl-paste"):
+            r = subprocess.run(["wl-paste", "--no-newline"], env=env)
+            sys.exit(r.returncode)
+        if shutil.which("xclip"):
+            r = subprocess.run(["xclip", "-o", "-selection", "clipboard"], env=env)
+            sys.exit(r.returncode)
+        if shutil.which("xsel"):
+            r = subprocess.run(["xsel", "--clipboard", "--output"], env=env)
+            sys.exit(r.returncode)
+        print("No Linux clipboard utility found (install wl-clipboard or xclip).", file=sys.stderr)
+        sys.exit(1)
+    elif action == "set":
+        data = " ".join(args[1:]).encode("utf-8") if len(args) > 1 else sys.stdin.buffer.read()
+        if env.get("WAYLAND_DISPLAY") and shutil.which("wl-copy"):
+            r = subprocess.run(["wl-copy"], input=data, env=env)
+            sys.exit(r.returncode)
+        if shutil.which("xclip"):
+            r = subprocess.run(["xclip", "-i", "-selection", "clipboard"], input=data, env=env)
+            sys.exit(r.returncode)
+        if shutil.which("xsel"):
+            r = subprocess.run(["xsel", "--clipboard", "--input"], input=data, env=env)
+            sys.exit(r.returncode)
+        print("No Linux clipboard utility found (install wl-clipboard or xclip).", file=sys.stderr)
+        sys.exit(1)
+    elif action == "get-image":
+        out_path = args[1] if len(args) > 1 else None
+        cmd = None
+        if env.get("WAYLAND_DISPLAY") and shutil.which("wl-paste"):
+            cmd = ["wl-paste", "--type", "image/png"]
+        elif shutil.which("xclip"):
+            cmd = ["xclip", "-o", "-selection", "clipboard", "-t", "image/png"]
+        if not cmd:
+            print("No image clipboard utility found (install wl-clipboard or xclip).", file=sys.stderr)
+            sys.exit(1)
+        if out_path:
+            r = subprocess.run(cmd, stdout=subprocess.PIPE, env=env)
+            if r.returncode == 0:
+                with open(out_path, "wb") as f:
+                    f.write(r.stdout)
+            sys.exit(r.returncode)
+        r = subprocess.run(cmd, env=env)
+        sys.exit(r.returncode)
+    elif action == "set-image":
+        in_path = args[1] if len(args) > 1 else None
+        try:
+            if in_path:
+                with open(in_path, "rb") as f:
+                    data = f.read()
+            else:
+                data = sys.stdin.buffer.read()
+        except OSError as ex:
+            print(f"Cannot read image: {ex}", file=sys.stderr)
+            sys.exit(1)
+        if env.get("WAYLAND_DISPLAY") and shutil.which("wl-copy"):
+            r = subprocess.run(["wl-copy", "--type", "image/png"], input=data, env=env)
+            sys.exit(r.returncode)
+        if shutil.which("xclip"):
+            r = subprocess.run(["xclip", "-i", "-selection", "clipboard", "-t", "image/png"], input=data, env=env)
+            sys.exit(r.returncode)
+        print("No image clipboard utility found (install wl-clipboard or xclip).", file=sys.stderr)
+        sys.exit(1)
+    else:
+        print("Usage: smartde-wsl-connector clipboard <get|set [text]|get-image [path]|set-image [path]>", file=sys.stderr)
+        sys.exit(2)
+
+
+def cmd_ports():
+    items = []
+    seen = set()
+    if shutil.which("ss"):
+        try:
+            r = subprocess.run(
+                ["ss", "-H", "-tulpn"],
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=3.0
+            )
+            for line in r.stdout.splitlines():
+                parts = line.split()
+                if len(parts) < 5:
+                    continue
+                proto = parts[0]
+                local = parts[4]
+                if ":" not in local:
+                    continue
+                host, port_str = local.rsplit(":", 1)
+                if not port_str.isdigit():
+                    continue
+                port = int(port_str)
+                key = (proto, host, port)
+                if key in seen:
+                    continue
+                seen.add(key)
+                proc_match = re.search(r'users:\(\("([^"]+)",pid=(\d+)', line)
+                items.append({
+                    "proto": proto,
+                    "address": host,
+                    "port": port,
+                    "process": proc_match.group(1) if proc_match else "",
+                    "pid": int(proc_match.group(2)) if proc_match else 0,
+                })
+        except Exception:
+            pass
+    items.sort(key=lambda x: (x["port"], x["proto"]))
+    print(json.dumps(items, indent=2))
+
+
+def cmd_services():
+    items = []
+    if shutil.which("systemctl"):
+        try:
+            r = subprocess.run(
+                ["systemctl", "list-units", "--type=service", "--state=active", "--no-legend", "--no-pager", "--plain"],
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=3.0
+            )
+            for line in r.stdout.splitlines():
+                parts = line.strip().split(None, 4)
+                if len(parts) >= 4:
+                    items.append({
+                        "unit": parts[0],
+                        "load": parts[1],
+                        "active": parts[2],
+                        "sub": parts[3],
+                        "description": parts[4] if len(parts) >= 5 else "",
+                    })
+        except Exception:
+            pass
+    print(json.dumps(items, indent=2))
+
+
+def cmd_apps():
+    apps = []
+    seen = set()
+    search_dirs = [
+        os.path.expanduser("~/.local/share/applications"),
+        "/usr/local/share/applications",
+        "/usr/share/applications",
+        "/var/lib/snapd/desktop/applications",
+        "/var/lib/flatpak/exports/share/applications",
+    ]
+    for d in search_dirs:
+        if not os.path.isdir(d):
+            continue
+        for path in sorted(glob.glob(os.path.join(d, "*.desktop"))):
+            base = os.path.basename(path)
+            if base in seen:
+                continue
+            cp = configparser.RawConfigParser(strict=False)
+            try:
+                cp.read(path, encoding="utf-8")
+                if not cp.has_section("Desktop Entry"):
+                    continue
+                sec = cp["Desktop Entry"]
+                seen.add(base)  # A hidden user override must also hide the system entry.
+                if sec.get("Type", "").strip() != "Application":
+                    continue
+                if sec.get("NoDisplay", "").strip().lower() == "true":
+                    continue
+                if sec.get("Hidden", "").strip().lower() == "true":
+                    continue
+                name = sec.get("Name", "").strip()
+                exec_cmd = sec.get("Exec", "").strip()
+                if not name or not exec_cmd:
+                    continue
+                seen.add(base)
+                apps.append({
+                    "id": base,
+                    "name": name,
+                    "exec": exec_cmd,
+                    "icon": sec.get("Icon", "").strip(),
+                    "categories": [c for c in sec.get("Categories", "").split(";") if c],
+                    "terminal": sec.get("Terminal", "").strip().lower() == "true",
+                    "file": path,
+                })
+            except Exception:
+                continue
+    apps.sort(key=lambda a: a["name"].lower())
+    print(json.dumps(apps, indent=2))
+
+
+def cmd_shell_init(shell="bash"):
+    sh = (shell or "bash").lower()
+    if sh == "fish":
+        print(
+            "# Smart DE WSL Shell Integration (fish)\n"
+            "function __smartde_osc7 --on-variable PWD\n"
+            "    printf '\\033]7;file://%s%s\\033\\\\' (hostname) (string escape --style=url -- $PWD)\n"
+            "end\n"
+            "function __smartde_precmd --on-event fish_prompt\n"
+            "    set -l s $status\n"
+            "    printf '\\033]133;D;%s\\033\\\\\\033]133;A\\033\\\\' $s\n"
+            "end\n"
+        )
+    elif sh == "zsh":
+        print(
+            "# Smart DE WSL Shell Integration (zsh)\n"
+            "__smartde_precmd() {\n"
+            "    local s=$?\n"
+            "    printf '\\033]133;D;%s\\033\\\\\\033]7;file://%s%s\\033\\\\\\033]133;A\\033\\\\' \"$s\" \"$(hostname)\" \"$PWD\"\n"
+            "}\n"
+            "autoload -Uz add-zsh-hook && add-zsh-hook precmd __smartde_precmd\n"
+        )
+    else:
+        print(
+            "# Smart DE WSL Shell Integration (bash)\n"
+            "__smartde_prompt_cmd() {\n"
+            "    local s=$?\n"
+            "    printf '\\033]133;D;%s\\033\\\\\\033]7;file://%s%s\\033\\\\\\033]133;A\\033\\\\' \"$s\" \"$(hostname)\" \"$PWD\"\n"
+            "}\n"
+            "case \"$PROMPT_COMMAND\" in\n"
+            "    *__smartde_prompt_cmd*) ;;\n"
+            "    *) PROMPT_COMMAND=\"__smartde_prompt_cmd${PROMPT_COMMAND:+; $PROMPT_COMMAND}\" ;;\n"
+            "esac\n"
+        )
+
+
+def write_env_file(path, extra_vars=None, uid=0, gid=0):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    merged = dict(ENV_VARS)
+    if extra_vars:
+        merged.update(extra_vars)
+    drop_keys = set(merged.keys()) | LEGACY_REMOVE_VARS
+    lines = []
+    if os.path.exists(path):
+        with open(path, "r", encoding="utf-8") as f:
+            for line in f:
+                key = line.split("=", 1)[0].strip()
+                if key not in drop_keys:
+                    lines.append(line.rstrip("\n"))
+    for k, v in merged.items():
+        lines.append(f"{k}={v}")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+    chown_tree(path, uid, gid)
+
+
+def write_portal_config(path, uid=0, gid=0):
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("[preferred]\n")
+            f.write("default=gtk;none;\n")
+            f.write("org.freedesktop.impl.portal.FileChooser=smartde;gtk;\n")
+        chown_tree(path, uid, gid)
+    except OSError:
+        pass
+
+
+def ensure_wayland_symlink(runtime_dir, uid, gid):
+    wslg_sock = "/mnt/wslg/runtime-dir/wayland-0"
+    if not runtime_dir or runtime_dir == "/mnt/wslg/runtime-dir":
+        return
+    if not os.path.isdir(runtime_dir):
+        return
+    target = os.path.join(runtime_dir, "wayland-0")
+    if os.path.islink(target) and not os.path.exists(target):
+        try:
+            os.unlink(target)
+        except OSError:
+            pass
+    if not os.path.exists(wslg_sock):
+        return
+    if not os.path.exists(target):
+        try:
+            os.symlink(wslg_sock, target)
+            if os.geteuid() == 0:
+                os.lchown(target, uid, gid)
+        except OSError:
+            pass
+
+
+def sync_user_systemd_env(uid, gid, env_updates):
+    runtime_dir = f"/run/user/{uid}"
+    if not os.path.isdir(runtime_dir):
+        return
+    ensure_wayland_symlink(runtime_dir, uid, gid)
+    bus_path = os.path.join(runtime_dir, "bus")
+    if not os.path.exists(bus_path):
+        return
+
+    user_env = os.environ.copy()
+    for k in LEGACY_REMOVE_VARS:
+        user_env.pop(k, None)
+    user_env["XDG_RUNTIME_DIR"] = runtime_dir
+    user_env["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={bus_path}"
+    user_env.update(env_updates)
+
+    def _run_user(cmd, timeout=2.5):
+        try:
+            subprocess.run(
+                cmd,
+                env=user_env,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=timeout,
+                preexec_fn=drop_privs(uid, gid),
+            )
+        except Exception:
+            pass
+
+    if shutil.which("systemctl"):
+        _run_user(["systemctl", "--user", "unset-environment"] + sorted(LEGACY_REMOVE_VARS))
+        _run_user(["systemctl", "--user", "set-environment"] + [f"{k}={v}" for k, v in env_updates.items()])
+        _run_user(["systemctl", "--user", "reset-failed", "xdg-desktop-portal.service", "xdg-desktop-portal-gtk.service"])
+    if shutil.which("dbus-update-activation-environment"):
+        _run_user(["dbus-update-activation-environment", "--systemd"] + [f"{k}={v}" for k, v in env_updates.items()])
+
+
+def cmd_force_default():
+    wslg_vars = get_wslg_display_vars()
+    full_vars = dict(ENV_VARS)
+    full_vars.update(wslg_vars)
+
+    if os.geteuid() == 0:
+        write_env_file("/etc/environment")
+        write_env_file("/etc/environment.d/99-smartde.conf", extra_vars=wslg_vars)
+        write_portal_config("/etc/xdg/xdg-desktop-portal/smartde-portals.conf")
+
+    for home, uid, gid in get_target_homes():
+        env_d = os.path.join(home, ".config", "environment.d")
+        managed = [os.path.join(env_d, "99-smartde.conf"),
+                   os.path.join(home, ".config", "xdg-desktop-portal", "smartde-portals.conf")]
+        managed += [os.path.join(home, n) for n in (".dmrc", ".xsession", ".xinitrc")]
+        if not all(user_writable(p, home) for p in managed):
+            print(f"Skipped {home}: a managed path is a symlink.", file=sys.stderr)
+            continue
+        make_user_dirs(env_d, home, uid, gid)
+        write_env_file(os.path.join(env_d, "99-smartde.conf"), extra_vars=wslg_vars, uid=uid, gid=gid)
+        chown_tree(env_d, uid, gid)
+
+        portal_dir = os.path.join(home, ".config", "xdg-desktop-portal")
+        write_portal_config(os.path.join(portal_dir, "smartde-portals.conf"), uid=uid, gid=gid)
+        chown_tree(portal_dir, uid, gid)
+
+        dmrc_path = os.path.join(home, ".dmrc")
+        write_text(dmrc_path, update_ini(read_text(dmrc_path), "Desktop", {"Session": "smartde"}))
+        chown_tree(dmrc_path, uid, gid)
+
+        for xfile in (".xsession", ".xinitrc"):
+            xp = os.path.join(home, xfile)
+            backup_once(xp, 'export XDG_CURRENT_DESKTOP="SmartDE"')
+            chown_tree(xp + ".smartde-backup", uid, gid)
+            with open(xp, "w", encoding="utf-8") as f:
+                f.write("#!/bin/sh\n")
+                for k, v in ENV_VARS.items():
+                    f.write(f'export {k}="{v}"\n')
+            os.chmod(xp, 0o755)
+            chown_tree(xp, uid, gid)
+
+        sync_user_systemd_env(uid, gid, full_vars)
+
+    print(f"Forced SmartDE as default desktop environment in {detect_distro()}.")
+
+
+def _find_smartde_appdata():
+    override = os.environ.get("SMARTDE_APPDATA")
+    if override:
+        return override if os.path.isdir(override) else None
+    dirs = glob.glob("/mnt/c/Users/*/AppData/Roaming/GrouvyaDesktop") or glob.glob("/mnt/[a-z]/Users/*/AppData/Roaming/GrouvyaDesktop")
+    if len(dirs) <= 1:
+        return dirs[0] if dirs else None
+    # Several Windows profiles exist; prefer the one this WSL session belongs to.
+    for entry in os.environ.get("PATH", "").split(":"):
+        m = re.match(r"(/mnt/[a-z]/Users/[^/]+)/", entry)
+        if m and f"{m.group(1)}/AppData/Roaming/GrouvyaDesktop" in dirs:
+            return f"{m.group(1)}/AppData/Roaming/GrouvyaDesktop"
+    return max(dirs, key=lambda d: os.path.getmtime(d))
+
+
+def write_json_atomic(path, payload):
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(payload, f)
+    os.replace(tmp, path)
+
+
+def cmd_env_check():
+    tools = [
+        ("git", ["git", "--version"]),
+        ("docker", ["docker", "--version"]),
+        ("podman", ["podman", "--version"]),
+        ("node", ["node", "--version"]),
+        ("python3", ["python3", "--version"]),
+        ("dotnet", ["dotnet", "--version"]),
+        ("rustc", ["rustc", "--version"]),
+        ("go", ["go", "version"]),
+        ("gcc", ["gcc", "--version"]),
+    ]
+    from concurrent.futures import ThreadPoolExecutor
+
+    # Non-interactive shells miss per-user toolchains, and Windows PATH entries are not Linux tools.
+    home = os.path.expanduser("~")
+    search = [p for p in os.environ.get("PATH", "").split(":") if p and not re.match(r"/mnt/[a-z]/", p)]
+    search += [os.path.join(home, d) for d in (".local/bin", ".cargo/bin", ".dotnet", "go/bin", ".volta/bin")]
+    search += sorted(glob.glob(os.path.join(home, ".nvm/versions/node/*/bin")), reverse=True)
+    search += ["/usr/local/go/bin", "/snap/bin"]
+    env = dict(os.environ, PATH=":".join(search))
+
+    def probe(tool):
+        name, cmd = tool
+        path = shutil.which(name, path=env["PATH"])
+        if not path:
+            return name, {"installed": False, "path": "", "version": ""}
+        r = run_quiet([path] + cmd[1:], timeout=8.0, env=env)
+        out = ((r.stdout or r.stderr) if r else "").strip()
+        return name, {"installed": True, "path": path, "version": out.splitlines()[0].strip() if out else ""}
+
+    with ThreadPoolExecutor(max_workers=len(tools)) as pool:
+        results = dict(pool.map(probe, tools))
+    print(json.dumps(results, indent=2))
+
+
+def cmd_sync_git(name="", email=""):
+    if not shutil.which("git"):
+        print("git is not installed.", file=sys.stderr)
+        sys.exit(1)
+    applied, failed = [], []
+
+    def apply(key, value):
+        r = run_quiet(["git", "config", "--global", key, value])
+        (applied if r and r.returncode == 0 else failed).append(key)
+
+    if name:
+        apply("user.name", name)
+    if email:
+        apply("user.email", email)
+    candidates = [f"{root}/{arch}/bin/git-credential-manager.exe"
+                  for root in ["/mnt/c/Program Files/Git"] + glob.glob("/mnt/c/Users/*/AppData/Local/Programs/Git")
+                  for arch in ("ucrt64", "mingw64", "clangarm64")]
+    candidates.append("/mnt/c/Program Files/Git/mingw64/libexec/git-core/git-credential-manager.exe")
+    gcm = next((c for c in candidates if os.path.isfile(c)), "")
+    if gcm:
+        # Git runs the helper through a shell, so spaces must be escaped.
+        apply("credential.helper", gcm.replace(" ", "\\ "))
+    if failed:
+        print(f"git config failed for: {', '.join(failed)}", file=sys.stderr)
+        sys.exit(1)
+    result = {"synced": applied, "gcm_detected": bool(gcm)}
+    if not applied:
+        result["note"] = "Nothing to sync. Set user.name and user.email in Git for Windows first."
+    print(json.dumps(result, indent=2))
+
+
+def cmd_updates():
+    manager = "unknown"
+    packages = []
+    error = ""
+    env = dict(os.environ, LC_ALL="C")
+    try:
+        if shutil.which("apt"):
+            manager = "apt"
+            r = subprocess.run(["apt", "list", "--upgradable"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, errors="replace", env=env, timeout=45.0)
+            for ln in r.stdout.splitlines():
+                if "/" in ln and not ln.startswith("Listing"):
+                    packages.append(ln.split("/", 1)[0])
+        elif shutil.which("dnf"):
+            manager = "dnf"
+            r = subprocess.run(["dnf", "-q", "check-update"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace", env=env, timeout=45.0)
+            if r.returncode not in (0, 100):
+                error = r.stderr.strip() or f"dnf exited with {r.returncode}"
+            for ln in r.stdout.splitlines():
+                if ln.lower().startswith("obsoleting"):
+                    break
+                parts = ln.split()
+                if len(parts) == 3 and "." in parts[0]:
+                    packages.append(parts[0])
+        elif shutil.which("zypper"):
+            manager = "zypper"
+            r = subprocess.run(["zypper", "--non-interactive", "-q", "list-updates"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, errors="replace", env=env, timeout=45.0)
+            for ln in r.stdout.splitlines():
+                if ln.startswith("v |"):
+                    parts = [p.strip() for p in ln.split("|")]
+                    if len(parts) >= 3:
+                        packages.append(parts[2])
+        elif shutil.which("pacman"):
+            manager = "pacman"
+            r = subprocess.run(["pacman", "-Qu"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=10.0)
+            for ln in r.stdout.splitlines():
+                if ln.strip():
+                    packages.append(ln.split()[0])
+    except subprocess.TimeoutExpired:
+        error = "Timed out checking for updates."
+    except Exception as ex:
+        error = str(ex)
+    result = {"manager": manager, "count": len(packages), "packages": packages[:100]}
+    if error:
+        result["error"] = error
+    print(json.dumps(result, indent=2))
+
+
+def cmd_clean(dry_run=False):
+    actions = []
+    for home, _, _ in get_target_homes():
+        thumb_dir = os.path.join(home, ".cache", "thumbnails")
+        if os.path.isdir(thumb_dir) and not os.path.islink(thumb_dir) and user_writable(thumb_dir, home):
+            if dry_run:
+                actions.append(f"would remove {thumb_dir}")
+            else:
+                shutil.rmtree(thumb_dir, ignore_errors=True)
+                actions.append(f"could not fully remove {thumb_dir}" if os.path.exists(thumb_dir) else f"removed {thumb_dir}")
+
+    commands = []
+    for cmd in (["apt-get", "clean"], ["dnf", "clean", "all"], ["zypper", "clean", "--all"], ["pacman", "-Sc", "--noconfirm"]):
+        if shutil.which(cmd[0]):
+            commands.append(cmd)
+            break
+    if shutil.which("journalctl"):
+        commands.append(["journalctl", "--vacuum-size=200M"])
+    for cmd in commands:
+        text = " ".join(cmd)
+        if os.geteuid() != 0:
+            actions.append(f"skipped {text} (needs root)")
+        elif dry_run:
+            actions.append(f"would run {text}")
+        else:
+            r = run_quiet(cmd, timeout=50.0)
+            actions.append(f"ran {text}" if r and r.returncode == 0 else f"failed: {text}")
+    print(json.dumps({"dry_run": dry_run, "actions": actions}, indent=2))
+
+
+def cmd_service_ctl(action, unit):
+    allowed = {"start", "stop", "restart", "enable", "disable", "status"}
+    if action not in allowed:
+        print(f"Invalid action '{action}'. Allowed: {', '.join(sorted(allowed))}", file=sys.stderr)
+        sys.exit(2)
+    if not valid_unit(unit):
+        print(f"Invalid unit name: {unit}", file=sys.stderr)
+        sys.exit(2)
+    if not shutil.which("systemctl"):
+        print("systemctl not available.", file=sys.stderr)
+        sys.exit(1)
+    r = subprocess.run(["systemctl", "--no-pager", "--no-ask-password", action, "--", unit],
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    print(r.stdout.strip())
+    sys.exit(r.returncode)
+
+
+def valid_unit(unit):
+    return bool(unit) and not unit.startswith("-") and re.fullmatch(r"[A-Za-z0-9@._:\\-]+", unit) is not None
+
+
+def cmd_install_handlers():
+    desktop_content = (
+        "[Desktop Entry]\n"
+        "Type=Application\n"
+        "Name=Smart DE Windows Opener\n"
+        "Exec=/usr/bin/smartde-wsl-connector open %u\n"
+        "Terminal=false\n"
+        "NoDisplay=true\n"
+        "MimeType=x-scheme-handler/http;x-scheme-handler/https;x-scheme-handler/mailto;"
+        "application/pdf;image/png;image/jpeg;image/gif;image/webp;image/svg+xml;text/plain;text/markdown;text/csv;application/json;"
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document;"
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;"
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation;"
+        "audio/mpeg;audio/wav;video/mp4;video/webm;\n"
+    )
+    for home, uid, gid in get_target_homes():
+        apps_dir = os.path.join(home, ".local", "share", "applications")
+        desk_path = os.path.join(apps_dir, "smartde-wsl-open.desktop")
+        mime_path = os.path.join(home, ".config", "mimeapps.list")
+        if not (user_writable(desk_path, home) and user_writable(mime_path, home)):
+            continue
+        make_user_dirs(apps_dir, home, uid, gid)
+        write_text(desk_path, desktop_content)
+        chown_tree(desk_path, uid, gid)
+
+        make_user_dirs(os.path.dirname(mime_path), home, uid, gid)
+        handlers = {f"x-scheme-handler/{s}": "smartde-wsl-open.desktop" for s in ("http", "https", "mailto")}
+        for mime in (
+            "application/pdf", "image/png", "image/jpeg", "image/gif", "image/webp", "image/svg+xml",
+            "text/plain", "text/markdown", "text/csv", "application/json",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            "audio/mpeg", "audio/wav", "video/mp4", "video/webm",
+        ):
+            handlers[mime] = "smartde-wsl-open.desktop"
+        text = update_ini(read_text(mime_path), "Default Applications", handlers)
+        write_text(mime_path, update_ini(text, "Added Associations", {k: v + ";" for k, v in handlers.items()}))
+        chown_tree(mime_path, uid, gid)
+    print("Registered smartde-wsl-open.desktop for web links, mail, and common documents.")
+
+
+def cmd_pick(kind="file", title=""):
+    appdata = _find_smartde_appdata()
+    if not appdata:
+        print("No Smart DE AppData directory found.", file=sys.stderr)
+        sys.exit(1)
+    req_dir = os.path.join(appdata, "wsl_picker")
+    os.makedirs(req_dir, exist_ok=True)
+    req_id = f"{int(time.time()*1000)}_{uuid.uuid4().hex[:8]}"
+    req_tmp = os.path.join(req_dir, f"{req_id}.req.tmp")
+    req_file = os.path.join(req_dir, f"{req_id}.req.json")
+    resp_file = os.path.join(req_dir, f"{req_id}.resp.json")
+    with open(req_tmp, "w", encoding="utf-8") as f:
+        json.dump({"id": req_id, "kind": kind, "title": title, "distro": os.environ.get("WSL_DISTRO_NAME", "")}, f)
+    os.replace(req_tmp, req_file)
+    deadline = time.time() + 120.0
+    while time.time() < deadline:
+        if os.path.exists(resp_file):
+            try:
+                with open(resp_file, "r", encoding="utf-8-sig") as f:
+                    data = json.load(f)
+            except (ValueError, OSError):
+                # Response may still be flushing; retry until deadline.
+                data = None
+            if data is not None:
+                try:
+                    os.unlink(resp_file)
+                except OSError:
+                    pass
+                chosen = data.get("path", "")
+                if not chosen:
+                    sys.exit(1)  # Cancelled.
+                print(chosen)
+                return
+        time.sleep(0.15)
+    try:
+        if os.path.exists(req_file):
+            os.unlink(req_file)
+    except OSError:
+        pass
+    print("Picker request timed out.", file=sys.stderr)
+    sys.exit(1)
+
+
+def cmd_metrics():
+    mem = {}
+    try:
+        with open("/proc/meminfo", "r", encoding="utf-8") as f:
+            for ln in f:
+                if ":" in ln:
+                    k, v = ln.split(":", 1)
+                    num = v.strip().split()[0]
+                    if num.isdigit():
+                        mem[k.strip()] = int(num)
+    except OSError:
+        pass
+    mem_total_mb = round(mem.get("MemTotal", 0) / 1024, 1)
+    mem_avail_mb = round(mem.get("MemAvailable", mem.get("MemFree", 0)) / 1024, 1)
+    swap_total_mb = round(mem.get("SwapTotal", 0) / 1024, 1)
+    swap_free_mb = round(mem.get("SwapFree", 0) / 1024, 1)
+
+    load1, load5, load15 = 0.0, 0.0, 0.0
+    try:
+        load1, load5, load15 = os.getloadavg()
+    except OSError:
+        pass
+
+    net_rx = 0
+    net_tx = 0
+    try:
+        with open("/proc/net/dev", "r", encoding="utf-8") as f:
+            for ln in f.readlines()[2:]:
+                if ":" not in ln:
+                    continue
+                iface, data = ln.split(":", 1)
+                if iface.strip() == "lo":
+                    continue
+                cols = data.split()
+                if len(cols) >= 9:
+                    net_rx += int(cols[0])
+                    net_tx += int(cols[8])
+    except (OSError, ValueError):
+        pass
+
+    disk_free_gb = 0.0
+    disk_used_percent = 0.0
+    try:
+        du = shutil.disk_usage("/")
+        disk_free_gb = round(du.free / (1024 ** 3), 2)
+        if du.total:
+            disk_used_percent = round((du.used / du.total) * 100.0, 1)
+    except OSError:
+        pass
+    mem_used_percent = 0.0
+    if mem_total_mb:
+        mem_used_percent = round(((mem_total_mb - mem_avail_mb) / mem_total_mb) * 100.0, 1)
+
+    print(json.dumps({
+        "load": [round(load1, 2), round(load5, 2), round(load15, 2)],
+        "memory": {
+            "total_mb": mem_total_mb,
+            "used_mb": round(max(0.0, mem_total_mb - mem_avail_mb), 1),
+            "available_mb": mem_avail_mb,
+            "used_percent": mem_used_percent,
+        },
+        "swap": {
+            "total_mb": swap_total_mb,
+            "used_mb": round(max(0.0, swap_total_mb - swap_free_mb), 1),
+        },
+        "disk": {"free_gb": disk_free_gb, "used_percent": disk_used_percent},
+        "network": {"rx_bytes": net_rx, "tx_bytes": net_tx},
+    }, indent=2))
+
+
+def cmd_resolve_icon(icon_name):
+    if not icon_name:
+        print(json.dumps({"icon": "", "path": ""}))
+        return
+    if os.path.isabs(icon_name) and os.path.exists(icon_name):
+        print(json.dumps({"icon": icon_name, "path": icon_name}))
+        return
+    search_roots = [
+        os.path.expanduser("~/.local/share/icons"),
+        "/usr/share/icons/hicolor",
+        "/usr/share/icons/Adwaita",
+        "/usr/share/icons",
+        "/usr/share/pixmaps",
+    ]
+    preferred_sizes = ["256x256", "128x128", "scalable", "64x64", "48x48"]
+    exts = [".png", ".svg", ".xpm"]
+    matches = []
+    stem, given_ext = os.path.splitext(icon_name)
+    if given_ext.lower() in exts:
+        icon_name = stem
+    for root_dir in search_roots:
+        if not os.path.isdir(root_dir):
+            continue
+        for ext in exts:
+            direct = os.path.join(root_dir, icon_name + ext)
+            if os.path.isfile(direct):
+                matches.append((0, direct))
+        for cur_root, _, files in os.walk(root_dir):
+            for ext in exts:
+                fname = icon_name + ext
+                if fname in files:
+                    p = os.path.join(cur_root, fname)
+                    rank = 10
+                    for idx, sz in enumerate(preferred_sizes):
+                        if sz in p:
+                            rank = idx + 1
+                            break
+                    matches.append((rank, p))
+        if matches:
+            break
+    best = min(matches, key=lambda x: x[0])[1] if matches else ""
+    print(json.dumps({"icon": icon_name, "path": best}))
+
+
+def cmd_expose(port_str):
+    try:
+        port = int(port_str)
+        if port <= 0 or port > 65535:
+            raise ValueError()
+    except ValueError:
+        print(json.dumps({"error": f"Invalid port: {port_str}"}))
+        sys.exit(2)
+    listening = False
+    if shutil.which("ss"):
+        try:
+            r = subprocess.run(["ss", "-H", "-tln"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=2.0)
+            listening = any(ln.split()[3].endswith(f":{port}") for ln in r.stdout.splitlines() if len(ln.split()) >= 4)
+        except Exception:
+            pass
+    firewall = "none"
+    if shutil.which("ufw"):
+        try:
+            r = subprocess.run(["ufw", "status"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=2.0)
+            if "Status: active" in r.stdout:
+                firewall = "ufw (active)"
+        except Exception:
+            pass
+    elif shutil.which("firewall-cmd"):
+        try:
+            r = subprocess.run(["firewall-cmd", "--state"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=2.0)
+            if r.stdout.strip() == "running":
+                firewall = "firewalld (active)"
+        except Exception:
+            pass
+    print(json.dumps({
+        "port": port,
+        "listening": listening,
+        "windows_url": f"http://localhost:{port}/",
+        "firewall": firewall,
+    }, indent=2))
+
+
+def cmd_logs(unit="", lines="50"):
+    try:
+        n = max(1, min(500, int(lines)))
+    except ValueError:
+        n = 50
+    if not shutil.which("journalctl"):
+        print(json.dumps({"error": "journalctl not available", "lines": []}))
+        return
+    cmd = ["journalctl", "-n", str(n), "--no-pager", "-q", "-o", "short-iso"]
+    if unit == "all":
+        unit = ""
+    if unit == "kernel":
+        cmd.append("-k")
+    elif valid_unit(unit):
+        cmd.extend(["-u", unit])
+    elif unit:
+        print(json.dumps({"error": f"Invalid unit name: {unit}", "lines": []}))
+        sys.exit(2)
+    try:
+        r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace", timeout=6.0)
+        result = {"unit": unit or "all", "lines": r.stdout.splitlines()}
+        if r.returncode != 0 and not result["lines"]:
+            result["error"] = r.stderr.strip() or "journalctl failed"
+        print(json.dumps(result, indent=2))
+    except Exception as ex:
+        print(json.dumps({"error": str(ex), "lines": []}))
+
+
+def cmd_audio(args):
+    env = os.environ.copy()
+    env.update(get_wslg_display_vars())
+    env["LC_ALL"] = "C"
+    action = args[0] if args else "status"
+    pct = 0
+    if action == "set-volume":
+        try:
+            pct = max(0, min(150, int(args[1])))
+        except (IndexError, ValueError):
+            print("Usage: smartde-wsl-connector audio set-volume <0-150>", file=sys.stderr)
+            sys.exit(2)
+    elif action not in ("status", "mute"):
+        print("Usage: smartde-wsl-connector audio <status|set-volume|mute>", file=sys.stderr)
+        sys.exit(2)
+
+    def finish(cmd):
+        r = run_quiet(cmd, timeout=4.0, env=env)
+        if r is None or r.returncode != 0:
+            print((r.stderr.strip() if r else "") or "Audio command failed.", file=sys.stderr)
+            sys.exit(1)
+        sys.exit(0)
+
+    sink = "@DEFAULT_SINK@"
+    if shutil.which("pactl"):
+        if action == "set-volume":
+            finish(["pactl", "set-sink-volume", sink, f"{pct}%"])
+        if action == "mute":
+            finish(["pactl", "set-sink-mute", sink, "toggle"])
+        r = run_quiet(["pactl", "get-sink-volume", sink], timeout=3.0, env=env)
+        m = re.search(r"(\d+)%", r.stdout) if r else None
+        if not m:
+            print(json.dumps({"backend": "unavailable", "error": "Could not read volume from PulseAudio"}))
+            return
+        rm = run_quiet(["pactl", "get-sink-mute", sink], timeout=3.0, env=env)
+        print(json.dumps({"backend": "pulseaudio", "volume": int(m.group(1)), "muted": bool(rm and "yes" in rm.stdout.lower())}))
+        return
+    if shutil.which("wpctl") and os.path.exists(f"/run/user/{os.geteuid()}/pipewire-0"):
+        env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.geteuid()}")
+        if action == "set-volume":
+            finish(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{pct}%"])
+        if action == "mute":
+            finish(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"])
+        r = run_quiet(["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"], timeout=3.0, env=env)
+        m = re.search(r"Volume:\s*([0-9.]+)", r.stdout) if r else None
+        if m:
+            print(json.dumps({"backend": "pipewire", "volume": round(float(m.group(1)) * 100), "muted": "MUTED" in r.stdout}))
+            return
+    print(json.dumps({"backend": "unavailable", "error": "pactl not installed (install pulseaudio-utils)"}))
+    if action != "status":
+        sys.exit(1)
+
+
+def cmd_gpu_info():
+    info = {
+        "dri_render_node": os.path.exists("/dev/dri/renderD128"),
+        "wsl_d3d12": os.path.exists("/usr/lib/wsl/lib/libd3d12.so"),
+        "nvidia_smi": "",
+        "renderer": "",
+    }
+    smi = shutil.which("nvidia-smi") or ("/usr/lib/wsl/lib/nvidia-smi" if os.path.exists("/usr/lib/wsl/lib/nvidia-smi") else "")
+    if smi:
+        try:
+            r = subprocess.run(
+                [smi, "--query-gpu=name,driver_version,memory.total", "--format=csv,noheader"],
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=3.0
+            )
+            info["nvidia_smi"] = r.stdout.strip()
+        except Exception:
+            pass
+    if shutil.which("glxinfo"):
+        try:
+            env = os.environ.copy()
+            env.update(get_wslg_display_vars())
+            r = subprocess.run(["glxinfo", "-B"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env, timeout=3.0)
+            for ln in r.stdout.splitlines():
+                if "OpenGL renderer string:" in ln:
+                    info["renderer"] = ln.split(":", 1)[1].strip()
+                    break
+        except Exception:
+            pass
+    print(json.dumps(info, indent=2))
+
+
+def cmd_backup_info():
+    total_mb = 0.0
+    try:
+        du = shutil.disk_usage("/")
+        total_mb = round(du.used / (1024 ** 2), 1)  # Excludes blocks reserved by ext4.
+    except OSError:
+        pass
+    home_dirs = []
+    deadline = time.time() + 20.0
+    if os.path.isdir("/home"):
+        for entry in sorted(os.listdir("/home")):
+            p = os.path.join("/home", entry)
+            if not os.path.isdir(p):
+                continue
+            sz = ""
+            if shutil.which("du") and time.time() < deadline:
+                try:
+                    r = subprocess.run(["du", "-shx", p], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                                       errors="replace", timeout=max(1.0, deadline - time.time()))
+                    sz = r.stdout.split()[0] if r.stdout.strip() else ""
+                except Exception:
+                    pass
+            home_dirs.append({"path": p, "size": sz})
+    print(json.dumps({"estimated_used_mb": total_mb, "homes": home_dirs}, indent=2))
+
+
+def cmd_daemon(socket_path=""):
+    import io
+    import socket
+    from contextlib import redirect_stdout
+
+    uid = os.geteuid()
+    if not socket_path:
+        base = os.environ.get("XDG_RUNTIME_DIR") or f"/tmp/smartde-wsl-{uid}"
+        os.makedirs(base, mode=0o700, exist_ok=True)
+        st = os.lstat(base)
+        if os.path.islink(base) or st.st_uid != uid:
+            print(f"Refusing to use {base}: not owned by this user.", file=sys.stderr)
+            sys.exit(1)
+        socket_path = os.path.join(base, "smartde-connector.sock")
+    if os.path.lexists(socket_path):
+        import stat
+        if not stat.S_ISSOCK(os.lstat(socket_path).st_mode):
+            print(f"Refusing to replace {socket_path}: not a socket.", file=sys.stderr)
+            sys.exit(1)
+        probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            probe.connect(socket_path)
+            print(f"Daemon already running on {socket_path}", file=sys.stderr)
+            sys.exit(1)
+        except OSError:
+            pass
+        finally:
+            probe.close()
+        try:
+            os.unlink(socket_path)
+        except OSError:
+            pass
+
+    handlers = {
+        "status": cmd_status,
+        "doctor": cmd_doctor,
+        "ports": cmd_ports,
+        "services": cmd_services,
+        "apps": cmd_apps,
+        "env-check": cmd_env_check,
+        "updates": cmd_updates,
+        "metrics": cmd_metrics,
+        "gpu-info": cmd_gpu_info,
+        "backup-info": cmd_backup_info,
+        "capabilities": cmd_capabilities,
+        "ping": lambda: print(json.dumps({"ok": True, "version": VERSION})),
+    }
+
+    srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    srv.bind(socket_path)
+    os.chmod(socket_path, 0o600)
+    srv.listen(8)
+    print(f"smartde-wsl-connector daemon listening on {socket_path}", flush=True)
+    try:
+        while True:
+            conn, _ = srv.accept()
+            try:
+                conn.settimeout(5.0)
+                raw = conn.recv(4096).decode("utf-8", errors="ignore").strip()
+                req = json.loads(raw) if raw.startswith("{") else {"cmd": raw}
+                cmd_name = req.get("cmd", "")
+                fn = handlers.get(cmd_name)
+                if not fn:
+                    conn.sendall(json.dumps({"error": f"Unknown daemon command: {cmd_name}"}).encode("utf-8") + b"\n")
+                    continue
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    fn()
+                conn.sendall(buf.getvalue().encode("utf-8"))
+            except (Exception, SystemExit) as ex:
+                try:
+                    conn.sendall(json.dumps({"error": str(ex)}).encode("utf-8") + b"\n")
+                except OSError:
+                    pass  # The client went away; keep serving.
+            finally:
+                conn.close()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        srv.close()
+        try:
+            os.unlink(socket_path)
+        except OSError:
+            pass
+
+
+def cmd_notify(app_name, title, body, actions=None):
+    appdata = _find_smartde_appdata()
+    if not appdata:
+        print("No Smart DE AppData directory found.", file=sys.stderr)
+        sys.exit(1)
+    out_dir = os.path.join(appdata, "wsl_notifications")
+    os.makedirs(out_dir, exist_ok=True)
+    payload = {
+        "app": app_name or "WSL Linux",
+        "title": title or "Notification",
+        "body": body or "",
+        "actions": actions or [],
+        "ts": int(time.time()),
+    }
+    fn = os.path.join(out_dir, f"{int(time.time()*1000)}_{uuid.uuid4().hex[:8]}.json")
+    write_json_atomic(fn, payload)
+    print(f"Sent notification to Smart DE: {title}")
+
+
+def cmd_open(target):
+    appdata = _find_smartde_appdata()
+    if not appdata:
+        print("No Smart DE AppData directory found.", file=sys.stderr)
+        sys.exit(1)
+
+    if target.startswith("file://"):
+        parsed = urllib.parse.urlparse(target)
+        target = urllib.parse.unquote(parsed.path)
+
+    is_url = re.match(r"[A-Za-z][A-Za-z0-9+.-]+:", target) is not None
+    is_win = re.match(r"[A-Za-z]:[\\/]|\\\\", target) is not None
+    if not is_url and not is_win:
+        if not os.path.exists(os.path.expanduser(target)):
+            print(f"No such file or directory: {target}", file=sys.stderr)
+            sys.exit(1)
+        target = os.path.abspath(os.path.expanduser(target))
+
+    win_target = target
+    if not is_url and not is_win:
+        m = re.fullmatch(r"/mnt/([a-zA-Z])(/.*)?", target)
+        if m:
+            win_target = f"{m.group(1).upper()}:" + (m.group(2) or "/").replace("/", "\\")
+        else:
+            r = run_quiet(["wslpath", "-w", target]) if shutil.which("wslpath") else None
+            if r and r.returncode == 0 and r.stdout.strip():
+                win_target = r.stdout.strip()
+            else:
+                distro = os.environ.get("WSL_DISTRO_NAME", "Ubuntu")
+                win_target = f"\\\\wsl.localhost\\{distro}" + target.replace("/", "\\")
+
+    out_dir = os.path.join(appdata, "wsl_open")
+    os.makedirs(out_dir, exist_ok=True)
+    base = f"{int(time.time()*1000)}_{uuid.uuid4().hex[:8]}"
+    tmp_fn = os.path.join(out_dir, f"{base}.tmp")
+    fn = os.path.join(out_dir, f"{base}.json")
+    with open(tmp_fn, "w", encoding="utf-8") as f:
+        json.dump({"target": win_target}, f)
+    os.replace(tmp_fn, fn)
+    print(f"Sent open request to Smart DE: {win_target}")
+
+
+def cmd_launch(args):
+    if not args:
+        print("Usage: smartde-wsl-connector launch <command...>", file=sys.stderr)
+        sys.exit(1)
+    env = os.environ.copy()
+    for k in LEGACY_REMOVE_VARS:
+        env.pop(k, None)
+    env.update(ENV_VARS)
+    scale_path = os.path.expanduser("~/.config/smartde-scale")
+    try:
+        factor = int(read_text(scale_path).strip() or "0")
+        if 1 <= factor <= 4:
+            env["GDK_SCALE"] = str(factor)
+            env["QT_SCALE_FACTOR"] = str(factor)
+    except ValueError:
+        pass
+    wslg_vars = get_wslg_display_vars()
+    for k, v in wslg_vars.items():
+        if not env.get(k):
+            env[k] = v
+
+    uid = os.geteuid()
+    gid = os.getegid()
+    runtime_dir = env.get("XDG_RUNTIME_DIR", "")
+    if uid == 0 and os.path.isdir("/mnt/wslg/runtime-dir"):
+        runtime_dir = "/mnt/wslg/runtime-dir"
+        env["XDG_RUNTIME_DIR"] = runtime_dir
+    elif not runtime_dir or not os.path.isdir(runtime_dir):
+        if os.path.isdir(f"/run/user/{uid}"):
+            runtime_dir = f"/run/user/{uid}"
+        elif os.path.isdir("/mnt/wslg/runtime-dir"):
+            runtime_dir = "/mnt/wslg/runtime-dir"
+        if runtime_dir:
+            env["XDG_RUNTIME_DIR"] = runtime_dir
+
+    if runtime_dir and os.path.exists("/mnt/wslg/runtime-dir/wayland-0"):
+        if not os.path.exists(os.path.join(runtime_dir, "wayland-0")):
+            ensure_wayland_symlink(runtime_dir, uid, gid)
+            if not os.path.exists(os.path.join(runtime_dir, "wayland-0")) and os.path.isdir("/mnt/wslg/runtime-dir"):
+                env["XDG_RUNTIME_DIR"] = "/mnt/wslg/runtime-dir"
+
+    # Keep systemd/dbus user activation env synced with DISPLAY & WAYLAND_DISPLAY
+    # so xdg-desktop-portal-gtk never fails with "cannot open display:" and stalls apps for 120s.
+    if uid != 0 and os.path.exists(f"/run/user/{uid}/bus") and shutil.which("dbus-update-activation-environment"):
+        sync_updates = dict(ENV_VARS)
+        sync_updates.update(wslg_vars)
+        try:
+            subprocess.run(
+                ["dbus-update-activation-environment", "--systemd"] + [f"{k}={v}" for k, v in sync_updates.items()],
+                env=env,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=1.5,
+            )
+        except Exception:
+            pass
+
+    try:
+        if not (shutil.which(args[0]) or os.path.isfile(args[0])) and len(args) == 1 and \
+                any(c in args[0] for c in (" ", ";", "|", "&", "'", '"')):
+            os.execvpe("/bin/sh", ["/bin/sh", "-c", args[0]], env)
+        os.execvpe(args[0], args, env)
+    except OSError as ex:
+        report_launch_failure(args[0], ex.strerror or str(ex))
+        print(f"Cannot launch {args[0]}: {ex.strerror}", file=sys.stderr)
+        sys.exit(127 if isinstance(ex, FileNotFoundError) else 126)
+
+
+COMMANDS = (
+    "status", "doctor", "doctor-repair", "env", "sync-theme", "sync-fonts", "sync-appearance",
+    "clipboard", "ports", "services", "apps", "shell-init", "env-check", "metrics",
+    "resolve-icon", "expose", "logs", "audio", "gpu-info", "backup-info", "sync-git",
+    "updates", "clean", "service-ctl", "install-handlers", "pick-file", "pick-folder",
+    "daemon", "daemon-start", "query", "json", "capabilities", "help", "force-default",
+    "notify", "open", "reveal", "launch", "portal", "portal-start", "self-test",
+)
+
+
+def connector_socket_path():
+    uid = os.geteuid()
+    base = os.environ.get("XDG_RUNTIME_DIR") or f"/tmp/smartde-wsl-{uid}"
+    return os.path.join(base, "smartde-connector.sock")
+
+
+def report_launch_failure(command, reason):
+    try:
+        cmd_notify("WSL", "Linux app failed to start", f"{command}: {reason}")
+    except Exception:
+        pass
+
+
+def reload_theme_clients():
+    """Re-apply GNOME color scheme and GTK theme so already-open apps pick up the sync."""
+    if not shutil.which("gsettings"):
+        return
+    for home, uid, gid in get_target_homes():
+        ini = read_text(os.path.join(home, ".config", "gtk-3.0", "settings.ini"))
+        is_dark = "1" if re.search(r"gtk-application-prefer-dark-theme\s*=\s*1", ini) else "0"
+        apply_gnome_color_scheme(uid, gid, is_dark, home)
+        theme = re.search(r"gtk-theme-name\s*=\s*(.+)", ini)
+        bus_path = f"/run/user/{uid}/bus"
+        if not theme or not os.path.exists(bus_path):
+            continue
+        user_env = os.environ.copy()
+        user_env["XDG_RUNTIME_DIR"] = f"/run/user/{uid}"
+        user_env["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={bus_path}"
+        user_env["HOME"] = home
+        try:
+            subprocess.run(
+                ["gsettings", "set", "org.gnome.desktop.interface", "gtk-theme", theme.group(1).strip()],
+                env=user_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2.0,
+                preexec_fn=drop_privs(uid, gid),
+            )
+        except Exception:
+            pass
+
+
+def cmd_help():
+    print("smartde-wsl-connector " + VERSION)
+    print("Commands:")
+    for name in COMMANDS:
+        print("  " + name)
+
+
+def cmd_capabilities():
+    portal = False
+    try:
+        import dbus  # noqa: F401
+        portal = True
+    except ImportError:
+        portal = False
+    print(json.dumps({
+        "version": VERSION,
+        "commands": list(COMMANDS),
+        "portal": portal,
+        "clipboard": bool(shutil.which("wl-copy") or shutil.which("xclip") or shutil.which("xsel")),
+    }, indent=2))
+
+
+def cmd_json(name):
+    if name not in ("status", "doctor", "metrics", "ports", "services", "capabilities", "backup-info", "gpu-info"):
+        print(json.dumps({"ok": False, "error": "Unsupported json command"}))
+        sys.exit(2)
+    import io
+    from contextlib import redirect_stdout
+    buf = io.StringIO()
+    try:
+        with redirect_stdout(buf):
+            {
+                "status": cmd_status,
+                "doctor": cmd_doctor,
+                "metrics": cmd_metrics,
+                "ports": cmd_ports,
+                "services": cmd_services,
+                "capabilities": cmd_capabilities,
+                "backup-info": cmd_backup_info,
+                "gpu-info": cmd_gpu_info,
+            }[name]()
+        raw = buf.getvalue().strip()
+        data = json.loads(raw) if raw.startswith("{") or raw.startswith("[") else raw
+        print(json.dumps({"ok": True, "command": name, "result": data}))
+    except Exception as ex:
+        print(json.dumps({"ok": False, "command": name, "error": str(ex)}))
+        sys.exit(1)
+
+
+def cmd_query(name):
+    if not name:
+        print("Usage: smartde-wsl-connector query <command>", file=sys.stderr)
+        sys.exit(2)
+    import socket
+    path = connector_socket_path()
+    try:
+        client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        client.settimeout(4.0)
+        client.connect(path)
+        client.sendall(json.dumps({"cmd": name}).encode("utf-8"))
+        chunks = []
+        while True:
+            part = client.recv(65536)
+            if not part:
+                break
+            chunks.append(part)
+        client.close()
+        payload = b"".join(chunks).decode("utf-8", errors="replace")
+        if payload and '"error"' not in payload[:80]:
+            sys.stdout.write(payload)
+            return
+    except OSError:
+        pass
+    handlers = {
+        "status": cmd_status, "doctor": cmd_doctor, "ports": cmd_ports, "services": cmd_services,
+        "apps": cmd_apps, "metrics": cmd_metrics, "capabilities": cmd_capabilities,
+        "gpu-info": cmd_gpu_info, "backup-info": cmd_backup_info, "ping": lambda: print(json.dumps({"ok": True, "version": VERSION})),
+    }
+    fn = handlers.get(name)
+    if not fn:
+        print(json.dumps({"error": f"Unknown query: {name}"}))
+        sys.exit(2)
+    fn()
+
+
+def _socket_ready(path, timeout=0.4):
+    import socket
+    probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        probe.settimeout(timeout)
+        probe.connect(path)
+        return True
+    except OSError:
+        return False
+    finally:
+        probe.close()
+
+
+def cmd_daemon_start():
+    path = connector_socket_path()
+    if _socket_ready(path):
+        print(json.dumps({"ok": True, "running": True, "socket": path}))
+        return
+    subprocess.Popen(
+        [sys.executable, os.path.realpath(__file__), "daemon", "--socket", path],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        start_new_session=True, close_fds=True,
+    )
+    for _ in range(20):
+        if _socket_ready(path):
+            print(json.dumps({"ok": True, "running": True, "socket": path}))
+            return
+        time.sleep(0.1)
+    print(json.dumps({"ok": False, "running": False, "socket": path}))
+    sys.exit(1)
+
+
+def cmd_portal_start():
+    try:
+        import dbus  # noqa: F401
+        from gi.repository import GLib  # noqa: F401
+    except ImportError:
+        print(json.dumps({"ok": False, "error": "Portal needs python3-dbus and python3-gi."}))
+        sys.exit(1)
+    subprocess.Popen(
+        [sys.executable, os.path.realpath(__file__), "portal"],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        start_new_session=True, close_fds=True,
+    )
+    print(json.dumps({"ok": True, "portal": "started"}))
+
+
+def cmd_doctor_repair():
+    uid = os.geteuid()
+    gid = os.getegid()
+    runtime_dir = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{uid}"
+    before = os.path.islink(os.path.join(runtime_dir, "wayland-0")) and not os.path.exists(os.path.join(runtime_dir, "wayland-0"))
+    ensure_wayland_symlink(runtime_dir, uid, gid)
+    after = os.path.exists(os.path.join(runtime_dir, "wayland-0")) or os.path.exists("/mnt/wslg/runtime-dir/wayland-0")
+    cmd_install_handlers()
+    for home, uid, gid in get_target_homes():
+        portal_dir = os.path.join(home, ".config", "xdg-desktop-portal")
+        conf = os.path.join(portal_dir, "smartde-portals.conf")
+        if user_writable(conf, home):
+            make_user_dirs(portal_dir, home, uid, gid)
+            write_portal_config(conf, uid=uid, gid=gid)
+    print(json.dumps({
+        "ok": True,
+        "wayland_repaired": bool(before and after),
+        "wayland_ready": bool(after),
+        "handlers": True,
+        "portal": True,
+    }, indent=2))
+
+
+def cmd_reveal(target):
+    if not target:
+        print("Usage: smartde-wsl-connector reveal <path>", file=sys.stderr)
+        sys.exit(2)
+    path = os.path.abspath(os.path.expanduser(target))
+    if not os.path.exists(path):
+        print(f"No such file or directory: {target}", file=sys.stderr)
+        sys.exit(1)
+    folder = path if os.path.isdir(path) else os.path.dirname(path)
+    cmd_open(folder)
+
+
+def cmd_sync_appearance(args):
+    cursor = "Adwaita"
+    icon = "Adwaita"
+    layout = ""
+    variant = ""
+    scale = ""
+    i = 0
+    while i < len(args):
+        if args[i] == "--cursor" and i + 1 < len(args):
+            cursor = re.sub(r"[^A-Za-z0-9._+-]", "", args[i + 1]) or cursor
+            i += 2
+        elif args[i] == "--icons" and i + 1 < len(args):
+            icon = re.sub(r"[^A-Za-z0-9._+-]", "", args[i + 1]) or icon
+            i += 2
+        elif args[i] == "--layout" and i + 1 < len(args):
+            layout = re.sub(r"[^a-z]", "", args[i + 1].lower())[:8]
+            i += 2
+        elif args[i] == "--variant" and i + 1 < len(args):
+            variant = re.sub(r"[^A-Za-z0-9_-]", "", args[i + 1])[:16]
+            i += 2
+        elif args[i] == "--scale" and i + 1 < len(args):
+            scale = args[i + 1]
+            i += 2
+        else:
+            i += 1
+    for home, uid, gid in get_target_homes():
+        for gtk_ver in ("gtk-3.0", "gtk-4.0"):
+            ini_path = os.path.join(home, ".config", gtk_ver, "settings.ini")
+            if not user_writable(ini_path, home):
+                continue
+            make_user_dirs(os.path.dirname(ini_path), home, uid, gid)
+            values = {"gtk-cursor-theme-name": cursor, "gtk-icon-theme-name": icon}
+            if scale:
+                try:
+                    values["gtk-cursor-theme-size"] = str(24 * max(1, min(4, int(float(scale)))))
+                except ValueError:
+                    pass
+            write_text(ini_path, update_ini(read_text(ini_path), "Settings", values))
+            chown_tree(ini_path, uid, gid)
+    if layout and shutil.which("setxkbmap"):
+        cmd = ["setxkbmap", layout]
+        if variant:
+            cmd += ["-variant", variant]
+        run_quiet(cmd, timeout=3.0, env=dict(os.environ, **get_wslg_display_vars()))
+    if scale:
+        try:
+            factor = max(1, min(4, int(float(scale))))
+        except ValueError:
+            factor = 1
+        for home, uid, gid in get_target_homes():
+            path = os.path.join(home, ".config", "smartde-scale")
+            if user_writable(path, home):
+                make_user_dirs(os.path.dirname(path), home, uid, gid)
+                write_text(path, str(factor) + "\n")
+                chown_tree(path, uid, gid)
+    print(json.dumps({"ok": True, "cursor": cursor, "icons": icon, "layout": layout, "scale": scale}))
+
+
+def cmd_logs_follow(unit, lines):
+    if unit and shutil.which("docker"):
+        inspect = subprocess.run(
+            ["docker", "inspect", "--format", "{{.Name}}", unit],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=3.0,
+        )
+        if inspect.returncode == 0:
+            try:
+                n = max(1, min(500, int(lines)))
+            except ValueError:
+                n = 40
+            first = subprocess.run(["docker", "logs", "--tail", str(n), unit],
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=6.0)
+            time.sleep(1.5)
+            second = subprocess.run(["docker", "logs", "--tail", str(n), unit],
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=6.0)
+            print(json.dumps({"unit": unit, "source": "docker", "lines": second.stdout.splitlines() or first.stdout.splitlines()}, indent=2))
+            return
+    cmd_logs(unit, lines)
+    time.sleep(2.0)
+    cmd_logs(unit, lines)
+
+
+def cmd_portal():
+    try:
+        import dbus
+        import dbus.service
+        from dbus.mainloop.glib import DBusGMainLoop
+        from gi.repository import GLib
+    except ImportError:
+        print(json.dumps({"ok": False, "error": "Portal needs python3-dbus and python3-gi."}))
+        sys.exit(1)
+
+    DBusGMainLoop(set_as_default=True)
+    bus = dbus.SessionBus()
+    name = dbus.service.BusName("org.freedesktop.impl.portal.desktop.smartde", bus)
+
+    class Request(dbus.service.Object):
+        @dbus.service.method("org.freedesktop.impl.portal.Request", in_signature="", out_signature="")
+        def Close(self):
+            try:
+                self.remove_from_connection()
+            except Exception:
+                pass
+
+    def file_uri(path):
+        return "file://" + urllib.parse.quote(path, safe="/")
+
+    class FileChooser(dbus.service.Object):
+        def _choose(self, handle, title, kind):
+            try:
+                Request(bus, str(handle))
+            except Exception:
+                pass
+            chosen = _portal_pick(kind, str(title))
+            if not chosen:
+                return (1, {})
+            return (0, {"uris": dbus.Array([file_uri(chosen)], signature="s")})
+
+        @dbus.service.method("org.freedesktop.impl.portal.FileChooser", in_signature="osssa{sv}", out_signature="ua{sv}")
+        def OpenFile(self, handle, app_id, parent_window, title, options):
+            return self._choose(handle, title, "folder" if options.get("directory") else "file")
+
+        @dbus.service.method("org.freedesktop.impl.portal.FileChooser", in_signature="osssa{sv}", out_signature="ua{sv}")
+        def SaveFile(self, handle, app_id, parent_window, title, options):
+            return self._choose(handle, title, "file")
+
+        @dbus.service.method("org.freedesktop.impl.portal.FileChooser", in_signature="osssa{sv}", out_signature="ua{sv}")
+        def SaveFiles(self, handle, app_id, parent_window, title, options):
+            return self._choose(handle, title, "folder")
+
+    FileChooser(bus, "/org/freedesktop/portal/desktop")
+    print("Smart DE file portal ready", flush=True)
+    GLib.MainLoop().run()
+
+
+def _portal_pick(kind, title):
+    import io
+    from contextlib import redirect_stdout
+    buf = io.StringIO()
+    try:
+        with redirect_stdout(buf):
+            cmd_pick(kind, title)
+    except SystemExit:
+        return ""
+    return buf.getvalue().strip()
+
+
+def cmd_self_test():
+    import io
+    from contextlib import redirect_stdout
+    buf = io.StringIO()
+    with redirect_stdout(buf):
+        cmd_capabilities()
+    caps = {}
+    try:
+        caps = json.loads(buf.getvalue())
+    except ValueError:
+        caps = {}
+    checks = {
+        "version": bool(re.fullmatch(r"\d+\.\d+\.\d+", VERSION)),
+        "help_lists_doctor": "doctor" in COMMANDS,
+        "capabilities_json": caps.get("version") == VERSION and "query" in caps.get("commands", []),
+        "socket_path": connector_socket_path().endswith("smartde-connector.sock"),
+    }
+    print(json.dumps({"ok": all(checks.values()), "version": VERSION, "checks": checks}, indent=2))
+    if not all(checks.values()):
+        sys.exit(1)
+
+
+def main():
+    if len(sys.argv) < 2:
+        cmd_status()
+        return
+
+    sub = sys.argv[1]
+    if sub in ("help", "-h", "--help"):
+        cmd_help()
+        return
+    if sub == "capabilities":
+        cmd_capabilities()
+        return
+    if sub == "json":
+        cmd_json(sys.argv[2] if len(sys.argv) > 2 else "")
+        return
+    if sub == "query":
+        cmd_query(sys.argv[2] if len(sys.argv) > 2 else "")
+        return
+    if sub == "daemon-start":
+        cmd_daemon_start()
+        return
+    if sub == "doctor-repair":
+        cmd_doctor_repair()
+        return
+    if sub == "reveal":
+        cmd_reveal(sys.argv[2] if len(sys.argv) > 2 else "")
+        return
+    if sub == "sync-appearance":
+        cmd_sync_appearance(sys.argv[2:])
+        return
+    if sub == "portal":
+        cmd_portal()
+        return
+    if sub == "portal-start":
+        cmd_portal_start()
+        return
+    if sub == "self-test":
+        cmd_self_test()
+        return
+    if sub == "logs" and "--follow" in sys.argv[2:]:
+        rest = [a for a in sys.argv[2:] if a != "--follow"]
+        unit = rest[0] if rest and not rest[0].isdigit() else ""
+        lines = rest[1] if len(rest) > 1 else (rest[0] if rest and rest[0].isdigit() else "40")
+        cmd_logs_follow(unit, lines)
+        return
+    if sub == "status":
+        cmd_status()
+    elif sub == "doctor":
+        cmd_doctor()
+    elif sub == "env":
+        cmd_env()
+    elif sub == "sync-theme":
+        mode = sys.argv[2] if len(sys.argv) > 2 else "dark"
+        accent = sys.argv[3] if len(sys.argv) > 3 else "#7C3AED"
+        bg = sys.argv[4] if len(sys.argv) > 4 else "#1E1E2E"
+        fg = sys.argv[5] if len(sys.argv) > 5 else "#FFFFFF"
+        cmd_sync_theme(mode, accent, bg, fg)
+    elif sub == "sync-fonts":
+        dpi = sys.argv[2] if len(sys.argv) > 2 else "96"
+        body_font = sys.argv[3] if len(sys.argv) > 3 else "Segoe UI"
+        mono_font = sys.argv[4] if len(sys.argv) > 4 else "Cascadia Code"
+        cmd_sync_fonts(dpi, body_font, mono_font)
+    elif sub == "clipboard":
+        cmd_clipboard(sys.argv[2:])
+    elif sub == "ports":
+        cmd_ports()
+    elif sub == "services":
+        cmd_services()
+    elif sub == "apps":
+        cmd_apps()
+    elif sub == "shell-init":
+        cmd_shell_init(sys.argv[2] if len(sys.argv) > 2 else "bash")
+    elif sub == "env-check":
+        cmd_env_check()
+    elif sub == "metrics":
+        cmd_metrics()
+    elif sub == "resolve-icon":
+        cmd_resolve_icon(sys.argv[2] if len(sys.argv) > 2 else "")
+    elif sub == "expose":
+        cmd_expose(sys.argv[2] if len(sys.argv) > 2 else "")
+    elif sub == "logs":
+        unit = sys.argv[2] if len(sys.argv) > 2 else ""
+        lines = sys.argv[3] if len(sys.argv) > 3 else "50"
+        if unit.isdigit() and len(sys.argv) == 3:
+            unit, lines = "", unit
+        cmd_logs(unit, lines)
+    elif sub == "audio":
+        cmd_audio(sys.argv[2:])
+    elif sub == "gpu-info":
+        cmd_gpu_info()
+    elif sub == "backup-info":
+        cmd_backup_info()
+    elif sub == "sync-git":
+        cmd_sync_git(sys.argv[2] if len(sys.argv) > 2 else "", sys.argv[3] if len(sys.argv) > 3 else "")
+    elif sub == "updates":
+        cmd_updates()
+    elif sub == "clean":
+        cmd_clean(dry_run="--dry-run" in sys.argv[2:])
+    elif sub == "service-ctl":
+        if len(sys.argv) < 4:
+            print("Usage: smartde-wsl-connector service-ctl <start|stop|restart|enable|disable|status> <unit>", file=sys.stderr)
+            sys.exit(2)
+        cmd_service_ctl(sys.argv[2], sys.argv[3])
+    elif sub == "install-handlers":
+        cmd_install_handlers()
+    elif sub == "pick-file":
+        cmd_pick("file", " ".join(sys.argv[2:]))
+    elif sub == "pick-folder":
+        cmd_pick("folder", " ".join(sys.argv[2:]))
+    elif sub == "daemon":
+        sock = ""
+        if len(sys.argv) >= 4 and sys.argv[2] == "--socket":
+            sock = sys.argv[3]
+        cmd_daemon(sock)
+    elif sub == "force-default":
+        cmd_force_default()
+    elif sub == "notify":
+        actions = []
+        pos = []
+        i = 2
+        while i < len(sys.argv):
+            if sys.argv[i] == "--action" and i + 1 < len(sys.argv):
+                raw_act = sys.argv[i + 1]
+                if "=" in raw_act:
+                    lbl, tgt = raw_act.split("=", 1)
+                    actions.append({"label": lbl, "target": tgt})
+                i += 2
+            else:
+                pos.append(sys.argv[i])
+                i += 1
+        app_n = pos[0] if len(pos) > 0 else "WSL Linux"
+        title_n = pos[1] if len(pos) > 1 else "Notification"
+        body_n = " ".join(pos[2:]) if len(pos) > 2 else ""
+        cmd_notify(app_n, title_n, body_n, actions)
+    elif sub == "open":
+        if len(sys.argv) > 2 and sys.argv[2]:
+            cmd_open(sys.argv[2])
+        else:
+            print("Usage: smartde-wsl-connector open <url|path>", file=sys.stderr)
+            sys.exit(2)
+    elif sub == "launch":
+        cmd_launch(sys.argv[2:])
+    elif sub in ("--version", "-v"):
+        print(VERSION)
+    else:
+        print(f"Unknown command: {sub}", file=sys.stderr)
+        sys.exit(2)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        sys.exit(130)
+    except BrokenPipeError:
+        sys.exit(0)
+    except OSError as ex:
+        print(f"smartde-wsl-connector: {ex}", file=sys.stderr)
+        sys.exit(1)

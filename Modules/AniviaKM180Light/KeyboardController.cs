@@ -45,8 +45,14 @@ public static partial class KeyboardController
 
     public static bool IsScrollLockOn()
     {
-        return (GetKeyState(VK_SCROLL) & 0x0001) != 0;
+        // GetKeyState follows the calling thread's queue, so read it on the UI thread.
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher != null && !dispatcher.CheckAccess())
+            return dispatcher.Invoke(ReadScrollLock);
+        return ReadScrollLock();
     }
+
+    private static bool ReadScrollLock() => (GetKeyState(VK_SCROLL) & 0x0001) != 0;
 
     // Scroll Lock is a toggle, so two overlapping requests would cancel each other out.
     private static readonly SemaphoreSlim ToggleGate = new(1, 1);

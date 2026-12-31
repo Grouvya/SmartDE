@@ -172,7 +172,7 @@ namespace GrouvyaDesktop.Services
                         int colon = part.IndexOf(':');
                         if (colon <= 0) continue;
                         string distro = part[..colon], value = part[(colon + 1)..];
-                        if (_wslSignatures.TryGetValue(distro, out var previous) && previous != value)
+                        if (!_wslSignatures.TryGetValue(distro, out var previous) || previous != value)
                         {
                             _pendingWslRefresh = true;
                             changed = true;
@@ -370,9 +370,8 @@ namespace GrouvyaDesktop.Services
                         bool isUrl = file.EndsWith(".url", StringComparison.OrdinalIgnoreCase);
                         if (isUrl && !IsGameUrlShortcut(file)) continue;
 
-                        if (!seenNames.Add(name)) continue;
-
                         var (target, args) = IconHelper.ResolveShortcut(file);
+                        if (!seenNames.Add(file + "|" + (target ?? "") + "|" + (args ?? ""))) continue;
                         string category = isUrl ? "Games" : InferCategory(name, file, dir);
                         string resolvedTarget = string.IsNullOrWhiteSpace(target) ? file : target;
                         bool isNew = false;
@@ -387,7 +386,7 @@ namespace GrouvyaDesktop.Services
                             Name = name,
                             TargetPath = resolvedTarget,
                             SourceShortcut = file,
-                            Arguments = args,
+                            Arguments = args ?? "",
                             Category = category,
                             Icon = IconHelper.GetIconForPath(file),
                             IsSystemItem = false,
@@ -406,7 +405,7 @@ namespace GrouvyaDesktop.Services
                 {
                     foreach (var storeApp in StoreAppService.GetStoreApps())
                     {
-                        if (!seenNames.Add(storeApp.Name)) continue;
+                        if (!seenNames.Add(storeApp.Name + "|" + (storeApp.TargetPath ?? ""))) continue;
                         apps.Add(storeApp);
                     }
                 }
@@ -607,7 +606,7 @@ namespace GrouvyaDesktop.Services
                     {
                         string fileName = Path.GetFileName(entry);
                         if (fileName.Equals("desktop.ini", StringComparison.OrdinalIgnoreCase)) continue;
-                        if (!seen.Add(fileName)) continue;
+                        if (!seen.Add(entry)) continue;
 
                         bool isDir = Directory.Exists(entry);
                         string displayName = isDir ? fileName : Path.GetFileNameWithoutExtension(entry);

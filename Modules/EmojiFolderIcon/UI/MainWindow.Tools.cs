@@ -24,6 +24,7 @@ public partial class MainWindow
             ThemedMessageDialog.Show("The selected folder does not exist.", "Emoji Folder Icon");
             return;
         }
+        _selectedFolders.Clear();
         AddFolder(path);
     }
 
@@ -242,7 +243,7 @@ public partial class MainWindow
                     if (!string.IsNullOrEmpty(p) && Directory.Exists(p))
                         items.Add(new SystemIconListItem { Label = name, Category = "User Folders", UserFolderPath = p, IsCustomized = _shellManager.GetFolderIconStatus(p).HasRestoreRecord });
                 }
-                string downloads = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+                string downloads = GetDownloadsFolder();
                 if (Directory.Exists(downloads))
                     items.Add(new SystemIconListItem { Label = "Downloads Folder", Category = "User Folders", UserFolderPath = downloads, IsCustomized = _shellManager.GetFolderIconStatus(downloads).HasRestoreRecord });
             }
@@ -309,7 +310,7 @@ public partial class MainWindow
                 string p = Environment.GetFolderPath(sf);
                 if (!string.IsNullOrEmpty(p) && Directory.Exists(p) && _shellManager.RemoveFolderIcon(p)) count++;
             }
-            string dl = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+            string dl = GetDownloadsFolder();
             if (Directory.Exists(dl) && _shellManager.RemoveFolderIcon(dl)) count++;
             RefreshListPreservingSelection();
             ThemedMessageDialog.Show(count > 0 ? $"Restored {count} system/folder icon(s)." : "No customized system icons to restore.",
@@ -777,7 +778,7 @@ public partial class MainWindow
             w,
             h,
             zoom: 1f,
-            compositeKeepOnWhite: true,
+            compositeKeepOnWhite: false,
             rotationDegrees: preset.Rotation,
             flipHorizontal: preset.FlipHorizontal,
             paddingPercent: preset.Padding,
@@ -1279,9 +1280,11 @@ public partial class MainWindow
                 }
                 _shellManager.SetFolderIcon(folder, iconPath, portable);
                 applied++;
+                if (_settingsAvailable) _settings.AddCustomizedFolder(folder);
             }
             catch (Exception ex) { failures.Add($"{folder}: {ex.Message}"); }
         }
+        if (applied > 0 && _settingsAvailable) SaveSettings();
         UpdateFolderSummary();
         if (applied > 0) FolderIconChanged?.Invoke();
         ShowBatchResult("Auto-assigned icons", applied, failures);
@@ -1735,5 +1738,23 @@ public partial class MainWindow
             Registry.CurrentUser.DeleteSubKeyTree(restoreKeyPath, false);
         }
         ThemedMessageDialog.Show(enable ? "Explorer menu enabled for this Windows user." : "Explorer menu disabled.", "Emoji Folder Icon");
+    }
+
+    [System.Runtime.InteropServices.DllImport("shell32.dll")]
+    private static extern int SHGetKnownFolderPath([System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPStruct)] Guid id,
+        uint flags, IntPtr token, out IntPtr path);
+
+    private static string GetDownloadsFolder()
+    {
+        IntPtr ptr = IntPtr.Zero;
+        try
+        {
+            if (SHGetKnownFolderPath(new Guid("374DE290-123F-4565-9164-39C4925E467B"), 0, IntPtr.Zero, out ptr) == 0 &&
+                System.Runtime.InteropServices.Marshal.PtrToStringUni(ptr) is { Length: > 0 } path)
+                return path;
+        }
+        catch { }
+        finally { if (ptr != IntPtr.Zero) System.Runtime.InteropServices.Marshal.FreeCoTaskMem(ptr); }
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
     }
 }

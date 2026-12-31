@@ -65,12 +65,14 @@ namespace GrouvyaDesktop.Services
                     catch
                     {
                         // A transient lookup failure must not swap the chosen city for the IP location.
-                        if (Current.IsLoaded && _currentCity == customCity) return Current;
+                        return Current;
                     }
+                    if (!geocoded) return Current;
                 }
 
                 if (!geocoded)
                 {
+                    bool located = false;
                     try
                     {
                         string geoJson = await Http.GetStringAsync("https://ipwho.is/");
@@ -80,6 +82,7 @@ namespace GrouvyaDesktop.Services
                         {
                             lat = latEl.GetDouble();
                             lon = lonEl.GetDouble();
+                            located = true;
                         }
                         if (geoDoc.RootElement.TryGetProperty("city", out var cityEl))
                         {
@@ -87,30 +90,40 @@ namespace GrouvyaDesktop.Services
                         }
                     }
                     catch { }
+                    // Default coordinates are London; do not present that forecast as the local weather.
+                    if (!located) return Current;
                 }
 
                 string url = $"https://api.open-meteo.com/v1/forecast?latitude={lat.ToString(System.Globalization.CultureInfo.InvariantCulture)}&longitude={lon.ToString(System.Globalization.CultureInfo.InvariantCulture)}&current=temperature_2m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=5";
                 string json = await Http.GetStringAsync(url);
                 using var doc = JsonDocument.Parse(json);
 
-                var snap = new WeatherSnapshot { Location = city, IsLoaded = true };
-                if (doc.RootElement.TryGetProperty("current", out var cur))
-                {
-                    snap.TempC = cur.GetProperty("temperature_2m").GetDouble();
-                    int code = cur.GetProperty("weather_code").GetInt32();
-                    (snap.Condition, snap.IconGlyph) = MapWmoCode(code);
-                }
+                var snap = new WeatherSnapshot { Location = city };
+                if (!doc.RootElement.TryGetProperty("current", out var cur) ||
+                    !cur.TryGetProperty("temperature_2m", out var tempEl) || tempEl.ValueKind != JsonValueKind.Number ||
+                    !cur.TryGetProperty("weather_code", out var codeEl) || codeEl.ValueKind != JsonValueKind.Number)
+                    return Current;
+                snap.TempC = tempEl.GetDouble();
+                (snap.Condition, snap.IconGlyph) = MapWmoCode(codeEl.GetInt32());
+                snap.IsLoaded = true;
 
-                if (doc.RootElement.TryGetProperty("daily", out var daily))
+                if (doc.RootElement.TryGetProperty("daily", out var daily) &&
+                    daily.TryGetProperty("time", out var times) &&
+                    daily.TryGetProperty("weather_code", out var codes) &&
+                    daily.TryGetProperty("temperature_2m_max", out var maxT) &&
+                    daily.TryGetProperty("temperature_2m_min", out var minT))
                 {
-                    var times = daily.GetProperty("time");
-                    var codes = daily.GetProperty("weather_code");
-                    var maxT = daily.GetProperty("temperature_2m_max");
-                    var minT = daily.GetProperty("temperature_2m_min");
-                    for (int i = 0; i < times.GetArrayLength(); i++)
+                    int days = Math.Min(times.GetArrayLength(), Math.Min(codes.GetArrayLength(), Math.Min(maxT.GetArrayLength(), minT.GetArrayLength())));
+                    for (int i = 0; i < days; i++)
                     {
+                        if (codes[i].ValueKind != JsonValueKind.Number ||
+                            maxT[i].ValueKind != JsonValueKind.Number ||
+                            minT[i].ValueKind != JsonValueKind.Number)
+                            continue;
                         string dtStr = times[i].GetString() ?? "";
-                        string lbl = DateTime.TryParse(dtStr, out var dt) ? dt.ToString("ddd, MMM d") : dtStr;
+                        string lbl = DateTime.TryParse(dtStr, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var dt)
+                            ? dt.ToString("ddd, MMM d")
+                            : dtStr;
                         var (cond, glyph) = MapWmoCode(codes[i].GetInt32());
                         snap.Forecast.Add(new WeatherDayForecast
                         {

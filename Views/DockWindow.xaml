@@ -18,7 +18,7 @@
              without the spring (it starts at 0.94 scale, near-invisible
              difference). -->
         <Style TargetType="ToolTip" BasedOn="{StaticResource {x:Type ToolTip}}">
-            <Setter Property="Opacity" Value="0"/>
+            <Setter Property="Opacity" Value="1"/>
             <Setter Property="RenderTransformOrigin" Value="0.5,1"/>
             <Setter Property="RenderTransform">
                 <Setter.Value>

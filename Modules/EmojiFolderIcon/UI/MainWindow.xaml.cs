@@ -2543,7 +2543,7 @@ namespace EmojiFolderIcon.UI
             float w = (float)cropWidth, h = (float)cropHeight;
             return new CustomImageEditOptions((CustomImageBackground)BackgroundSelector.SelectedIndex,
                 (int)ToleranceSlider.Value, Position(w, CropXSlider.Value), Position(h, CropYSlider.Value), w, h,
-                compositeKeepOnWhite: true,
+                compositeKeepOnWhite: false,
                 rotationDegrees: _imageRotationDegrees,
                 flipHorizontal: ChkFlipHorizontal?.IsChecked == true,
                 paddingPercent: (int)(PaddingSlider?.Value ?? 0),

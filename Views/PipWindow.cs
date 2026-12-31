@@ -11,6 +11,11 @@ namespace GrouvyaDesktop.Views
     {
         [System.Runtime.InteropServices.DllImport("user32.dll")]
         private static extern bool IsWindow(IntPtr hWnd);
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        private struct RECT { public int Left, Top, Right, Bottom; }
 
         private readonly IntPtr _srcHwnd;
         private readonly Border _root;
@@ -176,7 +181,7 @@ namespace GrouvyaDesktop.Views
             _closeBtn.Click += (_, _) => Close();
             Grid.SetColumn(_closeBtn, 4);
 
-            header.Children.Add(_titleTb);
+            header.Children.Add(titleRow);
             header.Children.Add(_opBtn);
             header.Children.Add(_sizeBtn);
             header.Children.Add(_focusBtn);
@@ -220,13 +225,7 @@ namespace GrouvyaDesktop.Views
             };
             Loaded += (_, _) =>
             {
-                var wa = System.Windows.Forms.Screen.PrimaryScreen?.WorkingArea
-                    ?? new System.Drawing.Rectangle(0, 42, 1920, 1000);
-                var src = PresentationSource.FromVisual(this);
-                double sx = src?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
-                double sy = src?.CompositionTarget?.TransformToDevice.M22 ?? 1.0;
-                Left = Math.Max(wa.Left / sx + 12, wa.Right / sx - Width - 24);
-                Top = Math.Max(wa.Top / sy + 12, wa.Bottom / sy - Height - 24);
+                PlaceNearSource();
                 _thumbId = DwmThumbnailHelper.AttachThumbnail(this, _srcHwnd, _slot);
                 _aliveTimer.Start();
                 UiAnimationHelper.AnimatePopIn(this, 150);
@@ -238,6 +237,26 @@ namespace GrouvyaDesktop.Views
                 DwmThumbnailHelper.DetachThumbnail(_thumbId);
                 _thumbId = IntPtr.Zero;
             };
+        }
+
+        private void PlaceNearSource()
+        {
+            var screen = System.Windows.Forms.Screen.PrimaryScreen;
+            if (GetWindowRect(_srcHwnd, out var wr) && wr.Right > wr.Left && wr.Bottom > wr.Top)
+            {
+                screen = System.Windows.Forms.Screen.FromPoint(new System.Drawing.Point(
+                    wr.Left + Math.Max(0, (wr.Right - wr.Left) / 2),
+                    wr.Top + Math.Max(0, (wr.Bottom - wr.Top) / 2)));
+            }
+            var wa = screen?.WorkingArea ?? new System.Drawing.Rectangle(0, 42, 1920, 1000);
+            double scale = MonitorPlacement.GetScale(screen?.Bounds ?? wa);
+            UpdateLayout();
+            int w = Math.Max(1, (int)Math.Round((ActualWidth > 1 ? ActualWidth : Width) * scale));
+            int h = Math.Max(1, (int)Math.Round((ActualHeight > 1 ? ActualHeight : Height) * scale));
+            int inset = Math.Max(1, (int)Math.Round(24 * scale));
+            int left = Math.Max(wa.Left + inset, wa.Right - w - inset);
+            int top = Math.Max(wa.Top + inset, wa.Bottom - h - inset);
+            MonitorPlacement.Place(this, new System.Drawing.Rectangle(left, top, w, h));
         }
 
         private void ApplyTheme()

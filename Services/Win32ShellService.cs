@@ -1056,7 +1056,7 @@ namespace GrouvyaDesktop.Services
             bool isWslg = IsWslgWindow(hwnd);
             if (isWslg) EnsureWslgWindowResizable(hwnd);
 
-            var cur = (!isWslg && ConfigService.Current.EnableWindowAnimations) ? GetWindowBounds(hwnd) : null;
+            var cur = (!isWslg && MotionSettings.AnimationsEnabled) ? GetWindowBounds(hwnd) : null;
             if (cur == null)
             {
                 SetWindowPos(hwnd, IntPtr.Zero, x, y, width, height, SWP_NOZORDER | SWP_SHOWWINDOW | SWP_ASYNCWINDOWPOS);
@@ -1224,7 +1224,7 @@ namespace GrouvyaDesktop.Services
                 var list = group.ToList();
                 int cols = (int)Math.Ceiling(Math.Sqrt(list.Count));
                 int rows = (int)Math.Ceiling((double)list.Count / cols);
-                int cellH = Math.Max(120, wa.Height / rows);
+                int cellH = Math.Max(1, wa.Height / Math.Max(1, rows));
 
                 for (int i = 0; i < list.Count; i++)
                 {
@@ -1254,6 +1254,18 @@ namespace GrouvyaDesktop.Services
         {
             foreach (var k in keys) keybd_event(k, 0, 0, UIntPtr.Zero);
             for (int i = keys.Length - 1; i >= 0; i--) keybd_event(keys[i], 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+        }
+
+        public static int GetVirtualDesktopCount()
+        {
+            try
+            {
+                using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\VirtualDesktops");
+                if (key?.GetValue("VirtualDesktopIDs") is byte[] ids && ids.Length >= 16)
+                    return Math.Max(1, ids.Length / 16);
+            }
+            catch { }
+            return 0;
         }
 
         public static void SwitchWorkspaceLeft() => SendKeyCombo(VK_CONTROL, VK_LWIN, VK_LEFT);
@@ -1564,6 +1576,10 @@ namespace GrouvyaDesktop.Services
             if (!asAdmin && target.Contains('%'))
             {
                 try { target = Environment.ExpandEnvironmentVariables(target); } catch { }
+            }
+            if (!string.IsNullOrEmpty(arguments) && arguments.Contains('%'))
+            {
+                try { arguments = Environment.ExpandEnvironmentVariables(arguments); } catch { }
             }
 
             // 19.8.3 — Windows Settings NEVER goes through ShellExecute

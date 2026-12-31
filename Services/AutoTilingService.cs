@@ -13,6 +13,9 @@ namespace GrouvyaDesktop.Services
         [DllImport("user32.dll")]
         private static extern short GetAsyncKeyState(int vKey);
 
+        [DllImport("user32.dll")]
+        private static extern int GetSystemMetrics(int nIndex);
+
         private static void SetWindowPos(IntPtr hwnd, IntPtr _, int x, int y, int w, int h, uint flags) =>
             Win32ShellService.PlaceVisibleFrame(hwnd, x, y, w, h, animate: false, flags: flags);
 
@@ -90,7 +93,8 @@ namespace GrouvyaDesktop.Services
         private static void TileIfChangedAsync()
         {
             // Don't fight a drag in progress.
-            if ((GetAsyncKeyState(0x01) & 0x8000) != 0) return;
+            int primaryButton = GetSystemMetrics(23) != 0 ? 0x02 : 0x01;
+            if ((GetAsyncKeyState(primaryButton) & 0x8000) != 0) return;
             if (Interlocked.Exchange(ref _tileInFlight, 1) == 1) return;
             _ = Task.Run(() =>
             {
@@ -190,8 +194,8 @@ namespace GrouvyaDesktop.Services
             {
                 int cols = (int)Math.Ceiling(Math.Sqrt(wins.Count));
                 int rows = (int)Math.Ceiling((double)wins.Count / cols);
-                int cellW = Math.Max(80, (areaW - gap * (cols - 1)) / cols);
-                int cellH = Math.Max(80, (areaH - gap * (rows - 1)) / rows);
+                int cellW = Math.Max(1, (areaW - gap * (cols - 1)) / Math.Max(1, cols));
+                int cellH = Math.Max(1, (areaH - gap * (rows - 1)) / Math.Max(1, rows));
                 for (int i = 0; i < wins.Count; i++)
                 {
                     int r = i / cols, c = i % cols;

@@ -25,6 +25,7 @@ namespace GrouvyaDesktop
         public static bool IsDesktopReplacementActive() =>
             ConfigService.Current.UseWindowsShellIntegration;
         private static System.Threading.Mutex? _singleInstanceMutex;
+        private static System.Threading.EventWaitHandle? _activateExisting;
         private static bool _isTestRun;
         private bool _isShellSession;
 
@@ -82,6 +83,8 @@ namespace GrouvyaDesktop
         private Microsoft.Win32.PowerModeChangedEventHandler? _powerModeChangedHandler;
         private DispatcherTimer? _shellSurfaceRefreshTimer;
         private string _secondaryDisplaySignature = "";
+        private bool _widgetsVisibleBeforeFocus;
+        private System.Diagnostics.Process? _flipperHelper;
 
         private static void Log(string message) => AppLog.Write(message);
 
@@ -109,7 +112,7 @@ namespace GrouvyaDesktop
 
         private void OnStartupCore(StartupEventArgs e)
         {
-            if (e.Args is ["--flipper-admin"])
+            if (e.Args.Any(a => a.Equals("--flipper-admin", StringComparison.OrdinalIgnoreCase)))
             {
                 if (!ServiceManager.IsAdministrator()) { Shutdown(1); return; }
                 _flipperHelperMarker = new System.Threading.EventWaitHandle(false,
@@ -120,6 +123,8 @@ namespace GrouvyaDesktop
                 {
                     AllowHostClose = true
                 };
+                window.HostNotificationRequested += (appName, title, body) =>
+                    NotificationService.AddToast(appName, title, body);
                 window.Closed += (_, _) => Shutdown();
                 window.OpenForHost();
                 return;
@@ -200,6 +205,7 @@ namespace GrouvyaDesktop
 
                     if (!acquired)
                     {
+                        SignalExistingInstance();
                         StartupCrashLog.WriteEvent("SILENT EXIT: the single-instance mutex is already held — another GrouvyaDesktop instance is running (possibly without visible windows). This instance exits by design.");
                         try { _singleInstanceMutex.Dispose(); } catch { }
                         _singleInstanceMutex = null;
@@ -210,6 +216,7 @@ namespace GrouvyaDesktop
             }
 
             _isShellSession = true;
+            StartActivateExistingListener();
             base.OnStartup(e);
             AppColorEmojiService.Initialize();
             var ver = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "1.1.0";
@@ -392,16 +399,24 @@ namespace GrouvyaDesktop
             _topBar.DevicesChanged += () => _desktop.RefreshIcons();
             _topBar.PowerOverlayRequested += () => { PowerOverlayView.Show(); PowerOverlayView.Activate(); };
             _topBar.ScreenshotRequested += () => ScreenshotView.BeginCapture();
-            _topBar.ColorPickerRequested += () => ColorPickerView.BeginPick();
+            _topBar.ColorPickerRequested += () => _ = BeginColorPickAsync();
             _topBar.FocusModeToggled += isOn =>
             {
                 if (isOn)
                 {
+                    _widgetsVisibleBeforeFocus = ConfigService.Current.ShowDesktopWidgets;
                     ConfigService.Current.ShowDesktopWidgets = true;
                     _widgets.Show();
                     _widgets.StartFocusTimerIfStopped();
                 }
-                else _widgets.StopAutoStartedFocusTimer();
+                else
+                {
+                    _widgets.StopAutoStartedFocusTimer();
+                    ConfigService.Current.ShowDesktopWidgets = _widgetsVisibleBeforeFocus;
+                    if (_widgetsVisibleBeforeFocus) _widgets.Show();
+                    else _widgets.Hide();
+                    _desktop?.RefreshIcons();
+                }
             };
 
             _startMenu.PinToDockRequested += app => _dock.PinApp(app.Name, app.TargetPath, app.Arguments);
@@ -465,7 +480,13 @@ namespace GrouvyaDesktop
 
             // Enforcement layer: keep other programs' windows out of the
             // Top Bar / Dock reserved strips even when they ignore the work area.
-            WorkAreaGuardService.BarsProvider = () => new Window?[] { _topBar, _dock };
+            WorkAreaGuardService.BarsProvider = () =>
+            {
+                var bars = new System.Collections.Generic.List<Window?>(2 + _secondaryBars.Count + _secondaryDocks.Count) { _topBar, _dock };
+                bars.AddRange(_secondaryBars);
+                bars.AddRange(_secondaryDocks);
+                return bars.ToArray();
+            };
             WorkAreaGuardService.Start();
 
             // 19.8.3: when the guard sees a MAXIMIZED window overlapping a
@@ -545,7 +566,7 @@ namespace GrouvyaDesktop
             HotkeyService.TerminalHotkey += () => TerminalView.ToggleDropdown();
             HotkeyService.WindowSwitcherHotkey += () => SwitcherView.OpenSwitcher();
             HotkeyService.RunDialogHotkey += () => RunDialogView.OpenDialog();
-            HotkeyService.ColorPickerHotkey += () => ColorPickerView.BeginPick();
+            HotkeyService.ColorPickerHotkey += () => _ = BeginColorPickAsync();
             HotkeyService.AlwaysOnTopHotkey += () => WindowRulesService.ToggleActiveAlwaysOnTop();
             HotkeyService.AutoTileHotkey += () => AutoTilingService.Toggle();
             HotkeyService.QuickSettingsHotkey += () => _topBar.Dispatcher.BeginInvoke(() =>
@@ -556,6 +577,7 @@ namespace GrouvyaDesktop
                     ?.Invoke(_topBar, new object?[] { _topBar, new RoutedEventArgs() }));
             Log("All shell windows shown successfully.");
             if (!isSmoke) WslPickerBridgeService.Start();
+            if (!isSmoke) WslConnectorWatchService.Start();
             StartupCrashLog.WriteEvent("App.OnStartup completed — all shell windows shown.");
             if (LaunchedInSafeRecoveryMode)
             {
@@ -894,6 +916,8 @@ namespace GrouvyaDesktop
                     try
                     {
                         var firstRun = new FirstRunSetupWindow();
+                        firstRun.PresetApplied += ApplyFirstRunShellPreferences;
+                        ApplyFirstRunShellPreferences();
                         firstRun.Show();
                         firstRun.Activate();
                     }
@@ -940,12 +964,35 @@ namespace GrouvyaDesktop
             else Dispatcher.BeginInvoke(Run);
         }
 
+        public void FollowQuickLookSelection(string? path)
+        {
+            if (string.IsNullOrWhiteSpace(path) || _quickLook == null || !_quickLook.IsVisible) return;
+            void Run() => _quickLook.PreviewPath(path);
+            if (Dispatcher.CheckAccess()) Run();
+            else Dispatcher.BeginInvoke(Run);
+        }
+
+        private async System.Threading.Tasks.Task BeginColorPickAsync()
+        {
+            if (_screenshot is { IsVisible: true })
+            {
+                _screenshot.CancelCapture();
+                await ScreenCaptureHelper.WaitForOverlayHiddenAsync();
+            }
+            if (ColorPickerView.IsVisible)
+            {
+                ColorPickerView.CancelPick();
+                return;
+            }
+            ColorPickerView.BeginPick();
+        }
+
         public void OpenBatchRename(System.Collections.Generic.IEnumerable<string>? files = null)
         {
             void Run()
             {
                 _batchRename ??= new BatchRenameWindow();
-                if (files != null) _batchRename.OpenWindowWithFiles(files);
+                if (files != null) _batchRename.OpenWindowWithFiles(files, replace: true);
                 else _batchRename.OpenWindow();
             }
             if (Dispatcher.CheckAccess()) Run();
@@ -1084,8 +1131,20 @@ namespace GrouvyaDesktop
 
         private void RestartAsAdministratorForFlipper()
         {
-            if (Environment.ProcessPath is string exe)
-                Win32ShellService.Launch(exe, "--flipper-admin", asAdmin: true, displayName: "Flipper Login");
+            var helper = ServiceManager.StartElevatedMode("--flipper-admin");
+            if (helper == null) return;
+            try { _flipperHelper?.Dispose(); } catch { }
+            _flipperHelper = helper;
+            helper.EnableRaisingEvents = true;
+            helper.Exited += (_, _) => Dispatcher.BeginInvoke(() =>
+            {
+                if (!ReferenceEquals(_flipperHelper, helper)) return;
+                try { helper.Dispose(); } catch { }
+                _flipperHelper = null;
+                _flipperLogin?.ResumeBackgroundServicesForHost();
+            });
+            // The elevated helper owns USB lock monitoring until it exits.
+            _flipperLogin?.PauseBackgroundServicesForHost();
         }
         public void OpenFlipperLogin()
         {
@@ -1093,6 +1152,11 @@ namespace GrouvyaDesktop
             {
                 try
                 {
+                    if (_flipperHelper is { HasExited: false })
+                    {
+                        NotificationService.AddToast("Flipper Login", "Administrator helper is open", "Close the elevated Flipper window to return monitoring to Smart DE.");
+                        return;
+                    }
                     EnsureFlipperLoginInitialized();
                     SyncFlipperLoginTheme();
                     _flipperLogin?.OpenForHost();
@@ -1441,6 +1505,7 @@ namespace GrouvyaDesktop
                 _dock?.ApplyDockAppBar();
                 _desktop?.PositionToWorkArea();
                 RefreshSecondaryDisplaySurfaces();
+                ToastBannerWindow.ReflowVisible();
                 if (ConfigService.Current.UseWindowsShellIntegration)
                 {
                     Win32ShellService.SetWindowsTaskbarVisible(false);
@@ -1487,6 +1552,7 @@ namespace GrouvyaDesktop
 
         private void CleanupShell()
         {
+            IsShuttingDown = true;
             if (!_isShellSession) return;
             if (System.Threading.Interlocked.Exchange(ref _cleanedUp, 1) != 0) return;
             try { _watchdogGuardTimer?.Stop(); } catch { }
@@ -1501,6 +1567,8 @@ namespace GrouvyaDesktop
 
                 RunCleanupStep("finish screen recording", ScreenshotOverlayWindow.StopActiveRecording);
                 RunCleanupStep("stop ambient audio", AmbientSoundService.Stop);
+                RunCleanupStep("restore game mode power plan", () => { if (PowerPlanService.IsGameModeActive) PowerPlanService.SetGameMode(false); });
+                RunCleanupStep("release keep awake", () => { if (PowerPlanService.IsKeepAwakeActive) PowerPlanService.ToggleKeepAwake(); });
                 RunCleanupStep("stop app discovery", AppDiscoveryService.StopAutoDiscovery);
                 RunCleanupStep("stop wallpaper slideshow", () => _slideshowTimer?.Stop());
                 if (_displaySettingsChangedHandler != null)
@@ -1582,11 +1650,13 @@ namespace GrouvyaDesktop
                 RunCleanupStep("stop window styling", WindowStylingService.Stop);
                 RunCleanupStep("stop focus timer", FocusTimerService.Stop);
                 RunCleanupStep("restore ducked audio", AudioService.StopDucking);
+                RunCleanupStep("stop window motion", GlobalWindowMotionService.Stop);
                 RunCleanupStep("shutdown motion settings", MotionSettings.Shutdown);
                 RunCleanupStep("shutdown bluetooth sessions", BluetoothWinRtService.Shutdown);
                 RunCleanupStep("stop notifications", NotificationService.Stop);
                 RunCleanupStep("detach clipboard", ClipboardService.Detach);
                 RunCleanupStep("stop WSL picker bridge", WslPickerBridgeService.Stop);
+                RunCleanupStep("stop WSL connector watch", WslConnectorWatchService.Stop);
                 RunCleanupStep("stop work area guard", WorkAreaGuardService.Stop);
                 RunCleanupStep("stop shell compatibility", ShellCompatService.Stop);
                 RunCleanupStep("stop Windows key hook", WinKeyBlockService.Stop);
@@ -1628,6 +1698,8 @@ namespace GrouvyaDesktop
                 try { _singleInstanceMutex?.ReleaseMutex(); } catch { }
                 try { _singleInstanceMutex?.Dispose(); } catch { }
                 _singleInstanceMutex = null;
+                try { _activateExisting?.Dispose(); } catch { }
+                _activateExisting = null;
             }
         }
 
@@ -1675,6 +1747,71 @@ namespace GrouvyaDesktop
             try { WindowsShellSurfaceService.Stop(); } catch (Exception ex) { Log(ex.Message); }
             try { WinKeyBlockService.ApplyFromConfig(); } catch (Exception ex) { Log(ex.Message); }
             try { ConfigService.Save(); } catch (Exception ex) { Log(ex.Message); }
+            try { HotkeyService.RebindAll(); } catch (Exception ex) { Log(ex.Message); }
+        }
+
+        private void ApplyFirstRunShellPreferences()
+        {
+            try
+            {
+                if (_widgets != null)
+                {
+                    if (ConfigService.Current.ShowDesktopWidgets) _widgets.Show();
+                    else _widgets.Hide();
+                }
+                _dock?.ApplyDockPreferences();
+                foreach (var dock in _secondaryDocks) dock.ApplyDockPreferences();
+                _desktop?.RefreshIcons();
+            }
+            catch (Exception ex) { Log($"First-run shell preferences failed: {ex.Message}"); }
+        }
+
+        private static void SignalExistingInstance()
+        {
+            for (int i = 0; i < 20; i++)
+            {
+                try
+                {
+                    using var ev = System.Threading.EventWaitHandle.OpenExisting(@"Local\GrouvyaDesktop_ActivateExisting");
+                    ev.Set();
+                    return;
+                }
+                catch { System.Threading.Thread.Sleep(50); }
+            }
+        }
+
+        private void StartActivateExistingListener()
+        {
+            try
+            {
+                _activateExisting = new System.Threading.EventWaitHandle(false, System.Threading.EventResetMode.AutoReset, @"Local\GrouvyaDesktop_ActivateExisting");
+            }
+            catch { return; }
+            var thread = new System.Threading.Thread(() =>
+            {
+                while (!IsShuttingDown)
+                {
+                    try
+                    {
+                        if (_activateExisting.WaitOne(400) && !IsShuttingDown)
+                            Dispatcher.BeginInvoke(ActivateExistingInstance);
+                    }
+                    catch { break; }
+                }
+            })
+            { IsBackground = true, Name = "ActivateExisting" };
+            thread.Start();
+        }
+
+        private void ActivateExistingInstance()
+        {
+            try
+            {
+                if (_desktop != null && !_desktop.IsVisible) _desktop.Show();
+                if (_topBar != null) { _topBar.Show(); _topBar.Activate(); }
+                if (_dock != null && !_dock.IsVisible) _dock.Show();
+            }
+            catch (Exception ex) { Log($"Activate existing instance failed: {ex.Message}"); }
         }
     }
 }

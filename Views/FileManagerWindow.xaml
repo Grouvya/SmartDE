@@ -1154,7 +1154,8 @@
                                   DragOver="SecondaryList_DragOver"
                                   Drop="SecondaryList_Drop"
                                   MouseRightButtonUp="SecondaryList_MouseRightButtonUp"
-                                  MouseDoubleClick="SecondaryList_MouseDoubleClick">
+                                  MouseDoubleClick="SecondaryList_MouseDoubleClick"
+                                  SelectionChanged="SecondaryList_SelectionChanged">
                             <ListView.ItemContainerStyle>
                                 <Style TargetType="ListViewItem">
                                     <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>

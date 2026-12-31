@@ -303,9 +303,24 @@ namespace GrouvyaDesktop.Views
             if (_activeBanners.Count > 0) ScreenCaptureHelper.Flush();
         }
 
+        internal static void ReflowVisible() => ReflowAll();
+
         public static void DismissAll()
         {
             foreach (var b in _activeBanners.ToArray()) b.Dismiss();
+        }
+
+        internal static void DismissItem(NotificationItem item)
+        {
+            foreach (var b in _activeBanners.ToArray())
+                if (ReferenceEquals(b._item, item)) b.Dismiss();
+        }
+
+        internal static void DismissItems(IEnumerable<NotificationItem> items)
+        {
+            var set = items as HashSet<NotificationItem> ?? new HashSet<NotificationItem>(items);
+            foreach (var b in _activeBanners.ToArray())
+                if (set.Contains(b._item)) b.Dismiss();
         }
 
         private void Dismiss()
@@ -322,17 +337,38 @@ namespace GrouvyaDesktop.Views
         {
             try
             {
-                var wa = System.Windows.Forms.Screen.PrimaryScreen?.WorkingArea
-                    ?? new System.Drawing.Rectangle(0, 0, 1920, 1080);
-                double sx = MonitorPlacement.GetScale(wa), sy = sx;
-
-                double topY = Math.Max((wa.Top / sy) + 6, Win32ShellService.EffectiveTopBarHeightDip + 8);
-                foreach (var b in _activeBanners)
+                var screen = System.Windows.Forms.Screen.FromPoint(System.Windows.Forms.Cursor.Position);
+                var wa = screen.WorkingArea;
+                double scale = MonitorPlacement.GetScale(wa);
+                int inset = (int)Math.Round(8 * scale);
+                int reservedTop = screen.Primary
+                    ? screen.Bounds.Top + (int)Math.Round(Win32ShellService.EffectiveTopBarHeightDip * scale)
+                    : screen.Bounds.Top + (int)Math.Round(48 * scale);
+                int startTop = Math.Max(wa.Top, reservedTop) + inset;
+                int top = startTop;
+                int bottomLimit = wa.Bottom - (int)Math.Round(8 * scale);
+                var overflow = new List<ToastBannerWindow>();
+                foreach (var b in _activeBanners.ToArray())
                 {
-                    b.Left = (wa.Right / sx) - b.Width - 10;
-                    b.Top = topY;
-                    topY += (b.ActualHeight > 0 ? b.ActualHeight : 82) + 4;
+                    b.UpdateLayout();
+                    int w = Math.Max(1, (int)Math.Round((b.ActualWidth > 1 ? b.ActualWidth : b.Width) * scale));
+                    int h = Math.Max(1, (int)Math.Round((b.ActualHeight > 1 ? b.ActualHeight : 82) * scale));
+                    if (top + h > bottomLimit)
+                    {
+                        // Keep the first banner even when it is taller than the remaining space.
+                        if (top == startTop)
+                        {
+                            int leftOnly = wa.Right - w - (int)Math.Round(10 * scale);
+                            MonitorPlacement.Place(b, new System.Drawing.Rectangle(leftOnly, Math.Min(top, Math.Max(wa.Top, bottomLimit - h)), w, h));
+                        }
+                        else overflow.Add(b);
+                        continue;
+                    }
+                    int left = wa.Right - w - (int)Math.Round(10 * scale);
+                    MonitorPlacement.Place(b, new System.Drawing.Rectangle(left, top, w, h));
+                    top += h + (int)Math.Round(4 * scale);
                 }
+                foreach (var b in overflow) b.Dismiss();
             }
             catch { }
         }

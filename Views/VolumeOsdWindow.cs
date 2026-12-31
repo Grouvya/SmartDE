@@ -64,30 +64,36 @@ namespace GrouvyaDesktop.Views
             _hideTimer.Tick += (_, _) => { _hideTimer.Stop(); Hide(); };
             MouseLeftButtonUp += (_, _) =>
             {
+                if (!AudioService.HasMasterVolume) return;
                 var (v, m) = AudioService.GetMasterVolume();
                 AudioService.SetMute(!m);
-                ShowVolume(v, !m);
+                var appliedMute = AudioService.GetMasterVolume();
+                ShowVolume(appliedMute.Percent, appliedMute.IsMuted);
             };
             MouseWheel += (_, e) =>
             {
                 var (v, m) = AudioService.GetMasterVolume();
+                if (!AudioService.HasMasterVolume) return;
                 int next = Math.Clamp(v + (e.Delta > 0 ? 4 : -4), 0, 100);
+                if (m && e.Delta > 0) { AudioService.SetMute(false); m = false; }
                 AudioService.SetMasterVolume(next);
-                ShowVolume(next, m);
+                var applied = AudioService.GetMasterVolume();
+                ShowVolume(applied.Percent, applied.IsMuted);
             };
-            SourceInitialized += (_, _) => Win32ShellService.PinToAllWorkspaces(this);
+            SourceInitialized += (_, _) =>
+            {
+                Win32ShellService.PinToAllWorkspaces(this);
+                ScreenCaptureHelper.ExcludeFromCapture(this);
+            };
             Closing += (_, e) => { if (!App.IsShuttingDown) { e.Cancel = true; _hideTimer.Stop(); Hide(); } };
         }
 
         public void ShowVolume(int percent, bool muted)
         {
-            var wa = System.Windows.Forms.Screen.PrimaryScreen?.WorkingArea ?? new System.Drawing.Rectangle(0, 0, 1920, 1080);
-            double sx = MonitorPlacement.GetScale(wa), sy = sx;
-            Width = Math.Min(428, Math.Max(240, wa.Width / sx - 24));
-            Left = (wa.Left / sx) + ((wa.Width / sx) - Width) / 2.0;
-            double minTop = wa.Top / sy + 8;
-            double maxTop = Math.Max(minTop, (wa.Bottom / sy) - Height - 8);
-            Top = Math.Clamp(Math.Max(minTop, (wa.Bottom / sy) - Height - 108), minTop, maxTop);
+            var screen = System.Windows.Forms.Screen.FromPoint(System.Windows.Forms.Cursor.Position);
+            var wa = screen.WorkingArea;
+            double scale = MonitorPlacement.GetScale(screen.Bounds);
+            Width = Math.Min(428, Math.Max(240, wa.Width / scale - 24));
 
             bool classic = ThemeEngine.IsClassicRetroMode;
             _root.Background = ThemeEngine.PanelBgBrush;
@@ -99,17 +105,35 @@ namespace GrouvyaDesktop.Views
                 : new System.Windows.Media.Effects.DropShadowEffect { Color = Colors.Black, BlurRadius = 22, ShadowDepth = 6, Opacity = 0.40 };
             _barBg.Background = ThemeEngine.BorderBrush;
             _deviceLbl.Foreground = ThemeEngine.TextBrush;
-            _deviceLbl.Text = muted ? "Audio muted" : "Speakers";
-            _pctLbl.Foreground = muted ? ThemeEngine.DangerBrush : ThemeEngine.SuccessBrush;
-            _pctLbl.Text = muted ? "Muted" : $"{percent}%";
-            _barFill.Background = muted ? ThemeEngine.DangerBrush : ThemeEngine.AccentBrush;
+            bool noDevice = !AudioService.HasMasterVolume;
+            _deviceLbl.Text = noDevice ? "No audio device" : muted ? "Audio muted" : "Speakers";
+            _pctLbl.Foreground = noDevice || muted ? ThemeEngine.DangerBrush : ThemeEngine.SuccessBrush;
+            _pctLbl.Text = noDevice ? "—" : muted ? "Muted" : $"{percent}%";
+            _barFill.Background = noDevice || muted ? ThemeEngine.DangerBrush : ThemeEngine.AccentBrush;
             double track = Math.Max(40, Width - 60);
             _barBg.Width = track;
-            _barFill.Width = muted ? 0 : Math.Clamp(percent, 0, 100) * track / 100.0;
+            _barFill.Width = noDevice || muted ? 0 : Math.Clamp(percent, 0, 100) * track / 100.0;
 
-            if (!IsVisible) Show();
+            if (!IsVisible)
+            {
+                UiAnimationHelper.AnimatePopIn(this, 125, slideY: 8);
+                Show();
+            }
+            PlaceOnMonitor(wa, scale);
             _hideTimer.Stop();
             _hideTimer.Start();
+        }
+
+        private void PlaceOnMonitor(System.Drawing.Rectangle wa, double scale)
+        {
+            UpdateLayout();
+            int w = Math.Max(1, (int)Math.Round((ActualWidth > 1 ? ActualWidth : Width) * scale));
+            int h = Math.Max(1, (int)Math.Round((ActualHeight > 1 ? ActualHeight : Height) * scale));
+            int margin = Math.Max(1, (int)Math.Round(8 * scale));
+            int left = wa.Left + Math.Max(0, (wa.Width - w) / 2);
+            int top = wa.Bottom - h - (int)Math.Round(108 * scale);
+            top = Math.Clamp(top, wa.Top + margin, Math.Max(wa.Top + margin, wa.Bottom - h - margin));
+            MonitorPlacement.Place(this, new System.Drawing.Rectangle(left, top, w, h));
         }
     }
 }

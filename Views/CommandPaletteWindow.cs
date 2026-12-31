@@ -201,8 +201,10 @@ namespace GrouvyaDesktop.Views
                         string rgb = $"rgb({col.R}, {col.G}, {col.B})";
                         _filtered.Insert(0, ($"{hex}  →  {rgb}", "Copy RGB Color", () =>
                         {
-                            ClipboardService.CopyToClipboard(rgb);
-                            NotificationService.AddToast("Command Palette", "Color Copied", rgb);
+                            if (ClipboardService.CopyToClipboard(rgb))
+                                NotificationService.AddToast("Command Palette", "Color Copied", rgb);
+                            else
+                                NotificationService.AddToast("Command Palette", "Copy Failed", "The clipboard is in use by another app. Try again.");
                         }));
                     }
                     catch { }
@@ -214,8 +216,10 @@ namespace GrouvyaDesktop.Views
                     string ans = calc.CopyValue;
                     _filtered.Insert(0, (calc.Title, "Calculator (Copy)", () =>
                     {
-                        ClipboardService.CopyToClipboard(ans);
-                        NotificationService.AddToast("Calculator", "Result Copied", $"{s} {calc.Title}");
+                        if (ClipboardService.CopyToClipboard(ans))
+                            NotificationService.AddToast("Calculator", "Result Copied", $"{s} {calc.Title}");
+                        else
+                            NotificationService.AddToast("Calculator", "Copy Failed", "The clipboard is in use by another app. Try again.");
                     }));
                 }
 
@@ -268,8 +272,10 @@ namespace GrouvyaDesktop.Views
                             string prev = ClipboardService.Preview(txt, 52);
                             _filtered.Insert(0, (prev, "Clipboard", () =>
                             {
-                                ClipboardService.CopyToClipboard(txt);
-                                NotificationService.AddToast("Command Palette", "Copied", prev);
+                                if (ClipboardService.CopyToClipboard(txt))
+                                    NotificationService.AddToast("Command Palette", "Copied", prev);
+                                else
+                                    NotificationService.AddToast("Command Palette", "Copy Failed", "The clipboard is in use by another app. Try again.");
                             }));
                         }
                     }

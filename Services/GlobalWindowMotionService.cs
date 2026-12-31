@@ -63,9 +63,16 @@ namespace GrouvyaDesktop.Services
             return false;
         }
 
+        public static bool HandlesWindow(Window window) => window != null && !ShouldExcludeWindow(window);
+
         public static void Start(Application app)
         {
             if (_scanTimer != null) return;
+            EventManager.RegisterClassHandler(typeof(Window), FrameworkElement.LoadedEvent, new RoutedEventHandler((sender, _) =>
+            {
+                if (sender is Window window && HandlesWindow(window) && !States.TryGetValue(window, out MotionState _))
+                    Attach(window);
+            }));
             _scanTimer = new DispatcherTimer(DispatcherPriority.Background, app.Dispatcher)
             {
                 Interval = TimeSpan.FromMilliseconds(100)
@@ -78,6 +85,12 @@ namespace GrouvyaDesktop.Services
             _scanTimer.Start();
             foreach (Window window in app.Windows)
                 if (!ShouldExcludeWindow(window) && !States.TryGetValue(window, out _)) Attach(window);
+        }
+
+        public static void Stop()
+        {
+            try { _scanTimer?.Stop(); } catch { }
+            _scanTimer = null;
         }
 
         private static void Attach(Window window)
@@ -95,6 +108,7 @@ namespace GrouvyaDesktop.Services
                 if (e.NewValue is not true)
                 {
                     state.Shown = false;
+                    ResetMotion(state);
                     return;
                 }
                 if (!state.Shown)
@@ -114,6 +128,7 @@ namespace GrouvyaDesktop.Services
                 if (state.Shown && !state.Closing && MotionSettings.AnimationsEnabled &&
                     window is not Views.QuickFlyoutWindow { IsBottomAnchored: true } &&
                     window.WindowState == WindowState.Normal &&
+                    (DateTime.UtcNow - state.LastEntranceUtc).TotalMilliseconds > 220 &&
                     (Math.Abs(dx) + Math.Abs(dy)) > 1)
                     Jelly(window, state, dx, dy);
             };
@@ -155,11 +170,36 @@ namespace GrouvyaDesktop.Services
         {
             if (!MotionSettings.AnimationsEnabled || !Prepare(window, state)) return;
             state.LastEntranceUtc = DateTime.UtcNow;
+            ResetMotion(state);
+            if (window is Views.DropdownTerminalWindow)
+            {
+                state.Translate.Y = -28;
+                var slide = new DoubleAnimation(-28, 0, TimeSpan.FromMilliseconds(200))
+                {
+                    EasingFunction = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.25 }
+                };
+                Timeline.SetDesiredFrameRate(slide, GpuAccelerationService.TargetFrameRate);
+                state.Translate.BeginAnimation(TranslateTransform.YProperty, slide, HandoffBehavior.SnapshotAndReplace);
+                return;
+            }
             state.Scale.ScaleX = state.Scale.ScaleY = 0.86;
             state.Translate.Y = 7;
             Animate(state.Scale, ScaleTransform.ScaleXProperty, 1, 180);
             Animate(state.Scale, ScaleTransform.ScaleYProperty, 1, 180);
             Animate(state.Translate, TranslateTransform.YProperty, 0, 180);
+        }
+
+        private static void ResetMotion(MotionState state)
+        {
+            state.Scale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+            state.Scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+            state.Translate.BeginAnimation(TranslateTransform.YProperty, null);
+            state.Skew.BeginAnimation(SkewTransform.AngleXProperty, null);
+            state.Rotate.BeginAnimation(RotateTransform.AngleProperty, null);
+            state.Scale.ScaleX = state.Scale.ScaleY = 1;
+            state.Translate.X = state.Translate.Y = 0;
+            state.Skew.AngleX = state.Skew.AngleY = 0;
+            state.Rotate.Angle = 0;
         }
 
         private static void AnimateClose(Window window, MotionState state)

@@ -297,10 +297,10 @@ namespace GrouvyaDesktop.Services
             }
         }
 
-        public static void Disconnect(WiFiAdapter adapter)
+        public static bool Disconnect(WiFiAdapter adapter)
         {
-            try { adapter.Disconnect(); }
-            catch (Exception ex) { LogWifiRt($"Disconnect exception: {ex.Message}"); }
+            try { adapter.Disconnect(); return true; }
+            catch (Exception ex) { LogWifiRt($"Disconnect exception: {ex.Message}"); return false; }
         }
 
         /// <summary>Forget (delete the saved profile). WinRT offers

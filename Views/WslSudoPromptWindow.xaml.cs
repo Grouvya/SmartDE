@@ -225,7 +225,14 @@ namespace GrouvyaDesktop.Views
                 }
 
                 // Authenticated — launch the WSL app with sudo
-                await Task.Run(() => WslService.LaunchWslAppWithSudo(_distro, _execCommand, pwd, _isTerminal));
+                bool launched = await Task.Run(() => WslService.LaunchWslAppWithSudo(_distro, _execCommand, pwd, _isTerminal));
+                if (!launched)
+                {
+                    TxtError.Text = "The administrator app could not be launched.";
+                    TxtError.Foreground = ThemeEngine.DangerBrush;
+                    TxtError.Visibility = Visibility.Visible;
+                    return;
+                }
                 if (!_cancelled && IsLoaded) Close();
             }
             catch (Exception ex)

@@ -1076,11 +1076,12 @@
                                                 </StackPanel>
                                             </CheckBox>
                                         </Grid>
-                                        <CheckBox x:Name="ChkWslSmartDeChrome" FontSize="16.25"
-                                                  Checked="ChkWslSmartDeChrome_Changed" Unchecked="ChkWslSmartDeChrome_Changed" Margin="0,0,0,8">
+                                        <CheckBox x:Name="ChkWslSmartDeChrome" FontSize="16.25" IsEnabled="False"
+                                                  Checked="ChkWslSmartDeChrome_Changed" Unchecked="ChkWslSmartDeChrome_Changed" Margin="0,0,0,8"
+                                                  ToolTip="WSL GUI apps keep their native frames. Restyling WSLg windows breaks mouse hit-testing, so Smart DE leaves them unchanged.">
                                             <StackPanel Orientation="Horizontal">
                                                 <Image Source="pack://application:,,,/Assets/FileManager/fm-window-layout.png" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
-                                                <TextBlock Text="Render WSL GUI Apps inside Smart DE Window Frame &amp; Style" VerticalAlignment="Center"/>
+                                                <TextBlock Text="WSL GUI apps keep their native window frames" VerticalAlignment="Center"/>
                                             </StackPanel>
                                         </CheckBox>
                                         <WrapPanel Orientation="Horizontal" Margin="0,0,0,8">

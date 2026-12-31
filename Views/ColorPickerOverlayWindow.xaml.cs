@@ -29,7 +29,7 @@ namespace GrouvyaDesktop.Views
             KeyDown += (_, e) =>
             {
                 if (e.Key == Key.Escape) HideOverlay();
-                else if (e.Key == Key.C)
+                else if (e.Key == Key.C && Keyboard.Modifiers == ModifierKeys.None)
                 {
                     string css = $"--accent: #{_currentColor.R:X2}{_currentColor.G:X2}{_currentColor.B:X2};";
                     CopyAndReport("Color Picker", "CSS Variable Copied", css);
@@ -71,7 +71,11 @@ namespace GrouvyaDesktop.Views
                 _virtTop = vs.Top;
 
                 _screenBmp?.Dispose();
-                _screenBmp = new Bitmap(vs.Width, vs.Height, PixelFormat.Format32bppArgb);
+                // 32bppArgb can keep a zero alpha from CopyFromScreen, which makes the backdrop invisible.
+                _screenBmp = new Bitmap(vs.Width, vs.Height, PixelFormat.Format32bppRgb);
+                ToastBannerWindow.HideFromCapture();
+                ScreenCaptureHelper.ExcludeShellTintsFromCapture();
+                ScreenCaptureHelper.Flush();
                 using (var g = Graphics.FromImage(_screenBmp))
                 {
                     g.CopyFromScreen(vs.Left, vs.Top, 0, 0, new System.Drawing.Size(vs.Width, vs.Height));
@@ -93,7 +97,10 @@ namespace GrouvyaDesktop.Views
 
                 // Sample right away so a click or key press before any mouse move uses the right color.
                 var cursor = System.Windows.Forms.Cursor.Position;
-                UpdateAt(new System.Windows.Point((cursor.X - _virtLeft) / _dpiX, (cursor.Y - _virtTop) / _dpiY));
+                System.Windows.Point dip;
+                try { dip = OverlayCanvas.PointFromScreen(new System.Windows.Point(cursor.X, cursor.Y)); }
+                catch { dip = new System.Windows.Point((cursor.X - _virtLeft) / _dpiX, (cursor.Y - _virtTop) / _dpiY); }
+                UpdateAt(dip);
             }
             catch (Exception ex)
             {
@@ -101,6 +108,8 @@ namespace GrouvyaDesktop.Views
                 NotificationService.AddToast("Color Picker", "Could not read the screen", ex.Message);
             }
         }
+
+        public void CancelPick() => HideOverlay();
 
         private void HideOverlay()
         {
@@ -196,7 +205,7 @@ namespace GrouvyaDesktop.Views
             // 15x11 zoomed patch
             int cropW = 15, cropH = 11;
             // Always center the sampled pixel under the crosshair, also at screen edges.
-            using (var patch = new Bitmap(cropW, cropH, PixelFormat.Format32bppArgb))
+            using (var patch = new Bitmap(cropW, cropH, PixelFormat.Format32bppRgb))
             {
                 var want = new Rectangle(px - cropW / 2, py - cropH / 2, cropW, cropH);
                 var have = Rectangle.Intersect(want, new Rectangle(0, 0, _screenBmp.Width, _screenBmp.Height));

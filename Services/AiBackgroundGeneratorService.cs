@@ -33,6 +33,12 @@ namespace GrouvyaDesktop.Services
         private static DateTime _lastAutoCycleUtc = DateTime.UtcNow;
         private static int _autoCycleIndex = 0;
 
+        private static readonly DependencyProperty CrossFadeGenerationProperty =
+            DependencyProperty.RegisterAttached("CrossFadeGeneration", typeof(int), typeof(AiBackgroundGeneratorService), new PropertyMetadata(0));
+
+        private static int CrossFadeGeneration(Border target) => (int)target.GetValue(CrossFadeGenerationProperty);
+        private static void SetCrossFadeGeneration(Border target, int generation) => target.SetValue(CrossFadeGenerationProperty, generation);
+
         public static event Action? FavoriteAutoCycled;
         public static Color? LastAiBaseColor { get; private set; }
         public static readonly Color PastelEffectiveBg = Color.FromRgb(255, 224, 214);
@@ -83,6 +89,9 @@ namespace GrouvyaDesktop.Services
 
         [DllImport("user32.dll")]
         private static extern bool GetCursorPos(out POINT lpPoint);
+
+        [DllImport("user32.dll")]
+        private static extern int GetSystemMetrics(int nIndex);
 
         private const uint MONITOR_DEFAULTTONEAREST = 2;
 
@@ -159,10 +168,12 @@ namespace GrouvyaDesktop.Services
                             return;
                         if (GetCursorPos(out POINT pt))
                         {
-                            double sw = Math.Max(1.0, SystemParameters.PrimaryScreenWidth);
-                            double sh = Math.Max(1.0, SystemParameters.PrimaryScreenHeight);
-                            double nx = (pt.X / sw) * 2.0 - 1.0;
-                            double ny = (pt.Y / sh) * 2.0 - 1.0;
+                            int left = GetSystemMetrics(76);
+                            int top = GetSystemMetrics(77);
+                            double sw = Math.Max(1.0, GetSystemMetrics(78));
+                            double sh = Math.Max(1.0, GetSystemMetrics(79));
+                            double nx = ((pt.X - left) / sw) * 2.0 - 1.0;
+                            double ny = ((pt.Y - top) / sh) * 2.0 - 1.0;
                             SetParallaxOffset(nx, ny);
                         }
                     }
@@ -189,7 +200,11 @@ namespace GrouvyaDesktop.Services
                         if ((DateTime.UtcNow - _lastAutoCycleUtc).TotalMinutes < mins)
                             return;
                         _lastAutoCycleUtc = DateTime.UtcNow;
-                        _autoCycleIndex = (_autoCycleIndex + 1) % favs.Count;
+                        int current = favs.FindIndex(f =>
+                            string.Equals(f.Style, cfg.AiAbstractBgStyle, StringComparison.OrdinalIgnoreCase) &&
+                            string.Equals(f.Prompt ?? "", cfg.AiAbstractBgPrompt ?? "", StringComparison.Ordinal) &&
+                            f.Seed == cfg.AiAbstractBgSeed);
+                        _autoCycleIndex = ((current >= 0 ? current : _autoCycleIndex) + 1) % favs.Count;
                         var next = favs[_autoCycleIndex];
                         cfg.AiAbstractBgStyle = next.Style;
                         cfg.AiAbstractBgPrompt = next.Prompt;
@@ -209,21 +224,32 @@ namespace GrouvyaDesktop.Services
         public static void ApplyWithCrossFade(Border target, Brush newBrush, int durationMs = 340)
         {
             if (target == null) return;
-            if (!MotionSettings.AnimationsEnabled || target.Background == null)
+            if (!MotionSettings.AnimationsEnabled || target.Background == null || target.Child != null)
             {
+                target.BeginAnimation(UIElement.OpacityProperty, null);
+                target.Opacity = 1;
                 target.Background = newBrush;
                 return;
             }
+            int generation = CrossFadeGeneration(target) + 1;
+            SetCrossFadeGeneration(target, generation);
             var fadeOut = new DoubleAnimation(1.0, 0.25, TimeSpan.FromMilliseconds(durationMs * 0.4))
             {
                 EasingFunction = new SineEase { EasingMode = EasingMode.EaseIn }
             };
             fadeOut.Completed += (_, _) =>
             {
+                if (CrossFadeGeneration(target) != generation) return;
                 target.Background = newBrush;
                 var fadeIn = new DoubleAnimation(0.25, 1.0, TimeSpan.FromMilliseconds(durationMs * 0.6))
                 {
                     EasingFunction = new SineEase { EasingMode = EasingMode.EaseOut }
+                };
+                fadeIn.Completed += (_, _) =>
+                {
+                    if (CrossFadeGeneration(target) != generation) return;
+                    target.BeginAnimation(UIElement.OpacityProperty, null);
+                    target.Opacity = 1;
                 };
                 target.BeginAnimation(UIElement.OpacityProperty, fadeIn);
             };

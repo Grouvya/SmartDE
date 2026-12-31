@@ -956,14 +956,14 @@ namespace GrouvyaDesktop.Services
             catch { return null; }
         }
 
-        public static void SetWindowsWallpaper(string imagePath)
+        public static bool SetWindowsWallpaper(string imagePath)
         {
             try
             {
-                if (File.Exists(imagePath))
-                    SystemParametersInfo(20 /* SPI_SETDESKWALLPAPER */, 0, imagePath, 0x01 | 0x02);
+                return File.Exists(imagePath) &&
+                       SystemParametersInfo(20 /* SPI_SETDESKWALLPAPER */, 0, imagePath, 0x01 | 0x02);
             }
-            catch { }
+            catch { return false; }
         }
 
         public static void SetBackgroundPicture(string? path, int? blendPercent = null)

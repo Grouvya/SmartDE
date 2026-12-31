@@ -141,6 +141,9 @@ namespace GrouvyaDesktop.Services
         [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)]
         private static extern uint CM_Request_Device_Eject(uint dnDevInst, out int pVetoType, StringBuilder pszVetoName, int ulNameLength, uint ulFlags);
 
+        [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)]
+        private static extern int CM_Locate_DevNodeW(out uint pdnDevInst, string pDeviceID, uint ulFlags);
+
         public static List<RemovableDriveInfo> GetRemovableDrives()
         {
             var list = new List<RemovableDriveInfo>();
@@ -261,9 +264,30 @@ namespace GrouvyaDesktop.Services
             }
 
             bool shellOk = Win32ShellService.EjectDrive(driveLetter);
-            return shellOk
-                ? (true, $"Eject requested for {driveLetter}.")
-                : (false, $"Could not eject {driveLetter} (it may be in use).");
+            if (!shellOk) return (false, $"Could not eject {driveLetter} (it may be in use).");
+            for (int i = 0; i < 12; i++)
+            {
+                System.Threading.Thread.Sleep(200);
+                if (!DriveStillPresent(driveLetter))
+                    return (true, $"{driveLetter} is safe to remove.");
+            }
+            return (false, $"{driveLetter} is still connected. Close files using it and try again.");
+        }
+
+        private static bool DriveStillPresent(string driveLetter)
+        {
+            try
+            {
+                string root = driveLetter.TrimEnd('\\') + "\\";
+                foreach (var drive in DriveInfo.GetDrives())
+                {
+                    if (!drive.Name.Equals(root, StringComparison.OrdinalIgnoreCase)) continue;
+                    try { return drive.IsReady || Directory.Exists(root); }
+                    catch { return Directory.Exists(root); }
+                }
+                return false;
+            }
+            catch { return true; }
         }
 
         private static uint FindDiskDevInstByNumber(uint targetDeviceNumber)
@@ -378,6 +402,16 @@ namespace GrouvyaDesktop.Services
                 .OrderByDescending(d => d.IsRemovable)
                 .ThenBy(d => d.Name, StringComparer.OrdinalIgnoreCase)
                 .ToList();
+        }
+
+        /// <summary>Looks the device up again so a stale device node is not ejected after a replug.</summary>
+        public static (bool Success, string Message) SafelyEjectByInstanceId(string? instanceId)
+        {
+            if (string.IsNullOrWhiteSpace(instanceId))
+                return (false, "The device is no longer connected.");
+            if (CM_Locate_DevNodeW(out uint devInst, instanceId, 0) != 0 || devInst == 0)
+                return (false, "The device is no longer connected.");
+            return SafelyEjectHardware(devInst);
         }
 
         public static (bool Success, string Message) SafelyEjectHardware(uint devInst)

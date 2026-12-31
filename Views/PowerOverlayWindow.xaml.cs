@@ -61,8 +61,20 @@ namespace GrouvyaDesktop.Views
 
         private void Window_KeyDown(object sender, KeyEventArgs e) { if (e.Key == Key.Escape) Hide(); }
         private void BtnTaskMgr_Click(object sender, RoutedEventArgs e) { Hide(); Win32ShellService.OpenTaskManager(); }
-        private void BtnHibernate_Click(object sender, RoutedEventArgs e) { Hide(); PowerActionService.Hibernate(); }
-        private void BtnTimerShutdown_Click(object sender, RoutedEventArgs e) { Hide(); PowerActionService.ScheduleShutdown(); }
+        private void BtnHibernate_Click(object sender, RoutedEventArgs e)
+        {
+            Hide();
+            if (EmberMessageDialog.Show("Hibernate this PC? Open apps stay in memory, and the PC will power off.",
+                "Hibernate?", MessageBoxButton.YesNo, MessageBoxImage.Warning, origin: "Power", isDanger: true) == MessageBoxResult.Yes)
+                PowerActionService.Hibernate();
+        }
+        private void BtnTimerShutdown_Click(object sender, RoutedEventArgs e)
+        {
+            Hide();
+            if (EmberMessageDialog.Show("Shut down this PC in 30 minutes? Save your work before then.",
+                "Schedule shutdown?", MessageBoxButton.YesNo, MessageBoxImage.Warning, origin: "Power", isDanger: true) == MessageBoxResult.Yes)
+                PowerActionService.ScheduleShutdown();
+        }
         private void BtnTimerCancel_Click(object sender, RoutedEventArgs e) { Hide(); PowerActionService.CancelScheduledShutdown(); }
         private void BtnCancel_Click(object sender, RoutedEventArgs e) => Hide();
     }

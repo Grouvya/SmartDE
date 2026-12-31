@@ -406,13 +406,15 @@ namespace GrouvyaDesktop.Views
             Activate();
         }
 
-        public void OpenWindowWithFiles(IEnumerable<string> paths)
+        public void OpenWindowWithFiles(IEnumerable<string> paths, bool replace = false)
         {
+            if (replace) _files.Clear();
             foreach (var f in paths)
             {
                 if (File.Exists(f) && !_files.Contains(f, StringComparer.OrdinalIgnoreCase))
                     _files.Add(f);
             }
+            RefreshPreview();
             OpenWindow();
         }
 
@@ -582,7 +584,18 @@ namespace GrouvyaDesktop.Views
                 for (int i = 0; i < _files.Count; i++)
                     if (mapping.TryGetValue(_files[i], out var target)) _files[i] = target;
                 if (undo) _undoStack.Pop();
-                else _undoStack.Push(plan.Select(p => new FileOperationSafety.Rename(p.Target, p.Source, p.Stamp)).ToList());
+                else
+                {
+                    _undoStack.Push(plan.Select(p => new FileOperationSafety.Rename(p.Target, p.Source, p.Stamp)).ToList());
+                    // The files already have the new names; leaving the rules on would rename them again.
+                    _txtFind.Text = "";
+                    _txtReplace.Text = "";
+                    _txtPrefix.Text = "";
+                    _txtSuffix.Text = "";
+                    _chkNumber.IsChecked = false;
+                    _chkRegex.IsChecked = false;
+                    _cmbCase.SelectedIndex = 0;
+                }
                 _btnUndo.IsEnabled = _undoStack.Count > 0;
                 RefreshPreview();
                 _resultStripe.Background = _resultText.Foreground = ThemeEngine.SuccessBrush;

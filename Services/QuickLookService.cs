@@ -32,14 +32,16 @@ namespace GrouvyaDesktop.Services
         {
             truncated = false;
             using var fs = OpenShared(path);
+            Encoding encoding = Encoding.UTF8;
             if (sniff)
             {
                 var head = new byte[4096];
                 int n = fs.ReadAtLeast(head, head.Length, throwOnEndOfStream: false);
                 if (LooksBinary(head.AsSpan(0, n))) return null;
+                encoding = DetectTextEncoding(head.AsSpan(0, n));
                 fs.Position = 0;
             }
-            using var reader = new StreamReader(fs, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+            using var reader = new StreamReader(fs, encoding, detectEncodingFromByteOrderMarks: true);
             var buffer = new char[MaxPreviewChars];
             int read = reader.ReadBlock(buffer, 0, buffer.Length);
             truncated = read == buffer.Length && reader.Peek() >= 0;
@@ -49,6 +51,7 @@ namespace GrouvyaDesktop.Services
         internal static bool LooksBinary(ReadOnlySpan<byte> data)
         {
             if (data.Length >= 2 && ((data[0] == 0xFF && data[1] == 0xFE) || (data[0] == 0xFE && data[1] == 0xFF))) return false;
+            if (LooksLikeUtf16(data)) return false;
             int control = 0;
             foreach (byte b in data)
             {
@@ -56,6 +59,42 @@ namespace GrouvyaDesktop.Services
                 if (b < 32 && b is not (9 or 10 or 12 or 13 or 27)) control++;
             }
             return control > data.Length / 10;
+        }
+
+        internal static Encoding DetectTextEncoding(ReadOnlySpan<byte> data)
+        {
+            if (data.Length >= 2 && data[0] == 0xFF && data[1] == 0xFE) return Encoding.Unicode;
+            if (data.Length >= 2 && data[0] == 0xFE && data[1] == 0xFF) return Encoding.BigEndianUnicode;
+            if (LooksLikeUtf16Le(data)) return Encoding.Unicode;
+            if (LooksLikeUtf16Be(data)) return Encoding.BigEndianUnicode;
+            return Encoding.UTF8;
+        }
+
+        private static bool LooksLikeUtf16(ReadOnlySpan<byte> data) =>
+            LooksLikeUtf16Le(data) || LooksLikeUtf16Be(data);
+
+        private static bool LooksLikeUtf16Le(ReadOnlySpan<byte> data)
+        {
+            if (data.Length < 8) return false;
+            int pairs = data.Length / 2, oddZero = 0, evenZero = 0;
+            for (int i = 0; i < pairs; i++)
+            {
+                if (data[i * 2] == 0) evenZero++;
+                if (data[i * 2 + 1] == 0) oddZero++;
+            }
+            return oddZero > pairs * 0.7 && evenZero < pairs * 0.2;
+        }
+
+        private static bool LooksLikeUtf16Be(ReadOnlySpan<byte> data)
+        {
+            if (data.Length < 8) return false;
+            int pairs = data.Length / 2, oddZero = 0, evenZero = 0;
+            for (int i = 0; i < pairs; i++)
+            {
+                if (data[i * 2] == 0) evenZero++;
+                if (data[i * 2 + 1] == 0) oddZero++;
+            }
+            return evenZero > pairs * 0.7 && oddZero < pairs * 0.2;
         }
 
         public static int CountLines(string text)
@@ -125,6 +164,7 @@ namespace GrouvyaDesktop.Services
         private readonly TcpListener _listener;
         private readonly CancellationTokenSource _cts = new();
         private readonly SemaphoreSlim _slots = new(8);
+        private readonly Task _acceptLoop;
         private int _disposed;
 
         public string Url { get; }
@@ -137,7 +177,7 @@ namespace GrouvyaDesktop.Services
             _listener = new TcpListener(address, 0);
             _listener.Start();
             Url = $"http://{address}:{((IPEndPoint)_listener.LocalEndpoint).Port}{_requestPath}";
-            _ = Task.Run(AcceptLoop);
+            _acceptLoop = Task.Run(AcceptLoop);
         }
 
         internal static string BuildContentDisposition(string fileName)
@@ -157,12 +197,22 @@ namespace GrouvyaDesktop.Services
                     await _slots.WaitAsync(token);
                     TcpClient client;
                     try { client = await _listener.AcceptTcpClientAsync(token); }
-                    catch (SocketException) when (!token.IsCancellationRequested) { _slots.Release(); await Task.Delay(100, token); continue; }
+                    catch (Exception) when (token.IsCancellationRequested || _disposed != 0)
+                    {
+                        try { _slots.Release(); } catch { }
+                        break;
+                    }
+                    catch (SocketException)
+                    {
+                        try { _slots.Release(); } catch { }
+                        await Task.Delay(100, token);
+                        continue;
+                    }
                     _ = Task.Run(async () =>
                     {
                         try { using (client) await Serve(client, token); }
                         catch { }
-                        finally { _slots.Release(); }
+                        finally { try { _slots.Release(); } catch { } }
                     });
                 }
             }
@@ -228,8 +278,10 @@ namespace GrouvyaDesktop.Services
         public void Dispose()
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
-            _cts.Cancel();
+            try { _cts.Cancel(); } catch { }
             try { _listener.Stop(); } catch { }
+            // Observe the accept loop without blocking the UI; in-flight serves still use the token.
+            _ = _acceptLoop.ContinueWith(task => { _ = task.Exception; }, TaskContinuationOptions.ExecuteSynchronously);
         }
     }
 }

@@ -223,6 +223,8 @@ namespace HardwareInfoApp
                         if (ni.OperationalStatus != OperationalStatus.Up) continue;
                         if (ni.NetworkInterfaceType == NetworkInterfaceType.Loopback ||
                             ni.NetworkInterfaceType == NetworkInterfaceType.Tunnel) continue;
+                        if (IsVirtualAdapter(ni) && !HasGateway(ni)) continue;
+                        if (!HasGateway(ni) && AnyGatewayAdapter()) continue;
                         try
                         {
                             IPInterfaceStatistics stats = ni.GetIPStatistics();
@@ -260,6 +262,47 @@ namespace HardwareInfoApp
         private static ulong ToUInt64(FILETIME ft)
         {
             return ((ulong)ft.dwHighDateTime << 32) | (uint)ft.dwLowDateTime;
+        }
+
+        private static bool HasGateway(NetworkInterface ni)
+        {
+            try
+            {
+                foreach (GatewayIPAddressInformation g in ni.GetIPProperties().GatewayAddresses)
+                {
+                    if (g.Address != null && !g.Address.Equals(System.Net.IPAddress.Any) && !g.Address.Equals(System.Net.IPAddress.IPv6Any))
+                        return true;
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        private static bool AnyGatewayAdapter()
+        {
+            try
+            {
+                foreach (NetworkInterface ni in NetworkInterface.GetAllNetworkInterfaces())
+                {
+                    if (ni.OperationalStatus != OperationalStatus.Up) continue;
+                    if (ni.NetworkInterfaceType == NetworkInterfaceType.Loopback ||
+                        ni.NetworkInterfaceType == NetworkInterfaceType.Tunnel) continue;
+                    if (HasGateway(ni)) return true;
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        private static bool IsVirtualAdapter(NetworkInterface ni)
+        {
+            string text = (ni.Description ?? "") + " " + (ni.Name ?? "");
+            return text.Contains("Virtual", StringComparison.OrdinalIgnoreCase) ||
+                   text.Contains("Hyper-V", StringComparison.OrdinalIgnoreCase) ||
+                   text.Contains("VMware", StringComparison.OrdinalIgnoreCase) ||
+                   text.Contains("VirtualBox", StringComparison.OrdinalIgnoreCase) ||
+                   text.Contains("WSL", StringComparison.OrdinalIgnoreCase) ||
+                   text.Contains("vEthernet", StringComparison.OrdinalIgnoreCase);
         }
 
         public static string FormatRate(double bytesPerSec)

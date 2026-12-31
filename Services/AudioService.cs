@@ -231,18 +231,27 @@ namespace GrouvyaDesktop.Services
             }
         }
 
+        private static int _lastVolumePercent = 50;
+        private static bool _lastMuted;
+        private static bool _haveVolume;
+
+        public static bool HasMasterVolume => _haveVolume;
+
         public static (int Percent, bool IsMuted) GetMasterVolume()
         {
             IAudioEndpointVolume? vol = null;
             try
             {
                 vol = GetVolumeObject();
-                if (vol == null) return (50, false);
-                if (vol.GetMasterVolumeLevelScalar(out float level) != 0) level = 0.5f;
-                if (vol.GetMute(out bool muted) != 0) muted = false;
-                return ((int)Math.Round(level * 100), muted);
+                if (vol == null) return _haveVolume ? (_lastVolumePercent, _lastMuted) : (50, false);
+                if (vol.GetMasterVolumeLevelScalar(out float level) != 0) return _haveVolume ? (_lastVolumePercent, _lastMuted) : (50, false);
+                if (vol.GetMute(out bool muted) != 0) muted = _lastMuted;
+                _lastVolumePercent = (int)Math.Round(level * 100);
+                _lastMuted = muted;
+                _haveVolume = true;
+                return (_lastVolumePercent, _lastMuted);
             }
-            catch { return (50, false); }
+            catch { return _haveVolume ? (_lastVolumePercent, _lastMuted) : (50, false); }
             finally { SafeRelease(vol); }
         }
 
@@ -645,18 +654,19 @@ namespace GrouvyaDesktop.Services
             catch { }
         }
 
-        public static void SetDefaultOutputDevice(string deviceId)
+        public static bool SetDefaultOutputDevice(string deviceId)
         {
-            if (string.IsNullOrWhiteSpace(deviceId)) return;
+            if (string.IsNullOrWhiteSpace(deviceId)) return false;
             IPolicyConfig? policy = null;
             try
             {
                 policy = (IPolicyConfig)new PolicyConfigClient();
-                policy.SetDefaultEndpoint(deviceId, ERole.eConsole);
-                policy.SetDefaultEndpoint(deviceId, ERole.eMultimedia);
-                policy.SetDefaultEndpoint(deviceId, ERole.eCommunications);
+                int console = policy.SetDefaultEndpoint(deviceId, ERole.eConsole);
+                int multimedia = policy.SetDefaultEndpoint(deviceId, ERole.eMultimedia);
+                int communications = policy.SetDefaultEndpoint(deviceId, ERole.eCommunications);
+                return console == 0 && multimedia == 0 && communications == 0;
             }
-            catch { }
+            catch { return false; }
             finally { SafeRelease(policy); }
         }
     }

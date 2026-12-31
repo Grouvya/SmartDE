@@ -62,7 +62,11 @@ namespace GrouvyaDesktop.Services
             {
                 if (_activeMode == name) return true;
                 Stop();
-                try
+                if (_device != IntPtr.Zero)
+                {
+                    AppLog.Write("Ambient sound failed: the previous audio device did not release.");
+                }
+                else try
                 {
                     if (!_cache.TryGetValue(name, out var pcm))
                         _cache[name] = pcm = GenerateLoop(name, seconds: 12, SampleRate);
@@ -126,15 +130,21 @@ namespace GrouvyaDesktop.Services
                 if (_device != IntPtr.Zero)
                 {
                     waveOutReset(_device);
-                    if (_header != IntPtr.Zero) released = waveOutUnprepareHeader(_device, _header, HeaderSize) == 0;
-                    waveOutClose(_device);
+                    if (_header != IntPtr.Zero)
+                    {
+                        released = false;
+                        for (int i = 0; i < 8 && !released; i++)
+                        {
+                            released = waveOutUnprepareHeader(_device, _header, HeaderSize) == 0;
+                            if (!released) System.Threading.Thread.Sleep(15);
+                        }
+                    }
+                    if (released && waveOutClose(_device) != 0) released = false;
                 }
-                // Never free memory the driver may still be reading.
-                if (released)
-                {
-                    if (_header != IntPtr.Zero) Marshal.FreeHGlobal(_header);
-                    if (_data != IntPtr.Zero) Marshal.FreeHGlobal(_data);
-                }
+                // Never free memory the driver may still be reading, and keep the handles so a later Stop can retry.
+                if (!released) return;
+                if (_header != IntPtr.Zero) Marshal.FreeHGlobal(_header);
+                if (_data != IntPtr.Zero) Marshal.FreeHGlobal(_data);
                 _device = _header = _data = IntPtr.Zero;
             }
         }

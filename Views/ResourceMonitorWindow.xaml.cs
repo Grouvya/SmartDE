@@ -18,6 +18,7 @@ namespace GrouvyaDesktop.Views
         private readonly List<double> _ramHist = new();
         private readonly List<double> _netHist = new();
         private List<PortEntry> _cachedPorts = new();
+        private string? _portScanError;
         private List<StartupEntry> _cachedStartup = new();
         private bool _portsLoading;
         private bool _startupLoading;
@@ -26,8 +27,9 @@ namespace GrouvyaDesktop.Views
         private bool _portsReloadQueued;
         private bool _startupReloadQueued;
         private long _hiddenAtTicks;
+        private long _lastPortRefreshTicks;
         private string? _diskSignature;
-        private List<(int Pid, long Mem, string Name)> _shownProcs = new();
+        private List<(int Pid, long Mem, string Name, long Start)> _shownProcs = new();
         private readonly List<TextBlock> _procMemLabels = new();
         private GrouvyaDesktop.Models.SystemStatsSnapshot? _lastStats;
         private const int MaxPoints = 30;
@@ -50,7 +52,16 @@ namespace GrouvyaDesktop.Views
             };
 
             _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-            _timer.Tick += (_, _) => RefreshStats();
+            _timer.Tick += (_, _) =>
+            {
+                RefreshStats();
+                if (PanelPorts.Visibility == Visibility.Visible && !_portsLoading &&
+                    Environment.TickCount64 - _lastPortRefreshTicks >= 4000)
+                {
+                    _lastPortRefreshTicks = Environment.TickCount64;
+                    RefreshPortsList();
+                }
+            };
             KeyDown += (_, e) => { if (e.Key == Key.Escape) { Hide(); e.Handled = true; } };
             IsVisibleChanged += (_, _) =>
             {
@@ -111,11 +122,11 @@ namespace GrouvyaDesktop.Views
             Margin = new Thickness(4, 8, 4, 8)
         };
 
-        private async System.Threading.Tasks.Task EndProcessAsync(int pid, string name)
+        private async System.Threading.Tasks.Task EndProcessAsync(int pid, string name, long startTimeTicks = 0)
         {
             if (EmberMessageDialog.Show(this, $"Force {name} (PID {pid}) to close? Unsaved work in it will be lost.",
                 "End process?", MessageBoxButton.YesNo, MessageBoxImage.Warning, origin: "Resources", isDanger: true) != MessageBoxResult.Yes) return;
-            var (ok, error) = await System.Threading.Tasks.Task.Run(() => (PortAndStartupService.TryEndProcess(pid, name, out string err), err));
+            var (ok, error) = await System.Threading.Tasks.Task.Run(() => (PortAndStartupService.TryEndProcess(pid, name, startTimeTicks, out string err), err));
             if (!ok) NotificationService.AddToast("Task Manager", "Cannot End Process", error);
         }
 
@@ -623,7 +634,14 @@ namespace GrouvyaDesktop.Views
                         do
                         {
                             _portsReloadQueued = false;
-                            _cachedPorts = await System.Threading.Tasks.Task.Run(() => PortAndStartupService.GetListeningPorts());
+                            var previous = _cachedPorts;
+                            var scanned = await System.Threading.Tasks.Task.Run(() => PortAndStartupService.GetListeningPorts());
+                            _portScanError = PortAndStartupService.LastPortScanError;
+                            // A timed-out scan must not look like every listener disappeared.
+                            _cachedPorts = !string.IsNullOrEmpty(_portScanError) && previous.Count > 0
+                                ? previous
+                                : scanned;
+                            _lastPortRefreshTicks = Environment.TickCount64;
                         } while (_portsReloadQueued);
                     }
                     finally
@@ -652,8 +670,11 @@ namespace GrouvyaDesktop.Views
                     .OrderBy(p => p.Port.ToString() == filter ? 0 : 1).ToList();
             }
 
+            if (!string.IsNullOrEmpty(_portScanError) && ports.Count > 0)
+                PortsListPanel.Children.Add(ListNote(_portScanError + " Showing the last successful scan."));
             if (ports.Count == 0)
                 PortsListPanel.Children.Add(ListNote(_portsLoading ? "Scanning open ports..."
+                    : !string.IsNullOrEmpty(_portScanError) ? _portScanError
                     : filter.Length > 0 ? $"No open ports match \"{filter}\"." : "No open ports were found."));
 
             foreach (var p in ports.Take(MaxPortRows))
@@ -714,6 +735,7 @@ namespace GrouvyaDesktop.Views
                 };
                 int pid = p.Pid;
                 string pName = p.ProcessName;
+                long startTicks = p.StartTimeTicks;
                 if (PortAndStartupService.IsProtected(pid, pName))
                 {
                     killBtn.IsEnabled = false;
@@ -724,7 +746,7 @@ namespace GrouvyaDesktop.Views
                 killBtn.Click += async (_, _) =>
                 {
                     killBtn.IsEnabled = false;
-                    await EndProcessAsync(pid, pName);
+                    await EndProcessAsync(pid, pName, startTicks);
                     RefreshPortsList();
                 };
                 portBtns.Children.Add(copyPortBtn);
@@ -752,7 +774,10 @@ namespace GrouvyaDesktop.Views
                 string dir = Environment.GetFolderPath(Environment.SpecialFolder.Startup);
                 Win32ShellService.OpenFolder(dir);
             }
-            catch { }
+            catch (Exception ex)
+            {
+                NotificationService.AddToast("Startup", "Could Not Open Folder", ex.Message);
+            }
         }
 
         private async void RefreshStartupList(bool reload = true)
@@ -1000,9 +1025,9 @@ namespace GrouvyaDesktop.Views
             }
         }
 
-        private static List<(int Pid, long Mem, string Name)> CaptureTopProcesses(int count)
+        private static List<(int Pid, long Mem, string Name, long Start)> CaptureTopProcesses(int count)
         {
-            var list = new List<(int Pid, long Mem, string Name)>();
+            var list = new List<(int Pid, long Mem, string Name, long Start)>();
             var all = System.Diagnostics.Process.GetProcesses();
             try
             {
@@ -1012,7 +1037,11 @@ namespace GrouvyaDesktop.Views
                     {
                         long mem = p.WorkingSet64;
                         if (mem > 0)
-                            list.Add((p.Id, mem, p.ProcessName));
+                        {
+                            long start = 0;
+                            try { start = p.StartTime.ToUniversalTime().Ticks; } catch { }
+                            list.Add((p.Id, mem, p.ProcessName, start));
+                        }
                     }
                     catch { }
                 }
@@ -1040,12 +1069,13 @@ namespace GrouvyaDesktop.Views
                 // so a click lands on the process the user aimed at.
                 bool sameSet = _shownProcs.Count == topProcs.Count &&
                     _shownProcs.All(o => topProcs.Any(n => n.Pid == o.Pid && n.Name == o.Name));
-                if (_shownProcs.Count > 0 && (sameSet || TopProcsPanel.IsMouseOver))
+                bool shownGone = _shownProcs.Any(o => topProcs.All(n => n.Pid != o.Pid || n.Name != o.Name || n.Start != o.Start));
+                if (_shownProcs.Count > 0 && !shownGone && (sameSet || TopProcsPanel.IsMouseOver))
                 {
                     for (int i = 0; i < _shownProcs.Count; i++)
                     {
                         var old = _shownProcs[i];
-                        var cur = topProcs.FirstOrDefault(n => n.Pid == old.Pid && n.Name == old.Name);
+                        var cur = topProcs.FirstOrDefault(n => n.Pid == old.Pid && n.Name == old.Name && n.Start == old.Start);
                         if (cur.Name == null) continue;
                         _shownProcs[i] = cur;
                         _procMemLabels[i].Text = $"{cur.Mem / (1024.0 * 1024):F0} MB";
@@ -1128,9 +1158,10 @@ namespace GrouvyaDesktop.Views
                         endBtn.ToolTip = "Protected process";
                         ToolTipService.SetShowOnDisabled(endBtn, true);
                     }
+                    long startTicks = tp.Start;
                     endBtn.Click += async (_, _) =>
                     {
-                        await EndProcessAsync(pid, pName);
+                        await EndProcessAsync(pid, pName, startTicks);
                         _shownProcs = new();
                         RefreshTopProcsAsync();
                     };
@@ -1187,8 +1218,12 @@ namespace GrouvyaDesktop.Views
                     .Select(x => $"{x.Name}: {x.Mem / (1024.0 * 1024):F0} MB");
                 string text = string.Join(Environment.NewLine, top5);
                 if (text.Length > 0) CopyWithToast("Task Manager", "Top Processes Copied", "Top 5 memory consumers copied.", text);
+                else NotificationService.AddToast("Task Manager", "Nothing to Copy", "No process memory list is available yet.");
             }
-            catch { }
+            catch (Exception ex)
+            {
+                NotificationService.AddToast("Task Manager", "Copy Failed", ex.Message);
+            }
         }
         private void BtnCopySpecs_Click(object sender, RoutedEventArgs e)
         {

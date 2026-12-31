@@ -37,7 +37,8 @@ namespace GrouvyaDesktop.Views
             ResizeMode = ResizeMode.NoResize;
             Width = 1216;
             Height = 668;
-            WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            WindowStartupLocation = WindowStartupLocation.Manual;
+            SourceInitialized += (_, _) => PlaceOnCursorMonitor();
             ContentAwareWindowHelper.Attach(this);
             FontFamily = new FontFamily("Inter, Segoe UI Variable Text, Segoe UI");
 
@@ -121,7 +122,9 @@ namespace GrouvyaDesktop.Views
             grid.Children.Add(header);
 
             var wsGrid = new System.Windows.Controls.Primitives.UniformGrid { Columns = 4, Margin = new Thickness(0, 0, 0, 10) };
-            int maxWs = Math.Max(Math.Max(4, currentWorkspace), ConfigService.Current.WorkspaceNames.Keys.DefaultIfEmpty(4).Max());
+            int desktopCount = Win32ShellService.GetVirtualDesktopCount();
+            int namedMax = ConfigService.Current.WorkspaceNames.Keys.DefaultIfEmpty(1).Max();
+            int maxWs = Math.Max(Math.Max(Math.Max(1, desktopCount), currentWorkspace), namedMax);
             for (int i = 1; i <= maxWs; i++)
             {
                 int wsNum = i;
@@ -398,6 +401,18 @@ namespace GrouvyaDesktop.Views
                 try { DwmThumbnailHelper.DetachThumbnail(t); } catch { }
             }
             _dwmThumbs.Clear();
+        }
+
+        private void PlaceOnCursorMonitor()
+        {
+            var screen = System.Windows.Forms.Screen.FromPoint(System.Windows.Forms.Cursor.Position);
+            var wa = screen.WorkingArea;
+            double scale = MonitorPlacement.GetScale(screen.Bounds);
+            int w = Math.Max(1, (int)Math.Round(Width * scale));
+            int h = Math.Max(1, (int)Math.Round(Height * scale));
+            int left = wa.Left + Math.Max(0, (wa.Width - w) / 2);
+            int top = wa.Top + Math.Max(0, (wa.Height - h) / 2);
+            MonitorPlacement.Place(this, new System.Drawing.Rectangle(left, top, w, h));
         }
 
         private void CloseSafe()

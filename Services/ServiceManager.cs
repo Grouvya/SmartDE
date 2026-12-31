@@ -262,12 +262,14 @@ namespace GrouvyaDesktop.Services
         /// Relaunches this exe elevated with the given mode argument
         /// (e.g. "--install-service"). Returns false when the user cancels UAC.
         /// </summary>
-        public static bool RunElevatedMode(string modeArg)
+        public static bool RunElevatedMode(string modeArg) => StartElevatedMode(modeArg) != null;
+
+        public static Process? StartElevatedMode(string modeArg)
         {
             try
             {
                 string? exe = Environment.ProcessPath;
-                if (string.IsNullOrWhiteSpace(exe) || string.IsNullOrWhiteSpace(modeArg)) return false;
+                if (string.IsNullOrWhiteSpace(exe) || string.IsNullOrWhiteSpace(modeArg)) return null;
                 var psi = new ProcessStartInfo
                 {
                     FileName = exe,
@@ -281,10 +283,9 @@ namespace GrouvyaDesktop.Services
                 psi.ArgumentList.Add(UserDataPaths.LocalAppData);
                 psi.ArgumentList.Add("--smartde-user-profile");
                 psi.ArgumentList.Add(UserDataPaths.UserProfile);
-                using var elevated = Process.Start(psi);
-                return elevated != null;
+                return Process.Start(psi);
             }
-            catch { return false; } // UAC cancelled or denied
+            catch { return null; } // UAC cancelled or denied
         }
 
         // ---------------------------------------------------------------

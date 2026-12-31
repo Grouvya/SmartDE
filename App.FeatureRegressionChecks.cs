@@ -110,8 +110,52 @@ public partial class App
                     Check(MonitorPlacement.GetBounds(bar) == MonitorPlacement.EdgeStrip(primary.Bounds, 48, scale, false), "bar placement");
                     Check(MonitorPlacement.GetBounds(dock)?.Bottom == primary.Bounds.Bottom, "dock placement");
                     Check(MonitorPlacement.GetBounds(overlay) == MonitorPlacement.VirtualScreen, "overlay placement");
+                    var probe = new System.Drawing.Point(primary.Bounds.Left + 48, primary.Bounds.Top + 220);
+                    System.Drawing.Color Sample()
+                    {
+                        using var bmp = new System.Drawing.Bitmap(1, 1);
+                        using var g = System.Drawing.Graphics.FromImage(bmp);
+                        g.CopyFromScreen(probe, System.Drawing.Point.Empty, new System.Drawing.Size(1, 1));
+                        return bmp.GetPixel(0, 0);
+                    }
+                    var before = Sample();
+                    overlay.SetLevel(70);
+                    overlay.Show();
+                    ScreenCaptureHelper.Flush();
+                    Check(ScreenCaptureHelper.IsExcludedFromCapture(overlay), "night light stays out of captures");
+                    var after = Sample();
+                    Check(Math.Abs(before.R - after.R) <= 6 && Math.Abs(before.G - after.G) <= 6 && Math.Abs(before.B - after.B) <= 6,
+                        "night light does not tint captures");
                 }
                 finally { bar.CloseForDisplayChange(); dock.CloseForDisplayChange(); overlay.Close(); }
+
+                var osd = new VolumeOsdWindow();
+                try
+                {
+                    osd.ShowVolume(42, false);
+                    var osdBounds = MonitorPlacement.GetBounds(osd);
+                    var work = primary.WorkingArea;
+                    Check(osdBounds is { } ob && ob.Left >= work.Left && ob.Right <= work.Right && ob.Top >= work.Top && ob.Bottom <= work.Bottom,
+                        "volume popup stays in the work area");
+                }
+                finally { osd.Hide(); }
+
+                var source = new System.Windows.Window
+                {
+                    Width = 220, Height = 140, Left = 80, Top = 140, ShowInTaskbar = false,
+                    WindowStartupLocation = System.Windows.WindowStartupLocation.Manual
+                };
+                PipWindow? pip = null;
+                try
+                {
+                    source.Show();
+                    pip = new PipWindow(new System.Windows.Interop.WindowInteropHelper(source).Handle, "probe");
+                    pip.Show();
+                    var pipBounds = MonitorPlacement.GetBounds(pip);
+                    Check(pipBounds is { } pb && primary.WorkingArea.IntersectsWith(pb) && pb.Right <= primary.WorkingArea.Right + 2,
+                        "pip opens on the source window monitor");
+                }
+                finally { try { pip?.Close(); } catch { } try { source.Close(); } catch { } }
             });
             Log("StressTest: multi-monitor checks passed.");
 
@@ -125,7 +169,11 @@ public partial class App
             }
             Check(QuickLookService.CountLines("one\ntwo\n") == 2 && QuickLookService.CountLines("one\ntwo") == 2, "line count");
             Check(QuickLookService.LooksBinary(new byte[] { 0x4D, 0x5A, 0, 1 }) &&
-                  !QuickLookService.LooksBinary(Encoding.Unicode.GetPreamble().Concat(Encoding.Unicode.GetBytes("hi")).ToArray()), "binary sniffing");
+                  !QuickLookService.LooksBinary(Encoding.Unicode.GetPreamble().Concat(Encoding.Unicode.GetBytes("hi")).ToArray()) &&
+                  !QuickLookService.LooksBinary(Encoding.Unicode.GetBytes("hello world")), "binary sniffing");
+            string utf16File = Path.Combine(dir, "utf16-notes.txt");
+            File.WriteAllBytes(utf16File, Encoding.Unicode.GetBytes("café"));
+            Check(QuickLookService.ReadTextPreview(utf16File, true, out bool utf16Cut) == "café" && !utf16Cut, "utf16 text preview");
             Check(QuickLookService.ToFileUri(textFile).LocalPath == textFile, "escaped file uri");
             string ico = Directory.GetFiles(AppContext.BaseDirectory, "*.png", SearchOption.AllDirectories).FirstOrDefault() ?? "";
             if (ico.Length > 0) Check(QuickLookService.LoadImage(ico).IsFrozen, "image decode");
@@ -308,6 +356,151 @@ public partial class App
             Log("StressTest: window size checks passed.");
 
             // next-check
+            Check(WindowRulesService.RuleMatches("chrome.exe", "chrome", "Chrome", false), "window rule matches exact process");
+            Check(!WindowRulesService.RuleMatches("chrome", "chromedriver", "ChromeDriver", false), "window rule ignores partial process");
+            Check(WindowRulesService.RuleMatches("ubuntu", "msrdc", "bash — Ubuntu", true), "wsl window rule matches title");
+            Check(!WindowRulesService.RuleMatches("ubuntu", "notepad", "bash — Ubuntu", false), "title match stays on wsl windows");
+            var desktopBytes = new byte[32];
+            Guid.NewGuid().ToByteArray().CopyTo(desktopBytes, 0);
+            Guid.NewGuid().ToByteArray().CopyTo(desktopBytes, 16);
+            Check(VirtualDesktopService.ParseDesktopIds(desktopBytes).Count == 2, "virtual desktop id parse");
+            Check(VirtualDesktopService.ParseDesktopIds(new byte[8]).Count == 0, "short desktop id blob");
+            Check(!VirtualDesktopService.TryGetDesktopId(0, out _), "workspace 0 keeps the current desktop");
+            var liveDesktops = VirtualDesktopService.GetDesktopIds();
+            Check(liveDesktops.Count > 0 && VirtualDesktopService.GetCurrentDesktopIndex() is int currentDesktop && currentDesktop >= 1 && currentDesktop <= liveDesktops.Count, "current virtual desktop index");
+            Check(!VirtualDesktopService.TryGetDesktopId(liveDesktops.Count + 1, out _), "missing workspace has no desktop id");
+            Check(!VirtualDesktopService.MoveWindowToWorkspace(IntPtr.Zero, 1), "null window is not moved");
+            System.Windows.Application.Current.Dispatcher.Invoke(() =>
+                Check(VirtualDesktopService.ManagerAvailable(), "virtual desktop manager"));
+            Log("StressTest: window rule checks passed.");
+
+            // next-check
+            var captureBounds = new System.Drawing.Rectangle(-1920, -200, 3840, 1280);
+            Check(ScreenCaptureHelper.FromScreenPoints(new System.Windows.Point(-100, 40), new System.Windows.Point(50, 180), captureBounds) == new System.Drawing.Rectangle(-100, 40, 150, 140), "capture points map to pixels");
+            Check(captureBounds.Contains(ScreenCaptureHelper.FromScreenPoints(new System.Windows.Point(-4000, -800), new System.Windows.Point(4000, 2000), captureBounds)), "capture points stay on the desktop");
+            Check(ScreenCaptureHelper.FromScreenPoints(new System.Windows.Point(10, 10), new System.Windows.Point(10, 40), captureBounds).Width == 0, "zero-width capture stays empty");
+            Log("StressTest: capture mapping checks passed.");
+
+            // next-check
+            string shelfDir = Path.Combine(dir, "shelf");
+            Directory.CreateDirectory(shelfDir);
+            string firstNote = ScreenshotOverlayWindow.GetUniqueCapturePath(shelfDir, "Scratchpad-test", ".md");
+            File.WriteAllText(firstNote, "one");
+            string secondNote = ScreenshotOverlayWindow.GetUniqueCapturePath(shelfDir, "Scratchpad-test", ".md");
+            Check(File.Exists(firstNote) && !File.Exists(secondNote) && secondNote.EndsWith("Scratchpad-test (2).md", StringComparison.OrdinalIgnoreCase), "scratchpad save keeps the earlier file");
+            Check(!File.Exists(Path.Combine(shelfDir, "missing-shelf-item.txt")) && !Directory.Exists(Path.Combine(shelfDir, "missing-shelf-item.txt")), "missing shelf path is detectable");
+            Log("StressTest: clipboard shelf and scratchpad checks passed.");
+
+            // next-check
+            string appVersion = typeof(App).Assembly.GetName().Version is Version parsed ? $"{parsed.Major}.{parsed.Minor}.{parsed.Build}" : "";
+            Check(WslService.ConnectorVersion == appVersion && WslService.BundledConnectorVersion == WslService.ConnectorVersion, "connector version matches the app");
+            Check(NotificationService.ResolveWslOpenTarget("https://localhost:8080/") == "https://localhost:8080/", "https notification action is allowed");
+            Check(NotificationService.ResolveWslOpenTarget("javascript:alert(1)") == null, "script notification action is blocked");
+            Check(!WslService.IsLocalPortOpen(1), "closed localhost port is not open");
+            Check(WslService.KeyboardLayoutFromShortCode("DEU") == "de" && WslService.KeyboardLayoutFromShortCode("ENG") == "us", "keyboard layout maps from the Windows language");
+            Check(WslService.DistroUncRoot("Ubuntu") == @"\\wsl.localhost\Ubuntu", "distro reveal uses the WSL share");
+            Check(WslService.ReadBackupStamps() != null, "backup stamps can be read");
+            Log("StressTest: WSL connector checks passed.");
+
+            // next-check
+            bool wasAnimations = ConfigService.Current.EnableWindowAnimations;
+            try
+            {
+                ConfigService.Current.EnableWindowAnimations = true;
+                Check(MotionSettings.Duration(140) == TimeSpan.Zero || MotionSettings.AnimationsEnabled, "animation duration follows the motion setting");
+                System.Windows.Application.Current.Dispatcher.Invoke(() =>
+                {
+                    var toastProbe = new System.Windows.Window { ShowActivated = false };
+                    Check(!GlobalWindowMotionService.HandlesWindow(toastProbe), "non-activating windows stay outside global motion");
+                    var owned = new System.Windows.Window
+                    {
+                        Width = 220, Height = 140, Left = -24000, Top = -24000, ShowActivated = true, ShowInTaskbar = false,
+                        WindowStartupLocation = System.Windows.WindowStartupLocation.Manual,
+                        Content = new System.Windows.Controls.Border()
+                    };
+                    bool closed = false;
+                    bool allowClose = false;
+                    owned.Closed += (_, _) => closed = true;
+                    owned.Closing += (_, e) =>
+                    {
+                        if (allowClose) return;
+                        e.Cancel = true;
+                        owned.Hide();
+                    };
+                    owned.Show();
+                    owned.UpdateLayout();
+                    Check(GlobalWindowMotionService.HandlesWindow(owned), "activatable windows use global motion");
+                    if (MotionSettings.AnimationsEnabled)
+                        Check(owned.Content is System.Windows.FrameworkElement fe && fe.RenderTransform is System.Windows.Media.TransformGroup, "shown window receives the shared motion transform");
+                    owned.Close();
+                    Check(!closed && !owned.IsVisible, "hide-on-close is not forced shut by the close animation");
+
+                    var toastLike = new System.Windows.Window
+                    {
+                        Width = 200, Height = 80, Left = -24000, Top = -24000, ShowActivated = false, ShowInTaskbar = false,
+                        WindowStartupLocation = System.Windows.WindowStartupLocation.Manual,
+                        Content = new System.Windows.Controls.Border()
+                    };
+                    UiAnimationHelper.AnimatePopIn(toastLike, 125, slideY: -8);
+                    toastLike.Show();
+                    toastLike.UpdateLayout();
+                    if (MotionSettings.AnimationsEnabled)
+                        Check(toastLike.Content is System.Windows.FrameworkElement toastContent && toastContent.RenderTransform is System.Windows.Media.TranslateTransform, "excluded windows still play the helper entrance");
+                    toastLike.Close();
+
+                    ConfigService.Current.EnableWindowAnimations = false;
+                    Check(MotionSettings.Duration(140) == TimeSpan.Zero, "disabled animations use a zero duration");
+                    var still = new System.Windows.Window
+                    {
+                        Width = 180, Height = 80, Left = -24000, Top = -24000, ShowActivated = false, ShowInTaskbar = false,
+                        Content = new System.Windows.Controls.Border()
+                    };
+                    UiAnimationHelper.AnimatePopIn(still, 125, slideY: 8);
+                    still.Show();
+                    still.UpdateLayout();
+                    Check(still.Content is System.Windows.FrameworkElement stillContent && stillContent.RenderTransform is System.Windows.Media.TranslateTransform == false, "disabled animations leave helper windows untransformed");
+                    still.Close();
+                    allowClose = true;
+                    owned.Close();
+                });
+            }
+            finally
+            {
+                ConfigService.Current.EnableWindowAnimations = wasAnimations;
+            }
+            Log("StressTest: animation checks passed.");
+
+            // next-check
+            Check(!WslService.IsLocalPortOpen(0) && !WslService.IsLocalPortOpen(1), "closed or invalid localhost port stays closed");
+            Check(DateTime.TryParse("2026-12-31", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var forecastDay) &&
+                  forecastDay.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) == "2026-12-31", "forecast day parses invariantly");
+            string shareFile = Path.Combine(dir, "share-dispose.txt");
+            File.WriteAllText(shareFile, "share");
+            var disposeShare = new LocalFileShare(shareFile, System.Net.IPAddress.Loopback);
+            disposeShare.Dispose();
+            disposeShare.Dispose();
+            Check(true, "local share dispose is safe to repeat");
+            var lan = QuickLookService.FindLanAddress();
+            Check(lan == null || (lan.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork && !System.Net.IPAddress.IsLoopback(lan)), "LAN share address is a non-loopback IPv4");
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            string tempDir = Environment.GetEnvironmentVariable("TEMP") ?? Path.GetTempPath().TrimEnd('\\');
+            Check(RunDialogWindow.ParseCommand("notepad %TEMP%\\clip.txt").Args.Contains(tempDir, StringComparison.OrdinalIgnoreCase), "run dialog expands argument variables");
+            Check(DateTime.TryParseExact("2026-01-15", "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out _), "reminder date is invariant");
+            string vaultPlain = Path.Combine(dir, "vault.txt");
+            File.WriteAllText(vaultPlain, "secret");
+            string vaultSde = FileCryptoService.EncryptFile(vaultPlain, "pw");
+            string truncated = Path.Combine(dir, "short.sde");
+            File.WriteAllBytes(truncated, File.ReadAllBytes(vaultSde).AsSpan(0, 20).ToArray());
+            Check(Throws(() => FileCryptoService.DecryptFile(truncated, "pw")), "truncated v2 vault file is rejected");
+            Check(NativeTrayForwarderService.ScoreMatch("Dropbox", NativeTrayForwarderService.BuildMatchTokens(new Models.TrayAppItem { ProcessName = "Box" })) < 70, "short tray token does not match a longer name");
+            Check(SearchActionService.EvaluateQuickAction("555-1212")?.IsCopyAction != true, "hyphenated numbers are not calculator input");
+            Check(SearchActionService.EvaluateQuickAction("apt:foo-")?.IsScriptAction != true, "apt package names cannot end with a hyphen");
+            Check(FileManagerWindow.SplitZipVirtualPath(@"::ZIP::C:\a.zip|docs|one.txt") == (@"C:\a.zip", "docs|one.txt"), "zip inner path keeps extra separators");
+            Check(ConfigService.NormalizeScheduledTime("9:00") == "09:00" && ConfigService.NormalizeScheduledTime("whenever") == "09:00", "scheduled task times normalize");
+            Log("StressTest: network and weather checks passed.");
+
         }
         finally
         {

@@ -55,6 +55,11 @@ internal static class FileClipboard
         return true;
     }
 
+    public static void Clear()
+    {
+        try { Clipboard.Clear(); } catch { }
+    }
+
     public static bool IsTransferItem(string path) =>
         !string.IsNullOrWhiteSpace(path) && Path.IsPathFullyQualified(path)
         && Path.GetFileName(path.TrimEnd('\\', '/')) is not ("" or "." or "..")

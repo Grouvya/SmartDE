@@ -292,7 +292,8 @@ namespace GrouvyaDesktop.Views
         {
             string file;
             string args;
-            string expandedInput = Environment.ExpandEnvironmentVariables(input);
+            input = Environment.ExpandEnvironmentVariables(input);
+            string expandedInput = input;
             if (input.StartsWith("\""))
             {
                 int close = input.IndexOf('"', 1);

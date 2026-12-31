@@ -359,6 +359,7 @@ public sealed class FlipperLoginBackend
                 UseShellExecute = true,
                 Verb = "runas"
             };
+            startInfo.ArgumentList.Add("--flipper-admin");
             startInfo.ArgumentList.Add("--smartde-roaming-appdata");
             startInfo.ArgumentList.Add(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData));
             startInfo.ArgumentList.Add("--smartde-local-appdata");

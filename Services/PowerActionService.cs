@@ -89,7 +89,13 @@ namespace GrouvyaDesktop.Services
                 });
                 if (process == null) { Report(failureTitle, 1); return; }
                 // shutdown /h may not return until the PC wakes up.
-                if (!process.WaitForExit(onSuccess == null ? 5000 : 15000)) return;
+                if (!process.WaitForExit(onSuccess == null ? 5000 : 15000))
+                {
+                    if (arguments.StartsWith("/h", StringComparison.Ordinal)) return;
+                    AppLog.Write($"PowerActionService: {failureTitle} (timed out)");
+                    NotificationService.AddToast("Power", failureTitle, "Windows did not finish the power request in time.");
+                    return;
+                }
                 if (process.ExitCode == 0) onSuccess?.Invoke();
                 else Report(failureTitle, process.ExitCode);
             }

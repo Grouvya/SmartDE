@@ -30,7 +30,7 @@ namespace GrouvyaDesktop.Views
             leftRow.Children.Add(new Image { Source = ColorfulIconHelper.GetAppLogo(), Width = 20, Height = 20, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center });
             _screenTxt = new TextBlock
             {
-                Text = $"Workspace {monitorNumber}",
+                Text = $"Display {monitorNumber}",
                 FontSize = 16.25,
                 FontWeight = FontWeights.SemiBold,
                 VerticalAlignment = VerticalAlignment.Center

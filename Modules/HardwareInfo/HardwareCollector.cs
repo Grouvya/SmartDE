@@ -453,7 +453,7 @@ namespace HardwareInfoApp
                             string[] meta;
                             // Match by disk number first so identical drives keep their own health.
                             if (storageHealthMap.TryGetValue("#" + ToInt(obj["Index"], -1), out meta) ||
-                                TryMatchStorageHealth(storageHealthMap, disk.Model, out meta))
+                                storageHealthMap.TryGetValue(disk.Model.ToLowerInvariant(), out meta))
                             {
                                 disk.DriveKind = meta[0];
                                 disk.BusType = meta[1];
@@ -520,14 +520,17 @@ namespace HardwareInfoApp
             if (string.IsNullOrEmpty(model)) return false;
             string low = model.ToLowerInvariant();
             if (map.TryGetValue(low, out meta)) return true;
+            string bestKey = null;
             foreach (KeyValuePair<string, string[]> kv in map)
             {
-                if (kv.Key.StartsWith("#")) continue;
-                if (low.Contains(kv.Key) || kv.Key.Contains(low))
-                {
-                    meta = kv.Value;
-                    return true;
-                }
+                if (kv.Key.StartsWith("#") || kv.Key.Length < 4) continue;
+                if (!(low.Contains(kv.Key) || kv.Key.Contains(low))) continue;
+                if (bestKey == null || kv.Key.Length > bestKey.Length) bestKey = kv.Key;
+            }
+            if (bestKey != null)
+            {
+                meta = map[bestKey];
+                return true;
             }
             return false;
         }

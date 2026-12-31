@@ -94,21 +94,21 @@ namespace GrouvyaDesktop.Services
             lock (_plansLock) empty = _plansCachedTicks == null;
             if (empty) RefreshPowerPlansCore();
 
-            List<PowerPlanInfo> snapshot;
             bool stale;
             lock (_plansLock)
+                stale = Environment.TickCount64 - (_plansCachedTicks ?? 0) > 10_000;
+            // A menu opened after the cache ages should show the plan that is active now.
+            if (stale) RefreshPowerPlansCore();
+
+            lock (_plansLock)
             {
-                snapshot = _cachedPlans.Select(p => new PowerPlanInfo
+                return _cachedPlans.Select(p => new PowerPlanInfo
                 {
                     Guid = p.Guid,
                     Name = p.Name,
                     IsActive = p.IsActive
                 }).ToList();
-                stale = Environment.TickCount64 - (_plansCachedTicks ?? 0) > 10_000;
             }
-
-            if (stale) RefreshPowerPlans();
-            return snapshot;
         }
 
         /// <summary>Plans for compact menus, always including the active one.</summary>

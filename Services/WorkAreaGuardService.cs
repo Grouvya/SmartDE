@@ -274,8 +274,7 @@ namespace GrouvyaDesktop.Services
             if ((exStyle & WS_EX_TOOLWINDOW) != 0 || (exStyle & 0x20L) != 0) return false;
             if (!Win32ShellService.IsGameOrFixedFullscreen(hwnd)) return false;
             var mi = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
-            if (!GetMonitorInfo(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), ref mi) ||
-                !mi.rcMonitor.Equals(PrimaryMonitorRect())) return false;
+            if (!GetMonitorInfo(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), ref mi)) return false;
             var cls = new System.Text.StringBuilder(128);
             GetClassName(hwnd, cls, cls.Capacity);
             return cls.ToString() is not ("Progman" or "WorkerW" or "Shell_TrayWnd" or "XamlExplorerHostIslandWindow"
@@ -295,11 +294,13 @@ namespace GrouvyaDesktop.Services
             bool changed = fullscreen != _fullscreenWindow;
             bool gameTopmost = (GetWindowLongPtr(fullscreen, GWL_EXSTYLE).ToInt64() & 0x8L) != 0;
             _fullscreenWindow = fullscreen;
+            IntPtr fullscreenMonitor = fullscreen == IntPtr.Zero ? IntPtr.Zero : MonitorFromWindow(fullscreen, MONITOR_DEFAULTTONEAREST);
             foreach (var window in BarsProvider!())
             {
                 if (window == null) continue;
                 IntPtr bar = new System.Windows.Interop.WindowInteropHelper(window).Handle;
                 if (bar == IntPtr.Zero) continue;
+                if (fullscreenMonitor != IntPtr.Zero && MonitorFromWindow(bar, MONITOR_DEFAULTTONEAREST) != fullscreenMonitor) continue;
                 bool barTopmost = (GetWindowLongPtr(bar, GWL_EXSTYLE).ToInt64() & 0x8L) != 0;
                 if (!changed && !barTopmost) continue;
                 if (!_loweredBars.Contains(bar)) _loweredBars.Add(bar);
@@ -487,7 +488,7 @@ namespace GrouvyaDesktop.Services
                 if (monitor == IntPtr.Zero) return;
                 var mi = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
                 if (!GetMonitorInfo(monitor, ref mi)) return;
-                if (!mi.rcMonitor.Equals(PrimaryMonitorRect())) return; // primary monitor only
+                // Secondary monitors also have Smart DE bars and docks, so clamp them too.
 
                 int topReserved = TopReservedPx(mi);
                 int bottomReserved = BottomReservedPx(mi);
@@ -702,8 +703,9 @@ namespace GrouvyaDesktop.Services
             try
             {
                 double scale = GetPrimaryScale(mi);
-                int dip = Win32ShellService.CurrentTopBarHeightDip;
-                if (dip <= 0)
+                bool primary = (mi.dwFlags & 1) != 0;
+                int dip = primary ? Win32ShellService.CurrentTopBarHeightDip : 48;
+                if (primary && dip <= 0)
                 {
                     double widthDip = mi.rcMonitor.Width / scale;
                     bool compact = ConfigService.Current.CompactTopBar || widthDip < 1440;
@@ -723,7 +725,8 @@ namespace GrouvyaDesktop.Services
             {
                 if (ConfigService.Current.AutoHideDock) return 0;
                 double scale = GetPrimaryScale(mi);
-                return (int)Math.Round(82 * scale);
+                bool primary = (mi.dwFlags & 1) != 0;
+                return (int)Math.Round((primary ? 82 : 80) * scale);
             }
             catch { return 0; }
         }

@@ -168,8 +168,10 @@ namespace GrouvyaDesktop.Views
                 if (string.IsNullOrEmpty(_shownText)) return;
                 try
                 {
-                    Clipboard.SetText(_shownText);
-                    NotificationService.AddToast("Diagnostics", "Log Copied", "Filtered log lines copied to clipboard.");
+                    if (ClipboardService.CopyToClipboard(_shownText))
+                        NotificationService.AddToast("Diagnostics", "Log Copied", "Filtered log lines copied to clipboard.");
+                    else
+                        NotificationService.AddToast("Diagnostics", "Copy Failed", "The clipboard is in use by another app. Try again.");
                 }
                 catch (Exception ex) { NotificationService.AddToast("Diagnostics", "Copy failed", ex.Message); }
             };
@@ -335,7 +337,8 @@ namespace GrouvyaDesktop.Views
                     tail.Enqueue(line);
                     if (tail.Count > max) tail.Dequeue();
                 }
-                if (start == 0 || tail.Count >= max) return tail.ToList();
+                // A rare filter must not pull a multi-hundred-megabyte log into memory.
+                if (start == 0 || tail.Count >= max || chunk >= 8 * 1024 * 1024) return tail.ToList();
             }
         }
 

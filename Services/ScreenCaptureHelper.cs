@@ -15,6 +15,9 @@ namespace GrouvyaDesktop.Services
         [DllImport("user32.dll")]
         private static extern bool SetWindowDisplayAffinity(IntPtr hwnd, uint affinity);
 
+        [DllImport("user32.dll")]
+        private static extern bool GetWindowDisplayAffinity(IntPtr hwnd, out uint affinity);
+
         [DllImport("dwmapi.dll")]
         private static extern int DwmFlush();
 
@@ -46,10 +49,47 @@ namespace GrouvyaDesktop.Services
         public static Rect ToDip(Rectangle px, Rectangle bounds, double sx, double sy) =>
             new((px.Left - bounds.Left) / sx, (px.Top - bounds.Top) / sy, px.Width / sx, px.Height / sy);
 
+        /// <summary>Builds a capture rectangle from two screen points, clamped to the desktop.</summary>
+        public static Rectangle FromScreenPoints(System.Windows.Point a, System.Windows.Point b, Rectangle bounds)
+        {
+            int l = (int)Math.Round(Math.Min(a.X, b.X));
+            int t = (int)Math.Round(Math.Min(a.Y, b.Y));
+            int r = (int)Math.Round(Math.Max(a.X, b.X));
+            int btm = (int)Math.Round(Math.Max(a.Y, b.Y));
+            return Rectangle.Intersect(Rectangle.FromLTRB(l, t, r, btm), bounds);
+        }
+
         /// <summary>Keeps a window out of screenshots and recordings.</summary>
         public static void ExcludeFromCapture(Window window)
         {
             try { SetWindowDisplayAffinity(new WindowInteropHelper(window).EnsureHandle(), 0x11); } catch { }
+        }
+
+        public static bool IsExcludedFromCapture(Window window)
+        {
+            try
+            {
+                IntPtr hwnd = new WindowInteropHelper(window).Handle;
+                return hwnd != IntPtr.Zero && GetWindowDisplayAffinity(hwnd, out uint affinity) && affinity == 0x11;
+            }
+            catch { return false; }
+        }
+
+        /// <summary>Night light, the focus shade and the volume popup should not tint or cover a capture.</summary>
+        public static void ExcludeShellTintsFromCapture()
+        {
+            try
+            {
+                var app = System.Windows.Application.Current;
+                if (app == null) return;
+                foreach (Window window in app.Windows)
+                {
+                    string name = window.GetType().Name;
+                    if (name is "NightLightOverlayWindow" or "FocusDimmerOverlayWindow" or "VolumeOsdWindow")
+                        ExcludeFromCapture(window);
+                }
+            }
+            catch { }
         }
 
         /// <summary>Waits until a just-hidden overlay is gone from the composed screen.</summary>

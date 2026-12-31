@@ -65,7 +65,8 @@ namespace GrouvyaDesktop.Views
             ChkUseCustomColors.IsChecked = ConfigService.Current.UseCustomColors;
             ChkWindowsShellIntegration.IsChecked = ConfigService.Current.UseWindowsShellIntegration;
             ChkReplaceExplorer.IsChecked = ConfigService.Current.ReplaceWindowsExplorer;
-            ChkWslSmartDeChrome.IsChecked = ConfigService.Current.EnableWslSmartDeWindowChrome;
+            ChkWslSmartDeChrome.IsChecked = false;
+            ChkWslSmartDeChrome.IsEnabled = false;
             TabTray.IsVisibleChanged += (_, _) =>
             {
                 if (!TabTray.IsVisible) return;
@@ -121,6 +122,12 @@ namespace GrouvyaDesktop.Views
             ChkAiAbstractBg.IsChecked = ConfigService.Current.EnableAiAbstractBg;
             TxtAiBgPrompt.Text = ConfigService.Current.AiAbstractBgPrompt;
             LoadAiBgControls();
+            AiBackgroundGeneratorService.FavoriteAutoCycled += () => Dispatcher.BeginInvoke(() =>
+            {
+                _initializing = true;
+                try { LoadAiBgControls(); }
+                finally { _initializing = false; }
+            });
             ChkWallpaperMute.IsChecked = ConfigService.Current.DesktopWallpaperMuted;
             ChkAutoThemeSchedule.IsChecked = ConfigService.Current.EnableAutoThemeSchedule;
             foreach (var k in ThemeEngine.Palettes.Keys)
@@ -159,6 +166,9 @@ namespace GrouvyaDesktop.Views
                 if (IsVisible)
                 {
                     SyncControlsFromConfig();
+                    _initializing = true;
+                    try { LoadAiBgControls(); }
+                    finally { _initializing = false; }
                     UiAnimationHelper.AnimateFadeIn(this, 140);
                 }
             };
@@ -768,10 +778,20 @@ namespace GrouvyaDesktop.Views
                 {
                     ConfigService.Current.BackgroundImagePath = wp;
                     ConfigService.Save();
+                    if (ConfigService.LastSaveError != null)
+                    {
+                        NotificationService.AddToast("Wallpaper", "Could Not Save", ConfigService.LastSaveError);
+                        return;
+                    }
                     ThemeEngine.SetBackgroundPicture(wp, ConfigService.Current.BackgroundImageBlendPercent);
                 }
+                else
+                    NotificationService.AddToast("Wallpaper", "No Windows Wallpaper", "Windows does not currently have an image wallpaper.");
             }
-            catch { }
+            catch (Exception ex)
+            {
+                NotificationService.AddToast("Wallpaper", "Could Not Use Wallpaper", ex.Message);
+            }
         }
 
         private void BtnClearPicture_Click(object sender, RoutedEventArgs e)
@@ -994,8 +1014,10 @@ namespace GrouvyaDesktop.Views
         private void BtnCopyHealthSummary_Click(object sender, RoutedEventArgs e)
         {
             string summary = BuildHealthSummary();
-            ClipboardService.CopyToClipboard(summary);
-            NotificationService.AddToast("Smart DE Health", "Summary Copied", "The current recovery and settings status is on the clipboard.");
+            if (ClipboardService.CopyToClipboard(summary))
+                NotificationService.AddToast("Smart DE Health", "Summary Copied", "The current recovery and settings status is on the clipboard.");
+            else
+                NotificationService.AddToast("Smart DE Health", "Copy Failed", "The clipboard is in use by another app. Try again.");
         }
 
         private static string BuildHealthSummary(SmartDeServiceState? knownState = null)
@@ -1011,7 +1033,10 @@ namespace GrouvyaDesktop.Views
             }
             catch { }
 
-            string configState = ConfigService.IsReadOnlyDueToNewerVersion
+            string configState = ConfigService.LastSaveError != null &&
+                ConfigService.LastSaveError.Contains("failed to load", StringComparison.OrdinalIgnoreCase)
+                ? ConfigService.LastSaveError
+                : ConfigService.IsReadOnlyDueToNewerVersion
                 ? "read-only; settings were created by a newer app version"
                 : ConfigService.LastSaveError == null
                 ? (File.Exists(ConfigService.LastKnownGoodBackupPath) ? "saved; backup available" : "saved; no backup yet")
@@ -1036,7 +1061,8 @@ namespace GrouvyaDesktop.Views
         private void ChkWslSmartDeChrome_Changed(object sender, RoutedEventArgs e)
         {
             if (_initializing) return;
-            WslAppHostService.SetEnabled(ChkWslSmartDeChrome.IsChecked == true);
+            // The checkbox is disabled: restyling WSLg windows breaks hit-testing.
+            ChkWslSmartDeChrome.IsChecked = false;
         }
 
         private void LoadConnectorDistros()
@@ -1049,11 +1075,13 @@ namespace GrouvyaDesktop.Views
                     .ToList();
                 Dispatcher.InvokeAsync(() =>
                 {
+                    string? previous = CmbConnectorDistro.SelectedItem as string;
                     CmbConnectorDistro.Items.Clear();
                     foreach (var d in distros) CmbConnectorDistro.Items.Add(d);
                     if (CmbConnectorDistro.Items.Count > 0)
                     {
-                        CmbConnectorDistro.SelectedIndex = 0;
+                        int keep = previous == null ? -1 : CmbConnectorDistro.Items.IndexOf(previous);
+                        CmbConnectorDistro.SelectedIndex = keep >= 0 ? keep : 0;
                         if (_initializing) RefreshConnectorStatus();
                     }
                     else
@@ -1518,6 +1546,14 @@ namespace GrouvyaDesktop.Views
             string tm = TxtSchedTime.Text.Trim();
             string cmd = TxtSchedCmd.Text.Trim();
             if (string.IsNullOrEmpty(tm) || string.IsNullOrEmpty(cmd)) return;
+            string normalized = ConfigService.NormalizeScheduledTime(tm);
+            if (!TimeOnly.TryParseExact(tm, "HH:mm", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out _) &&
+                !TimeOnly.TryParseExact(tm, "H:mm", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out _))
+            {
+                NotificationService.AddToast("Scheduled Tasks", "Invalid Time", "Use 24-hour time like 09:00.");
+                return;
+            }
+            tm = normalized;
             if (ConfigService.Current.ScheduledTasks.Count >= 32)
             {
                 NotificationService.AddToast("Scheduled Tasks", "Task Limit Reached", "Remove a scheduled task before adding another.");
@@ -1611,6 +1647,7 @@ namespace GrouvyaDesktop.Views
             if (_initializing) return;
             ConfigService.Current.EnableWindowAnimations = ChkWindowAnimations.IsChecked == true;
             ConfigService.Save();
+            MotionSettings.NotifyChanged();
         }
 
         private void InitGpuPreferenceUi()
@@ -1866,28 +1903,70 @@ namespace GrouvyaDesktop.Views
             };
             if (RunWithModalDialog(() => dlg.ShowDialog(this)) == true)
             {
+                var cfg = ConfigService.Current;
+                string prevTheme = cfg.ThemeName, prevAccent = cfg.AccentColor;
+                int prevTransparency = cfg.TransparencyPercent;
+                bool prevCustom = cfg.UseCustomColors;
+                string prevBg = cfg.CustomBgHex, prevSurface = cfg.CustomSurfaceHex, prevText = cfg.CustomTextHex, prevBorder = cfg.CustomBorderHex;
+                string prevImage = cfg.BackgroundImagePath;
+                int prevBlend = cfg.BackgroundImageBlendPercent;
+                void RestorePreviousTheme()
+                {
+                    cfg.ThemeName = prevTheme;
+                    cfg.AccentColor = prevAccent;
+                    cfg.TransparencyPercent = prevTransparency;
+                    cfg.UseCustomColors = prevCustom;
+                    cfg.CustomBgHex = prevBg;
+                    cfg.CustomSurfaceHex = prevSurface;
+                    cfg.CustomTextHex = prevText;
+                    cfg.CustomBorderHex = prevBorder;
+                    cfg.BackgroundImagePath = prevImage;
+                    cfg.BackgroundImageBlendPercent = prevBlend;
+                    try { ConfigService.Save(); } catch { }
+                    try
+                    {
+                        ThemeEngine.SetTheme(prevTheme, prevAccent, prevTransparency);
+                        ThemeEngine.SetCustomColors(prevCustom, prevBg, prevSurface, prevText, prevBorder);
+                        ThemeEngine.SetBackgroundPicture(prevImage, prevBlend);
+                    }
+                    catch { }
+                }
                 try
                 {
                     var dto = System.Text.Json.JsonSerializer.Deserialize<ThemePackDto>(File.ReadAllText(dlg.FileName));
-                    if (dto == null) return;
-                    ConfigService.Current.ThemeName = dto.ThemeName;
-                    ConfigService.Current.AccentColor = dto.AccentColor;
-                    ConfigService.Current.TransparencyPercent = dto.TransparencyPercent;
-                    ConfigService.Current.UseCustomColors = dto.UseCustomColors;
-                    ConfigService.Current.CustomBgHex = dto.CustomBgHex;
-                    ConfigService.Current.CustomSurfaceHex = dto.CustomSurfaceHex;
-                    ConfigService.Current.CustomTextHex = dto.CustomTextHex;
-                    ConfigService.Current.CustomBorderHex = dto.CustomBorderHex;
-                    ConfigService.Current.BackgroundImagePath = dto.BackgroundImagePath;
-                    ConfigService.Current.BackgroundImageBlendPercent = dto.BackgroundImageBlendPercent;
+                    if (dto == null || string.IsNullOrWhiteSpace(dto.ThemeName))
+                    {
+                        NotificationService.AddToast("Theme", "Theme import failed", "The file did not contain a theme.");
+                        return;
+                    }
+                    cfg.ThemeName = dto.ThemeName;
+                    cfg.AccentColor = dto.AccentColor;
+                    cfg.TransparencyPercent = dto.TransparencyPercent;
+                    cfg.UseCustomColors = dto.UseCustomColors;
+                    cfg.CustomBgHex = dto.CustomBgHex;
+                    cfg.CustomSurfaceHex = dto.CustomSurfaceHex;
+                    cfg.CustomTextHex = dto.CustomTextHex;
+                    cfg.CustomBorderHex = dto.CustomBorderHex;
+                    cfg.BackgroundImagePath = dto.BackgroundImagePath;
+                    cfg.BackgroundImageBlendPercent = dto.BackgroundImageBlendPercent;
                     ConfigService.Save();
+                    if (ConfigService.LastSaveError != null)
+                    {
+                        RestorePreviousTheme();
+                        NotificationService.AddToast("Theme", "Theme import failed", ConfigService.LastSaveError);
+                        return;
+                    }
 
                     ThemeEngine.SetTheme(dto.ThemeName, dto.AccentColor, dto.TransparencyPercent);
                     ThemeEngine.SetCustomColors(dto.UseCustomColors, dto.CustomBgHex, dto.CustomSurfaceHex, dto.CustomTextHex, dto.CustomBorderHex);
                     ThemeEngine.SetBackgroundPicture(dto.BackgroundImagePath, dto.BackgroundImageBlendPercent);
                     SyncControlsFromConfig();
                 }
-                catch (Exception ex) { NotificationService.AddToast("Theme", "Theme import failed", ex.Message); }
+                catch (Exception ex)
+                {
+                    RestorePreviousTheme();
+                    NotificationService.AddToast("Theme", "Theme import failed", ex.Message);
+                }
             }
         }
 
@@ -2194,7 +2273,7 @@ namespace GrouvyaDesktop.Views
 
         private void BtnAddWindowRule_Click(object sender, RoutedEventArgs e)
         {
-            string proc = TxtRuleProc.Text.Trim();
+            string proc = WindowRulesService.NormalizeProcess(TxtRuleProc.Text);
             if (string.IsNullOrEmpty(proc)) return;
             int.TryParse(TxtRuleWs.Text.Trim(), out int ws);
             if (!int.TryParse(TxtRuleOpacity.Text.Trim(), out int op)) op = 100;
@@ -2868,9 +2947,11 @@ namespace GrouvyaDesktop.Views
             }
             else
             {
-                ThemeWallpaperService.RestorePreviousWindowsWallpaper();
+                bool restored = ThemeWallpaperService.RestorePreviousWindowsWallpaper();
                 NotificationService.AddToast("Theme Background", "Windows Background Sync OFF",
-                    "Restored your previous Windows desktop wallpaper.");
+                    restored
+                        ? "Restored your previous Windows desktop wallpaper."
+                        : "Theme wallpaper sync is off. The previous Windows wallpaper was not restored.");
             }
         }
 
@@ -3495,6 +3576,13 @@ namespace GrouvyaDesktop.Views
                 return;
 
             ConfigService.ResetToDefaults();
+            if (ConfigService.LastSaveError != null)
+            {
+                string saveError = ConfigService.LastSaveError;
+                ConfigService.Load();
+                NotificationService.AddToast("Smart DE", "Settings reset failed", saveError);
+                return;
+            }
             SmartDeDefaultWallpaperService.ApplyForFirstRun();
             ApplyReplacedConfig();
             NotificationService.AddToast("Smart DE", "Settings Reset", "All settings restored to defaults.");
@@ -3514,6 +3602,27 @@ namespace GrouvyaDesktop.Views
             HotkeyService.RebindAll();
             try { WinKeyBlockService.ApplyFromConfig(); }
             catch (Exception ex) { AppLog.Write($"Settings: Win key reapply failed: {ex.Message}"); }
+            try { Win32ShellService.SetAsDefaultFileManager(cfg.ReplaceWindowsExplorer); }
+            catch (Exception ex) { AppLog.Write($"Settings: Explorer replacement reapply failed: {ex.Message}"); }
+            try { GpuAccelerationService.ApplySettingsLive(); }
+            catch (Exception ex) { AppLog.Write($"Settings: GPU settings reapply failed: {ex.Message}"); }
+            try
+            {
+                if (cfg.UseWindowsShellIntegration)
+                {
+                    ShellCompatService.EnsureWindowsShellAvailable();
+                    Win32ShellService.SetWindowsTaskbarVisible(false);
+                    WindowsShellSurfaceService.Start();
+                    WinKeyBlockService.SetEnabled(true);
+                }
+                else
+                {
+                    WindowsShellSurfaceService.Stop();
+                    Win32ShellService.SetWindowsTaskbarVisible(true);
+                    WinKeyBlockService.ApplyFromConfig();
+                }
+            }
+            catch (Exception ex) { AppLog.Write($"Settings: desktop replacement reapply failed: {ex.Message}"); }
             AutoTilingService.IsEnabled = cfg.EnableAutoTiling;
             SyncLayoutStyleCombo();
             foreach (Window w in Application.Current.Windows.OfType<Window>().ToList())
@@ -3547,8 +3656,9 @@ namespace GrouvyaDesktop.Views
                 ChkUseCustomColors.IsChecked = ConfigService.Current.UseCustomColors;
                 ChkWindowsShellIntegration.IsChecked = ConfigService.Current.UseWindowsShellIntegration;
                 ChkReplaceExplorer.IsChecked = ConfigService.Current.ReplaceWindowsExplorer;
-                ChkWslSmartDeChrome.IsChecked = ConfigService.Current.EnableWslSmartDeWindowChrome;
-                    ChkSnapAssist.IsChecked = ConfigService.Current.EnableSnapAssist;
+                ChkWslSmartDeChrome.IsChecked = false;
+                ChkWslSmartDeChrome.IsEnabled = false;
+                ChkSnapAssist.IsChecked = ConfigService.Current.EnableSnapAssist;
                 ChkWindowAnimations.IsChecked = ConfigService.Current.EnableWindowAnimations;
                 ChkGpuAcceleration.IsChecked = ConfigService.Current.EnableGpuAcceleration;
                 ChkGpuSurfaceCaching.IsChecked = ConfigService.Current.EnableGpuSurfaceCaching;

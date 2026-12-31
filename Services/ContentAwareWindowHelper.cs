@@ -109,11 +109,32 @@ namespace GrouvyaDesktop.Services
 
         private static IntPtr FindMonitor(Rect dip)
         {
-            var (sx, sy) = GetScale(PrimaryMonitor, null);
+            try
+            {
+                double cx = dip.Left + Math.Max(1, dip.Width) / 2;
+                double cy = dip.Top + Math.Max(1, dip.Height) / 2;
+                foreach (var screen in System.Windows.Forms.Screen.AllScreens)
+                {
+                    var (sx, sy) = GetScale(MonitorFromPoint(new POINT
+                    {
+                        X = screen.Bounds.Left + screen.Bounds.Width / 2,
+                        Y = screen.Bounds.Top + screen.Bounds.Height / 2
+                    }, MONITOR_DEFAULTTONEAREST), null);
+                    int px = (int)Math.Round(cx * sx);
+                    int py = (int)Math.Round(cy * sy);
+                    if (screen.Bounds.Contains(px, py))
+                    {
+                        var hit = new RECT { Left = px, Top = py, Right = px + 1, Bottom = py + 1 };
+                        return MonitorFromRect(ref hit, MONITOR_DEFAULTTONEAREST);
+                    }
+                }
+            }
+            catch { }
+            var (fallbackX, fallbackY) = GetScale(PrimaryMonitor, null);
             var r = new RECT
             {
-                Left = (int)Math.Round(dip.Left * sx), Top = (int)Math.Round(dip.Top * sy),
-                Right = (int)Math.Round(dip.Right * sx), Bottom = (int)Math.Round(dip.Bottom * sy)
+                Left = (int)Math.Round(dip.Left * fallbackX), Top = (int)Math.Round(dip.Top * fallbackY),
+                Right = (int)Math.Round(dip.Right * fallbackX), Bottom = (int)Math.Round(dip.Bottom * fallbackY)
             };
             return MonitorFromRect(ref r, MONITOR_DEFAULTTONEAREST);
         }
@@ -158,8 +179,15 @@ namespace GrouvyaDesktop.Services
 
         internal static Rect BelowTopBar(Rect wa, bool onPrimary)
         {
+            if (!onPrimary)
+            {
+                const double secondaryBar = 48;
+                if (secondaryBar < wa.Height / 3)
+                    return new Rect(wa.Left, wa.Top + secondaryBar, wa.Width, wa.Height - secondaryBar);
+                return wa;
+            }
             int bar = Win32ShellService.CurrentTopBarHeightDip;
-            if (onPrimary && bar > wa.Top && bar - wa.Top < wa.Height / 3)
+            if (bar > wa.Top && bar - wa.Top < wa.Height / 3)
                 return new Rect(wa.Left, bar, wa.Width, wa.Bottom - bar);
             return wa;
         }

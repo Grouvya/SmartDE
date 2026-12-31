@@ -38,6 +38,32 @@ namespace GrouvyaDesktop.Services
         private static extern bool OpenClipboard(IntPtr hwnd);
 
         [DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
+
+        [DllImport("user32.dll")]
+        private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
+
+        [DllImport("user32.dll")]
+        private static extern bool GetGUIThreadInfo(uint idThread, ref GuiThreadInfo info);
+
+        [DllImport("user32.dll")]
+        private static extern int GetWindowLong(IntPtr hwnd, int index);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct GuiThreadInfo
+        {
+            public int Size;
+            public int Flags;
+            public IntPtr Active;
+            public IntPtr Focus;
+            public IntPtr Capture;
+            public IntPtr MenuOwner;
+            public IntPtr MoveSize;
+            public IntPtr Caret;
+            public int CaretLeft, CaretTop, CaretRight, CaretBottom;
+        }
+
+        [DllImport("user32.dll")]
         private static extern bool CloseClipboard();
 
         [DllImport("user32.dll")]
@@ -160,6 +186,18 @@ namespace GrouvyaDesktop.Services
                 .Replace("{user}", Environment.UserName, StringComparison.OrdinalIgnoreCase);
         }
 
+        public static bool CopyFilesToClipboard(IEnumerable<string> paths, bool cut)
+        {
+            var files = paths.Where(p => !string.IsNullOrWhiteSpace(p)).ToArray();
+            if (files.Length == 0) return false;
+            var list = new System.Collections.Specialized.StringCollection();
+            foreach (var path in files) list.Add(path);
+            var data = new DataObject();
+            data.SetFileDropList(list);
+            data.SetData("Preferred DropEffect", new MemoryStream(BitConverter.GetBytes(cut ? 2 : 5)));
+            return TryWrite(() => Clipboard.SetDataObject(data, true));
+        }
+
         public static bool CopyImageToClipboard(BitmapSource img)
         {
             try
@@ -236,12 +274,15 @@ namespace GrouvyaDesktop.Services
                         uint seq = GetClipboardSequenceNumber();
                         if (seq != 0 && seq == _lastSequence) return;
                         CaptureCurrentClipboard();
-                        _lastSequence = GetClipboardSequenceNumber();
+                        // Remember the sequence we actually read. A later copy must be captured on the next tick.
+                        _lastSequence = seq != 0 ? seq : GetClipboardSequenceNumber();
+                        uint after = GetClipboardSequenceNumber();
+                        if (after != 0 && after != _lastSequence) _captureTimer.Start();
                     }
                     catch (ExternalException)
                     {
-                        if (++_captureAttempts < 5) _captureTimer.Start();
-                        else CaptureTextOnly();
+                        if (++_captureAttempts < 8) _captureTimer.Start();
+                        else if (!CaptureTextOnly() && _captureAttempts < 16) _captureTimer.Start();
                     }
                     catch (Exception ex) { AppLog.Write($"Clipboard: capture failed ({ex.GetType().Name})."); }
                 };
@@ -347,7 +388,7 @@ namespace GrouvyaDesktop.Services
 
         private static void CaptureCurrentClipboard()
         {
-            if (IsCurrentContentPrivate()) return;
+            if (IsCurrentContentPrivate() || IsForegroundPasswordField()) return;
             var data = Clipboard.GetDataObject();
             if (data == null) return;
 
@@ -385,15 +426,28 @@ namespace GrouvyaDesktop.Services
             if (AddText(txt)) HistoryChanged?.Invoke();
         }
 
-        // Some apps offer an image format that can never be read; keep their text anyway.
-        private static void CaptureTextOnly()
+        // A busy clipboard can fail the full read. Retry the full capture, including images.
+        private static bool CaptureTextOnly()
         {
+            for (int i = 0; i < 3; i++)
+            {
+                try { CaptureCurrentClipboard(); return true; }
+                catch (ExternalException) { }
+                catch { break; }
+            }
             try
             {
-                if (!IsCurrentContentPrivate() && Clipboard.ContainsText() && AddText(Clipboard.GetText()))
+                if (IsCurrentContentPrivate() || IsForegroundPasswordField()) return true;
+                if (Clipboard.ContainsImage())
+                {
+                    CaptureCurrentClipboard();
+                    return true;
+                }
+                if (Clipboard.ContainsText() && AddText(Clipboard.GetText()))
                     HistoryChanged?.Invoke();
+                return true;
             }
-            catch { }
+            catch { return false; }
         }
 
         internal static bool AddText(string txt)
@@ -413,8 +467,45 @@ namespace GrouvyaDesktop.Services
 
         internal static bool LooksLikeSecret(string txt)
         {
-            try { return SecretPattern.IsMatch(txt); }
+            try { return SecretPattern.IsMatch(txt) || LooksLikeCopiedPassword(txt); }
             catch (RegexMatchTimeoutException) { return true; }
+        }
+
+        // Single-token copies with mixed character classes are usually passwords, not notes.
+        private static bool LooksLikeCopiedPassword(string txt)
+        {
+            string t = txt.Trim();
+            if (t.Length < 8 || t.Length > 72) return false;
+            if (t.IndexOfAny(new[] { ' ', '\t', '\r', '\n' }) >= 0) return false;
+            if (t.Contains("://", StringComparison.Ordinal) || t.Contains('\\') || t.Contains('/')) return false;
+            bool lower = false, upper = false, digit = false, symbol = false;
+            foreach (char c in t)
+            {
+                if (char.IsLower(c)) lower = true;
+                else if (char.IsUpper(c)) upper = true;
+                else if (char.IsDigit(c)) digit = true;
+                else symbol = true;
+            }
+            int classes = (lower ? 1 : 0) + (upper ? 1 : 0) + (digit ? 1 : 0) + (symbol ? 1 : 0);
+            // Ordinary names such as Office365 mix letters and digits; require a symbol or all four classes.
+            if (classes >= 4) return true;
+            return classes >= 3 && symbol;
+        }
+
+        private static bool IsForegroundPasswordField()
+        {
+            try
+            {
+                IntPtr foreground = GetForegroundWindow();
+                if (foreground == IntPtr.Zero) return false;
+                uint thread = GetWindowThreadProcessId(foreground, out _);
+                var info = new GuiThreadInfo { Size = Marshal.SizeOf<GuiThreadInfo>() };
+                if (!GetGUIThreadInfo(thread, ref info) || info.Focus == IntPtr.Zero) return false;
+                const int GwlStyle = -16;
+                const int EsPassword = 0x20;
+                return (GetWindowLong(info.Focus, GwlStyle) & EsPassword) != 0;
+            }
+            catch { return false; }
         }
 
         /// <summary>Single-line preview that avoids scanning very long entries.</summary>

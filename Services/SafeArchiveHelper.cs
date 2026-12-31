@@ -30,7 +30,13 @@ namespace GrouvyaDesktop.Services
                     {
                         var attrs = File.GetAttributes(path);
                         if ((attrs & FileAttributes.ReparsePoint) != 0)
-                            throw new IOException($"Cannot archive linked item: {path}");
+                        {
+                            string? link = (attrs & FileAttributes.Directory) != 0
+                                ? new DirectoryInfo(path).LinkTarget
+                                : new FileInfo(path).LinkTarget;
+                            if (link != null)
+                                throw new IOException($"Cannot archive linked item: {path}");
+                        }
                         if (!names.Add(name))
                             throw new IOException($"Duplicate archive path: {name}");
                         if ((attrs & FileAttributes.Directory) == 0)

@@ -173,10 +173,11 @@ namespace GrouvyaDesktop.Views
             _scaleX = source?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
             _scaleY = source?.CompositionTarget?.TransformToDevice.M22 ?? 1.0;
 
-            Left = _screenBounds.Left / _scaleX;
-            Width = _screenBounds.Width / _scaleX;
             Height = 82;
-            Top = (_screenBounds.Bottom / _scaleY) - Height;
+            double scale = MonitorPlacement.GetScale(_screenBounds);
+            int dockPx = Math.Max(1, (int)Math.Round(Height * scale));
+            MonitorPlacement.Place(this, new System.Drawing.Rectangle(_screenBounds.Left, _screenBounds.Bottom - dockPx, _screenBounds.Width, dockPx));
+            Width = _screenBounds.Width / scale;
             // Leave room for the fixed buttons on narrow or heavily scaled screens.
             AppIconsScroll.MaxWidth = Math.Clamp(Width - 200, 120, 760);
         }
@@ -688,8 +689,7 @@ namespace GrouvyaDesktop.Views
                 {
                     if (_knownHwnds.Contains((w.Hwnd, w.ProcessId)) || !Win32ShellService.IsUserFacingWindow(w.Hwnd, w.ProcessId)) continue;
                     var rule = rules.FirstOrDefault(r =>
-                        WindowRulesService.NormalizeProcess(r.ProcessName) is { Length: > 0 } name &&
-                        w.ProcessName.Contains(name, StringComparison.OrdinalIgnoreCase));
+                        WindowRulesService.RuleMatches(r.ProcessName, w.ProcessName, w.Title, Win32ShellService.IsWslgWindow(w.Hwnd)));
                     if (rule != null)
                     {
                         switch (rule.SnapZone)
@@ -1216,13 +1216,15 @@ namespace GrouvyaDesktop.Views
                 if (e.Data.GetDataPresent(DataFormats.FileDrop) &&
                     e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0)
                 {
-                    Win32ShellService.Launch(item.ExecutablePath, $"\"{files[0]}\"", displayName: item.Name);
+                    string dropArgs = string.IsNullOrWhiteSpace(item.Arguments) ? $"\"{files[0]}\"" : $"{item.Arguments} \"{files[0]}\"";
+                    Win32ShellService.Launch(item.ExecutablePath, dropArgs, displayName: item.Name);
                     e.Handled = true;
                 }
                 else if (e.Data.GetDataPresent("GrouvyaDesktopIcon") &&
                          e.Data.GetData("GrouvyaDesktopIcon") is DesktopIconItem deskItem)
                 {
-                    Win32ShellService.Launch(item.ExecutablePath, $"\"{deskItem.FullPath}\"", displayName: item.Name);
+                    string deskArgs = string.IsNullOrWhiteSpace(item.Arguments) ? $"\"{deskItem.FullPath}\"" : $"{item.Arguments} \"{deskItem.FullPath}\"";
+                    Win32ShellService.Launch(item.ExecutablePath, deskArgs, displayName: item.Name);
                     e.Handled = true;
                 }
             };
@@ -1774,7 +1776,7 @@ namespace GrouvyaDesktop.Views
             else if (exeLow == "explorer")
             {
                 var miDl = new MenuItem { Header = "Open Downloads", Icon = EmptyStateCard.MakeIcon("fm-downloads.png") };
-                miDl.Click += (_, _) => Win32ShellService.OpenFolder(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads"));
+                miDl.Click += (_, _) => Win32ShellService.OpenFolder(SearchActionService.GetDownloadsFolder());
                 menu.Items.Add(miDl);
                 var miDocs = new MenuItem { Header = "Open Documents", Icon = EmptyStateCard.MakeIcon("fm-documents.png") };
                 miDocs.Click += (_, _) => Win32ShellService.OpenFolder(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments));

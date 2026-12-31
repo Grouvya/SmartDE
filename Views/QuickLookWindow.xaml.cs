@@ -22,9 +22,11 @@ namespace GrouvyaDesktop.Views
         };
 
         private string _currentPath = "";
+        private string _mediaPath = "";
         private readonly bool _isSingleton;
         private readonly Action _themeChangedHandler;
         private int _previewGeneration;
+        private int _mediaGeneration;
         private Window? _findDialog;
         private bool _mediaEnded;
 
@@ -46,14 +48,7 @@ namespace GrouvyaDesktop.Views
                 if (_isSingleton && !App.IsShuttingDown) { e.Cancel = true; Hide(); }
             };
             IsVisibleChanged += (_, e) => { if (e.NewValue is false) ReleasePreview(); };
-            MediaPreview.MediaFailed += (_, _) =>
-            {
-                if (MediaPreviewPanel.Visibility != Visibility.Visible) return;
-                StopMedia();
-                MediaPreviewPanel.Visibility = Visibility.Collapsed;
-                TxtBinaryInfo.Text = $"Unable to play this media file.\n{_currentPath}";
-                TxtBinaryInfo.Visibility = Visibility.Visible;
-            };
+            MediaPreview.MediaFailed += OnMediaFailed;
             MediaPreview.MediaEnded += (_, _) => { _mediaEnded = true; SetMediaPlaying(false); };
             Closed += (_, _) => ThemeEngine.ThemeChanged -= _themeChangedHandler;
             SourceInitialized += (_, _) => { Win32ShellService.PinToAllWorkspaces(this); ThemeEngine.ApplyGlassBackdrop(this, rounded: true); };
@@ -125,16 +120,33 @@ namespace GrouvyaDesktop.Views
             ThemeEngine.ThemeChanged += _themeChangedHandler;
         }
 
+        private void OnMediaFailed(object? sender, ExceptionRoutedEventArgs e)
+        {
+            if (_mediaGeneration != _previewGeneration) return;
+            if (MediaPreviewPanel.Visibility != Visibility.Visible) return;
+            if (!string.Equals(_mediaPath, _currentPath, StringComparison.OrdinalIgnoreCase)) return;
+            StopMedia();
+            MediaPreviewPanel.Visibility = Visibility.Collapsed;
+            TxtBinaryInfo.Text = $"Unable to play this media file.\n{_currentPath}";
+            TxtBinaryInfo.Visibility = Visibility.Visible;
+        }
+
         private void StopMedia()
         {
+            MediaPreview.MediaFailed -= OnMediaFailed;
             try { MediaPreview.Stop(); MediaPreview.Close(); MediaPreview.Source = null; } catch { }
+            MediaPreview.MediaFailed += OnMediaFailed;
             _mediaPlaying = false;
             _mediaEnded = false;
+            _mediaPath = "";
         }
 
         private void ReleasePreview()
         {
             System.Threading.Interlocked.Increment(ref _previewGeneration);
+            _mediaGeneration = -1;
+            BtnCopyHash.IsEnabled = true;
+            TxtQuickHash.Text = "SHA-256";
             StopMedia();
             ImgPreview.Source = null;
             TxtPreview.Clear();
@@ -370,20 +382,26 @@ namespace GrouvyaDesktop.Views
             }
             BtnCopyHash.IsEnabled = false;
             TxtQuickHash.Text = "Hashing...";
+            string path = _currentPath;
+            int generation = _previewGeneration;
             try
             {
-                string path = _currentPath;
                 string hex = await System.Threading.Tasks.Task.Run(() => QuickLookService.ComputeSha256(path));
+                if (generation != _previewGeneration || !path.Equals(_currentPath, StringComparison.OrdinalIgnoreCase)) return;
                 CopyText(hex, "SHA-256 Copied", Path.GetFileName(path), hex[..16] + "…");
             }
             catch (Exception ex)
             {
-                NotificationService.AddToast("QuickLook", "Hash Failed", ex.Message);
+                if (generation == _previewGeneration)
+                    NotificationService.AddToast("QuickLook", "Hash Failed", ex.Message);
             }
             finally
             {
-                TxtQuickHash.Text = "SHA-256";
-                BtnCopyHash.IsEnabled = true;
+                if (generation == _previewGeneration)
+                {
+                    TxtQuickHash.Text = "SHA-256";
+                    BtnCopyHash.IsEnabled = true;
+                }
             }
         }
 
@@ -486,35 +504,44 @@ namespace GrouvyaDesktop.Views
 
             if (ImageExts.Contains(ext))
             {
-                try
-                {
-                    var bi = QuickLookService.LoadImage(path);
-                    ImgPreview.Source = bi;
-                    ImgPreview.Visibility = Visibility.Visible;
-                    BtnCopyImage.Visibility = Visibility.Visible;
-                    footerBase = $"{bi.PixelWidth}×{bi.PixelHeight}  •  {sizeStr}  •  Modified {modified:yyyy-MM-dd HH:mm}";
-                }
-                catch { ShowMessage($"Unable to decode image.\n{sizeStr}", $"{sizeStr}  •  {path}"); }
+                // Large photos can take long enough to freeze the window if decoded here.
+                ShowMessage($"Loading image…\n{sizeStr}", $"{sizeStr}  •  {path}");
+                _ = LoadPreviewImageAsync(path, previewGen, sizeStr, modified, length, hashLimit);
+                return;
             }
             else if (MediaExts.Contains(ext))
             {
-                try
+                // Start after the previous clip's failure event has been delivered.
+                MediaPreviewPanel.Visibility = Visibility.Visible;
+                ShowMessage($"Loading media…\n{sizeStr}", $"{sizeStr}  •  {path}");
+                string mediaPath = path;
+                int mediaGen = previewGen;
+                string mediaExt = ext;
+                string mediaSize = sizeStr;
+                Dispatcher.BeginInvoke(() =>
                 {
-                    MediaPreview.Source = QuickLookService.ToFileUri(path);
-                    MediaPreview.IsMuted = false;
-                    MediaPreviewPanel.Visibility = Visibility.Visible;
-                    MediaPreview.Play();
-                    SetMediaPlaying(true);
-                    IconMediaMute.Source = EmptyStateCard.GetIcon("fm-volume.png");
-                    TxtMediaMute.Text = "Mute";
-                    footerBase = $"Media ({ext})  •  {sizeStr}";
-                }
-                catch
-                {
-                    StopMedia();
-                    MediaPreviewPanel.Visibility = Visibility.Collapsed;
-                    ShowMessage($"Unable to play media.\n{sizeStr}", $"{sizeStr}  •  {path}");
-                }
+                    if (mediaGen != _previewGeneration) return;
+                    try
+                    {
+                        _mediaGeneration = mediaGen;
+                        _mediaPath = mediaPath;
+                        MediaPreview.Source = QuickLookService.ToFileUri(mediaPath);
+                        MediaPreview.IsMuted = false;
+                        MediaPreviewPanel.Visibility = Visibility.Visible;
+                        TxtBinaryInfo.Visibility = Visibility.Collapsed;
+                        MediaPreview.Play();
+                        SetMediaPlaying(true);
+                        IconMediaMute.Source = EmptyStateCard.GetIcon("fm-volume.png");
+                        TxtMediaMute.Text = "Mute";
+                    }
+                    catch
+                    {
+                        StopMedia();
+                        MediaPreviewPanel.Visibility = Visibility.Collapsed;
+                        ShowMessage($"Unable to play media.\n{mediaSize}", $"{mediaSize}  •  {mediaPath}");
+                    }
+                }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                footerBase = $"Media ({ext})  •  {sizeStr}";
             }
             else
             {
@@ -563,6 +590,36 @@ namespace GrouvyaDesktop.Views
                     else TxtBinaryInfo.Text = $"{binaryBase}\nSHA-256: {sha}";
                 });
             });
+        }
+
+        private async System.Threading.Tasks.Task LoadPreviewImageAsync(string path, int previewGen, string sizeStr, DateTime modified, long length, long hashLimit)
+        {
+            BitmapSource? image = null;
+            string? error = null;
+            try { image = await System.Threading.Tasks.Task.Run(() => QuickLookService.LoadImage(path)); }
+            catch (Exception ex) { error = ex.Message; }
+            if (previewGen != _previewGeneration) return;
+            if (image == null)
+            {
+                ShowMessage($"Unable to decode image.\n{sizeStr}", $"{sizeStr}  •  {path}");
+                if (!string.IsNullOrWhiteSpace(error)) TxtMetaFooter.Text = $"{sizeStr}  •  {error}";
+                return;
+            }
+
+            ImgPreview.Source = image;
+            ImgPreview.Visibility = Visibility.Visible;
+            BtnCopyImage.Visibility = Visibility.Visible;
+            TxtBinaryInfo.Visibility = Visibility.Collapsed;
+            string footerBase = $"{image.PixelWidth}×{image.PixelHeight}  •  {sizeStr}  •  Modified {modified:yyyy-MM-dd HH:mm}";
+            string shaPlaceholder = length > hashLimit ? "(>25 MB skipped)" : "computing…";
+            TxtMetaFooter.Text = $"{footerBase}  •  SHA256: {shaPlaceholder}";
+            if (length > hashLimit) return;
+
+            string sha;
+            try { sha = await System.Threading.Tasks.Task.Run(() => QuickLookService.ComputeSha256(path)[..16] + "…"); }
+            catch { sha = "n/a"; }
+            if (previewGen == _previewGeneration)
+                TxtMetaFooter.Text = $"{footerBase}  •  SHA256: {sha}";
         }
 
         private static string FormatSize(long bytes)

@@ -93,8 +93,10 @@ namespace GrouvyaDesktop.Services
 
                 byte[] head = new byte[4];
                 inFs.ReadExactly(head);
-                bool isV2 = head.AsSpan().SequenceEqual(MagicV2) &&
-                            inFs.Length >= MagicV2.Length + SaltLen + IvLen + 16 + MacLen;
+                bool hasV2Magic = head.AsSpan().SequenceEqual(MagicV2);
+                if (hasV2Magic && inFs.Length < MagicV2.Length + SaltLen + IvLen + 16 + MacLen)
+                    throw new InvalidDataException("Invalid encrypted file.");
+                bool isV2 = hasV2Magic;
 
                 byte[] salt = new byte[SaltLen];
                 byte[] iv = new byte[IvLen];

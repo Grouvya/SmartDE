@@ -78,6 +78,7 @@ namespace GrouvyaDesktop.Views
             RenderFilteredWindows("");
 
             Show();
+            PlaceOnCursorMonitor();
             UiAnimationHelper.AnimateFadeIn(this, 130);
             Activate();
             TxtSwitchFilter.Focus();
@@ -255,6 +256,18 @@ namespace GrouvyaDesktop.Views
         private int _thumbRenderGen;
         private Point _lastMouse = new(double.NaN, double.NaN);
 
+        private void PlaceOnCursorMonitor()
+        {
+            var screen = System.Windows.Forms.Screen.FromPoint(System.Windows.Forms.Cursor.Position);
+            var wa = screen.WorkingArea;
+            double scale = MonitorPlacement.GetScale(screen.Bounds);
+            int w = Math.Max(1, (int)Math.Round((ActualWidth > 1 ? ActualWidth : Width) * scale));
+            int h = Math.Max(1, (int)Math.Round((ActualHeight > 1 ? ActualHeight : Height) * scale));
+            int left = wa.Left + Math.Max(0, (wa.Width - w) / 2);
+            int top = wa.Top + Math.Max(0, (wa.Height - h) / 2);
+            MonitorPlacement.Place(this, new System.Drawing.Rectangle(left, top, w, h));
+        }
+
         private void HighlightSelected()
         {
             for (int i = 0; i < CardsPanel.Children.Count; i++)
@@ -303,8 +316,7 @@ namespace GrouvyaDesktop.Views
         {
             bool has = _windows.Count > 0 && _selectedIndex < _windows.Count;
             // While editing filter text, these keys belong to the text box.
-            bool editing = TxtSwitchFilter.IsKeyboardFocused &&
-                (TxtSwitchFilter.SelectionLength > 0 || TxtSwitchFilter.CaretIndex < TxtSwitchFilter.Text.Length);
+            bool editing = TxtSwitchFilter.IsKeyboardFocused && TxtSwitchFilter.Text.Length > 0;
             int perRow = Math.Max(1, (int)(CardsPanel.ActualWidth / 252));
             switch (e.Key)
             {
@@ -325,7 +337,11 @@ namespace GrouvyaDesktop.Views
                     Win32ShellService.CloseWindow(target.Hwnd);
                     _allWindows.Remove(target);
                     RenderFilteredWindows(TxtSwitchFilter.Text);
-                    if (_windows.Count > 0) MoveSelection(Math.Min(keep, _windows.Count - 1));
+                    if (_windows.Count > 0)
+                    {
+                        _selectedIndex = Math.Min(keep, _windows.Count - 1);
+                        HighlightSelected();
+                    }
                     break;
                 default: return;
             }

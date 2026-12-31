@@ -12,13 +12,14 @@ namespace GrouvyaDesktop.Services
     {
         private static readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(2) };
         private static readonly HashSet<(IntPtr, uint)> _processedWindows = new();
+        private static readonly Dictionary<(IntPtr, uint), int> _pendingWorkspaceMoves = new();
+        private static readonly HashSet<(IntPtr, uint)> _loggedMissingDesktop = new();
+        private static string _rulesKey = "";
         private static bool _scanPending;
         private static int _generation;
         private static EventHandler? _tickHandler;
         private static bool _started = false;
         private static bool _autoFullscreenGameActive = false;
-
-        public static event Action<int>? SwitchWorkspaceRequested;
 
         public static void Start()
         {
@@ -34,6 +35,9 @@ namespace GrouvyaDesktop.Services
             _started = false;
             _generation++;
             _processedWindows.Clear();
+            _pendingWorkspaceMoves.Clear();
+            _loggedMissingDesktop.Clear();
+            _rulesKey = "";
             try { _timer.Stop(); } catch { }
             if (_tickHandler != null)
             {
@@ -54,6 +58,7 @@ namespace GrouvyaDesktop.Services
 
         public static async void EvaluateRules()
         {
+            if (!_started || App.IsShuttingDown) return;
             if (!ConfigService.Current.AutoGameModeOnFullscreen && _autoFullscreenGameActive)
             {
                 _autoFullscreenGameActive = false;
@@ -73,7 +78,10 @@ namespace GrouvyaDesktop.Services
                     if (isFs && !_autoFullscreenGameActive && !PowerPlanService.IsGameModeActive)
                     {
                         _autoFullscreenGameActive = true;
-                        _ = System.Threading.Tasks.Task.Run(() => PowerPlanService.SetGameMode(true));
+                        _ = System.Threading.Tasks.Task.Run(() =>
+                        {
+                            if (_started && !App.IsShuttingDown) PowerPlanService.SetGameMode(true);
+                        });
                     }
                     else if (!isFs && _autoFullscreenGameActive)
                     {
@@ -84,7 +92,14 @@ namespace GrouvyaDesktop.Services
                 catch { }
             }
 
-            if (_scanPending || !_started || ConfigService.Current.WindowRules.Count == 0) return;
+            if (_scanPending || !_started) return;
+            if (ConfigService.Current.WindowRules.Count == 0)
+            {
+                _processedWindows.Clear();
+                _pendingWorkspaceMoves.Clear();
+                _rulesKey = "";
+                return;
+            }
             int generation = _generation;
             _scanPending = true;
             try
@@ -103,21 +118,52 @@ namespace GrouvyaDesktop.Services
             return n.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? n[..^4] : n;
         }
 
+        /// <summary>
+        /// Process names match exactly after normalization. WSLg windows all share one host process,
+        /// so those rules match the window title.
+        /// </summary>
+        internal static bool RuleMatches(string? ruleProcess, string? processName, string? title, bool wslWindow)
+        {
+            string name = NormalizeProcess(ruleProcess);
+            if (name.Length == 0) return false;
+            if (NormalizeProcess(processName).Equals(name, StringComparison.OrdinalIgnoreCase)) return true;
+            return wslWindow && (title ?? "").Contains(name, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static string RulesKey(IEnumerable<WindowRule> rules) =>
+            string.Join("|", rules.Select(r =>
+                $"{NormalizeProcess(r.ProcessName)}:{r.TargetWorkspace}:{r.AlwaysOnTop}:{r.OpacityPercent}:{r.SnapZone}"));
+
         private static void ApplyRules(List<RunningWindowInfo> open)
         {
             var rules = ConfigService.Current.WindowRules;
+            string key = RulesKey(rules);
+            if (!key.Equals(_rulesKey, StringComparison.Ordinal))
+            {
+                _rulesKey = key;
+                _processedWindows.Clear();
+                _pendingWorkspaceMoves.Clear();
+                _loggedMissingDesktop.Clear();
+            }
+
             // Windows on other virtual desktops drop out of the list but are still alive.
             _processedWindows.RemoveWhere(h => !Win32ShellService.IsValidWindow(h.Item1));
+            foreach (var pending in _pendingWorkspaceMoves.Keys.ToList())
+            {
+                if (!Win32ShellService.IsValidWindow(pending.Item1))
+                {
+                    _pendingWorkspaceMoves.Remove(pending);
+                    _loggedMissingDesktop.Remove(pending);
+                }
+            }
+            RetryWorkspaceMoves();
 
             foreach (var win in open)
             {
                 if (_processedWindows.Contains((win.Hwnd, win.ProcessId))) continue;
 
-                var rule = rules.FirstOrDefault(r =>
-                    NormalizeProcess(r.ProcessName) is { Length: > 0 } name &&
-                    (win.ProcessName.Contains(name, StringComparison.OrdinalIgnoreCase) ||
-                     (Win32ShellService.IsWslgWindow(win.Hwnd) &&
-                      win.Title.Contains(name, StringComparison.OrdinalIgnoreCase))));
+                bool wsl = Win32ShellService.IsWslgWindow(win.Hwnd);
+                var rule = rules.FirstOrDefault(r => RuleMatches(r.ProcessName, win.ProcessName, win.Title, wsl));
 
                 // Wait until a minimized window is restored.
                 if (rule == null || win.IsMinimized || !Win32ShellService.IsUserFacingWindow(win.Hwnd, win.ProcessId) ||
@@ -138,7 +184,26 @@ namespace GrouvyaDesktop.Services
                     Win32ShellService.MaximizeWindow(win.Hwnd);
 
                 if (rule.TargetWorkspace > 0)
-                    SwitchWorkspaceRequested?.Invoke(rule.TargetWorkspace);
+                    _pendingWorkspaceMoves[(win.Hwnd, win.ProcessId)] = rule.TargetWorkspace;
+            }
+
+            RetryWorkspaceMoves();
+        }
+
+        private static void RetryWorkspaceMoves()
+        {
+            foreach (var pending in _pendingWorkspaceMoves.ToList())
+            {
+                if (VirtualDesktopService.MoveWindowToWorkspace(pending.Key.Item1, pending.Value))
+                {
+                    _pendingWorkspaceMoves.Remove(pending.Key);
+                    _loggedMissingDesktop.Remove(pending.Key);
+                    continue;
+                }
+
+                if (!VirtualDesktopService.TryGetDesktopId(pending.Value, out _) &&
+                    _loggedMissingDesktop.Add(pending.Key))
+                    AppLog.Write($"Window rule workspace {pending.Value} is not available yet");
             }
         }
 

@@ -689,7 +689,6 @@ namespace GrouvyaDesktop.Views
             TakeSession(session);
             session.Key = $"split:{Guid.NewGuid():N}";
             session.SplitTabId = tabId;
-            session.CommandRunning = false;
             session.OutputPaused = false;
             _splitSessions[tabId] = session;
         }

@@ -214,9 +214,8 @@ namespace GrouvyaDesktop.Services
         {
             var states = ReadRadioStates(handle, iface, out _);
             if (states == null || states.Count == 0) return null;
-            var phy = states[0];
-            if (phy.Hardware == DOT11_RADIO_STATE_OFF) return false;
-            return phy.Software != DOT11_RADIO_STATE_OFF;
+            if (states.Any(phy => phy.Hardware == DOT11_RADIO_STATE_OFF)) return false;
+            return states.All(phy => phy.Software != DOT11_RADIO_STATE_OFF);
         }
 
         /// <summary>Sets the software radio state on every PHY of the
@@ -498,7 +497,7 @@ namespace GrouvyaDesktop.Services
         {
             DOT11_CIPHER_ALGO_CCMP => "AES",
             DOT11_CIPHER_ALGO_TKIP => "TKIP",
-            DOT11_CIPHER_ALGO_GCMP => "GCMP",
+            DOT11_CIPHER_ALGO_GCMP or DOT11_CIPHER_ALGO_GCMP_256 => "GCMP",
             DOT11_CIPHER_ALGO_WEP40 => "WEP",
             DOT11_CIPHER_ALGO_WEP104 => "WEP",
             DOT11_CIPHER_ALGO_WEP => "WEP",
@@ -557,7 +556,12 @@ namespace GrouvyaDesktop.Services
                 DOT11_AUTH_ALGO_WPA_PSK => "WPAPSK",
                 _ => "WPA2PSK"
             };
-            string cipher = CipherLabelFor(network.CipherAlgorithm);
+            string cipher = CipherLabelFor(network.CipherAlgorithm) switch
+            {
+                "TKIP" => "TKIP",
+                "WEP" => "WEP",
+                _ => "AES"
+            };
             return $@"<?xml version=""1.0""?>
 <WLANProfile xmlns=""http://www.microsoft.com/networking/WLAN/profile/v1"">
   <name>{name}</name>
@@ -603,7 +607,8 @@ namespace GrouvyaDesktop.Services
         private const int DOT11_CIPHER_ALGO_TKIP = 2;
         private const int DOT11_CIPHER_ALGO_CCMP = 4;
         private const int DOT11_CIPHER_ALGO_WEP104 = 5;
-        private const int DOT11_CIPHER_ALGO_GCMP = 6;
+        private const int DOT11_CIPHER_ALGO_GCMP = 8;
+        private const int DOT11_CIPHER_ALGO_GCMP_256 = 9;
         private const int DOT11_CIPHER_ALGO_WEP = 0x101;
 
         // WLAN_NOTIFICATION_ACM values from Windows SDK um\wlanapi.h (L2_NOTIFICATION_CODE_PUBLIC_BEGIN = 0)

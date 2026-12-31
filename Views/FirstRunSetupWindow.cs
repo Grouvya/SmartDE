@@ -38,6 +38,8 @@ namespace GrouvyaDesktop.Views
     /// </summary>
     public class FirstRunSetupWindow : Window
     {
+        public event Action? PresetApplied;
+
         public FirstRunSetupWindow()
         {
             Title = "Welcome to Smart DE";
@@ -120,9 +122,9 @@ namespace GrouvyaDesktop.Views
 
             foreach (var (pName, theme, accent, transparency, iconSize, bars, sampleOpacity) in new[]
             {
-                ("Minimalist", "Ember", "#FFAD75", 10, 42, 2, 0.96),
-                ("Productivity", "Ember", "#FFAD75", 15, 46, 3, 0.96),
-                ("Glass Studio", "Ember", "#88DDC1", 28, 50, 4, 0.64)
+                ("Minimalist", "Ember", "#FFAD75", 10, 40, 2, 0.96),
+                ("Productivity", "Ember", "#FFAD75", 15, 50, 3, 0.96),
+                ("Glass Studio", "Ember", "#88DDC1", 28, 60, 4, 0.64)
             })
             {
                 string capTheme = theme, capAccent = accent, capName = pName;
@@ -175,20 +177,31 @@ namespace GrouvyaDesktop.Views
                 outer.MouseLeftButtonUp += (_, _) =>
                 {
                     selectedPreset = capName;
-                    ConfigService.Current.ThemeName = capTheme;
-                    ConfigService.Current.AccentColor = capAccent;
-                    ConfigService.Current.TransparencyPercent = capTrans;
-                    ConfigService.Current.DockIconSize = capSize;
-                    ConfigService.Save();
-                    ThemeEngine.SetTheme(capTheme, capAccent, capTrans);
+                    ApplyPreset(capName, capTheme, capAccent, capTrans, capSize, announce: true);
                     RefreshPresetHighlights();
-                    NotificationService.AddToast("Preset Applied", $"{capName} Preset", $"{capTheme} theme ready.");
                 };
                 presetCards.Add((capName, cardBorder, labelTb));
                 presetRow.Children.Add(outer);
             }
+            void ApplyPreset(string name, string theme, string accent, int transparency, int iconSize, bool announce)
+            {
+                ConfigService.Current.ThemeName = theme;
+                ConfigService.Current.AccentColor = accent;
+                ConfigService.Current.TransparencyPercent = transparency;
+                ConfigService.Current.DockIconSize = iconSize;
+                ConfigService.Current.ShowDesktopWidgets = name == "Productivity";
+                ConfigService.Current.EnableSnapAssist = name != "Minimalist";
+                ConfigService.Save();
+                ThemeEngine.SetTheme(theme, accent, transparency);
+                PresetApplied?.Invoke();
+                if (announce)
+                    NotificationService.AddToast("Preset Applied", $"{name} Preset", $"{theme} theme ready.");
+            }
+
             RefreshPresetHighlights();
             stack.Children.Add(presetRow);
+            // The highlighted card is the choice until the user picks another one.
+            ApplyPreset("Productivity", "Ember", "#FFAD75", 15, 50, announce: false);
 
             var btnRow = new Grid();
             btnRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });

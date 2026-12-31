@@ -78,7 +78,9 @@ namespace GrouvyaDesktop.Services
                     if (!IsWindow(pair.Key)) continue;
                     ShowWindowAsync(pair.Key, pair.Value ? SW_SHOWNOACTIVATE : SW_HIDE);
                 }
+                bool hadRecordedIcons = OriginalVisibility.Count > 0;
                 OriginalVisibility.Clear();
+                if (!hadRecordedIcons) RestoreExplorerDesktopIcons();
             }
         }
 
