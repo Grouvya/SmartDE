@@ -160,7 +160,7 @@ namespace GrouvyaDesktop.Views
             ThemeEngine.ThemeChanged += themeHandler;
             Closed += (_, _) => ThemeEngine.ThemeChanged -= themeHandler;
             Loaded += (_, _) => searchBox.Focus();
-            root.Child = stack;
+            root.Child = new ScrollViewer { Content = stack, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
             Content = root;
 
             KeyDown += (_, e) => { if (e.Key == Key.Escape || e.Key == Key.F1) Close(); };

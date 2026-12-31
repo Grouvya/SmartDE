@@ -108,8 +108,8 @@ namespace GrouvyaDesktop.Views
                 if (pin == null || string.IsNullOrWhiteSpace(pin.ExecutablePath)) continue;
                 ImageSource? icon = null;
                 if (!string.IsNullOrWhiteSpace(pin.IconPath))
-                    icon = IconHelper.GetIconForPath(pin.IconPath);
-                icon ??= IconHelper.GetIconForPath(pin.ExecutablePath, Directory.Exists(pin.ExecutablePath));
+                    icon = DockAppMatcher.LoadPinIcon(pin.IconPath);
+                icon ??= DockAppMatcher.LoadPinIcon(pin.ExecutablePath);
                 icon ??= ColorfulIconHelper.GetAppLogo();
 
                 var tile = new Border
@@ -134,7 +134,15 @@ namespace GrouvyaDesktop.Views
                 tile.Child = img;
                 tile.MouseEnter += (_, _) => tile.Background = ThemeEngine.SurfaceHoverBrush;
                 tile.MouseLeave += (_, _) => tile.Background = Brushes.Transparent;
-                tile.MouseLeftButtonUp += (_, _) => Win32ShellService.Launch(pin.ExecutablePath, pin.Arguments, displayName: pin.Name);
+                bool pressed = false;
+                tile.MouseLeftButtonDown += (_, _) => pressed = true;
+                tile.MouseLeave += (_, _) => pressed = false;
+                tile.MouseLeftButtonUp += (_, _) =>
+                {
+                    if (!pressed) return;
+                    pressed = false;
+                    Win32ShellService.Launch(pin.ExecutablePath, pin.Arguments, displayName: pin.Name);
+                };
                 tile.MouseDown += (_, me) =>
                 {
                     if (me.ChangedButton == MouseButton.Middle)

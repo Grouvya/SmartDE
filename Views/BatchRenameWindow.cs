@@ -31,7 +31,7 @@ namespace GrouvyaDesktop.Views
         private readonly CheckBox _chkRegex;
         private readonly ComboBox _cmbCase;
         private readonly Button _btnUndo;
-        private readonly Stack<List<(string OldPath, string NewPath)>> _undoStack = new();
+        private readonly Stack<List<FileOperationSafety.Rename>> _undoStack = new();
         private readonly ListBox _previewList;
         private readonly Border _resultBanner;
         private readonly Border _resultStripe;
@@ -461,7 +461,10 @@ namespace GrouvyaDesktop.Views
                             System.Text.RegularExpressions.RegexOptions.None,
                             TimeSpan.FromMilliseconds(200));
                     }
-                    catch { }
+                    catch (Exception ex) when (ex is ArgumentException or System.Text.RegularExpressions.RegexMatchTimeoutException)
+                    {
+                        throw new InvalidOperationException("The regular expression is invalid or took too long. Adjust it before renaming.", ex);
+                    }
                 }
                 else
                 {
@@ -487,11 +490,20 @@ namespace GrouvyaDesktop.Views
             int collisions = 0;
             for (int i = 0; i < _files.Count; i++)
             {
-                string nextName = ComputeNewName(_files[i], i);
+                string nextName;
+                try { nextName = ComputeNewName(_files[i], i); }
+                catch (InvalidOperationException ex)
+                {
+                    _previewList.Items.Clear();
+                    _txtStatus.Foreground = ThemeEngine.DangerBrush;
+                    _txtStatus.Text = ex.Message;
+                    _resultBanner.Visibility = Visibility.Collapsed;
+                    return;
+                }
                 string origName = Path.GetFileName(_files[i]);
                 string destPath = Path.Combine(Path.GetDirectoryName(_files[i]) ?? "", nextName);
                 // Allow case-only renames and swaps/shifts among queued source files; flag duplicates or external collisions.
-                bool collides = !seen.Add(destPath) || (!sourceSet.Contains(destPath) && File.Exists(destPath));
+                bool collides = !FileOperationSafety.ValidName(nextName) || !seen.Add(destPath) || (!sourceSet.Contains(destPath) && Path.Exists(destPath));
                 if (collides) collisions++;
                 var rowGrid = new Grid { Margin = new Thickness(4, 3, 4, 3) };
                 rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -543,117 +555,47 @@ namespace GrouvyaDesktop.Views
             }
         }
 
-        private void ApplyRename()
+        private void ApplyRename() => RunRename(false);
+        private void UndoLastRename() => RunRename(true);
+
+        private void RunRename(bool undo)
         {
-            // Build collision-free plan supporting case-only NTFS renames and swap/shift chains via 2-phase temp moves.
-            var planned = new List<(int Index, string Src, string Dest)>();
-            var sourceSet = new HashSet<string>(_files.Where(File.Exists), StringComparer.OrdinalIgnoreCase);
-            var destCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-            var rawTargets = new string[_files.Count];
-            for (int i = 0; i < _files.Count; i++)
+            if (undo && _undoStack.Count == 0) return;
+            try
             {
-                string src = _files[i];
-                if (!File.Exists(src)) continue;
-                string dest = Path.Combine(Path.GetDirectoryName(src) ?? "", ComputeNewName(src, i));
-                rawTargets[i] = dest;
-                destCounts[dest] = destCounts.TryGetValue(dest, out int c) ? c + 1 : 1;
-            }
-            for (int i = 0; i < _files.Count; i++)
-            {
-                string src = _files[i];
-                string dest = rawTargets[i];
-                if (string.IsNullOrEmpty(dest) || string.Equals(src, dest, StringComparison.Ordinal)) continue;
-                if (destCounts[dest] > 1) continue;
-                if (!sourceSet.Contains(dest) && File.Exists(dest)) continue;
-                planned.Add((i, src, dest));
-            }
-
-            var batch = new List<(string OldPath, string NewPath)>();
-            var staged = new List<(int Index, string Src, string Temp, string Dest)>();
-            // Phase 1: move sources to temporary unique names in their same directory.
-            foreach (var item in planned)
-            {
-                string dir = Path.GetDirectoryName(item.Src) ?? "";
-                string temp = Path.Combine(dir, $".smartde_ren_{Guid.NewGuid():N}.tmp");
-                try
+                var plan = undo ? _undoStack.Peek() : new List<FileOperationSafety.Rename>();
+                if (!undo)
                 {
-                    File.Move(item.Src, temp);
-                    staged.Add((item.Index, item.Src, temp, item.Dest));
+                    for (int i = 0; i < _files.Count; i++)
+                    {
+                        string source = _files[i];
+                        string target = Path.Combine(Path.GetDirectoryName(source) ?? "", ComputeNewName(source, i));
+                        if (source == target) continue;
+                        var stamp = FileStamp.Read(source) ?? throw new IOException($"Cannot verify file: {source}");
+                        plan.Add(new(source, target, stamp));
+                    }
                 }
-                catch { }
+                if (plan.Count == 0) { _txtStatus.Text = "No names to change."; return; }
+                var mapping = plan.ToDictionary(p => p.Source, p => p.Target, StringComparer.OrdinalIgnoreCase);
+                FileOperationSafety.Apply(plan);
+                // Update each original row exactly once, even for A ↔ B swaps.
+                for (int i = 0; i < _files.Count; i++)
+                    if (mapping.TryGetValue(_files[i], out var target)) _files[i] = target;
+                if (undo) _undoStack.Pop();
+                else _undoStack.Push(plan.Select(p => new FileOperationSafety.Rename(p.Target, p.Source, p.Stamp)).ToList());
+                _btnUndo.IsEnabled = _undoStack.Count > 0;
+                RefreshPreview();
+                _resultStripe.Background = _resultText.Foreground = ThemeEngine.SuccessBrush;
+                _resultText.Text = _txtStatus.Text = undo ? $"Undid {plan.Count} rename(s)." : $"Renamed {plan.Count} file(s).";
+                _resultBanner.Visibility = Visibility.Visible;
             }
-            // Phase 2: move staged temps to final destination names (rollback to Src on failure).
-            foreach (var item in staged)
+            catch (Exception ex)
             {
-                try
-                {
-                    File.Move(item.Temp, item.Dest);
-                    batch.Add((item.Src, item.Dest));
-                    _files[item.Index] = item.Dest;
-                }
-                catch
-                {
-                    try { if (File.Exists(item.Temp) && !File.Exists(item.Src)) File.Move(item.Temp, item.Src); } catch { }
-                }
+                _resultStripe.Background = _resultText.Foreground = ThemeEngine.DangerBrush;
+                _resultText.Text = _txtStatus.Text = undo ? "Undo failed. Resolve the conflict and retry." : "Rename failed.";
+                _resultBanner.Visibility = Visibility.Visible;
+                EmberMessageDialog.Show(this, ex.Message, "Batch Rename", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
-
-            if (batch.Count > 0)
-            {
-                _undoStack.Push(batch);
-                _btnUndo.IsEnabled = true;
-            }
-            RefreshPreview();
-            string renameMsg = batch.Count == 1 ? "✓   Renamed 1 file" : $"✓   Renamed {batch.Count} files";
-            _resultStripe.Background = batch.Count > 0 ? ThemeEngine.SuccessBrush : ThemeEngine.AccentBrush;
-            _resultText.Foreground = batch.Count > 0 ? ThemeEngine.SuccessBrush : ThemeEngine.AccentBrush;
-            _resultText.Text = renameMsg;
-            _resultBanner.Visibility = Visibility.Visible;
-            _txtStatus.Text = $"Renamed {batch.Count} file(s).";
-        }
-
-        private void UndoLastRename()
-        {
-            if (_undoStack.Count == 0) return;
-            var batch = _undoStack.Pop();
-            var staged = new List<(string OldPath, string NewPath, string Temp)>();
-            var batchNewSet = new HashSet<string>(batch.Select(b => b.NewPath), StringComparer.OrdinalIgnoreCase);
-            foreach (var (oldPath, newPath) in batch)
-            {
-                if (!File.Exists(newPath)) continue;
-                if (!batchNewSet.Contains(oldPath) && !oldPath.Equals(newPath, StringComparison.OrdinalIgnoreCase) && File.Exists(oldPath))
-                    continue;
-                string dir = Path.GetDirectoryName(newPath) ?? "";
-                string temp = Path.Combine(dir, $".smartde_undo_{Guid.NewGuid():N}.tmp");
-                try
-                {
-                    File.Move(newPath, temp);
-                    staged.Add((oldPath, newPath, temp));
-                }
-                catch { }
-            }
-            int undone = 0;
-            foreach (var (oldPath, newPath, temp) in staged)
-            {
-                try
-                {
-                    File.Move(temp, oldPath);
-                    int idx = _files.FindIndex(f => f.Equals(newPath, StringComparison.OrdinalIgnoreCase));
-                    if (idx >= 0) _files[idx] = oldPath;
-                    undone++;
-                }
-                catch
-                {
-                    try { if (File.Exists(temp) && !File.Exists(newPath)) File.Move(temp, newPath); } catch { }
-                }
-            }
-            _btnUndo.IsEnabled = _undoStack.Count > 0;
-            RefreshPreview();
-            string undoMsg = undone == 1 ? "✓   Undid 1 rename" : $"✓   Undid {undone} renames";
-            _resultStripe.Background = ThemeEngine.SuccessBrush;
-            _resultText.Foreground = ThemeEngine.SuccessBrush;
-            _resultText.Text = undoMsg;
-            _resultBanner.Visibility = Visibility.Visible;
-            _txtStatus.Text = $"Undid {undone} rename(s).";
         }
     }
 }

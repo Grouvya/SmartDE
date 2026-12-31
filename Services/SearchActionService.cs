@@ -21,6 +21,7 @@ namespace GrouvyaDesktop.Services
         public bool IsKillProcess { get; set; }
         public string TargetProcessName { get; set; } = "";
         public bool IsQrAction { get; set; }
+        public HashSet<string> KillProcessNames { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     }
 
     public static class SearchActionService
@@ -163,7 +164,7 @@ namespace GrouvyaDesktop.Services
             {
                 try
                 {
-                    var dt = new DataTable();
+                    using var dt = new DataTable { Locale = System.Globalization.CultureInfo.InvariantCulture };
                     object? res = dt.Compute(expr, null);
                     if (res != null && res != DBNull.Value && (res is not double number || double.IsFinite(number)))
                     {
@@ -294,33 +295,30 @@ namespace GrouvyaDesktop.Services
             if (q.StartsWith("kill ", StringComparison.OrdinalIgnoreCase) && q.Length > 5)
             {
                 string proc = q.Substring(5).Trim();
-                int count = 0;
-                var all = System.Diagnostics.Process.GetProcesses();
-                try
+                if (proc.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) proc = proc[..^4];
+                var running = new List<string>();
+                foreach (var p in System.Diagnostics.Process.GetProcesses())
                 {
-                    foreach (var p in all)
+                    using (p)
                     {
                         try
                         {
-                            if (p.ProcessName.Contains(proc, StringComparison.OrdinalIgnoreCase))
-                                count++;
+                            if (p.Id != Environment.ProcessId && p.Id > 4 && p.SessionId != 0) running.Add(p.ProcessName);
                         }
                         catch { }
                     }
                 }
-                finally
-                {
-                    foreach (var p in all)
-                    {
-                        try { p.Dispose(); } catch { }
-                    }
-                }
+                var names = MatchKillTargets(proc, running);
+                int count = running.Count(names.Contains);
+                string shown = string.Join(", ", names.OrderBy(n => n).Take(4)) + (names.Count > 4 ? ", ..." : "");
                 return new SpotlightResult
                 {
-                    Title = $"Kill Process: {proc} ({count} running)",
-                    Subtitle = "Terminate matching processes immediately",
+                    Title = count > 0 ? $"Kill Process: {shown} ({count} running)" : $"Kill Process: {proc} (not found)",
+                    Subtitle = count > 0 ? "Terminate these processes immediately"
+                        : "Type the full process name, or at least 3 letters of its start",
                     IsKillProcess = true,
-                    TargetProcessName = proc
+                    TargetProcessName = proc,
+                    KillProcessNames = names
                 };
             }
 
@@ -373,6 +371,20 @@ namespace GrouvyaDesktop.Services
             return null;
         }
 
+        private static readonly HashSet<string> ProtectedProcesses = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "csrss", "winlogon", "wininit", "lsass", "services", "smss", "svchost", "dwm", "fontdrvhost", "sihost", "GrouvyaDesktop"
+        };
+
+        /// <summary>Exact name matches win; otherwise a prefix of at least three characters.</summary>
+        internal static HashSet<string> MatchKillTargets(string query, IEnumerable<string> running)
+        {
+            var candidates = running.Where(n => !ProtectedProcesses.Contains(n)).ToList();
+            var exact = new HashSet<string>(candidates.Where(n => n.Equals(query, StringComparison.OrdinalIgnoreCase)), StringComparer.OrdinalIgnoreCase);
+            if (exact.Count > 0 || query.Length < 3) return exact;
+            return new HashSet<string>(candidates.Where(n => n.StartsWith(query, StringComparison.OrdinalIgnoreCase)), StringComparer.OrdinalIgnoreCase);
+        }
+
         private static string QuoteWinArg(string value)
         {
             var sb = new System.Text.StringBuilder(value.Length + 4);
@@ -414,7 +426,7 @@ namespace GrouvyaDesktop.Services
                 var (exe, args) = shell.ToUpperInvariant() switch
                 {
                     "CMD" => ("cmd.exe", $"/k {command}"),
-                    "WSL" => ("wsl.exe", $"-- bash -lc {QuoteWinArg($"{command}; exec bash")}"),
+                    "WSL" => ("wsl.exe", $"--exec bash -lc {QuoteWinArg($"{command}; exec bash")}"),
                     _ => ("powershell.exe", $"-NoExit -Command {QuoteWinArg(command)}")
                 };
                 using var _ = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
@@ -424,7 +436,10 @@ namespace GrouvyaDesktop.Services
                     UseShellExecute = true
                 });
             }
-            catch { }
+            catch (Exception ex)
+            {
+                NotificationService.AddToast("Quick Script", "Couldn't run script", ex.Message);
+            }
         }
 
         private static SpotlightResult? TryConvertUnitOrCurrency(string q)
@@ -526,6 +541,25 @@ namespace GrouvyaDesktop.Services
             return null;
         }
 
+        [System.Runtime.InteropServices.DllImport("shell32.dll")]
+        private static extern int SHGetKnownFolderPath([System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPStruct)] Guid id,
+            uint flags, IntPtr token, out IntPtr path);
+
+        /// <summary>The user's Downloads folder, including when it was moved to another drive.</summary>
+        internal static string GetDownloadsFolder()
+        {
+            IntPtr ptr = IntPtr.Zero;
+            try
+            {
+                if (SHGetKnownFolderPath(new Guid("374DE290-123F-4565-9164-39C4925E467B"), 0, IntPtr.Zero, out ptr) == 0 &&
+                    System.Runtime.InteropServices.Marshal.PtrToStringUni(ptr) is { Length: > 0 } path)
+                    return path;
+            }
+            catch { }
+            finally { if (ptr != IntPtr.Zero) System.Runtime.InteropServices.Marshal.FreeCoTaskMem(ptr); }
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+        }
+
         public static List<AppEntry> SearchLocalFiles(string query, int maxResults = 12)
         {
             var results = new List<AppEntry>();
@@ -536,7 +570,7 @@ namespace GrouvyaDesktop.Services
             {
                 Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
                 Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads"),
+                GetDownloadsFolder(),
                 Environment.GetFolderPath(Environment.SpecialFolder.MyPictures)
             };
 
@@ -550,6 +584,8 @@ namespace GrouvyaDesktop.Services
                         string name = Path.GetFileName(entry);
                         if (name.Equals("desktop.ini", StringComparison.OrdinalIgnoreCase)) continue;
                         if (!name.Contains(q, StringComparison.OrdinalIgnoreCase)) continue;
+                        try { if ((File.GetAttributes(entry) & FileAttributes.Hidden) != 0) continue; }
+                        catch { continue; }
 
                         bool isDir = Directory.Exists(entry);
                         results.Add(new AppEntry

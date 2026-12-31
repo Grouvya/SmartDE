@@ -892,8 +892,8 @@
                                                          Foreground="{DynamicResource TextBrush}"
                                                          CaretBrush="{DynamicResource TextBrush}"
                                                          BorderBrush="{DynamicResource ThemeFocusBrush}"
-                                                         Loaded="InlineRenameBox_Loaded"
-                                                         KeyDown="InlineRenameBox_KeyDown"
+                                                         Loaded="InlineRenameBox_Loaded" IsVisibleChanged="InlineRenameBox_IsVisibleChanged"
+                                                         PreviewKeyDown="InlineRenameBox_KeyDown"
                                                          LostFocus="InlineRenameBox_LostFocus"/>
                                             </StackPanel>
                                         </DataTemplate>
@@ -999,8 +999,8 @@
                                              Foreground="{DynamicResource TextBrush}"
                                              CaretBrush="{DynamicResource TextBrush}"
                                              BorderBrush="{DynamicResource ThemeFocusBrush}"
-                                             Loaded="InlineRenameBox_Loaded"
-                                             KeyDown="InlineRenameBox_KeyDown"
+                                             Loaded="InlineRenameBox_Loaded" IsVisibleChanged="InlineRenameBox_IsVisibleChanged"
+                                             PreviewKeyDown="InlineRenameBox_KeyDown"
                                              LostFocus="InlineRenameBox_LostFocus"/>
                                     <TextBlock Text="{Binding SizeText}" FontSize="12.5" Opacity="0.72"
                                                TextAlignment="Center" Margin="0,2,0,0"/>
@@ -1020,11 +1020,11 @@
                                    FontSize="18.75" FontWeight="SemiBold"
                                    HorizontalAlignment="Center"
                                    Foreground="{DynamicResource ThemeTextBrush}"/>
-                        <TextBlock Text="Create a folder or paste files here."
+                        <TextBlock x:Name="TxtEmptyHint" Text="Create a folder or paste files here."
                                    FontSize="15" Margin="0,4,0,12"
                                    HorizontalAlignment="Center"
                                    Foreground="{DynamicResource TextSecondaryBrush}"/>
-                        <Button Style="{StaticResource FmAccentBtn}"
+                        <Button x:Name="BtnEmptyNewFolder" Style="{StaticResource FmAccentBtn}"
                                 Padding="14,6" HorizontalAlignment="Center"
                                 Click="BtnNewFolder_Click">
                             <StackPanel Orientation="Horizontal">

@@ -116,7 +116,27 @@ namespace GrouvyaDesktop.Services
         public static void SetCpuActivity(double cpuLoad01)
         {
             cpuLoad01 = Math.Clamp(cpuLoad01, 0.0, 1.0);
-            _cpuActivityFactor = 0.85 + cpuLoad01 * 0.55; // 0.85x calm idle -> 1.40x under load
+            _cpuActivityFactor += (0.85 + cpuLoad01 * 0.55 - _cpuActivityFactor) * 0.4; // 0.85x calm idle -> 1.40x under load
+            double ratio = ConfigService.Current.AiAbstractBgReactiveCpu ? _cpuActivityFactor : 1.0;
+            if (Math.Abs(ratio - _appliedSpeedRatio) < 0.03 && (ratio != 1.0 || _appliedSpeedRatio == 1.0)) return;
+            _appliedSpeedRatio = ratio;
+            foreach (var clock in _aiClocks)
+            {
+                try { clock.Controller?.SpeedRatio = ratio; } catch { }
+            }
+        }
+
+        private static readonly List<AnimationClock> _aiClocks = new();
+        private static double _appliedSpeedRatio = 1.0;
+
+        // Live brushes use controllable clocks so CPU-reactive speed changes without restarting them.
+        private static void StartAnimation(Animatable target, DependencyProperty property, AnimationTimeline animation, bool cache)
+        {
+            if (!cache) { target.BeginAnimation(property, animation); return; }
+            var clock = animation.CreateClock();
+            if (_appliedSpeedRatio != 1.0) clock.Controller?.SpeedRatio = _appliedSpeedRatio;
+            target.ApplyAnimationClock(property, clock);
+            _aiClocks.Add(clock);
         }
 
         public static void EnsureBackgroundTimers()
@@ -311,6 +331,7 @@ namespace GrouvyaDesktop.Services
         {
             ClearAnimatables(_aiAnimatables);
             ClearOpacityTargets(_aiOpacityTargets);
+            _aiClocks.Clear();
             _parallaxTargets.Clear();
             ClearAnimatables(_pastelAnimatables);
             _cachedAiBrush = null;
@@ -515,6 +536,7 @@ namespace GrouvyaDesktop.Services
             {
                 ClearAnimatables(_aiAnimatables);
                 ClearOpacityTargets(_aiOpacityTargets);
+                _aiClocks.Clear();
                 _parallaxTargets.Clear();
             }
 
@@ -526,7 +548,7 @@ namespace GrouvyaDesktop.Services
             double moodSpeed = p.Contains("calm") || p.Contains("slow") ? 0.65
                              : p.Contains("fast") || p.Contains("energetic") ? 1.45
                              : 1.0;
-            double cpuMult = ConfigService.Current.AiAbstractBgReactiveCpu ? _cpuActivityFactor : 1.0;
+            double cpuMult = !cache && ConfigService.Current.AiAbstractBgReactiveCpu ? _cpuActivityFactor : 1.0;
             double totalSpeed = speed * moodSpeed * cpuMult;
 
             bool forceLight = !matchTheme && (p.Contains("pastel") || p.Contains("light") || p.Contains("day") || p.Contains("cloud"));
@@ -954,11 +976,11 @@ namespace GrouvyaDesktop.Services
                     Timeline.SetDesiredFrameRate(asc, fps);
                     Timeline.SetDesiredFrameRate(ao, fps);
 
-                    trans.BeginAnimation(TranslateTransform.XProperty, ax);
-                    trans.BeginAnimation(TranslateTransform.YProperty, ay);
-                    scale.BeginAnimation(ScaleTransform.ScaleXProperty, asc);
-                    scale.BeginAnimation(ScaleTransform.ScaleYProperty, asc);
-                    grp.BeginAnimation(DrawingGroup.OpacityProperty, ao);
+                    StartAnimation(trans, TranslateTransform.XProperty, ax, cache);
+                    StartAnimation(trans, TranslateTransform.YProperty, ay, cache);
+                    StartAnimation(scale, ScaleTransform.ScaleXProperty, asc, cache);
+                    StartAnimation(scale, ScaleTransform.ScaleYProperty, asc, cache);
+                    StartAnimation(grp, DrawingGroup.OpacityProperty, ao, cache);
 
                     if (cache)
                     {
@@ -1065,7 +1087,7 @@ namespace GrouvyaDesktop.Services
                         EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
                     };
                     Timeline.SetDesiredFrameRate(flicker, fps);
-                    spark.BeginAnimation(DrawingGroup.OpacityProperty, flicker);
+                    StartAnimation(spark, DrawingGroup.OpacityProperty, flicker, cache);
                     if (cache) _aiOpacityTargets.Add(spark);
                 }
                 layer.Children.Add(spark);
@@ -1268,7 +1290,7 @@ namespace GrouvyaDesktop.Services
                         EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
                     };
                     Timeline.SetDesiredFrameRate(twinkle, fps);
-                    sg.BeginAnimation(DrawingGroup.OpacityProperty, twinkle);
+                    StartAnimation(sg, DrawingGroup.OpacityProperty, twinkle, cache);
                     if (cache) _aiOpacityTargets.Add(sg);
                 }
                 layer.Children.Add(sg);
@@ -1314,7 +1336,7 @@ namespace GrouvyaDesktop.Services
                         RepeatBehavior = RepeatBehavior.Forever
                     };
                     Timeline.SetDesiredFrameRate(rAnim, fps);
-                    rot.BeginAnimation(RotateTransform.AngleProperty, rAnim);
+                    StartAnimation(rot, RotateTransform.AngleProperty, rAnim, cache);
                     if (cache) _aiAnimatables.Add(rot);
                     sg.Transform = rot;
                 }
@@ -1407,7 +1429,7 @@ namespace GrouvyaDesktop.Services
                     RepeatBehavior = RepeatBehavior.Forever
                 };
                 Timeline.SetDesiredFrameRate(anim, fps);
-                trans.BeginAnimation(TranslateTransform.XProperty, anim);
+                StartAnimation(trans, TranslateTransform.XProperty, anim, cache);
 
                 if (bobAmplitude > 0.1)
                 {
@@ -1418,7 +1440,7 @@ namespace GrouvyaDesktop.Services
                         EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
                     };
                     Timeline.SetDesiredFrameRate(bob, fps);
-                    trans.BeginAnimation(TranslateTransform.YProperty, bob);
+                    StartAnimation(trans, TranslateTransform.YProperty, bob, cache);
                 }
 
                 if (cache) _aiAnimatables.Add(trans);
@@ -1448,7 +1470,7 @@ namespace GrouvyaDesktop.Services
                     RepeatBehavior = RepeatBehavior.Forever
                 };
                 Timeline.SetDesiredFrameRate(animY, fps);
-                trans.BeginAnimation(TranslateTransform.YProperty, animY);
+                StartAnimation(trans, TranslateTransform.YProperty, animY, cache);
 
                 if (swayAmplitude > 0.1)
                 {
@@ -1459,7 +1481,7 @@ namespace GrouvyaDesktop.Services
                         EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
                     };
                     Timeline.SetDesiredFrameRate(sway, fps);
-                    trans.BeginAnimation(TranslateTransform.XProperty, sway);
+                    StartAnimation(trans, TranslateTransform.XProperty, sway, cache);
                 }
 
                 if (cache) _aiAnimatables.Add(trans);

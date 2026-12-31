@@ -78,6 +78,7 @@ namespace GrouvyaDesktop.Views
                 BorderThickness = new Thickness(0),
                 Background = Brushes.Transparent
             };
+            ScrollViewer.SetHorizontalScrollBarVisibility(_list, ScrollBarVisibility.Disabled);
             _list.MouseDoubleClick += (_, e) =>
             {
                 if (e.ChangedButton == MouseButton.Left && e.OriginalSource is DependencyObject source &&
@@ -172,23 +173,25 @@ namespace GrouvyaDesktop.Views
                 var sp = snap;
                 all.Add(($"Snapshot: {sp.Name}", "Layout", () =>
                 {
-                    foreach (var entry in sp.Windows)
-                    {
-                        if (!string.IsNullOrEmpty(entry.ExecutablePath) && System.IO.File.Exists(entry.ExecutablePath))
-                            Win32ShellService.Launch(entry.ExecutablePath);
-                    }
+                    _ = WorkspaceLayoutService.RestoreAsync(sp);
                 }));
             }
 
             _filtered = string.IsNullOrEmpty(s)
                 ? all
-                : all.Where(c => c.Title.Contains(s, StringComparison.OrdinalIgnoreCase) ||
-                                 c.Category.Contains(s, StringComparison.OrdinalIgnoreCase)).ToList();
+                : all.Where(c => s.Split(' ', StringSplitOptions.RemoveEmptyEntries).All(t =>
+                                     c.Title.Contains(t, StringComparison.OrdinalIgnoreCase) ||
+                                     c.Category.Contains(t, StringComparison.OrdinalIgnoreCase)))
+                     .OrderBy(c => c.Title.Equals(s, StringComparison.OrdinalIgnoreCase) ? 0
+                                 : c.Title.StartsWith(s, StringComparison.OrdinalIgnoreCase) ? 1
+                                 : c.Title.Contains(s, StringComparison.OrdinalIgnoreCase) ? 2 : 3)
+                     .ToList();
 
             if (!string.IsNullOrEmpty(s))
             {
                 // Hex color evaluator (#RRGGBB)
-                if (System.Text.RegularExpressions.Regex.IsMatch(s, "^#?[0-9a-fA-F]{6}$"))
+                // Without '#', require a digit so words like "facade" still find commands.
+                if (System.Text.RegularExpressions.Regex.IsMatch(s, "^(#[0-9a-fA-F]{6}|(?=[a-fA-F]*[0-9])[0-9a-fA-F]{6})$"))
                 {
                     string hex = s.StartsWith('#') ? s.ToUpperInvariant() : "#" + s.ToUpperInvariant();
                     try
@@ -204,26 +207,15 @@ namespace GrouvyaDesktop.Views
                     catch { }
                 }
                 // Quick math evaluator
-                else if (s.Any(char.IsDigit) && (s.Contains('+') || s.Contains('-') || s.Contains('*') || s.Contains('/')))
+                else if (s.Any(char.IsDigit) && !s.StartsWith('>') && SearchActionService.EvaluateQuickAction(s) is { IsCopyAction: true } calc &&
+                         calc.Title.StartsWith('='))
                 {
-                    try
+                    string ans = calc.CopyValue;
+                    _filtered.Insert(0, (calc.Title, "Calculator (Copy)", () =>
                     {
-                        var dt = new System.Data.DataTable();
-                        var res = dt.Compute(s, "");
-                        if (res != null && res != DBNull.Value)
-                        {
-                            string ans = Convert.ToString(res, System.Globalization.CultureInfo.InvariantCulture) ?? "";
-                            if (!string.IsNullOrEmpty(ans))
-                            {
-                                _filtered.Insert(0, ($"= {ans}", "Calculator (Copy)", () =>
-                                {
-                                    ClipboardService.CopyToClipboard(ans);
-                                    NotificationService.AddToast("Calculator", "Result Copied", $"{s} = {ans}");
-                                }));
-                            }
-                        }
-                    }
-                    catch { }
+                        ClipboardService.CopyToClipboard(ans);
+                        NotificationService.AddToast("Calculator", "Result Copied", $"{s} {calc.Title}");
+                    }));
                 }
 
                 // Quick '>' system commands
@@ -308,7 +300,7 @@ namespace GrouvyaDesktop.Views
                 var iconImg = EmptyStateCard.MakeIcon(rowIcon, 15);
                 iconImg.Margin = new Thickness(0, 0, 9, 0);
                 row.Children.Add(iconImg);
-                var titleTb = new TextBlock { Text = c.Title, FontSize = 15.625, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextBrush, VerticalAlignment = VerticalAlignment.Center };
+                var titleTb = new TextBlock { Text = c.Title, FontSize = 15.625, TextTrimming = TextTrimming.CharacterEllipsis, FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextBrush, VerticalAlignment = VerticalAlignment.Center };
                 Grid.SetColumn(titleTb, 1);
                 row.Children.Add(titleTb);
                 var catPill = new Border

@@ -157,6 +157,7 @@ namespace GrouvyaDesktop.Services
         private static (bool Exited, int ExitCode, string StdOut, string StdErr) RunProcessCapture(
             ProcessStartInfo psi, int timeoutMs, string? stdinText = null)
         {
+            PrepareWslProcess(psi);
             using var p = Process.Start(psi);
             if (p == null) return (false, -1, "", "Failed to start process.");
 
@@ -172,7 +173,7 @@ namespace GrouvyaDesktop.Services
                 try
                 {
                     if (!string.IsNullOrEmpty(stdinText))
-                        p.StandardInput.WriteLine(stdinText);
+                        p.StandardInput.Write(stdinText + "\n");
                     p.StandardInput.Close();
                 }
                 catch { }
@@ -184,7 +185,8 @@ namespace GrouvyaDesktop.Services
                 try { p.Kill(entireProcessTree: true); } catch { }
                 try { p.WaitForExit(1000); } catch { }
                 string partialOut = outTask.Wait(250) ? outTask.Result : "";
-                string partialErr = errTask.Wait(250) ? errTask.Result : "Process timed out.";
+                string partialErr = errTask.Wait(250) ? errTask.Result : "";
+                if (string.IsNullOrWhiteSpace(partialErr)) partialErr = "Process timed out.";
                 return (false, -1, partialOut, partialErr);
             }
 
@@ -193,6 +195,69 @@ namespace GrouvyaDesktop.Services
             int code = -1;
             try { code = p.ExitCode; } catch { }
             return (true, code, stdOut, stdErr);
+        }
+
+        private static void PrepareWslProcess(ProcessStartInfo psi)
+        {
+            if (psi.UseShellExecute || !Path.GetFileName(psi.FileName).Equals("wsl.exe", StringComparison.OrdinalIgnoreCase)) return;
+            // wsl.exe reports its own errors as UTF-16 on stdout unless told otherwise.
+            psi.Environment["WSL_UTF8"] = "1";
+            psi.RedirectStandardOutput = psi.RedirectStandardError = true;
+            psi.StandardOutputEncoding = psi.StandardErrorEncoding = Encoding.UTF8;
+            if (psi.RedirectStandardInput) psi.StandardInputEncoding = new UTF8Encoding(false);
+
+            // "--" passes the command through the login shell, which expands $variables and
+            // treats '#' as a comment. "--exec" hands the arguments over unchanged.
+            for (int i = 0; i < psi.ArgumentList.Count; i++)
+            {
+                string a = psi.ArgumentList[i];
+                if (a is "-d" or "-u" or "--cd") { i++; continue; }
+                if (a == "--") psi.ArgumentList[i] = "--exec";
+                break;
+            }
+        }
+
+        private static string WslError(string? stdout, string? stderr, string fallback)
+        {
+            string text = ((string.IsNullOrWhiteSpace(stderr) ? stdout : stderr) ?? "").Replace("\0", "").Trim();
+            if (text.Length == 0) return fallback;
+            return text.Length > 600 ? "…" + text[^600..] : text;
+        }
+
+        private static ProcessStartInfo WslCommand(params string[] args)
+        {
+            var psi = new ProcessStartInfo { FileName = GetWslExePath(), UseShellExecute = false, CreateNoWindow = true };
+            foreach (var a in args) psi.ArgumentList.Add(a);
+            return psi;
+        }
+
+        private static ProcessStartInfo WslExec(string distro, bool asRoot, params string[] args)
+        {
+            var psi = WslCommand("-d", distro);
+            if (asRoot) { psi.ArgumentList.Add("-u"); psi.ArgumentList.Add("root"); }
+            psi.ArgumentList.Add("--exec");
+            foreach (var a in args) psi.ArgumentList.Add(a);
+            return psi;
+        }
+
+        private const int LongOperationMs = 60 * 60 * 1000;
+        private const int QueryMs = 10000; // Cold-booting a distro can take several seconds.
+
+        private static bool SupportsManageOption(string option)
+        {
+            try
+            {
+                var (exited, _, stdout, stderr) = RunProcessCapture(WslCommand("--help"), QueryMs);
+                string help = stdout + stderr;
+                int manage = help.IndexOf("--manage", StringComparison.Ordinal);
+                return exited && manage >= 0 && help.IndexOf(option, manage, StringComparison.Ordinal) >= 0;
+            }
+            catch { return false; }
+        }
+
+        private static void InvalidateDistroCache()
+        {
+            lock (_distroCacheLock) _cachedDistros = null;
         }
 
         private static readonly object _distroCacheLock = new();
@@ -218,14 +283,15 @@ namespace GrouvyaDesktop.Services
                     RedirectStandardError = true,
                     UseShellExecute = false,
                     CreateNoWindow = true,
-                    StandardOutputEncoding = Encoding.Unicode
+                    StandardOutputEncoding = Environment.GetEnvironmentVariable("WSL_UTF8") == "1" ? Encoding.UTF8 : Encoding.Unicode
                 };
-                var (exited, exitCode, output, _) = RunProcessCapture(psi, 4000);
+                var (exited, exitCode, output, _) = RunProcessCapture(psi, QueryMs);
                 if (exited && (exitCode == 0 || output.Contains("no installed distributions", StringComparison.OrdinalIgnoreCase)))
                     querySucceeded = true;
 
                 var lines = output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
-                foreach (var raw in lines.Skip(1)) // skip header "NAME STATE VERSION"
+                // On failure wsl.exe prints an error message here, which must not become distro names.
+                foreach (var raw in exited && exitCode == 0 ? lines.Skip(1) : Enumerable.Empty<string>()) // skip header "NAME STATE VERSION"
                 {
                     string clean = new string(raw.Where(c => !char.IsControl(c) && c != '\uFEFF' && c != '\0').ToArray()).Trim();
                     if (string.IsNullOrWhiteSpace(clean)) continue;
@@ -234,13 +300,13 @@ namespace GrouvyaDesktop.Services
                     if (isDefault) clean = clean.TrimStart('*').Trim();
 
                     var parts = clean.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
-                    if (parts.Length >= 1)
+                    if (parts.Length >= 3 && parts[^1] is "1" or "2")
                     {
                         list.Add(new WslDistroInfo
                         {
                             Name = parts[0],
-                            State = parts.Length >= 2 ? parts[1] : "Unknown",
-                            Version = parts.Length >= 3 ? parts[2] : "2",
+                            State = string.Join(" ", parts[1..^1]),
+                            Version = parts[^1],
                             IsDefault = isDefault
                         });
                     }
@@ -258,13 +324,16 @@ namespace GrouvyaDesktop.Services
             return list;
         }
 
-        public static void ShutdownAll()
+        public static bool ShutdownAll()
         {
             try
             {
-                Win32ShellService.Launch(GetWslExePath(), "--shutdown");
+                var (exited, exitCode, _, _) = RunProcessCapture(WslCommand("--shutdown"), 30000);
+                InvalidateDistroCache();
+                InvalidateAppCache();
+                return exited && exitCode == 0;
             }
-            catch { }
+            catch { return false; }
         }
 
         private static readonly object _wslAppLock = new();
@@ -404,13 +473,14 @@ namespace GrouvyaDesktop.Services
                     RedirectStandardError = true,
                     UseShellExecute = false,
                     CreateNoWindow = true,
-                    StandardOutputEncoding = Encoding.Unicode
+                    StandardOutputEncoding = Environment.GetEnvironmentVariable("WSL_UTF8") == "1" ? Encoding.UTF8 : Encoding.Unicode
                 };
-                var (_, _, output, _) = RunProcessCapture(psi, 3000);
+                var (exited, exitCode, output, _) = RunProcessCapture(psi, QueryMs);
+                if (!exited || exitCode != 0) return running;
                 foreach (var raw in output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
                 {
                     string clean = new string(raw.Where(c => !char.IsControl(c) && c != '\uFEFF' && c != '\0').ToArray()).Trim();
-                    if (!string.IsNullOrWhiteSpace(clean) &&
+                    if (!string.IsNullOrWhiteSpace(clean) && !clean.Contains(' ') &&
                         !clean.StartsWith("docker-desktop", StringComparison.OrdinalIgnoreCase))
                     {
                         running.Add(clean);
@@ -475,7 +545,7 @@ namespace GrouvyaDesktop.Services
                     psi.ArgumentList.Add("sh");
                     psi.ArgumentList.Add("-c");
                     psi.ArgumentList.Add(sigScript);
-                    var (exited, _, outp, _) = RunProcessCapture(psi, 3500);
+                    var (exited, _, outp, _) = RunProcessCapture(psi, QueryMs);
                     if (exited && !string.IsNullOrWhiteSpace(outp))
                         sb.Append(distro).Append(':').Append(outp.Trim()).Append('|');
                 }
@@ -918,6 +988,13 @@ for d in dirs:
                 : "";
         }
 
+        // wsl.exe treats quotes around a distro name as part of the name.
+        internal static string DistroArg(string? distro)
+        {
+            if (string.IsNullOrWhiteSpace(distro)) return "";
+            return System.Text.RegularExpressions.Regex.IsMatch(distro, @"^[A-Za-z0-9._-]+$") ? $"-d {distro} " : $"-d {QuoteWinArg(distro)} ";
+        }
+
         private static string QuoteWinArg(string value)
         {
             var sb = new StringBuilder(value.Length + 4);
@@ -951,7 +1028,6 @@ for d in dirs:
             return sb.ToString();
         }
 
-        private static string EscapePosixSingleQuoted(string value) => value.Replace("'", "'\\''");
 
         public static void LaunchWslAppWithSudo(string distro, string execCommand, string password, bool isTerminal = false)
         {
@@ -968,11 +1044,11 @@ for d in dirs:
 
                 if (isTerminal)
                 {
-                    string distroArg = string.IsNullOrWhiteSpace(distro) ? "" : $"-d {QuoteWinArg(distro)} ";
+                    string distroArg = DistroArg(distro);
                     var psi = new ProcessStartInfo
                     {
                         FileName = wslExe,
-                        Arguments = $"{distroArg}--cd ~ -- bash -lc {QuoteWinArg($"sudo -E {innerCmd}; exec bash")}",
+                        Arguments = $"{distroArg}--cd ~ --exec bash -lc {QuoteWinArg($"sudo -E {innerCmd}; exec bash")}",
                         UseShellExecute = true
                     };
                     using var _ = Process.Start(psi);
@@ -982,25 +1058,28 @@ for d in dirs:
                 // Allow local root X11 connections (needed for GTK/X11 admin tools like synaptic/gparted),
                 // authenticate sudo via stdin, then exec the app with clean /dev/null stdio & WSLg sockets.
                 string gpuEnv = BuildWslGpuEnvPrefix();
-                string authStep = string.IsNullOrEmpty(password)
-                    ? "true"
-                    : "sudo -S -p '' -v";
+                // Authenticate and launch in a single sudo call; a separate "sudo -v" is not
+                // remembered across processes when there is no terminal.
+                string sudo = string.IsNullOrEmpty(password) ? "sudo -n" : "sudo -S -p ''";
+                string rootEnv = $"env {gpuEnv}DISPLAY=\"${{DISPLAY:-:0}}\" WAYLAND_DISPLAY=\"${{WAYLAND_DISPLAY:-wayland-0}}\" XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir PULSE_SERVER=unix:/mnt/wslg/PulseServer";
+                const string detach = "sh -c 'exec \"$@\" </dev/null >/dev/null 2>&1' sh";
                 string launchBody =
                     $"if command -v smartde-wsl-connector >/dev/null 2>&1; then " +
-                    $"exec sudo -n -E env {gpuEnv}DISPLAY=\"${{DISPLAY:-:0}}\" WAYLAND_DISPLAY=\"${{WAYLAND_DISPLAY:-wayland-0}}\" XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir PULSE_SERVER=unix:/mnt/wslg/PulseServer smartde-wsl-connector launch {innerCmd} </dev/null >/dev/null 2>&1; " +
-                    $"else exec sudo -n -E env {gpuEnv}DISPLAY=\"${{DISPLAY:-:0}}\" WAYLAND_DISPLAY=\"${{WAYLAND_DISPLAY:-wayland-0}}\" XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir PULSE_SERVER=unix:/mnt/wslg/PulseServer XDG_CURRENT_DESKTOP=SmartDE _JAVA_AWT_WM_NONREPARENTING=1 {innerCmd} </dev/null >/dev/null 2>&1; fi";
+                    $"exec {sudo} {rootEnv} {detach} smartde-wsl-connector launch {innerCmd} >/dev/null 2>&1; " +
+                    $"else exec {sudo} {rootEnv} XDG_CURRENT_DESKTOP=SmartDE _JAVA_AWT_WM_NONREPARENTING=1 {detach} {innerCmd} >/dev/null 2>&1; fi";
 
                 string shellScript =
                     $"export PATH=\"$PATH:/usr/sbin:/sbin\"; " +
-                    $"command -v xhost >/dev/null 2>&1 && xhost +SI:localuser:root >/dev/null 2>&1 || true; " +
-                    $"({authStep}) && {{ {launchBody}; }}";
+                    $"command -v xhost >/dev/null 2>&1 && xhost +SI:localuser:root </dev/null >/dev/null 2>&1 || true; " +
+                    launchBody;
 
                 var psiGui = new ProcessStartInfo
                 {
                     FileName = wslExe,
                     RedirectStandardInput = true,
                     UseShellExecute = false,
-                    CreateNoWindow = true
+                    CreateNoWindow = true,
+                    StandardInputEncoding = new UTF8Encoding(false)
                 };
                 if (!string.IsNullOrWhiteSpace(distro))
                 {
@@ -1009,7 +1088,7 @@ for d in dirs:
                 }
                 psiGui.ArgumentList.Add("--cd");
                 psiGui.ArgumentList.Add("~");
-                psiGui.ArgumentList.Add("--");
+                psiGui.ArgumentList.Add("--exec");
                 psiGui.ArgumentList.Add("bash");
                 psiGui.ArgumentList.Add("-lc");
                 psiGui.ArgumentList.Add(shellScript);
@@ -1018,7 +1097,7 @@ for d in dirs:
                 if (proc != null)
                 {
                     if (!string.IsNullOrEmpty(password))
-                        proc.StandardInput.WriteLine(password);
+                        proc.StandardInput.Write(password + "\n");
                     proc.StandardInput.Close();
                 }
             }
@@ -1070,11 +1149,11 @@ for d in dirs:
                 string wslExe = GetWslExePath();
                 if (isTerminal)
                 {
-                    string distroArg = string.IsNullOrWhiteSpace(distro) ? "" : $"-d {QuoteWinArg(distro)} ";
+                    string distroArg = DistroArg(distro);
                     var psi = new ProcessStartInfo
                     {
                         FileName = wslExe,
-                        Arguments = $"{distroArg}--cd ~ -- bash -lc {QuoteWinArg($"{safeCommand}; exec bash")}",
+                        Arguments = $"{distroArg}--cd ~ --exec bash -lc {QuoteWinArg($"{safeCommand}; exec bash")}",
                         UseShellExecute = true
                     };
                     using var _ = Process.Start(psi);
@@ -1105,7 +1184,7 @@ for d in dirs:
                     }
                     psi.ArgumentList.Add("--cd");
                     psi.ArgumentList.Add("~");
-                    psi.ArgumentList.Add("--");
+                    psi.ArgumentList.Add("--exec");
                     psi.ArgumentList.Add("bash");
                     psi.ArgumentList.Add("-lc");
                     psi.ArgumentList.Add(shellScript);
@@ -1128,7 +1207,7 @@ for d in dirs:
                 if (string.IsNullOrWhiteSpace(distro))
                     distro = ConfigService.Current.WslDefaultDistro;
 
-                string distroArg = string.IsNullOrWhiteSpace(distro) ? "" : $"-d {QuoteWinArg(distro)} ";
+                string distroArg = DistroArg(distro);
                 string wslExe = GetWslExePath();
 
                 var psi = new ProcessStartInfo
@@ -1176,7 +1255,7 @@ for d in dirs:
             }
         }
 
-        public const string ConnectorVersion = "19.9.234";
+        public const string ConnectorVersion = "19.9.245";
 
         private static (bool Exited, string? Version) ProbeInstalledConnectorVersion(string distro)
         {
@@ -1252,7 +1331,7 @@ for d in dirs:
                 psi.ArgumentList.Add("sh");
                 psi.ArgumentList.Add("-c");
                 psi.ArgumentList.Add("command -v smartde-wsl-connector >/dev/null 2>&1");
-                var (exited, exitCode, _, _) = RunProcessCapture(psi, 3500);
+                var (exited, exitCode, _, _) = RunProcessCapture(psi, QueryMs);
                 return exited && exitCode == 0;
             }
             catch { return false; }
@@ -1298,7 +1377,9 @@ for d in dirs:
                 const string installScript =
                     "deb=\"$1\"\n" +
                     "rpm=\"$2\"\n" +
-                    "if command -v dpkg >/dev/null 2>&1; then\n" +
+                    "export DEBIAN_FRONTEND=noninteractive\n" +
+                    "if command -v dpkg >/dev/null 2>&1 && [ -s /var/lib/dpkg/status ]; then\n" +
+                    "  [ -f \"$deb\" ] || { echo \"Package not found: $deb\" >&2; exit 2; }\n" +
                     "  i=0\n" +
                     "  while :; do\n" +
                     "    dpkg_out=$(dpkg -i \"$deb\" 2>&1)\n" +
@@ -1317,11 +1398,12 @@ for d in dirs:
                     "      exit \"$dpkg_rc\"\n" +
                     "    fi\n" +
                     "    printf '%s\\n' \"$dpkg_out\" >&2\n" +
-                    "    apt-get -o DPkg::Lock::Timeout=15 update && apt-get -o DPkg::Lock::Timeout=15 install -f -y\n" +
+                    "    apt-get -o DPkg::Lock::Timeout=15 update\n" +
+                    "    apt-get -o DPkg::Lock::Timeout=15 install -y --allow-downgrades \"$deb\"\n" +
                     "    exit $?\n" +
                     "  done\n" +
                     "elif command -v rpm >/dev/null 2>&1; then\n" +
-                    "  rpm -Uvh --force \"$rpm\" || (command -v dnf >/dev/null 2>&1 && dnf install -y \"$rpm\")\n" +
+                    "  rpm -Uvh --force \"$rpm\" || (command -v dnf >/dev/null 2>&1 && dnf install -y \"$rpm\") || (command -v zypper >/dev/null 2>&1 && zypper --non-interactive install --allow-unsigned-rpm \"$rpm\")\n" +
                     "else\n" +
                     "  echo 'Unsupported package manager' >&2\n" +
                     "  exit 2\n" +
@@ -1351,7 +1433,7 @@ for d in dirs:
                 // can legitimately hold dpkg's lock for over a minute. Wait up to two
                 // minutes for that owner instead of removing lock files or giving up
                 // before a normal package transaction has time to finish.
-                var (exited, exitCode, stdout, stderr) = RunProcessCapture(psi, 120000, installScript);
+                var (exited, exitCode, stdout, stderr) = RunProcessCapture(psi, 300000, installScript);
 
                 bool connectorPresent = exited && exitCode == 0 && IsConnectorInstalled(distro);
                 if (connectorPresent)
@@ -1396,7 +1478,7 @@ for d in dirs:
                 psiRoot.ArgumentList.Add("force-default");
                 psiRoot.RedirectStandardOutput = true;
                 psiRoot.RedirectStandardError = true;
-                var (exited, exitCode, _, stderr) = RunProcessCapture(psiRoot, 5000);
+                var (exited, exitCode, _, stderr) = RunProcessCapture(psiRoot, 30000);
 
                 if (exited && exitCode == 0) return true;
                 AppLog.Write($"WslConnector: force-default failed in '{d}' (exited={exited}, exit={exitCode}): {stderr.Trim()}");
@@ -1418,7 +1500,8 @@ for d in dirs:
                 };
                 psi.ArgumentList.Add("--terminate");
                 psi.ArgumentList.Add(distro);
-                RunProcessCapture(psi, 5000);
+                RunProcessCapture(psi, 15000);
+                InvalidateDistroCache();
                 InvalidateAppCache();
             }
             catch { }
@@ -1446,7 +1529,7 @@ for d in dirs:
                 psi.ArgumentList.Add("sh");
                 psi.ArgumentList.Add("-c");
                 psi.ArgumentList.Add("ss -tlnpH 2>/dev/null || ss -tlnH 2>/dev/null");
-                var (exited, _, output, _) = RunProcessCapture(psi, 3000);
+                var (exited, _, output, _) = RunProcessCapture(psi, QueryMs);
                 if (!exited) return result;
                 var seen = new HashSet<int>();
                 foreach (var line in output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
@@ -1455,12 +1538,11 @@ for d in dirs:
                     if (parts.Length < 4) continue;
                     string local = parts[3];
                     int colon = local.LastIndexOf(':');
-                    if (colon >= 0 && int.TryParse(local.Substring(colon + 1), out int port) && seen.Add(port))
+                    if (colon >= 0 && int.TryParse(local.Substring(colon + 1), out int port))
                     {
-                        string proc = parts.Length >= 6 ? parts[5] : "linux";
-                        var m = System.Text.RegularExpressions.Regex.Match(proc, "\"([^\"]+)\"");
-                        if (m.Success) proc = m.Groups[1].Value;
-                        result.Add((port, proc));
+                        var m = System.Text.RegularExpressions.Regex.Match(line, "users:\\(\\(\"([^\"]+)\"");
+                        if (seen.Add(port)) result.Add((port, m.Success ? m.Groups[1].Value : "linux"));
+                        else if (m.Success) result[result.FindIndex(x => x.Port == port)] = (port, m.Groups[1].Value);
                     }
                 }
             }
@@ -1489,8 +1571,8 @@ for d in dirs:
                 psi.ArgumentList.Add("--");
                 psi.ArgumentList.Add("sh");
                 psi.ArgumentList.Add("-c");
-                psi.ArgumentList.Add("systemctl list-units --type=service --state=running,failed --no-pager --plain --no-legend 2>/dev/null | head -n 25");
-                var (exited, _, output, _) = RunProcessCapture(psi, 3000);
+                psi.ArgumentList.Add("systemctl list-units --type=service --state=running,failed --no-pager --plain --no-legend 2>/dev/null");
+                var (exited, _, output, _) = RunProcessCapture(psi, QueryMs);
                 if (!exited) return result;
                 foreach (var line in output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
                 {
@@ -1521,11 +1603,18 @@ for d in dirs:
                 psi.ArgumentList.Add("--");
                 psi.ArgumentList.Add("systemctl");
                 psi.ArgumentList.Add(start ? "restart" : "stop");
+                psi.ArgumentList.Add("--");
                 psi.ArgumentList.Add(unit);
-                var (exited, exitCode, _, _) = RunProcessCapture(psi, 5000);
+                var (exited, exitCode, _, _) = RunProcessCapture(psi, 30000);
                 return exited && exitCode == 0;
             }
             catch { return false; }
+        }
+
+        private static string GetUsbipdPath()
+        {
+            string installed = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "usbipd-win", "usbipd.exe");
+            return File.Exists(installed) ? installed : "usbipd.exe";
         }
 
         public static List<(string BusId, string Device, string State)> GetUsbDevices()
@@ -1535,14 +1624,14 @@ for d in dirs:
             {
                 var psi = new ProcessStartInfo
                 {
-                    FileName = "usbipd.exe",
+                    FileName = GetUsbipdPath(),
                     Arguments = "list",
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,
                     UseShellExecute = false,
                     CreateNoWindow = true
                 };
-                var (exited, _, output, _) = RunProcessCapture(psi, 3000);
+                var (exited, _, output, _) = RunProcessCapture(psi, QueryMs);
                 if (!exited) return result;
                 foreach (var line in output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
                 {
@@ -1561,14 +1650,14 @@ for d in dirs:
             {
                 var psi = new ProcessStartInfo
                 {
-                    FileName = "usbipd.exe",
+                    FileName = GetUsbipdPath(),
                     Arguments = attach ? $"attach --wsl --busid {busId}" : $"detach --busid {busId}",
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,
                     UseShellExecute = false,
                     CreateNoWindow = true
                 };
-                var (exited, exitCode, stdout, stderr) = RunProcessCapture(psi, 6000);
+                var (exited, exitCode, stdout, stderr) = RunProcessCapture(psi, 20000);
                 if (!exited) return (false, "usbipd timed out.");
                 return exitCode == 0 ? (true, "OK") : (false, string.IsNullOrWhiteSpace(stderr) ? stdout.Trim() : stderr.Trim());
             }
@@ -1588,10 +1677,18 @@ for d in dirs:
                 };
                 psi.ArgumentList.Add("--export");
                 psi.ArgumentList.Add(distro);
-                psi.ArgumentList.Add(tarPath);
-                var (exited, exitCode, _, err) = RunProcessCapture(psi, 300000);
-                if (!exited) return (false, $"Export timed out for {distro}.");
-                return exitCode == 0 ? (true, $"Exported {distro} to {tarPath}") : (false, err.Trim());
+                // wsl.exe refuses to overwrite, so export beside the target and swap on success.
+                string staging = $"{tarPath}.{Guid.NewGuid():N}.partial";
+                psi.ArgumentList.Add(staging);
+                try
+                {
+                    var (exited, exitCode, stdout, err) = RunProcessCapture(psi, LongOperationMs);
+                    if (!exited) return (false, $"Export timed out for {distro}.");
+                    if (exitCode != 0) return (false, WslError(stdout, err, $"Export failed for {distro}."));
+                    File.Move(staging, tarPath, overwrite: true);
+                    return (true, $"Exported {distro} to {tarPath}");
+                }
+                finally { try { if (File.Exists(staging)) File.Delete(staging); } catch { } }
             }
             catch (Exception ex) { return (false, ex.Message); }
         }
@@ -1612,12 +1709,16 @@ for d in dirs:
                     return (false, "Choose an empty install folder so existing files are not overwritten.");
                 Directory.CreateDirectory(target);
 
+                string sourceUser = GetWslDefaultUser(sourceDistro);
                 var exp = ExportDistroSnapshot(sourceDistro, tmpTar);
                 if (!exp.Success) return exp;
                 var imported = ImportDistroSnapshot(newName, target, tmpTar, source.Version == "1" ? "1" : "2");
                 InvalidateAppCache();
                 if (imported.Exited && imported.ExitCode == 0)
+                {
+                    RestoreDefaultUser(newName, sourceUser);
                     return (true, $"Cloned {sourceDistro} as {newName}");
+                }
 
                 string failure = imported.Exited
                     ? (string.IsNullOrWhiteSpace(imported.Error) ? "WSL import failed." : imported.Error.Trim())
@@ -1636,28 +1737,64 @@ for d in dirs:
             }
         }
 
+        internal static Dictionary<string, string> ReadIniSection(IEnumerable<string> lines, string section)
+        {
+            var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            bool inside = false;
+            foreach (var raw in lines)
+            {
+                string line = raw.Trim();
+                if (line.Length == 0 || line[0] is '#' or ';') continue;
+                int hash = line.IndexOf('#');
+                if (hash >= 0) line = line[..hash].Trim();
+                if (line.Length >= 2 && line[0] == '[' && line[^1] == ']')
+                {
+                    inside = line[1..^1].Trim().Equals(section, StringComparison.OrdinalIgnoreCase);
+                    continue;
+                }
+                int eq = line.IndexOf('=');
+                if (inside && eq > 0) values[line[..eq].Trim()] = line[(eq + 1)..].Trim().Trim('"');
+            }
+            return values;
+        }
+
+        internal static int? ParseWslMemoryGb(string value)
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(value.Trim(), @"^([0-9]+(?:\.[0-9]+)?)\s*([KMGT]?)B?$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            if (!m.Success) return null;
+            double n = double.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+            double gb = m.Groups[2].Value.ToUpperInvariant() switch
+            {
+                "T" => n * 1024, "G" => n, "M" => n / 1024, "K" => n / 1048576, _ => n / 1073741824
+            };
+            return (int)Math.Clamp(Math.Round(gb), 1, 1024);
+        }
+
+        // WSL's own default when .wslconfig sets no limit is half of the host's memory.
+        private static int DefaultWslMemoryGb()
+        {
+            double hostGb = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / (1024.0 * 1024 * 1024);
+            return hostGb > 0 ? Math.Clamp((int)Math.Round(hostGb / 2), 1, 1024) : 8;
+        }
+
         public static (int MemoryGb, int Processors, bool MirroredNet) LoadGlobalWslConfig()
         {
-            int memGb = 8;
-            int procs = Math.Max(2, Environment.ProcessorCount / 2);
+            int memGb = DefaultWslMemoryGb();
+            int procs = Environment.ProcessorCount;
             bool mirrored = false;
             try
             {
                 string cfg = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".wslconfig");
                 if (File.Exists(cfg))
                 {
-                    foreach (var raw in File.ReadAllLines(cfg))
-                    {
-                        string line = raw.Trim();
-                        if (line.StartsWith("memory=", StringComparison.OrdinalIgnoreCase) &&
-                            int.TryParse(new string(line.Substring(7).Where(char.IsDigit).ToArray()), out int m))
-                            memGb = Math.Clamp(m, 1, 128);
-                        else if (line.StartsWith("processors=", StringComparison.OrdinalIgnoreCase) &&
-                            int.TryParse(line.Substring(11).Trim(), out int pr))
-                            procs = Math.Clamp(pr, 1, Environment.ProcessorCount);
-                        else if (line.StartsWith("networkingMode=", StringComparison.OrdinalIgnoreCase))
-                            mirrored = line.IndexOf("mirrored", StringComparison.OrdinalIgnoreCase) >= 0;
-                    }
+                    var lines = File.ReadAllLines(cfg);
+                    var wsl2 = ReadIniSection(lines, "wsl2");
+                    if (wsl2.TryGetValue("memory", out var mem) && ParseWslMemoryGb(mem) is int m) memGb = m;
+                    if (wsl2.TryGetValue("processors", out var cpu) && int.TryParse(cpu, out int pr))
+                        procs = Math.Clamp(pr, 1, Environment.ProcessorCount);
+                    if (!wsl2.TryGetValue("networkingMode", out var net))
+                        ReadIniSection(lines, "experimental").TryGetValue("networkingMode", out net);
+                    mirrored = string.Equals(net, "mirrored", StringComparison.OrdinalIgnoreCase);
                 }
             }
             catch { }
@@ -1669,15 +1806,22 @@ for d in dirs:
             try
             {
                 string cfg = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".wslconfig");
-                var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-                {
-                    ["memory"] = $"{Math.Clamp(memoryGb, 1, 128)}GB",
-                    ["processors"] = Math.Clamp(processors, 1, Environment.ProcessorCount).ToString(),
-                    ["dnsTunneling"] = "true",
-                    ["autoProxy"] = "true",
-                    ["networkingMode"] = mirroredNet ? "mirrored" : "nat"
-                };
                 var lines = File.Exists(cfg) ? File.ReadAllLines(cfg).ToList() : new List<string>();
+                var existing = ReadIniSection(lines, "wsl2");
+                int memGb = Math.Clamp(memoryGb, 1, 1024);
+                var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                int procs = Math.Clamp(processors, 1, Environment.ProcessorCount);
+                // Keep values the user did not change here, such as 6144MB, networkingMode=virtioproxy,
+                // or WSL's built-in defaults when a limit was never set.
+                if (existing.ContainsKey("processors") || procs != Environment.ProcessorCount)
+                    values["processors"] = procs.ToString();
+                if (existing.TryGetValue("memory", out var oldMem) ? ParseWslMemoryGb(oldMem) != memGb : memGb != DefaultWslMemoryGb())
+                    values["memory"] = $"{memGb}GB";
+                if (!existing.ContainsKey("dnsTunneling")) values["dnsTunneling"] = "true";
+                if (!existing.ContainsKey("autoProxy")) values["autoProxy"] = "true";
+                existing.TryGetValue("networkingMode", out var oldNet);
+                if (mirroredNet) values["networkingMode"] = "mirrored";
+                else if (oldNet == null || oldNet.Equals("mirrored", StringComparison.OrdinalIgnoreCase)) values["networkingMode"] = "nat";
                 UpdateIniSection(lines, "wsl2", values);
                 string tmp = $"{cfg}.{Guid.NewGuid():N}.tmp";
                 try
@@ -1804,8 +1948,8 @@ for d in dirs:
                 psi.ArgumentList.Add("--");
                 psi.ArgumentList.Add("sh");
                 psi.ArgumentList.Add("-c");
-                psi.ArgumentList.Add("if command -v docker >/dev/null 2>&1; then docker ps -a --format 'docker|{{.ID}}|{{.Names}}|{{.Status}}' 2>/dev/null; elif command -v podman >/dev/null 2>&1; then podman ps -a --format 'podman|{{.ID}}|{{.Names}}|{{.Status}}' 2>/dev/null; fi");
-                var (exited, _, output, _) = RunProcessCapture(psi, 4000);
+                psi.ArgumentList.Add("if command -v docker >/dev/null 2>&1 && docker ps -a --format 'docker|{{.ID}}|{{.Names}}|{{.Status}}' 2>/dev/null; then :; elif command -v podman >/dev/null 2>&1; then podman ps -a --format 'podman|{{.ID}}|{{.Names}}|{{.Status}}' 2>/dev/null; fi");
+                var (exited, _, output, _) = RunProcessCapture(psi, QueryMs);
                 if (!exited) return list;
                 foreach (var line in output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
                 {
@@ -1833,7 +1977,7 @@ for d in dirs:
                 psi.ArgumentList.Add(engine);
                 psi.ArgumentList.Add(action);
                 psi.ArgumentList.Add(id);
-                var (exited, exitCode, _, _) = RunProcessCapture(psi, 10000);
+                var (exited, exitCode, _, _) = RunProcessCapture(psi, 30000);
                 return exited && exitCode == 0;
             }
             catch { return false; }
@@ -1846,6 +1990,8 @@ for d in dirs:
                 string? basePath = GetDistroInstallPath(distro);
                 if (string.IsNullOrWhiteSpace(basePath)) return (null, 0);
                 string vhdx = Path.Combine(basePath, "ext4.vhdx");
+                if (!File.Exists(vhdx) && Directory.Exists(basePath))
+                    vhdx = Directory.EnumerateFiles(basePath, "*.vhdx").FirstOrDefault() ?? vhdx;
                 if (File.Exists(vhdx))
                 {
                     double gb = new FileInfo(vhdx).Length / (1024.0 * 1024.0 * 1024.0);
@@ -1867,7 +2013,9 @@ for d in dirs:
                     using var key = lxss.OpenSubKey(sub);
                     if (!string.Equals(key?.GetValue("DistributionName") as string, distro, StringComparison.OrdinalIgnoreCase)) continue;
                     string? basePath = key?.GetValue("BasePath") as string;
-                    if (!string.IsNullOrWhiteSpace(basePath)) return Path.GetFullPath(basePath);
+                    if (string.IsNullOrWhiteSpace(basePath)) continue;
+                    if (basePath.StartsWith(@"\\?\", StringComparison.Ordinal) && basePath.Length > 6 && basePath[5] == ':') basePath = basePath[4..];
+                    return Path.GetFullPath(basePath);
                 }
             }
             catch { }
@@ -1891,9 +2039,24 @@ for d in dirs:
                 psiTrim.ArgumentList.Add("--");
                 psiTrim.ArgumentList.Add("fstrim");
                 psiTrim.ArgumentList.Add("-av");
-                RunProcessCapture(psiTrim, 15000);
+                RunProcessCapture(psiTrim, 120000);
 
                 TerminateDistro(distro);
+
+                // Newer WSL builds compact natively without elevation.
+                if (SupportsManageOption("--compact"))
+                {
+                    var native = RunProcessCapture(WslCommand("--manage", distro, "--compact"), LongOperationMs);
+                    if (!native.Exited) return (false, $"Compacting {distro} timed out.");
+                    return native.ExitCode == 0
+                        ? (true, $"Compacted {distro}: {beforeGb:F2} GB -> {GetDistroVhdxInfo(distro).SizeGb:F2} GB")
+                        : (false, WslError(native.StdOut, native.StdErr, $"Could not compact {distro}."));
+                }
+
+                // diskpart needs the disk released by the WSL VM.
+                for (int i = 0; i < 20 && IsFileLocked(vhdx); i++) System.Threading.Thread.Sleep(1000);
+                if (IsFileLocked(vhdx))
+                    return (false, "WSL is still using the disk. Stop all distros, wait a few seconds, and try again.");
 
                 File.WriteAllText(dpScript, $"select vdisk file=\"{vhdx}\"\r\nattach vdisk readonly\r\ncompact vdisk\r\ndetach vdisk\r\nexit\r\n");
 
@@ -1918,7 +2081,7 @@ for d in dirs:
                         UseShellExecute = false,
                         CreateNoWindow = true
                     };
-                    (dpExited, dpCode, _, _) = RunProcessCapture(psiDp, 120000);
+                    (dpExited, dpCode, _, _) = RunProcessCapture(psiDp, LongOperationMs);
                 }
                 else
                 {
@@ -1934,7 +2097,7 @@ for d in dirs:
                     {
                         using var p = Process.Start(psiDp);
                         if (p == null) return (false, "Could not start elevated diskpart.exe.");
-                        dpExited = p.WaitForExit(120000);
+                        dpExited = p.WaitForExit(LongOperationMs);
                         if (!dpExited) { try { p.Kill(); } catch { } }
                         dpCode = dpExited ? p.ExitCode : -1;
                     }
@@ -1956,9 +2119,19 @@ for d in dirs:
             }
         }
 
-        public static bool IsDistroSystemdEnabled(string distro)
+        private static bool IsFileLocked(string path)
         {
-            if (string.IsNullOrWhiteSpace(distro)) return false;
+            try { using var _ = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None); return false; }
+            catch (IOException) { return true; }
+            catch { return false; }
+        }
+
+        public static bool IsDistroSystemdEnabled(string distro) => TryGetDistroSystemdEnabled(distro) ?? false;
+
+        /// <summary>Returns null when the setting could not be read.</summary>
+        public static bool? TryGetDistroSystemdEnabled(string distro)
+        {
+            if (string.IsNullOrWhiteSpace(distro)) return null;
             try
             {
                 var psi = new ProcessStartInfo
@@ -1974,10 +2147,10 @@ for d in dirs:
                 psi.ArgumentList.Add("sh");
                 psi.ArgumentList.Add("-c");
                 psi.ArgumentList.Add("grep -Eis '^[[:space:]]*systemd[[:space:]]*=[[:space:]]*true' /etc/wsl.conf >/dev/null 2>&1 && echo 1 || echo 0");
-                var (exited, _, outp, _) = RunProcessCapture(psi, 3000);
-                return exited && outp.Trim() == "1";
+                var (exited, _, outp, _) = RunProcessCapture(psi, QueryMs);
+                return !exited ? null : outp.Trim() switch { "1" => true, "0" => false, _ => (bool?)null };
             }
-            catch { return false; }
+            catch { return null; }
         }
 
         public static string GetWslDiagnostics(string distro)
@@ -1998,7 +2171,7 @@ for d in dirs:
                 psi.ArgumentList.Add("sh");
                 psi.ArgumentList.Add("-c");
                 psi.ArgumentList.Add("GPU=$([ -e /dev/dxg ] && echo OK || echo Off); AUD=$([ -S /mnt/wslg/PulseServer ] && echo OK || echo Off); WLD=$([ -S /mnt/wslg/runtime-dir/wayland-0 ] && echo OK || echo Off); echo \"GPU:$GPU | Audio:$AUD | Wayland:$WLD\"");
-                var (exited, _, outp, _) = RunProcessCapture(psi, 3500);
+                var (exited, _, outp, _) = RunProcessCapture(psi, QueryMs);
                 string s = exited ? outp.Trim() : "";
                 return string.IsNullOrWhiteSpace(s) ? "Unavailable" : s;
             }
@@ -2009,14 +2182,23 @@ for d in dirs:
         {
             try
             {
-                string[] gcmCandidates =
+                string[] gitRoots =
                 {
-                    @"C:\Program Files\Git\mingw64\bin\git-credential-manager.exe",
-                    @"C:\Program Files\Git\mingw64\libexec\git-core\git-credential-manager.exe"
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Git"),
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Git")
                 };
-                string? winGcm = gcmCandidates.FirstOrDefault(File.Exists);
+                string[] gcmRelative =
+                {
+                    @"ucrt64\bin\git-credential-manager.exe",
+                    @"mingw64\bin\git-credential-manager.exe",
+                    @"clangarm64\bin\git-credential-manager.exe",
+                    @"mingw64\libexec\git-core\git-credential-manager.exe"
+                };
+                string? winGcm = gitRoots.SelectMany(g => gcmRelative.Select(r => Path.Combine(g, r))).FirstOrDefault(File.Exists);
                 if (winGcm == null) return (false, "Git for Windows Credential Manager not found.");
                 var (_, wslGcm) = WindowsPathToWsl(winGcm);
+                // Git runs the helper through a shell, so spaces in the path must be escaped.
+                wslGcm = wslGcm.Replace(" ", "\\ ");
 
                 var psi = new ProcessStartInfo
                 {
@@ -2032,8 +2214,8 @@ for d in dirs:
                 psi.ArgumentList.Add("--global");
                 psi.ArgumentList.Add("credential.helper");
                 psi.ArgumentList.Add(wslGcm);
-                var (exited, exitCode, _, _) = RunProcessCapture(psi, 4000);
-                return exited && exitCode == 0 ? (true, $"Bridged Windows Git Credential Manager into {distro}.") : (false, "git config failed.");
+                var (exited, exitCode, stdout, stderr) = RunProcessCapture(psi, QueryMs);
+                return exited && exitCode == 0 ? (true, $"Bridged Windows Git Credential Manager into {distro}.") : (false, WslError(stdout, stderr, "git config failed."));
             }
             catch (Exception ex) { return (false, ex.Message); }
         }
@@ -2042,14 +2224,19 @@ for d in dirs:
         {
             if (string.IsNullOrWhiteSpace(distro) || string.IsNullOrWhiteSpace(pkgName))
                 return (false, "Missing distro or package name.");
-            string safePkg = System.Text.RegularExpressions.Regex.Replace(pkgName.Trim(), @"[^a-zA-Z0-9\.\-_+]", "");
-            if (string.IsNullOrEmpty(safePkg)) return (false, "Invalid package name.");
+            var pkgs = pkgName.Split(new[] { ' ', ',' }, StringSplitOptions.RemoveEmptyEntries);
+            // A leading '-' is an option, and a trailing '-' tells apt-get to remove the package.
+            if (pkgs.Length == 0 || pkgs.Any(p => !System.Text.RegularExpressions.Regex.IsMatch(p, @"^[a-zA-Z0-9@][a-zA-Z0-9._+@:-]*\z") || p.EndsWith('-')))
+                return (false, "Invalid package name.");
+            string safePkg = string.Join(" ", pkgs);
             try
             {
                 string cmd =
                     $"if command -v apt-get >/dev/null 2>&1; then DEBIAN_FRONTEND=noninteractive apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y {safePkg}; " +
                     $"elif command -v dnf >/dev/null 2>&1; then dnf install -y {safePkg}; " +
-                    $"elif command -v pacman >/dev/null 2>&1; then pacman -Sy --noconfirm {safePkg}; " +
+                    $"elif command -v zypper >/dev/null 2>&1; then zypper --non-interactive install {safePkg}; " +
+                    $"elif command -v pacman >/dev/null 2>&1; then pacman -S --needed --noconfirm {safePkg}; " +
+                    $"elif command -v apk >/dev/null 2>&1; then apk add {safePkg}; " +
                     $"else echo 'No supported package manager'; exit 2; fi";
                 var psi = new ProcessStartInfo
                 {
@@ -2067,7 +2254,7 @@ for d in dirs:
                 psi.ArgumentList.Add("sh");
                 psi.ArgumentList.Add("-c");
                 psi.ArgumentList.Add(cmd);
-                var (exited, exitCode, stdout, stderr) = RunProcessCapture(psi, 120000);
+                var (exited, exitCode, stdout, stderr) = RunProcessCapture(psi, LongOperationMs);
                 InvalidateAppCache();
                 if (exited && exitCode == 0)
                 {
@@ -2075,7 +2262,7 @@ for d in dirs:
                     return (true, $"Installed {safePkg} in {distro}.");
                 }
                 if (!exited) return (false, $"Timed out installing {safePkg} in {distro}.");
-                return (false, string.IsNullOrWhiteSpace(stderr) ? stdout.Trim() : stderr.Trim());
+                return (false, WslError(stdout, stderr, "The package manager reported an error."));
             }
             catch (Exception ex) { return (false, ex.Message); }
         }
@@ -2098,7 +2285,7 @@ for d in dirs:
                 psi.ArgumentList.Add("sh");
                 psi.ArgumentList.Add("-c");
                 psi.ArgumentList.Add("awk '/MemTotal/{t=$2} /MemAvailable/{a=$2} END{printf \"%.2f|%.2f\", (t-a)/1048576, t/1048576}' /proc/meminfo; printf '|'; cut -d' ' -f1 /proc/loadavg");
-                var (exited, _, rawOut, _) = RunProcessCapture(psi, 3000);
+                var (exited, _, rawOut, _) = RunProcessCapture(psi, QueryMs);
                 if (!exited) return (0, 0, "0.00");
                 string outp = rawOut.Trim();
                 var parts = outp.Split('|');
@@ -2123,19 +2310,18 @@ for d in dirs:
                     RedirectStandardOutput = true,
                     UseShellExecute = false,
                     CreateNoWindow = true,
-                    StandardOutputEncoding = Encoding.Unicode
+                    StandardOutputEncoding = Environment.GetEnvironmentVariable("WSL_UTF8") == "1" ? Encoding.UTF8 : Encoding.Unicode
                 };
-                var (exited, _, outp, _) = RunProcessCapture(psi, 6000);
-                if (!exited) return list;
-                bool pastHeader = false;
+                var (exited, exitCode, outp, _) = RunProcessCapture(psi, 15000);
+                if (!exited || exitCode != 0) return list;
+                // The header is localized, so collect table rows (name, gap, description) and drop the first.
                 foreach (var raw in outp.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
                 {
                     string clean = new string(raw.Where(c => !char.IsControl(c) && c != '\uFEFF' && c != '\0').ToArray()).Trim();
-                    if (clean.StartsWith("NAME", StringComparison.OrdinalIgnoreCase)) { pastHeader = true; continue; }
-                    if (!pastHeader || string.IsNullOrWhiteSpace(clean)) continue;
-                    string name = clean.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries)[0];
-                    if (!string.IsNullOrWhiteSpace(name)) list.Add(name);
+                    var m = System.Text.RegularExpressions.Regex.Match(clean, @"^(\S+)\s{2,}\S");
+                    if (m.Success) list.Add(m.Groups[1].Value);
                 }
+                if (list.Count > 0) list.RemoveAt(0);
             }
             catch { }
             return list;
@@ -2152,7 +2338,7 @@ for d in dirs:
                 var psi = new ProcessStartInfo
                 {
                     FileName = GetWslExePath(),
-                    Arguments = $"--install -d {QuoteWinArg(safeDistro)}",
+                    Arguments = $"--install -d {safeDistro}",
                     UseShellExecute = true
                 };
                 using var _ = Process.Start(psi);
@@ -2174,53 +2360,77 @@ for d in dirs:
                     string distro = entry.Substring(0, sep).Trim();
                     string cmd = entry.Substring(sep + 1).Trim();
                     if (!string.IsNullOrWhiteSpace(distro) && !string.IsNullOrWhiteSpace(cmd))
-                        LaunchWslApp(distro, cmd, isTerminal: false);
+                        LaunchWslStartupCommand(distro, cmd);
                 }
             }
             catch { }
         }
 
-        public static void SyncSharedEnvToWsl(string? distro = null)
+        private static void LaunchWslStartupCommand(string distro, string cmd)
         {
             try
             {
-                var env = ConfigService.Current.WslSharedEnvVars;
-                if (env == null) return;
-                var sb = new StringBuilder();
-                foreach (var kv in env)
+                // Commands that ask for elevation still go through the sudo prompt.
+                if (TryPrepareWslExec(cmd, out _, out bool sudo) && sudo) { LaunchWslApp(distro, cmd); return; }
+                if (System.Text.RegularExpressions.Regex.IsMatch(cmd, @"(^|[;&|(]\s*)(sudo|pkexec)\s"))
                 {
-                    string k = System.Text.RegularExpressions.Regex.Replace(kv.Key.Trim(), @"[^a-zA-Z0-9_]", "");
-                    if (string.IsNullOrEmpty(k)) continue;
-                    string v = (kv.Value ?? "").Replace("\r", "").Replace("\n", "");
-                    sb.Append(k).Append('=').Append(v).Append('\n');
+                    AppLog.Write($"WSL startup command in '{distro}' skipped: sudo cannot be combined with shell operators.");
+                    return;
                 }
-                string escapedPayload = EscapePosixSingleQuoted(sb.ToString());
-
-                var targets = new List<string>();
-                if (!string.IsNullOrWhiteSpace(distro)) targets.Add(distro);
-                else
-                {
-                    foreach (var d in GetDistros())
-                        if (!d.Name.StartsWith("docker-desktop", StringComparison.OrdinalIgnoreCase) &&
-                            d.State.Equals("Running", StringComparison.OrdinalIgnoreCase))
-                            targets.Add(d.Name);
-                }
-
-                foreach (var d in targets)
-                {
-                    var psi = new ProcessStartInfo { FileName = GetWslExePath(), UseShellExecute = false, CreateNoWindow = true };
-                    psi.ArgumentList.Add("-d");
-                    psi.ArgumentList.Add(d);
-                    psi.ArgumentList.Add("-u");
-                    psi.ArgumentList.Add("root");
-                    psi.ArgumentList.Add("--");
-                    psi.ArgumentList.Add("sh");
-                    psi.ArgumentList.Add("-c");
-                    psi.ArgumentList.Add($"mkdir -p /etc/environment.d && printf '%s' '{escapedPayload}' > /etc/environment.d/98-smartde-shared.conf");
-                    RunProcessCapture(psi, 4000);
-                }
+                var psi = WslCommand("-d", distro, "--cd", "~", "--exec", "bash", "-lc",
+                    $"exec </dev/null >/dev/null 2>&1; export PATH=\"$PATH:/usr/sbin:/sbin\"; {cmd}");
+                using var proc = Process.Start(psi);
             }
-            catch { }
+            catch (Exception ex) { AppLog.Write($"WSL startup command failed in '{distro}': {ex.Message}"); }
+        }
+
+        public static bool IsValidEnvName(string name) =>
+            System.Text.RegularExpressions.Regex.IsMatch(name ?? "", @"^[A-Za-z_][A-Za-z0-9_]*\z");
+
+        private static readonly object _envSyncLock = new();
+
+        internal static string BuildSharedEnvScript(IEnumerable<KeyValuePair<string, string>> env)
+        {
+            var conf = new StringBuilder();
+            var profile = new StringBuilder();
+            foreach (var kv in env)
+            {
+                string k = kv.Key.Trim();
+                if (!IsValidEnvName(k)) continue;
+                string v = (kv.Value ?? "").Replace("\r", "").Replace("\n", "");
+                conf.Append(k).Append("=\"").Append(v.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("$", "\\$")).Append("\"\n");
+                profile.Append("export ").Append(k).Append('=').Append(QuotePosixArgument(v)).Append('\n');
+            }
+            // environment.d only reaches systemd user services; profile.d covers login shells.
+            return conf.Length == 0
+                ? "rm -f /etc/environment.d/98-smartde-shared.conf /etc/profile.d/smartde-shared-env.sh"
+                : $"mkdir -p /etc/environment.d /etc/profile.d && printf '%s' {QuotePosixArgument(conf.ToString())} > /etc/environment.d/98-smartde-shared.conf && printf '%s' {QuotePosixArgument(profile.ToString())} > /etc/profile.d/smartde-shared-env.sh";
+        }
+
+        /// <summary>Writes the shared variables to one distro, or to every running one.
+        /// Returns how many distros were updated.</summary>
+        public static int SyncSharedEnvToWsl(string? distro = null, bool includeRunning = false)
+        {
+            int synced = 0;
+            lock (_envSyncLock)
+            {
+                try
+                {
+                    var env = ConfigService.Current.WslSharedEnvVars?.ToList();
+                    if (env == null) return 0;
+                    string script = BuildSharedEnvScript(env);
+                    var targets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    if (!string.IsNullOrWhiteSpace(distro)) targets.Add(distro);
+                    if (string.IsNullOrWhiteSpace(distro) || includeRunning) targets.UnionWith(GetRunningDistros());
+                    foreach (var d in targets)
+                    {
+                        var (exited, exitCode, _, _) = RunProcessCapture(WslExec(d, true, "sh", "-c", script), QueryMs);
+                        if (exited && exitCode == 0) synced++;
+                    }
+                }
+                catch (Exception ex) { AppLog.Write($"WSL env sync failed: {ex.Message}"); }
+            }
+            return synced;
         }
 
         public static string GetWslIpAddress(string distro)
@@ -2240,8 +2450,8 @@ for d in dirs:
                 psi.ArgumentList.Add("--");
                 psi.ArgumentList.Add("sh");
                 psi.ArgumentList.Add("-c");
-                psi.ArgumentList.Add("hostname -I 2>/dev/null | awk '{print $1}'");
-                var (exited, _, outp, _) = RunProcessCapture(psi, 3000);
+                psi.ArgumentList.Add("ip -4 -o route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<NF;i++) if($i==\"src\") print $(i+1)}' | grep . || hostname -I 2>/dev/null | awk '{print $1}'");
+                var (exited, _, outp, _) = RunProcessCapture(psi, QueryMs);
                 return exited ? outp.Trim() : "";
             }
             catch { return ""; }
@@ -2255,7 +2465,7 @@ for d in dirs:
                 var psi = new ProcessStartInfo
                 {
                     FileName = GetWslExePath(),
-                    Arguments = $"-d {distro} -u root",
+                    Arguments = $"{DistroArg(distro)}-u root --cd ~",
                     UseShellExecute = true
                 };
                 using var _ = Process.Start(psi);
@@ -2280,9 +2490,9 @@ for d in dirs:
                 psi.ArgumentList.Add(distro);
                 psi.ArgumentList.Add("--set-default-user");
                 psi.ArgumentList.Add(username.Trim());
-                var (exited, exitCode, _, err) = RunProcessCapture(psi, 5000);
+                var (exited, exitCode, stdout, err) = RunProcessCapture(psi, 20000);
                 if (!exited) return (false, "Timed out updating default user.");
-                return exitCode == 0 ? (true, $"Set default user of {distro} to {username.Trim()}.") : (false, err.Trim());
+                return exitCode == 0 ? (true, $"Set default user of {distro} to {username.Trim()}.") : (false, WslError(stdout, err, "Could not update the default user."));
             }
             catch (Exception ex) { return (false, ex.Message); }
         }
@@ -2293,8 +2503,8 @@ for d in dirs:
             try
             {
                 string cmd = cleanOnly
-                    ? "if command -v apt-get >/dev/null 2>&1; then apt-get autoremove -y && apt-get clean; elif command -v dnf >/dev/null 2>&1; then dnf autoremove -y && dnf clean all; fi"
-                    : "if command -v apt-get >/dev/null 2>&1; then DEBIAN_FRONTEND=noninteractive apt-get update && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y && apt-get autoremove -y; elif command -v dnf >/dev/null 2>&1; then dnf upgrade -y && dnf clean all; fi";
+                    ? "if command -v apt-get >/dev/null 2>&1; then apt-get autoremove -y && apt-get clean; elif command -v dnf >/dev/null 2>&1; then dnf autoremove -y && dnf clean all; elif command -v zypper >/dev/null 2>&1; then zypper clean --all; elif command -v pacman >/dev/null 2>&1; then pacman -Sc --noconfirm; elif command -v apk >/dev/null 2>&1; then apk cache clean; else echo 'No supported package manager'; exit 2; fi"
+                    : "if command -v apt-get >/dev/null 2>&1; then DEBIAN_FRONTEND=noninteractive apt-get update && DEBIAN_FRONTEND=noninteractive apt-get -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold upgrade -y && DEBIAN_FRONTEND=noninteractive apt-get autoremove -y; elif command -v dnf >/dev/null 2>&1; then dnf upgrade -y && dnf clean all; elif command -v zypper >/dev/null 2>&1; then zypper --non-interactive update; rc=$?; [ $rc -eq 102 ] || [ $rc -eq 103 ] || exit $rc; elif command -v pacman >/dev/null 2>&1; then pacman -Syu --noconfirm; elif command -v apk >/dev/null 2>&1; then apk upgrade; else echo 'No supported package manager'; exit 2; fi";
                 var psi = new ProcessStartInfo
                 {
                     FileName = GetWslExePath(),
@@ -2311,7 +2521,7 @@ for d in dirs:
                 psi.ArgumentList.Add("sh");
                 psi.ArgumentList.Add("-c");
                 psi.ArgumentList.Add(cmd);
-                var (exited, exitCode, stdout, stderr) = RunProcessCapture(psi, 180000);
+                var (exited, exitCode, stdout, stderr) = RunProcessCapture(psi, LongOperationMs);
                 InvalidateAppCache();
                 if (exited && exitCode == 0)
                 {
@@ -2319,7 +2529,7 @@ for d in dirs:
                     return (true, cleanOnly ? $"Cleaned package cache in {distro}." : $"Updated all packages in {distro}.");
                 }
                 if (!exited) return (false, $"Timed out updating packages in {distro}.");
-                return (false, string.IsNullOrWhiteSpace(stderr) ? stdout.Trim() : stderr.Trim());
+                return (false, WslError(stdout, stderr, "The package manager reported an error."));
             }
             catch (Exception ex) { return (false, ex.Message); }
         }
@@ -2343,7 +2553,7 @@ for d in dirs:
                 psi.ArgumentList.Add("sh");
                 psi.ArgumentList.Add("-c");
                 psi.ArgumentList.Add("crontab -l 2>/dev/null | grep -v '^#' | grep -v '^$'");
-                var (exited, _, outp, _) = RunProcessCapture(psi, 3000);
+                var (exited, _, outp, _) = RunProcessCapture(psi, QueryMs);
                 if (!exited) return jobs;
                 foreach (var line in outp.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
                     jobs.Add(line.Trim());
@@ -2368,10 +2578,9 @@ for d in dirs:
                 psi.ArgumentList.Add("-d");
                 psi.ArgumentList.Add(distro);
                 psi.ArgumentList.Add("--");
-                psi.ArgumentList.Add("sh");
-                psi.ArgumentList.Add("-lc");
-                psi.ArgumentList.Add("id -un");
-                var (exited, exitCode, output, _) = RunProcessCapture(psi, 5000);
+                psi.ArgumentList.Add("id");
+                psi.ArgumentList.Add("-un");
+                var (exited, exitCode, output, _) = RunProcessCapture(psi, QueryMs);
                 return exited && exitCode == 0 ? output.Trim() : "";
             }
             catch { return ""; }
@@ -2395,8 +2604,8 @@ for d in dirs:
                 psi.ArgumentList.Add("--");
                 psi.ArgumentList.Add("sh");
                 psi.ArgumentList.Add("-c");
-                psi.ArgumentList.Add("ps -eo pid,pcpu,pmem,comm --no-headers --sort=-pcpu 2>/dev/null | head -n 10");
-                var (exited, _, outp, _) = RunProcessCapture(psi, 3000);
+                psi.ArgumentList.Add("ps -eo pid,pcpu,pmem,comm --no-headers --sort=-pcpu 2>/dev/null | awk '$1 > 2 && $4 !~ /^(ps|awk|head|sh|init|init-watcher|SessionLeader|[(]udev-worker[)])$/ && $4 !~ /^Relay/' | head -n 15");
+                var (exited, _, outp, _) = RunProcessCapture(psi, QueryMs);
                 if (!exited) return list;
                 foreach (var line in outp.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
                 {
@@ -2419,10 +2628,11 @@ for d in dirs:
                 psi.ArgumentList.Add("-u");
                 psi.ArgumentList.Add("root");
                 psi.ArgumentList.Add("--");
-                psi.ArgumentList.Add("kill");
-                psi.ArgumentList.Add("-9");
-                psi.ArgumentList.Add(pid.ToString());
-                var (exited, exitCode, _, _) = RunProcessCapture(psi, 3000);
+                if (pid <= 1) return false;
+                psi.ArgumentList.Add("sh");
+                psi.ArgumentList.Add("-c");
+                psi.ArgumentList.Add($"kill -9 {pid}");
+                var (exited, exitCode, _, _) = RunProcessCapture(psi, QueryMs);
                 return exited && exitCode == 0;
             }
             catch { return false; }
@@ -2442,10 +2652,11 @@ for d in dirs:
                 };
                 psi.ArgumentList.Add("--unregister");
                 psi.ArgumentList.Add(distro);
-                var (exited, exitCode, _, err) = RunProcessCapture(psi, 30000);
+                var (exited, exitCode, stdout, err) = RunProcessCapture(psi, 300000);
                 InvalidateAppCache(clearStoppedDistros: true);
+                InvalidateDistroCache();
                 if (!exited) return (false, $"Timed out unregistering {distro}.");
-                return exitCode == 0 ? (true, $"Unregistered {distro}.") : (false, err.Trim());
+                return exitCode == 0 ? (true, $"Unregistered {distro}.") : (false, WslError(stdout, err, $"Could not unregister {distro}."));
             }
             catch (Exception ex) { return (false, ex.Message); }
         }
@@ -2465,8 +2676,20 @@ for d in dirs:
             psi.ArgumentList.Add(tarPath);
             psi.ArgumentList.Add("--version");
             psi.ArgumentList.Add(version);
-            var (exited, exitCode, _, error) = RunProcessCapture(psi, 300000);
-            return (exited, exitCode, error);
+            var (exited, exitCode, stdout, error) = RunProcessCapture(psi, LongOperationMs);
+            InvalidateDistroCache();
+            return (exited, exitCode, exitCode == 0 ? "" : WslError(stdout, error, "WSL import failed."));
+        }
+
+        // Imported distros start as root unless the default user is restored.
+        private static void RestoreDefaultUser(string distro, string user, bool makeDefault = false)
+        {
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(user) && user != "root") SetDefaultDistroUser(distro, user);
+                if (makeDefault) RunProcessCapture(WslCommand("--set-default", distro), QueryMs);
+            }
+            catch { }
         }
 
         private static bool IsSameOrDescendantPath(string parentPath, string candidatePath)
@@ -2496,8 +2719,24 @@ for d in dirs:
                     return (false, "Choose an empty destination folder so existing files are not overwritten.");
                 Directory.CreateDirectory(target);
 
+                // A native move keeps the registration, default user and shortcuts intact.
+                if (SupportsManageOption("--move"))
+                {
+                    var native = RunProcessCapture(WslCommand("--manage", distro, "--move", target), LongOperationMs);
+                    if (!native.Exited) return (false, $"Moving {distro} timed out.");
+                    if (native.ExitCode != 0) return (false, WslError(native.StdOut, native.StdErr, $"Could not move {distro}."));
+                    InvalidateAppCache(clearStoppedDistros: true);
+                    return (true, $"Moved {distro} to {target}.");
+                }
+
+                string defaultUser = GetWslDefaultUser(distro);
+                // Keep the export out of Temp, where cleanup tools would remove it.
+                string recoveryDir = Path.Combine(UserDataPaths.LocalAppData, "GrouvyaDesktop", "WslRecovery");
+                Directory.CreateDirectory(recoveryDir);
+                tmpTar = Path.Combine(recoveryDir, Path.GetFileName(tmpTar));
                 var exp = ExportDistroSnapshot(distro, tmpTar);
                 if (!exp.Success) return exp;
+                preserveBackup = true; // From here on this export may be the only copy.
                 var unreg = UnregisterDistro(distro);
                 if (!unreg.Success)
                 {
@@ -2512,6 +2751,8 @@ for d in dirs:
                 var moved = ImportDistroSnapshot(distro, target, tmpTar, version);
                 if (moved.Exited && moved.ExitCode == 0)
                 {
+                    preserveBackup = false;
+                    RestoreDefaultUser(distro, defaultUser, distroInfo.IsDefault);
                     InvalidateAppCache(clearStoppedDistros: true);
                     return (true, $"Moved {distro} to {target}.");
                 }
@@ -2532,6 +2773,8 @@ for d in dirs:
                 var restored = ImportDistroSnapshot(distro, originalDir, tmpTar, version);
                 if (restored.Exited && restored.ExitCode == 0)
                 {
+                    preserveBackup = false;
+                    RestoreDefaultUser(distro, defaultUser, distroInfo.IsDefault);
                     InvalidateAppCache(clearStoppedDistros: true);
                     return (false, $"Move failed ({importError}), but the original distro was restored to {originalDir}.");
                 }
@@ -2540,7 +2783,7 @@ for d in dirs:
                 string restoreError = restored.Exited ? restored.Error.Trim() : "restore import timed out";
                 return (false, $"Move failed ({importError}) and automatic restore failed ({restoreError}). Recovery export preserved at {tmpTar}.");
             }
-            catch (Exception ex) { return (false, ex.Message); }
+            catch (Exception ex) { return (false, preserveBackup ? $"{ex.Message} Recovery export preserved at {tmpTar}." : ex.Message); }
             finally
             {
                 if (!preserveBackup)
@@ -2563,7 +2806,7 @@ for d in dirs:
                 psi.ArgumentList.Add("sh");
                 psi.ArgumentList.Add("-c");
                 psi.ArgumentList.Add($"ln -sfn '{wslPath.Replace("'", "'\\''")}' \"$HOME/\"'{name.Replace("'", "'\\''")}'");
-                var (exited, exitCode, _, _) = RunProcessCapture(psi, 4000);
+                var (exited, exitCode, _, _) = RunProcessCapture(psi, QueryMs);
                 return exited && exitCode == 0 ? (true, $"Linked ~/{name} -> {wslPath} in {distro}.") : (false, "ln failed.");
             }
             catch (Exception ex) { return (false, ex.Message); }
@@ -2588,8 +2831,8 @@ for d in dirs:
                 psi.ArgumentList.Add("--");
                 psi.ArgumentList.Add("sh");
                 psi.ArgumentList.Add("-c");
-                psi.ArgumentList.Add("journalctl -n 25 --no-pager 2>/dev/null || tail -n 25 /var/log/syslog 2>/dev/null || dmesg 2>/dev/null | tail -n 25");
-                var (exited, _, outp, _) = RunProcessCapture(psi, 4000);
+                psi.ArgumentList.Add("out=$(journalctl -n 60 --no-pager -q 2>/dev/null); [ -n \"$out\" ] || out=$(tail -n 60 /var/log/syslog 2>/dev/null); [ -n \"$out\" ] || out=$(dmesg 2>/dev/null | tail -n 60); printf '%s\\n' \"$out\"");
+                var (exited, _, outp, _) = RunProcessCapture(psi, QueryMs);
                 return exited ? outp.Trim() : "";
             }
             catch { return ""; }
@@ -2604,12 +2847,17 @@ for d in dirs:
         {
             lock (_themeSyncStateLock)
             {
-                _themeSyncPending = true;
                 // If any coalesced request targets all distros (null), keep null so none are skipped.
-                if (_themeSyncPendingDistro == null) _themeSyncPendingDistro = distro;
+                if (!_themeSyncPending) _themeSyncPendingDistro = distro;
                 else if (distro == null || !string.Equals(_themeSyncPendingDistro, distro, StringComparison.OrdinalIgnoreCase))
                     _themeSyncPendingDistro = null;
+                _themeSyncPending = true;
             }
+            DrainThemeSync();
+        }
+
+        private static void DrainThemeSync()
+        {
             if (!_themeSyncLock.Wait(0)) return;
             try
             {
@@ -2643,10 +2891,7 @@ for d in dirs:
                         targets.Add(runDistro);
                     else
                     {
-                        foreach (var d in GetDistros())
-                            if (!d.Name.StartsWith("docker-desktop", StringComparison.OrdinalIgnoreCase) &&
-                                d.State.Equals("Running", StringComparison.OrdinalIgnoreCase))
-                                targets.Add(d.Name);
+                        targets.AddRange(GetRunningDistros());
                     }
 
                     foreach (var d in targets)
@@ -2669,7 +2914,7 @@ for d in dirs:
                         psi.ArgumentList.Add(accentHex);
                         psi.ArgumentList.Add(bgHex);
                         psi.ArgumentList.Add(fgHex);
-                        RunProcessCapture(psi, 4000);
+                        RunProcessCapture(psi, 20000);
                     }
                 }
             }
@@ -2679,33 +2924,29 @@ for d in dirs:
                 _themeSyncLock.Release();
                 bool retry;
                 lock (_themeSyncStateLock) retry = _themeSyncPending;
-                if (retry) _ = System.Threading.Tasks.Task.Run(() => SyncThemeToWsl(null));
+                if (retry) _ = System.Threading.Tasks.Task.Run(DrainThemeSync);
             }
         }
 
         /// <summary>Executes a smartde-wsl-connector subcommand using ArgumentList (no shell injection).</summary>
         public static (bool Ok, string Output, string Error) RunConnectorCommand(string distro, int timeoutMs = 8000, params string[] args)
+            => RunConnector(distro, false, timeoutMs, args);
+
+        private static (bool Ok, string Output, string Error) RunConnector(string distro, bool asRoot, int timeoutMs, params string[] args)
         {
             if (string.IsNullOrWhiteSpace(distro) || args == null || args.Length == 0)
                 return (false, "", "Invalid distro or arguments.");
             try
             {
-                var psi = new ProcessStartInfo
-                {
-                    FileName = GetWslExePath(),
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    UseShellExecute = false,
-                    CreateNoWindow = true
-                };
-                psi.ArgumentList.Add("-d");
-                psi.ArgumentList.Add(distro);
-                psi.ArgumentList.Add("--");
-                psi.ArgumentList.Add("smartde-wsl-connector");
-                foreach (var arg in args)
-                    psi.ArgumentList.Add(arg);
+                var psi = WslExec(distro, asRoot, new[] { "smartde-wsl-connector" }.Concat(args).ToArray());
+                timeoutMs = Math.Max(timeoutMs, QueryMs);
                 var (exited, exitCode, stdout, stderr) = RunProcessCapture(psi, timeoutMs);
-                return (exited && exitCode == 0, stdout ?? "", stderr ?? "");
+                if (!exited) return (false, stdout, $"Timed out after {timeoutMs / 1000} seconds.");
+                if (exitCode == 0) return (true, stdout, stderr);
+                string err = WslError(stdout, stderr, $"Exited with code {exitCode}.");
+                if (err.Contains("smartde-wsl-connector") && (err.Contains("No such file") || err.Contains("not found")))
+                    err = "The connector is not installed in this distro. Click Upgrade Connector to install it.";
+                return (false, stdout, err);
             }
             catch (Exception ex)
             {
@@ -2731,41 +2972,39 @@ for d in dirs:
         }
 
         public static (bool Ok, string Json, string Error) GetConnectorDoctorJson(string distro)
-            => RunConnectorCommand(distro, 6000, "doctor");
+            => RunConnectorCommand(distro, 15000, "doctor");
 
         public static (bool Ok, string Json, string Error) GetConnectorMetricsJson(string distro)
             => RunConnectorCommand(distro, 4000, "metrics");
 
         public static (bool Ok, string Json, string Error) GetConnectorPortsJson(string distro)
-            => RunConnectorCommand(distro, 5000, "ports");
+            => RunConnector(distro, true, 10000, "ports");
 
         public static (bool Ok, string Json, string Error) GetConnectorServicesJson(string distro)
             => RunConnectorCommand(distro, 5000, "services");
 
         public static (bool Ok, string Output, string Error) ControlConnectorService(string distro, string action, string unit)
-            => RunConnectorCommand(distro, 10000, "service-ctl", action, unit);
+            => RunConnector(distro, true, 30000, "service-ctl", action, unit);
 
         public static (bool Ok, string Json, string Error) GetConnectorEnvCheckJson(string distro)
-            => RunConnectorCommand(distro, 8000, "env-check");
+            => RunConnectorCommand(distro, 20000, "env-check");
 
         public static (bool Ok, string Json, string Error) GetConnectorUpdatesJson(string distro)
-            => RunConnectorCommand(distro, 15000, "updates");
+            => RunConnectorCommand(distro, 60000, "updates");
 
         public static (bool Ok, string Json, string Error) RunConnectorClean(string distro, bool dryRun = true)
             => dryRun
-                ? RunConnectorCommand(distro, 8000, "clean", "--dry-run")
-                : RunConnectorCommand(distro, 30000, "clean");
+                ? RunConnector(distro, true, 15000, "clean", "--dry-run")
+                : RunConnector(distro, true, 120000, "clean");
 
         public static (bool Ok, string Json, string Error) GetConnectorGpuInfoJson(string distro)
-            => RunConnectorCommand(distro, 6000, "gpu-info");
+            => RunConnectorCommand(distro, 15000, "gpu-info");
 
         public static (bool Ok, string Json, string Error) GetConnectorBackupInfoJson(string distro)
-            => RunConnectorCommand(distro, 8000, "backup-info");
+            => RunConnectorCommand(distro, 30000, "backup-info");
 
         public static (bool Ok, string Json, string Error) GetConnectorLogsJson(string distro, string unit = "", int lines = 50)
-            => string.IsNullOrWhiteSpace(unit)
-                ? RunConnectorCommand(distro, 6000, "logs", "", Math.Clamp(lines, 1, 500).ToString())
-                : RunConnectorCommand(distro, 6000, "logs", unit, Math.Clamp(lines, 1, 500).ToString());
+            => RunConnector(distro, true, 12000, "logs", unit ?? "", Math.Clamp(lines, 1, 500).ToString());
 
         public static (bool Ok, string Json, string Error) ResolveConnectorIconJson(string distro, string iconName)
             => RunConnectorCommand(distro, 5000, "resolve-icon", iconName);
@@ -2786,7 +3025,27 @@ for d in dirs:
             => RunConnectorCommand(distro, 6000, "sync-fonts", Math.Clamp(dpi, 72, 384).ToString(), bodyFont, monoFont);
 
         public static (bool Ok, string Output, string Error) SyncGitToWsl(string distro, string name = "", string email = "")
-            => RunConnectorCommand(distro, 6000, "sync-git", name, email);
+        {
+            if (string.IsNullOrWhiteSpace(name)) name = ReadWindowsGitConfig("user.name");
+            if (string.IsNullOrWhiteSpace(email)) email = ReadWindowsGitConfig("user.email");
+            return RunConnectorCommand(distro, 15000, "sync-git", name, email);
+        }
+
+        private static string ReadWindowsGitConfig(string key)
+        {
+            try
+            {
+                var psi = new ProcessStartInfo("git.exe")
+                {
+                    RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true,
+                    StandardOutputEncoding = Encoding.UTF8
+                };
+                foreach (var a in new[] { "config", "--global", "--get", key }) psi.ArgumentList.Add(a);
+                var (exited, code, stdout, _) = RunProcessCapture(psi, 5000);
+                return exited && code == 0 ? stdout.Trim() : "";
+            }
+            catch { return ""; }
+        }
 
         public static (bool Ok, string Output, string Error) InstallConnectorHandlers(string distro)
             => RunConnectorCommand(distro, 6000, "install-handlers");

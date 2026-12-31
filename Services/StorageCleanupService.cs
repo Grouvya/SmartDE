@@ -192,7 +192,12 @@ namespace GrouvyaDesktop.Services
             return false;
         }
 
+        // Exports left by a failed WSL move can be the only copy of a distro.
+        internal static bool IsRecoveryExport(string name) =>
+            name.StartsWith("smartde_move_", StringComparison.OrdinalIgnoreCase) && name.EndsWith(".tar", StringComparison.OrdinalIgnoreCase);
+
         private static bool Eligible(FileSystemInfo item, DateTime cutoff) =>
+            !IsRecoveryExport(item.Name) &&
             item.LastWriteTimeUtc < cutoff && item.CreationTimeUtc < cutoff &&
             (item.Attributes & (FileAttributes.ReparsePoint | FileAttributes.System)) == 0;
 

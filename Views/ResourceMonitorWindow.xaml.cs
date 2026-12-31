@@ -60,14 +60,9 @@ namespace GrouvyaDesktop.Views
 
         public void OpenNearTopRight()
         {
-            var wa = ContentAwareWindowHelper.GetWorkAreaDip(this);
-            MaxWidth = Math.Max(420, wa.Width - 20);
-            MaxHeight = Math.Max(360, wa.Height - 20);
-            Width = Math.Clamp(Width, MinWidth, MaxWidth);
-            double topY = Math.Max(wa.Top + 4, Win32ShellService.CurrentTopBarHeightDip + 4);
-            Height = Math.Clamp(Height, MinHeight, Math.Max(MinHeight, wa.Bottom - topY - 12));
+            var wa = ContentAwareWindowHelper.SizeBelowTopBar(this, Width, Height, 20);
             Left = Math.Max(wa.Left + 8, wa.Right - Width - 16);
-            Top = topY;
+            Top = wa.Top + 8;
             Show();
             Activate();
         }

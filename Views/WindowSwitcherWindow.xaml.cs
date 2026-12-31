@@ -59,6 +59,7 @@ namespace GrouvyaDesktop.Views
         }
 
         private int _scanRequest;
+        private IntPtr _foregroundBeforeOpen;
         private string _emptyMessage = "No open windows.";
 
         public async void OpenSwitcher()
@@ -70,6 +71,7 @@ namespace GrouvyaDesktop.Views
             }
 
             int request = ++_scanRequest;
+            _foregroundBeforeOpen = Win32ShellService.GetForegroundWindowHandle();
             _allWindows = new();
             _emptyMessage = "Loading windows…";
             TxtSwitchFilter.Text = "";
@@ -108,7 +110,8 @@ namespace GrouvyaDesktop.Views
             _windows = string.IsNullOrEmpty(q)
                 ? _allWindows
                 : _allWindows.FindAll(w => w.Title.Contains(q, StringComparison.OrdinalIgnoreCase) || w.ProcessName.Contains(q, StringComparison.OrdinalIgnoreCase));
-            _selectedIndex = 0;
+            // Preselect the previous window so Enter switches away from the current one.
+            _selectedIndex = string.IsNullOrEmpty(q) && _windows.Count > 1 && _windows[0].Hwnd == _foregroundBeforeOpen ? 1 : 0;
             BtnTile.IsEnabled = BtnCascade.IsEnabled = _windows.Count > 0;
             CardsPanel.Children.Clear();
 
@@ -206,8 +209,14 @@ namespace GrouvyaDesktop.Views
                 sp.Children.Add(thumbSlot);
 
                 card.Child = sp;
-                card.MouseEnter += (_, _) =>
+                card.MouseMove += (_, me) =>
                 {
+                    // Ignore the synthetic move WPF raises when cards appear under a resting cursor.
+                    var pos = me.GetPosition(this);
+                    if (pos == _lastMouse) return;
+                    bool first = double.IsNaN(_lastMouse.X);
+                    _lastMouse = pos;
+                    if (first || _selectedIndex == idx) return;
                     _selectedIndex = idx;
                     HighlightSelected();
                 };
@@ -244,6 +253,7 @@ namespace GrouvyaDesktop.Views
         }
 
         private int _thumbRenderGen;
+        private Point _lastMouse = new(double.NaN, double.NaN);
 
         private void HighlightSelected()
         {
@@ -276,49 +286,62 @@ namespace GrouvyaDesktop.Views
         public void HideSwitcher()
         {
             ++_scanRequest;
+            _lastMouse = new Point(double.NaN, double.NaN);
             System.Threading.Interlocked.Increment(ref _thumbRenderGen);
             DetachAll();
             if (IsVisible) Hide();
         }
 
+        private void MoveSelection(int delta)
+        {
+            _selectedIndex = ((_selectedIndex + delta) % _windows.Count + _windows.Count) % _windows.Count;
+            HighlightSelected();
+            if (CardsPanel.Children[_selectedIndex] is FrameworkElement card) card.BringIntoView();
+        }
+
         private void Window_KeyDown(object sender, KeyEventArgs e)
         {
-            if (e.Key == Key.Escape)
+            bool has = _windows.Count > 0 && _selectedIndex < _windows.Count;
+            // While editing filter text, these keys belong to the text box.
+            bool editing = TxtSwitchFilter.IsKeyboardFocused &&
+                (TxtSwitchFilter.SelectionLength > 0 || TxtSwitchFilter.CaretIndex < TxtSwitchFilter.Text.Length);
+            int perRow = Math.Max(1, (int)(CardsPanel.ActualWidth / 252));
+            switch (e.Key)
             {
-                HideSwitcher();
+                case Key.Escape: HideSwitcher(); break;
+                case Key.Right when has && !editing: MoveSelection(1); break;
+                case Key.Left when has && !editing: MoveSelection(-1); break;
+                case Key.Tab when has: MoveSelection(Keyboard.Modifiers == ModifierKeys.Shift ? -1 : 1); break;
+                case Key.Down when has: MoveSelection(_selectedIndex + perRow < _windows.Count ? perRow : _windows.Count - 1 - _selectedIndex); break;
+                case Key.Up when has: MoveSelection(_selectedIndex >= perRow ? -perRow : -_selectedIndex); break;
+                case Key.Enter when has && e.OriginalSource is not Button:
+                    Win32ShellService.FocusWindow(_windows[_selectedIndex].Hwnd);
+                    HideSwitcher();
+                    break;
+                case Key.Delete when has && !editing:
+                    if (e.IsRepeat) break;
+                    var target = _windows[_selectedIndex];
+                    int keep = _selectedIndex;
+                    Win32ShellService.CloseWindow(target.Hwnd);
+                    _allWindows.Remove(target);
+                    RenderFilteredWindows(TxtSwitchFilter.Text);
+                    if (_windows.Count > 0) MoveSelection(Math.Min(keep, _windows.Count - 1));
+                    break;
+                default: return;
             }
-            else if (e.Key == Key.Right && _windows.Count > 0)
-            {
-                _selectedIndex = (_selectedIndex + 1) % _windows.Count;
-                HighlightSelected();
-            }
-            else if (e.Key == Key.Left && _windows.Count > 0)
-            {
-                _selectedIndex = (_selectedIndex - 1 + _windows.Count) % _windows.Count;
-                HighlightSelected();
-            }
-            else if (e.Key == Key.Enter && _windows.Count > 0 && _selectedIndex < _windows.Count)
-            {
-                Win32ShellService.FocusWindow(_windows[_selectedIndex].Hwnd);
-                HideSwitcher();
-            }
-            else if (e.Key == Key.Delete && _windows.Count > 0 && _selectedIndex < _windows.Count)
-            {
-                var target = _windows[_selectedIndex];
-                Win32ShellService.CloseWindow(target.Hwnd);
-                _allWindows.Remove(target);
-                RenderFilteredWindows(TxtSwitchFilter.Text);
-            }
+            e.Handled = true;
         }
 
         private void BtnCascade_Click(object sender, RoutedEventArgs e)
         {
+            Win32ShellService.SaveWindowBoundsSnapshot(_windows);
             Win32ShellService.CascadeStackWindows(_windows);
             HideSwitcher();
         }
 
         private void BtnTile_Click(object sender, RoutedEventArgs e)
         {
+            Win32ShellService.SaveWindowBoundsSnapshot(_windows);
             Win32ShellService.TileWindowsGrid(_windows);
             HideSwitcher();
         }

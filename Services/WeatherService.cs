@@ -28,6 +28,8 @@ namespace GrouvyaDesktop.Services
     {
         private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(5) };
         public static WeatherSnapshot Current { get; private set; } = new();
+        public static event Action? Changed;
+        public static void NotifyChanged() => Changed?.Invoke();
 
         public static double ConvertTemp(double tempC)
             => ConfigService.Current.WeatherUseFahrenheit ? (tempC * 9.0 / 5.0) + 32.0 : tempC;
@@ -60,7 +62,11 @@ namespace GrouvyaDesktop.Services
                             geocoded = true;
                         }
                     }
-                    catch { }
+                    catch
+                    {
+                        // A transient lookup failure must not swap the chosen city for the IP location.
+                        if (Current.IsLoaded && _currentCity == customCity) return Current;
+                    }
                 }
 
                 if (!geocoded)
@@ -116,7 +122,11 @@ namespace GrouvyaDesktop.Services
                     }
                 }
 
+                if (!string.Equals(customCity, ConfigService.Current.WeatherCity?.Trim() ?? "", StringComparison.Ordinal))
+                    return Current; // A newer city was chosen while this request ran.
                 Current = snap;
+                _currentCity = customCity;
+                NotifyChanged();
                 return snap;
             }
             catch
@@ -125,14 +135,16 @@ namespace GrouvyaDesktop.Services
             }
         }
 
+        private static string _currentCity = "";
+
         private static (string Cond, string Glyph) MapWmoCode(int code) => code switch
         {
             0 => ("Clear", "☀"),
             1 or 2 => ("Partly Cloudy", "⛅"),
             3 => ("Overcast", "☁"),
             45 or 48 => ("Fog", "🌫"),
-            51 or 53 or 55 or 61 or 63 or 65 => ("Rain", "🌧"),
-            71 or 73 or 75 or 77 => ("Snow", "❄"),
+            51 or 53 or 55 or 56 or 57 or 61 or 63 or 65 or 66 or 67 => ("Rain", "🌧"),
+            71 or 73 or 75 or 77 or 85 or 86 => ("Snow", "❄"),
             80 or 81 or 82 => ("Showers", "🌦"),
             95 or 96 or 99 => ("Thunderstorm", "⛈"),
             _ => ("Cloudy", "☁")

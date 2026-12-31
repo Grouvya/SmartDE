@@ -26,7 +26,13 @@ namespace GrouvyaDesktop.Views
         public event Action? CommandPaletteRequested;
         public event Action? RunDialogRequested;
 
-        private List<AppEntry> _allApps = new();
+        private List<AppEntry> _apps = new();
+        private HashSet<AppEntry> _catalog = new();
+        private List<AppEntry> _allApps
+        {
+            get => _apps;
+            set { _apps = value; _catalog = new HashSet<AppEntry>(value); }
+        }
         private List<AppEntry> _filtered = new();
         private SpotlightResult? _spotlightAction;
         private string _selectedCategory = "All";
@@ -74,14 +80,32 @@ namespace GrouvyaDesktop.Views
                 FilterApps(TxtSearch.Text);
             };
             SourceInitialized += (_, _) => { Win32ShellService.PinToAllWorkspaces(this); ThemeEngine.ApplyGlassBackdrop(this, rounded: true); };
-            Deactivated += (_, _) => { _lastDeactivatedUtc = DateTime.UtcNow; Hide(); };
+            Deactivated += (_, _) => { if (IsVisible) _lastDeactivatedUtc = DateTime.UtcNow; Hide(); };
+            PreviewKeyDown += (_, e) =>
+            {
+                if (e.Key == Key.Escape && !TxtSearch.IsKeyboardFocusWithin && !AppsCategoriesPanel.IsKeyboardFocusWithin)
+                {
+                    e.Handled = true;
+                    Hide();
+                }
+            };
+            // Typing anywhere in the menu goes to the search box.
+            PreviewTextInput += (_, e) =>
+            {
+                if (TxtSearch.IsKeyboardFocusWithin || string.IsNullOrWhiteSpace(e.Text) || char.IsControl(e.Text[0])) return;
+                TxtSearch.Focus();
+                TxtSearch.Text += e.Text;
+                TxtSearch.CaretIndex = TxtSearch.Text.Length;
+                e.Handled = true;
+            };
             Closing += (_, e) => { if (!App.IsShuttingDown) { e.Cancel = true; Hide(); } };
 
             LoadFooterUser();
             BuildPlaces();
             ApplyTheme();
-            Action themeHandler = ThemeEngine.QueueRefresh(this, () =>
+            Action themeHandler =             ThemeEngine.QueueRefresh(this, () =>
             {
+                BuildPlaces();
                 ApplyTheme();
                 RenderApps();
             });
@@ -194,20 +218,17 @@ namespace GrouvyaDesktop.Views
             }
             _selectedCategory = "All";
             TxtSearch.Text = "";
+            _searchDebounce.Stop();
             FilterApps("");
+            _ = System.Threading.Tasks.Task.Run(RefreshDesktopSearchCache);
 
-            var wa = ContentAwareWindowHelper.GetWorkAreaDip(this);
-            MaxWidth = Math.Max(500, wa.Width - 20);
-            MaxHeight = Math.Max(380, wa.Height - 20);
-            Width = Math.Clamp(Width, MinWidth, MaxWidth);
-            double topY = Math.Max(wa.Top + 4, Win32ShellService.CurrentTopBarHeightDip + 4);
-            Height = Math.Clamp(Height, MinHeight, Math.Max(MinHeight, wa.Bottom - topY - 12));
+            var wa = ContentAwareWindowHelper.SizeBelowTopBar(this, Width, Height, 20);
             Left = Math.Clamp(wa.Left + 16, wa.Left + 8, Math.Max(wa.Left + 8, wa.Right - Width - 8));
-            Top = topY;
+            Top = wa.Top + 8;
 
             UiAnimationHelper.AnimateFlyoutIn(this);
             Show();
-            Activate();
+            if (!Activate()) Win32ShellService.FocusWindow(new System.Windows.Interop.WindowInteropHelper(this).Handle);
             if (focusSearch) TxtSearch.Focus();
         }
 
@@ -347,7 +368,7 @@ namespace GrouvyaDesktop.Views
             // purely the folder places the strip doesn't have.
             AddPlace("Desktop", "fm-desktop.png", () => Win32ShellService.OpenFolder(Folder(Environment.SpecialFolder.DesktopDirectory)));
             AddPlace("Documents", "fm-documents.png", () => Win32ShellService.OpenFolder(Folder(Environment.SpecialFolder.MyDocuments)));
-            AddPlace("Downloads", "fm-downloads.png", () => Win32ShellService.OpenFolder(System.IO.Path.Combine(Folder(Environment.SpecialFolder.UserProfile), "Downloads")));
+            AddPlace("Downloads", "fm-downloads.png", () => Win32ShellService.OpenFolder(SearchActionService.GetDownloadsFolder()));
             AddPlace("Pictures", "fm-pictures.png", () => Win32ShellService.OpenFolder(Folder(Environment.SpecialFolder.MyPictures)));
             AddPlace("Music", "fm-music.png", () => Win32ShellService.OpenFolder(Folder(Environment.SpecialFolder.MyMusic)));
             AddPlace("This PC", "fm-pc.png", () =>
@@ -359,17 +380,33 @@ namespace GrouvyaDesktop.Views
             });
         }
 
+        /// <summary>Several apps can share one executable (wsl.exe, cmd.exe, Update.exe),
+        /// so entries with arguments are saved by their shortcut.</summary>
+        private static string AppKey(AppEntry app) =>
+            !string.IsNullOrEmpty(app.Arguments) && !string.IsNullOrEmpty(app.SourceShortcut) ? app.SourceShortcut : app.TargetPath;
+
+        private AppEntry? FindSavedApp(string key) =>
+            _allApps.FirstOrDefault(a => AppKey(a).Equals(key, StringComparison.OrdinalIgnoreCase)) ??
+            _allApps.FirstOrDefault(a => a.TargetPath.Equals(key, StringComparison.OrdinalIgnoreCase));
+
+        private bool IsSavedAs(string key, AppEntry app) =>
+            AppKey(app).Equals(key, StringComparison.OrdinalIgnoreCase) ||
+            (app.TargetPath.Equals(key, StringComparison.OrdinalIgnoreCase) && FindSavedApp(key) is { } match && AppKey(match) == AppKey(app));
+
         /// <summary>Recent apps have one home in the Places pane.</summary>
         private void RenderMenuRecent()
         {
             MenuRecentPanel.Children.Clear();
             var recents = ConfigService.Current.RecentApps
-                .Select(p => _allApps.FirstOrDefault(a => a.TargetPath.Equals(p, StringComparison.OrdinalIgnoreCase)))
+                .Select(FindSavedApp)
                 .Where(a => a != null)
                 .Cast<AppEntry>()
+                .Distinct()
                 .Take(6)
                 .ToList();
-            LblMenuRecent.Visibility = recents.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            var recentVisibility = recents.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            LblMenuRecent.Visibility = recentVisibility;
+            if (LblMenuRecent.Parent is UIElement recentHeader) recentHeader.Visibility = recentVisibility;
             foreach (var app in recents)
             {
                 var captured = app;
@@ -508,8 +545,39 @@ namespace GrouvyaDesktop.Views
             }, System.Windows.Threading.DispatcherPriority.Loaded);
         }
 
+        /// <summary>Moves to the nearest tile in the row above or below; groups can end in a short row.</summary>
+        private void MoveSelectionVertically(int direction)
+        {
+            var rows = (AppsCategoriesPanel.ItemsSource as System.Collections.IEnumerable)?.OfType<MenuAppRow>().ToList();
+            if (rows == null || rows.Count == 0) return;
+            int start = 0;
+            for (int r = 0; r < rows.Count; r++)
+            {
+                int count = rows[r].Apps.Count;
+                if (_selectedAppIndex < start + count)
+                {
+                    int col = Math.Max(0, _selectedAppIndex - start);
+                    int next = r + direction;
+                    if (next < 0) { TxtSearch.Focus(); return; }
+                    if (next >= rows.Count) return;
+                    int nextStart = rows.Take(next).Sum(x => x.Apps.Count);
+                    SelectAppAt(nextStart + Math.Min(col, rows[next].Apps.Count - 1));
+                    return;
+                }
+                start += count;
+            }
+        }
+
+        private void FlushSearch()
+        {
+            if (!_searchDebounce.IsEnabled) return;
+            _searchDebounce.Stop();
+            FilterApps(TxtSearch.Text);
+        }
+
         private void TxtSearch_KeyDown(object sender, KeyEventArgs e)
         {
+            if (e.Key is Key.Down or Key.Up or Key.Enter or Key.F3) FlushSearch();
             if (e.Key == Key.Down && _visibleAppRows.Count > 0)
             {
                 SelectAppAt(_selectedAppIndex + 1);
@@ -524,13 +592,6 @@ namespace GrouvyaDesktop.Views
             }
             if (e.Key == Key.Enter)
             {
-                // Enter should act on the query the user has on screen, even
-                // when the debounce timer has not refreshed the results yet.
-                if (_searchDebounce.IsEnabled)
-                {
-                    _searchDebounce.Stop();
-                    FilterApps(TxtSearch.Text);
-                }
                 if (_spotlightAction != null)
                 {
                     ExecuteSpotlightAction();
@@ -553,6 +614,7 @@ namespace GrouvyaDesktop.Views
             }
             else if (e.Key == Key.Escape)
             {
+                e.Handled = true;
                 Hide();
             }
         }
@@ -567,7 +629,8 @@ namespace GrouvyaDesktop.Views
                 return;
             }
 
-            RecordRecentApp(target);
+            // Files and desktop items from search results have no tile to show under Recent.
+            if (FindSavedApp(AppKey(app)) != null) RecordRecentApp(AppKey(app));
             Hide();
             if (target.Equals("smartde://emoji-folder-icon", StringComparison.OrdinalIgnoreCase))
                 EmojiFolderIconRequested?.Invoke();
@@ -608,19 +671,28 @@ namespace GrouvyaDesktop.Views
             }
             else if (_spotlightAction.IsKillProcess && !string.IsNullOrWhiteSpace(_spotlightAction.TargetProcessName))
             {
+                var targets = _spotlightAction.KillProcessNames;
+                if (targets.Count == 0) return;
                 var procs = System.Diagnostics.Process.GetProcesses();
                 int selfPid = Environment.ProcessId;
+                int killed = 0, failed = 0;
                 try
                 {
                     foreach (var p in procs)
                     {
                         try
                         {
-                            if (p.Id == selfPid || p.Id == 0) continue;
-                            if (p.ProcessName.Contains(_spotlightAction.TargetProcessName, StringComparison.OrdinalIgnoreCase))
-                                p.Kill(entireProcessTree: true);
+                            if (p.Id == selfPid || p.Id <= 4 || p.SessionId == 0 || !targets.Contains(p.ProcessName)) continue;
+                            if (p.HasExited) continue;
                         }
-                        catch { }
+                        catch { continue; }
+                        try
+                        {
+                            p.Kill(entireProcessTree: true);
+                            killed++;
+                        }
+                        catch (InvalidOperationException) { }
+                        catch { failed++; }
                     }
                 }
                 finally
@@ -630,6 +702,8 @@ namespace GrouvyaDesktop.Views
                         try { p.Dispose(); } catch { }
                     }
                 }
+                NotificationService.AddToast("Start Menu", failed > 0 ? "Some processes are still running" : "Processes ended",
+                    failed > 0 ? $"Ended {killed}. Windows refused to end {failed}." : $"Ended {string.Join(", ", targets)}.");
             }
             else if (!string.IsNullOrEmpty(_spotlightAction.ActionTarget))
             {
@@ -645,7 +719,12 @@ namespace GrouvyaDesktop.Views
         private void FilterApps(string query)
         {
             int gen = System.Threading.Interlocked.Increment(ref _fileSearchGeneration);
-            _spotlightAction = SearchActionService.EvaluateQuickAction(query);
+            try { _spotlightAction = SearchActionService.EvaluateQuickAction(query); }
+            catch (Exception ex)
+            {
+                _spotlightAction = null;
+                AppLog.Write($"Start menu quick action failed: {ex.GetType().Name}");
+            }
             if (_spotlightAction != null)
             {
                 TxtSpotlightTitle.Text = _spotlightAction.Title;
@@ -665,18 +744,34 @@ namespace GrouvyaDesktop.Views
             }
 
             string q = query.Trim();
+            // A search covers every app, whichever category was open before.
+            _selectedCategory = "All";
             var appMatches = _allApps
-                .Where(a => a.Name.Contains(q, StringComparison.OrdinalIgnoreCase) ||
-                            a.Category.Contains(q, StringComparison.OrdinalIgnoreCase))
+                .Select(a => (App: a, Rank: MatchRank(a, q)))
+                .Where(x => x.Rank < NoMatch)
+                .OrderBy(x => x.Rank)
+                .ThenBy(x => GetCategoryPriority(x.App.Category))
+                .ThenBy(x => x.App.Name.Length)
+                .Select(x => x.App)
                 .ToList();
+            // An app whose name starts with the query ("G HUB") wins over web search or kill.
+            if (_spotlightAction != null && !q.StartsWith('>') &&
+                appMatches.Any(a => a.Name.StartsWith(q, StringComparison.OrdinalIgnoreCase)) &&
+                (_spotlightAction.IsKillProcess || q.StartsWith("g ", StringComparison.OrdinalIgnoreCase)))
+            {
+                _spotlightAction = null;
+                BtnSpotlightAction.Visibility = Visibility.Collapsed;
+            }
             _filtered = appMatches.ToList();
             // 19.9.0 (item F): also search INSIDE the desktop groupings (Fences, Stacks, plain desktop items).
             try
             {
                 var knownPaths = new HashSet<string>(
                     _filtered.Select(a => a.TargetPath), StringComparer.OrdinalIgnoreCase);
+                var knownNames = new HashSet<string>(_filtered.Select(a => a.Name), StringComparer.OrdinalIgnoreCase);
                 foreach (var de in SearchDesktopCategories(q))
-                    if (knownPaths.Add(de.TargetPath))
+                    if (knownPaths.Add(de.TargetPath) &&
+                        !(de.TargetPath.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) && knownNames.Contains(de.Name)))
                         _filtered.Add(de);
             }
             catch { }
@@ -704,9 +799,39 @@ namespace GrouvyaDesktop.Views
                             addedAny = true;
                         }
                     }
-                    if (addedAny) RenderApps();
+                    if (!addedAny) return;
+                    // Keep the tile the user already moved to.
+                    var selected = _selectedAppIndex >= 0 && _selectedAppIndex < _visibleAppRows.Count ? _visibleAppRows[_selectedAppIndex] : null;
+                    RenderApps();
+                    if (selected != null && _visibleAppRows.IndexOf(selected) is int idx and >= 0) SelectAppAt(idx);
                 });
             });
+        }
+
+        private const int NoMatch = 9;
+
+        internal static int MatchRank(AppEntry app, string q)
+        {
+            const StringComparison ic = StringComparison.OrdinalIgnoreCase;
+            string name = app.Name ?? "";
+            if (name.Equals(q, ic)) return 0;
+            if (name.StartsWith(q, ic)) return 1;
+            var words = name.Split(new[] { ' ', '-', '_', '.', '(', ')' }, StringSplitOptions.RemoveEmptyEntries);
+            if (words.Any(w => w.StartsWith(q, ic))) return 2;
+            if (name.Contains(q, ic)) return 3;
+            var terms = q.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (terms.Length > 1 && terms.All(t => name.Contains(t, ic))) return 3;
+            if (q.Length >= 2 && terms.Length == 1 && words.Length > 1 &&
+                string.Concat(words.Select(w => w[0])).StartsWith(q, ic)) return 4;
+            return (app.Category ?? "").Contains(q, ic) ? 5 : NoMatch;
+        }
+
+        private static volatile List<DesktopIconItem>? _desktopSearchCache;
+
+        private static void RefreshDesktopSearchCache()
+        {
+            try { _desktopSearchCache = AppDiscoveryService.GetDesktopItems(); }
+            catch { }
         }
 
         /// <summary>19.9.0 (item F): search inside the desktop groupings —
@@ -724,7 +849,7 @@ namespace GrouvyaDesktop.Views
         private static List<AppEntry> SearchDesktopCategories(string q)
         {
             var results = new List<AppEntry>();
-            var items = AppDiscoveryService.GetDesktopItems();
+            var items = new List<DesktopIconItem>(_desktopSearchCache ??= AppDiscoveryService.GetDesktopItems());
             if (ConfigService.Current.ShowStoreApps)
             {
                 var names = new HashSet<string>(items.Select(i => i.Name), StringComparer.OrdinalIgnoreCase);
@@ -733,7 +858,7 @@ namespace GrouvyaDesktop.Views
             }
             var fences = ConfigService.Current.DesktopFences;
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var item in items)
+            foreach (var item in items.OrderBy(i => i.Name.Contains(q, StringComparison.OrdinalIgnoreCase) ? 0 : 1))
             {
                 if (item.IsDriveOrShare) continue;
                 var fence = fences.FirstOrDefault(f =>
@@ -824,9 +949,10 @@ namespace GrouvyaDesktop.Views
             if (_selectedCategory.Equals("All", StringComparison.OrdinalIgnoreCase) && string.IsNullOrWhiteSpace(TxtSearch.Text))
             {
                 var favs = ConfigService.Current.FavoriteApps
-                    .Select(p => _allApps.FirstOrDefault(a => a.TargetPath.Equals(p, StringComparison.OrdinalIgnoreCase)))
+                    .Select(FindSavedApp)
                     .Where(a => a != null)
                     .Cast<AppEntry>()
+                    .Distinct()
                     .Take(12)
                     .ToList();
                 if (favs.Count > 0)
@@ -842,10 +968,14 @@ namespace GrouvyaDesktop.Views
                 : _filtered.Where(a => (string.IsNullOrWhiteSpace(a.Category) ? "Applications" : a.Category)
                     .Equals(_selectedCategory, StringComparison.OrdinalIgnoreCase)).ToList();
 
+            // While searching, keep relevance order so Enter opens the best match.
+            bool searching = !string.IsNullOrWhiteSpace(TxtSearch.Text);
             var groups = sourceList
-                .GroupBy(a => string.IsNullOrWhiteSpace(a.Category) ? "Applications" : a.Category)
-                .OrderBy(g => GetCategoryPriority(g.Key))
-                .ThenBy(g => g.Key, StringComparer.OrdinalIgnoreCase);
+                .GroupBy(a => searching
+                    ? (_catalog.Contains(a) ? "Apps" : a.Category)
+                    : string.IsNullOrWhiteSpace(a.Category) ? "Applications" : a.Category)
+                .OrderBy(g => searching ? 0 : GetCategoryPriority(g.Key))
+                .ThenBy(g => searching ? "" : g.Key, StringComparer.OrdinalIgnoreCase);
 
             if (sourceList.Count == 0)
             {
@@ -928,6 +1058,7 @@ namespace GrouvyaDesktop.Views
         private static AppEntry CloneAppEntry(AppEntry app) => new()
         {
             Name = app.Name,
+            SourceShortcut = app.SourceShortcut,
             TargetPath = app.TargetPath,
             Arguments = app.Arguments,
             Category = app.Category,
@@ -1022,43 +1153,44 @@ namespace GrouvyaDesktop.Views
             };
             card.MouseLeave += (_, _) =>
             {
+                if (card.IsKeyboardFocused) return;
                 card.Background = ThemeEngine.SurfaceBrush;
                 card.BorderBrush = ThemeEngine.BorderBrush;
             };
 
-            bool dragStarted = false;
-            card.MouseLeftButtonDown += (_, e) =>
+            // Only a press that began on this tile can drag or launch it.
+            bool pressed = false;
+            card.PreviewMouseLeftButtonDown += (_, e) =>
             {
-                dragStarted = false;
+                pressed = true;
                 _dragStart = e.GetPosition(this);
             };
+            card.MouseLeave += (_, _) => pressed = false;
             card.MouseMove += (_, e) =>
             {
-                if (!dragStarted && e.LeftButton == MouseButtonState.Pressed)
+                if (!pressed) return;
+                if (e.LeftButton != MouseButtonState.Pressed) { pressed = false; return; }
+                var pos = e.GetPosition(this);
+                if (Math.Abs(pos.X - _dragStart.X) > 8 || Math.Abs(pos.Y - _dragStart.Y) > 8)
                 {
-                    var pos = e.GetPosition(this);
-                    if (Math.Abs(pos.X - _dragStart.X) > 8 || Math.Abs(pos.Y - _dragStart.Y) > 8)
-                    {
-                        dragStarted = true;
-                        var data = new DataObject();
-                        data.SetData("GrouvyaMenuApp", app);
-                        DragDrop.DoDragDrop(card, data, DragDropEffects.Copy);
-                    }
+                    pressed = false;
+                    var data = new DataObject();
+                    data.SetData("GrouvyaMenuApp", app);
+                    DragDrop.DoDragDrop(card, data, DragDropEffects.Copy);
                 }
             };
 
             card.PreviewMouseLeftButtonUp += (_, e) =>
             {
                 e.Handled = true;
-                if (dragStarted)
-                {
-                    dragStarted = false;
-                    return;
-                }
+                if (!pressed) return;
+                pressed = false;
                 LaunchBuiltInApp(app);
             };
             card.GotKeyboardFocus += (_, _) =>
             {
+                int focusedIndex = _visibleAppRows.IndexOf(app);
+                if (focusedIndex >= 0) _selectedAppIndex = focusedIndex;
                 card.BorderBrush = ThemeEngine.AccentBrush;
                 card.Background = ThemeEngine.SurfaceHoverBrush;
             };
@@ -1067,7 +1199,7 @@ namespace GrouvyaDesktop.Views
                 card.BorderBrush = ThemeEngine.BorderBrush;
                 card.Background = ThemeEngine.SurfaceBrush;
             };
-            card.KeyDown += (_, e) =>
+            card.PreviewKeyDown += (_, e) =>
             {
                 if (e.Key == Key.Right)
                 {
@@ -1084,19 +1216,33 @@ namespace GrouvyaDesktop.Views
                 if (e.Key == Key.Down)
                 {
                     e.Handled = true;
-                    SelectAppAt(_selectedAppIndex + 3);
+                    MoveSelectionVertically(1);
                     return;
                 }
                 if (e.Key == Key.Up)
                 {
                     e.Handled = true;
-                    SelectAppAt(_selectedAppIndex < 3 ? Math.Max(0, _visibleAppRows.Count - 1) : _selectedAppIndex - 3);
+                    MoveSelectionVertically(-1);
                     return;
                 }
                 if (e.Key == Key.Escape)
                 {
                     e.Handled = true;
                     TxtSearch.Focus();
+                    return;
+                }
+                if (e.Key == Key.F3)
+                {
+                    e.Handled = true;
+                    QuickLookRequested?.Invoke(app.TargetPath);
+                    return;
+                }
+                if (e.Key == Key.Back)
+                {
+                    e.Handled = true;
+                    TxtSearch.Focus();
+                    if (TxtSearch.Text.Length > 0) TxtSearch.Text = TxtSearch.Text[..^1];
+                    TxtSearch.CaretIndex = TxtSearch.Text.Length;
                     return;
                 }
                 if (e.Key is Key.Enter or Key.Space)
@@ -1113,16 +1259,20 @@ namespace GrouvyaDesktop.Views
                 miOpen.Click += (_, _) => LaunchBuiltInApp(app);
                 menu.Items.Add(miOpen);
 
-                bool isFav = ConfigService.Current.FavoriteApps.Contains(app.TargetPath, StringComparer.OrdinalIgnoreCase);
-                var miFav = new MenuItem { Header = isFav ? "Remove from Favorites" : "Pin to Favorites", Icon = EmptyStateCard.MakeIcon(isFav ? "fm-star-outline.png" : "fm-star.png") };
-                miFav.Click += (_, _) =>
+                // Favorites are looked up in the app catalog, so only catalog apps can be pinned.
+                if (FindSavedApp(AppKey(app)) != null)
                 {
-                    if (isFav) ConfigService.Current.FavoriteApps.RemoveAll(p => p.Equals(app.TargetPath, StringComparison.OrdinalIgnoreCase));
-                    else ConfigService.Current.FavoriteApps.Add(app.TargetPath);
-                    ConfigService.Save();
-                    RenderApps();
-                };
-                menu.Items.Add(miFav);
+                    bool isFav = ConfigService.Current.FavoriteApps.Any(p => IsSavedAs(p, app));
+                    var miFav = new MenuItem { Header = isFav ? "Remove from Favorites" : "Pin to Favorites", Icon = EmptyStateCard.MakeIcon(isFav ? "fm-star-outline.png" : "fm-star.png") };
+                    miFav.Click += (_, _) =>
+                    {
+                        if (isFav) ConfigService.Current.FavoriteApps.RemoveAll(p => IsSavedAs(p, app));
+                        else ConfigService.Current.FavoriteApps.Add(AppKey(app));
+                        ConfigService.Save();
+                        RenderApps();
+                    };
+                    menu.Items.Add(miFav);
+                }
 
                 var miPin = new MenuItem { Header = "Pin to Dock", Icon = EmptyStateCard.MakeIcon("fm-pin.png") };
                 miPin.Click += (_, _) => PinToDockRequested?.Invoke(app);
@@ -1133,7 +1283,8 @@ namespace GrouvyaDesktop.Views
                     var miTopPin = new MenuItem { Header = "Pin to Top Bar Quick Apps", Icon = EmptyStateCard.MakeIcon("fm-pin.png") };
                     miTopPin.Click += (_, _) =>
                     {
-                        if (!ConfigService.Current.TopBarQuickApps.Any(a => a.ExecutablePath.Equals(app.TargetPath, StringComparison.OrdinalIgnoreCase)))
+                        if (!ConfigService.Current.TopBarQuickApps.Any(a => a.ExecutablePath.Equals(app.TargetPath, StringComparison.OrdinalIgnoreCase) &&
+                                                                             (a.Arguments ?? "") == (app.Arguments ?? "")))
                         {
                             ConfigService.Current.TopBarQuickApps.Add(new PinnedApp { Name = app.Name, ExecutablePath = app.TargetPath, Arguments = app.Arguments });
                             ConfigService.Save();
@@ -1151,15 +1302,17 @@ namespace GrouvyaDesktop.Views
                     if (System.IO.File.Exists(app.TargetPath))
                     {
                         var miLoc = new MenuItem { Header = "Open File Location", Icon = EmptyStateCard.MakeIcon("fm-folder.png") };
-                        miLoc.Click += (_, _) => Win32ShellService.Launch("explorer.exe", $"/select,\"{app.TargetPath}\"");
+                        miLoc.Click += (_, _) => { Hide(); Win32ShellService.RevealInFileManager(app.TargetPath); };
                         menu.Items.Add(miLoc);
                     }
 
                     var miDesk = new MenuItem { Header = "Add Shortcut to Desktop", Icon = EmptyStateCard.MakeIcon("fm-desktop.png") };
                     miDesk.Click += (_, _) =>
                     {
-                        if (IconHelper.CreateDesktopShortcut(app.Name, app.TargetPath, app.Arguments))
+                        if (IconHelper.CreateDesktopShortcut(app.Name, app.SourceShortcut ?? app.TargetPath, app.Arguments))
                             DesktopRefreshRequested?.Invoke();
+                        else
+                            NotificationService.AddToast("Start Menu", "Couldn't create shortcut", app.Name);
                     };
                     menu.Items.Add(miDesk);
 
@@ -1167,7 +1320,10 @@ namespace GrouvyaDesktop.Views
                                     app.TargetPath.StartsWith("wsl-term://", StringComparison.OrdinalIgnoreCase);
                     var miAdmin = new MenuItem { Header = isWslApp ? "Run with sudo (WSL Password)..." : "Run as Administrator", Icon = EmptyStateCard.MakeIcon("fm-sudo.png") };
                     miAdmin.Click += (_, _) => { Win32ShellService.Launch(app.TargetPath, app.Arguments, true, app.Name); Hide(); };
-                    menu.Items.Add(miAdmin);
+                    if (!app.TargetPath.StartsWith("shell:", StringComparison.OrdinalIgnoreCase) &&
+                        !app.TargetPath.StartsWith("ms-settings:", StringComparison.OrdinalIgnoreCase) &&
+                        !app.TargetPath.StartsWith("wsl-files:", StringComparison.OrdinalIgnoreCase))
+                        menu.Items.Add(miAdmin);
 
                     var miCopyPath = new MenuItem { Header = "Copy Path", Icon = EmptyStateCard.MakeIcon("fm-copy.png") };
                     miCopyPath.Click += (_, _) =>
@@ -1179,6 +1335,8 @@ namespace GrouvyaDesktop.Views
                 }
 
                 card.ContextMenu = menu;
+                menu.PlacementTarget = card;
+                menu.Closed += (_, _) => { if (ReferenceEquals(card.ContextMenu, menu)) card.ContextMenu = null; };
                 menu.IsOpen = true;
             };
 

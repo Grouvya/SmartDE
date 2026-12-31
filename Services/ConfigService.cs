@@ -196,8 +196,9 @@ namespace GrouvyaDesktop.Services
                 IsReadOnlyDueToNewerVersion = false;
                 _skipBackupOnNextSave = true;
                 Current = NormalizeConfig(CreateDefaultConfig());
+                Save();
+                if (LastSaveError == null) WriteFileManagerStateLocked();
             }
-            Save();
         }
 
         public static bool ImportFromFile(string path)
@@ -248,7 +249,11 @@ namespace GrouvyaDesktop.Services
                     IsReadOnlyDueToNewerVersion = false;
                     Current = imported;
                     Save();
-                    if (LastSaveError == null) return true;
+                    if (LastSaveError == null)
+                    {
+                        WriteFileManagerStateLocked();
+                        return true;
+                    }
                     Current = previous;
                     IsReadOnlyDueToNewerVersion = readOnly;
                     _skipBackupOnNextSave = skipBackup;

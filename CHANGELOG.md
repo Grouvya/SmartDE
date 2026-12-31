@@ -1,3 +1,53 @@
+## What's new in 19.9.246
+
+- Files: F2 rename, Tab navigation and the Windows Rename command work reliably. Split-view shortcuts act on the focused pane, search results survive sorting and refreshing, and undo tolerates creation-time changes.
+- Dock: clicking the active app minimizes it. Unpinned apps keep a stable order, Store and Windows Terminal pins match their windows, and previews no longer overlap menus.
+- Adaptive text reads picture, glass and translucent backgrounds accurately, avoids flicker and keeps status and accent colors readable.
+- Terminal keeps output from quick commands, starts interactive WSL programs, preserves running shells when panes move and highlights search matches.
+- Windows open at their final size and stay on screen. Widgets remember their saved size, and Files restores its previous position after maximizing.
+- WSL Control reports diagnostics and memory correctly, keeps stopped distros stopped and preserves .wslconfig defaults. Connector 19.9.245 keeps existing GTK and KDE settings and backs up session files.
+- Start menu: the Win key opens search, results rank by relevance, and shortcuts to apps that moved to a new version folder are resolved.
+- Window management leaves fullscreen games alone and moves the bars behind them. Tiling, snapping, the window switcher and layout restore are more reliable.
+- Top bar: audio ducking restores volume, tray reordering no longer pins every icon, and hot corners fire once per visit.
+- Desktop icons update when files change, accept dropped files and keep their position after renaming. The weather widget refreshes automatically.
+- Settings accepts number, arrow and numpad hotkeys, applies imported or reset profiles immediately and keeps a cleared wallpaper cleared.
+- Deleting from locations without a Recycle Bin asks first. Failed extractions clean up, large archives ask for confirmation, and encryption covers every selected file.
+
+## What's new in 19.9.245
+
+- Batch Rename uses volume and file IDs for swaps and rollback so changes to creation timestamps no longer block undo.
+
+- Files and Desktop finish writing ZIPs before publishing them. Missing sources, duplicate names and reparse points stop compression with an error. Existing archives are preserved.
+- ZIP extraction now restores empty folders. Files includes empty folders when compressing a selection.
+- Added archive regression checks and shell startup timings in test mode.
+
+## What's new in 19.9.244
+
+- Batch Rename checks the full plan before moving files, rolls back failed swaps and keeps blocked undo operations available for retry.
+- Files verifies item identity before undo and checks file size and modification time before recycling a copy. Undoing a folder copy asks for confirmation.
+- Batch Rename and Files reject reserved Windows names. Invalid regular expressions stop the rename.
+- Startup loads the wallpaper once. Picture decoding runs in the background and ignores superseded requests.
+
+## What's new in 19.9.243
+
+- Workspace snapshots now match distinct windows by executable path from both the top bar and command palette. New snapshots skip minimized windows and empty saves preserve earlier layouts.
+- Maximize rules leave maximized windows alone. Undo checks window ownership and restores maximized state. Window animations no longer remove newer animation requests.
+- Dock scans use a dedicated worker. Window rules scan off the UI thread. Run, Batch Rename and Command Palette load on first use.
+- Wi-Fi prevents overlapping scans, reports interrupted scans and preserves password entry during automatic refreshes.
+
+## What's new in 19.9.242
+
+- Embedded consoles release their output pipe after the client exits so the terminal can return to the prompt.
+- Full-width terminal rows wrap on the next printable character. The bottom-right cell no longer scrolls dialogs off screen.
+- Dock folder previews load in the background, stop when dismissed and distinguish empty folders from read errors. Tooltips use the latest window titles.
+
+## What's new in 19.9.241
+
+- Fixed the Windows console attachment for interactive commands, WSL argument quoting, mouse releases and wheel input. Background sessions no longer interrupt the active console.
+- Terminal restarts discard stale callbacks. Output reads accommodate Unicode characters split across buffers.
+- Dock icon loading and tray window searches run in the background. The dock refreshes window titles without rebuilding every icon.
+- Stress tests exercise a real embedded CMD console, shell restarts and split UTF-8 output.
+
 ## What's new in 19.9.240
 
 - Terminal screen resizing preserves both buffers and saved cursors. Split screen switches are recognized and large scroll counts are bounded.

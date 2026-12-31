@@ -32,9 +32,12 @@ namespace GrouvyaDesktop.Views
             GhostBorder.BorderBrush = ThemeEngine.AccentBrush;
             int areaPct = (int)Math.Round(wRatio * hRatio * 100);
             TxtZonePct.Foreground = ThemeEngine.AccentBrush;
-            TxtZonePct.Text = wRatio <= 0.52 && xRatio < 0.1 ? $"Left half  ·  {areaPct}%"
-                : wRatio <= 0.52 && xRatio >= 0.48 ? $"Right half  ·  {areaPct}%"
-                : $"{areaPct}%";
+            string side = xRatio < 0.1 ? "left" : xRatio >= 0.48 ? "right" : "center";
+            string label = wRatio > 0.9 ? "Maximize"
+                : wRatio < 0.4 ? $"{char.ToUpperInvariant(side[0])}{side[1..]} third"
+                : hRatio < 0.9 ? $"{(yRatio < 0.1 ? "Top" : "Bottom")} {side}"
+                : $"{char.ToUpperInvariant(side[0])}{side[1..]} half";
+            TxtZonePct.Text = $"{label}  ·  {areaPct}%";
 
             if (!IsVisible) Show();
         }

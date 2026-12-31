@@ -411,6 +411,47 @@ namespace GrouvyaDesktop.Services
             return list;
         }
 
+        /// <summary>Processes currently playing audible sound, plus their executable names.</summary>
+        internal static (HashSet<uint> Pids, HashSet<string> Names) GetActiveAudioProcesses()
+        {
+            var pids = new HashSet<uint>();
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            IAudioSessionManager2? mgr = null;
+            IAudioSessionEnumerator? enumr = null;
+            try
+            {
+                mgr = GetSessionManager();
+                if (mgr == null || mgr.GetSessionEnumerator(out enumr) != 0 || enumr == null ||
+                    enumr.GetCount(out int count) != 0) return (pids, names);
+                for (int i = 0; i < count; i++)
+                {
+                    IAudioSessionControl? ctrl = null;
+                    try
+                    {
+                        if (enumr.GetSession(i, out ctrl) != 0 || ctrl == null) continue;
+                        if (ctrl.GetState(out int state) != 0 || state != 1 /* AudioSessionStateActive */) continue;
+                        if (ctrl is not IAudioSessionControl2 ctrl2 || ctrl2.GetProcessId(out uint pid) != 0 || pid == 0) continue;
+                        if (ctrl is ISimpleAudioVolume sav &&
+                            ((sav.GetMute(out bool muted) == 0 && muted) || (sav.GetMasterVolume(out float v) == 0 && v < 0.005f)))
+                            continue;
+                        if (!pids.Add(pid)) continue;
+                        // Browsers and Electron apps play audio from a child process.
+                        using var p = Process.GetProcessById((int)pid);
+                        names.Add(p.ProcessName);
+                    }
+                    catch { }
+                    finally { SafeRelease(ctrl); }
+                }
+            }
+            catch { }
+            finally
+            {
+                SafeRelease(enumr);
+                SafeRelease(mgr);
+            }
+            return (pids, names);
+        }
+
         public static void SetSessionVolume(uint pid, int percent)
         {
             UpdateSessionAudio(pid, sav =>
@@ -545,58 +586,61 @@ namespace GrouvyaDesktop.Services
         private static readonly Dictionary<uint, int> _preDuckVolumes = new();
         private static bool _isDucked = false;
 
+        private static bool _duckingStopped;
+
+        public static void StopDucking()
+        {
+            lock (_duckLock)
+            {
+                _duckingStopped = true;
+                SetAudioDucking(false);
+            }
+        }
+
         public static void TickAutoDucking()
         {
             try
             {
-                var sessions = GetAudioSessions();
-                bool commsActive = sessions.Any(s =>
+                lock (_duckLock)
                 {
-                    if (s.IsMuted || s.VolumePercent <= 0) return false;
-                    string n = s.DisplayName.ToLowerInvariant();
-                    return n.Contains("discord") || n.Contains("teams") || n.Contains("zoom") || n.Contains("skype") || n.Contains("webex");
-                });
-                SetAudioDucking(commsActive);
+                    bool duck = !_duckingStopped && ConfigService.Current.EnableAutoAudioDucking &&
+                        (NotificationService.IsFocusMode || GetActiveAudioProcesses().Names.Any(name =>
+                        {
+                            string n = name.ToLowerInvariant();
+                            return n.Contains("discord") || n.Contains("teams") || n.Contains("zoom") || n.Contains("skype") || n.Contains("webex");
+                        }));
+                    SetAudioDucking(duck);
+                }
             }
             catch { }
         }
 
         public static void SetAudioDucking(bool duck)
         {
-            List<(uint Pid, int Vol)> toApply = new();
-            lock (_duckLock)
-            {
-                if (duck == _isDucked) return;
-                _isDucked = duck;
-                if (!duck)
-                {
-                    foreach (var kv in _preDuckVolumes)
-                        toApply.Add((kv.Key, kv.Value));
-                    _preDuckVolumes.Clear();
-                }
-            }
-
             try
             {
-                if (duck)
+                lock (_duckLock)
                 {
-                    var sessions = GetAudioSessions();
-                    lock (_duckLock)
+                    if (duck == _isDucked) return;
+                    _isDucked = duck;
+                    if (!duck)
                     {
+                        foreach (var kv in _preDuckVolumes)
+                            SetSessionVolume(kv.Key, kv.Value);
                         _preDuckVolumes.Clear();
-                        foreach (var s in sessions)
+                        return;
+                    }
+                    foreach (var s in GetAudioSessions())
+                    {
+                        string n = s.DisplayName.ToLowerInvariant();
+                        if (s.VolumePercent > 25 &&
+                            (n.Contains("spotify") || n.Contains("vlc") || n.Contains("chrome") || n.Contains("msedge") || n.Contains("firefox") || n.Contains("brave")))
                         {
-                            string n = s.DisplayName.ToLowerInvariant();
-                            if (n.Contains("spotify") || n.Contains("vlc") || n.Contains("chrome") || n.Contains("msedge") || n.Contains("firefox") || n.Contains("brave"))
-                            {
-                                _preDuckVolumes[s.ProcessId] = s.VolumePercent;
-                                if (s.VolumePercent > 25) toApply.Add((s.ProcessId, 25));
-                            }
+                            _preDuckVolumes[s.ProcessId] = s.VolumePercent;
+                            SetSessionVolume(s.ProcessId, 25);
                         }
                     }
                 }
-                foreach (var (pid, vol) in toApply)
-                    SetSessionVolume(pid, vol);
             }
             catch { }
         }

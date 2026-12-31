@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-19.9.240-6366F1?style=flat-square" alt="Version 19.9.240" />
+  <img src="https://img.shields.io/badge/Version-19.9.246-6366F1?style=flat-square" alt="Version 19.9.246" />
   <img src="https://img.shields.io/badge/Status-Alpha-EF4444?style=flat-square" alt="Alpha Release" />
   <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0EA5E9?style=flat-square" alt="Windows x64" />
   <img src="https://img.shields.io/badge/.NET-11.0%20WPF-6366F1?style=flat-square" alt=".NET 11 WPF" />
@@ -18,7 +18,7 @@
 </p>
 
 > [!WARNING]
-> **Alpha Software (`v19.9.240`)**: Smart DE is currently in **Alpha**. Features are actively evolving and may change between builds. The installer requests administrator approval for installation. Smart DE itself runs with your normal account privileges and requests elevation for actions that need it, such as installing the watchdog service or launching an app as administrator. Setup also offers an optional clean-start task that removes Smart DE settings and saved customizations for the current user.
+> **Alpha Software (`v19.9.246`)**: Smart DE is currently in **Alpha**. Features are actively evolving and may change between builds. The installer requests administrator approval for installation. Smart DE itself runs with your normal account privileges and requests elevation for actions that need it, such as installing the watchdog service or launching an app as administrator. Setup also offers an optional clean-start task that removes Smart DE settings and saved customizations for the current user.
 
 ---
 
@@ -41,13 +41,14 @@
 ![Smart DE All 20 Themes](docs/screenshots/all-themes.png)
 ![Smart DE Ember Themes](docs/screenshots/ember-themes.png)
 
-### What's new in v19.9.240
+### What's new in v19.9.246
 
-- The terminal preserves the prompt and cursor when you resize a full-screen app. PowerShell and CMD now have automated Enter-key tests.
-- Files avoids duplicate sidebar refreshes. Search prefers exact script names, and QR sharing keeps long filenames out of download links.
-- Smart DE checks hidden tray icons more carefully, follows Bluetooth radio changes and runs more window discovery in the background.
+- Files has more reliable renaming, split-view shortcuts, undo and ZIP handling. Deleting from drives without a Recycle Bin asks first.
+- The dock minimizes the active app on click, keeps icons in a stable order and matches Store apps to their pins.
+- The terminal keeps output from quick commands and starts interactive WSL programs. WSL Control reports diagnostics correctly.
+- Adaptive text, window sizing, the Start menu, window management, the top bar, desktop icons and Settings received many fixes.
 
-[Download the Windows x64 installer](https://github.com/Grouvya/SmartDE/releases/download/v19.9.240/SmartDE-v19.9.240-Setup-Ember.exe) · [Full changelog](CHANGELOG.md)
+[Download the Windows x64 installer](https://github.com/Grouvya/SmartDE/releases/download/v19.9.246/SmartDE-v19.9.246-Setup-Ember.exe) · [Full changelog](CHANGELOG.md)
 
 ### What's New in `v19.9.221`
 - **Real-Time Background-Aware Text (`AdaptiveTextService`)**: Automatically adapts foreground colors across windows, cards, buttons, popups, tooltips, and **`RichTextBox` terminal output** using exact WCAG luminance (`<= 0.179`) crossover, gentle OKLab chroma inversion, `DrawingBrush` theme base resolution, `Brush.Opacity` handling, double-buffered screen sampling, and font preservation for monospace/icon/emoji fonts.
@@ -128,7 +129,7 @@
 
 ```powershell
 dotnet restore -r win-x64
-dotnet publish GrouvyaDesktop.csproj -c Release -r win-x64 --self-contained true --no-restore -p:PublishSingleFile=true -p:IncludeAllContentForSelfExtract=true -o publish/win-x64-v19.9.240
+dotnet publish GrouvyaDesktop.csproj -c Release -r win-x64 --self-contained true --no-restore -p:PublishSingleFile=true -p:IncludeAllContentForSelfExtract=true -o publish/win-x64-v19.9.246
 ```
 
 To compile the Inno Setup installer:

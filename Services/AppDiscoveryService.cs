@@ -26,7 +26,8 @@ namespace GrouvyaDesktop.Services
         private static bool _pendingStoreRefresh;
         private static bool _pendingWslRefresh;
         private static int _refreshInFlight;
-        private static string? _lastWslDesktopSignature;
+        private static readonly Dictionary<string, string> _wslSignatures = new(StringComparer.OrdinalIgnoreCase);
+        private static int _wslPollInFlight;
         private static HashSet<string>? _knownAppNames;
 
         /// <summary>
@@ -41,8 +42,8 @@ namespace GrouvyaDesktop.Services
                 if (_autoDiscoveryStarted) return;
                 _autoDiscoveryStarted = true;
 
-                TryAddWatcher(Environment.GetFolderPath(Environment.SpecialFolder.CommonStartMenu), "*.lnk", includeSubdirs: true, isStore: false);
-                TryAddWatcher(Environment.GetFolderPath(Environment.SpecialFolder.StartMenu), "*.lnk", includeSubdirs: true, isStore: false);
+                TryAddWatcher(Environment.GetFolderPath(Environment.SpecialFolder.CommonStartMenu), "*", includeSubdirs: true, isStore: false);
+                TryAddWatcher(Environment.GetFolderPath(Environment.SpecialFolder.StartMenu), "*", includeSubdirs: true, isStore: false);
 
                 // MSIX / Microsoft Store apps install under %LOCALAPPDATA%\Packages
                 string pkgsDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Packages");
@@ -64,6 +65,8 @@ namespace GrouvyaDesktop.Services
             {
                 try
                 {
+                    // A debounced refresh is waiting on this scan and reports what changed.
+                    if (System.Threading.Volatile.Read(ref _refreshInFlight) != 0) return;
                     var fresh = GetAllApps(forceRefresh: true);
                     lock (_cacheLock)
                         _knownAppNames = new HashSet<string>(fresh.Select(a => a.Name), StringComparer.OrdinalIgnoreCase);
@@ -120,7 +123,7 @@ namespace GrouvyaDesktop.Services
                     InternalBufferSize = 32768,
                     NotifyFilter = isStore
                         ? NotifyFilters.DirectoryName
-                        : NotifyFilters.FileName | NotifyFilters.CreationTime | NotifyFilters.LastWrite
+                        : NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.CreationTime | NotifyFilters.LastWrite
                 };
                 void ScheduleChange()
                 {
@@ -130,12 +133,21 @@ namespace GrouvyaDesktop.Services
                         ArmDebounceTimerLocked(1800);
                     }
                 }
-                void OnChange(object? s, FileSystemEventArgs e) => ScheduleChange();
+                // Uninstallers often remove a whole folder, which raises no per-shortcut events.
+                static bool Relevant(string path, bool allowFolder) =>
+                    IsShortcutFile(path) || (allowFolder && !Path.HasExtension(path));
+                void OnChange(object? s, FileSystemEventArgs e)
+                {
+                    if (isStore || Relevant(e.FullPath, true) || Directory.Exists(e.FullPath)) ScheduleChange();
+                }
                 fsw.Created += OnChange;
                 fsw.Deleted += OnChange;
-                fsw.Renamed += (s, e) => ScheduleChange();
+                fsw.Renamed += (s, e) =>
+                {
+                    if (isStore || Relevant(e.FullPath, true) || Relevant(e.OldFullPath, true) || Directory.Exists(e.FullPath)) ScheduleChange();
+                };
                 fsw.Error += (_, _) => ScheduleChange();
-                if (!isStore) fsw.Changed += OnChange;
+                if (!isStore) fsw.Changed += (_, e) => { if (Relevant(e.FullPath, false)) ScheduleChange(); };
                 fsw.EnableRaisingEvents = true;
                 _watchers.Add(fsw);
             }
@@ -144,6 +156,7 @@ namespace GrouvyaDesktop.Services
 
         private static void PollRunningWslApps()
         {
+            if (System.Threading.Interlocked.Exchange(ref _wslPollInFlight, 1) != 0) return;
             try
             {
                 if (!ConfigService.Current.EnableWslDesktopIntegration) return;
@@ -153,15 +166,18 @@ namespace GrouvyaDesktop.Services
                 bool changed = false;
                 lock (_watchLock)
                 {
-                    if (_lastWslDesktopSignature == null)
+                    // Compare per distro: a distro starting or stopping is not an app change.
+                    foreach (var part in sig.Split('|', StringSplitOptions.RemoveEmptyEntries))
                     {
-                        _lastWslDesktopSignature = sig;
-                    }
-                    else if (!string.Equals(_lastWslDesktopSignature, sig, StringComparison.Ordinal))
-                    {
-                        _lastWslDesktopSignature = sig;
-                        _pendingWslRefresh = true;
-                        changed = true;
+                        int colon = part.IndexOf(':');
+                        if (colon <= 0) continue;
+                        string distro = part[..colon], value = part[(colon + 1)..];
+                        if (_wslSignatures.TryGetValue(distro, out var previous) && previous != value)
+                        {
+                            _pendingWslRefresh = true;
+                            changed = true;
+                        }
+                        _wslSignatures[distro] = value;
                     }
                 }
                 if (changed)
@@ -171,7 +187,34 @@ namespace GrouvyaDesktop.Services
                 }
             }
             catch { }
+            finally { System.Threading.Interlocked.Exchange(ref _wslPollInFlight, 0); }
         }
+
+        private static bool IsShortcutFile(string path) =>
+            path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".url", StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>Steam, Epic and similar launchers add games as .url shortcuts. Plain web links are skipped.</summary>
+        private static bool IsGameUrlShortcut(string path)
+        {
+            try
+            {
+                if (new FileInfo(path).Length > 16384) return false;
+                foreach (var line in File.ReadLines(path))
+                {
+                    if (!line.StartsWith("URL=", StringComparison.OrdinalIgnoreCase)) continue;
+                    string url = line[4..].Trim();
+                    return new[] { "steam://rungameid/", "com.epicgames.launcher://apps/", "uplay://", "origin://", "origin2://", "battlenet://", "goggalaxy://" }
+                        .Any(p => url.StartsWith(p, StringComparison.OrdinalIgnoreCase));
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        internal static bool IsAuxiliaryShortcut(string name) =>
+            name.Contains("Uninstall", StringComparison.OrdinalIgnoreCase) ||
+            name.Contains("Readme", StringComparison.OrdinalIgnoreCase) ||
+            System.Text.RegularExpressions.Regex.IsMatch(name, @"\bhelp\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
         private static bool _refreshRequestedWhileBusy;
 
@@ -195,7 +238,13 @@ namespace GrouvyaDesktop.Services
                     _refreshRequestedWhileBusy = false;
                 }
 
-                if (doStore) StoreAppService.InvalidateCache();
+                if (doStore)
+                {
+                    StoreAppService.InvalidateCache();
+                    // Wait for the rescan so newly installed Store apps are announced.
+                    if (ConfigService.Current.ShowStoreApps)
+                        try { StoreAppService.GetStoreAppsAsync().Wait(TimeSpan.FromSeconds(20)); } catch { }
+                }
                 if (doWsl) WslService.InvalidateAppCache();
 
                 HashSet<string>? prevNames;
@@ -312,18 +361,19 @@ namespace GrouvyaDesktop.Services
                 if (!Directory.Exists(dir)) continue;
                 try
                 {
-                    foreach (var file in Directory.EnumerateFiles(dir, "*.lnk", SearchOption.AllDirectories))
+                    var scan = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = 0 };
+                    foreach (var file in Directory.EnumerateFiles(dir, "*", scan))
                     {
+                        if (!IsShortcutFile(file)) continue;
                         string name = Path.GetFileNameWithoutExtension(file);
-                        if (name.Contains("Uninstall", StringComparison.OrdinalIgnoreCase) ||
-                            name.Contains("Readme", StringComparison.OrdinalIgnoreCase) ||
-                            name.Contains("Help", StringComparison.OrdinalIgnoreCase))
-                            continue;
+                        if (IsAuxiliaryShortcut(name)) continue;
+                        bool isUrl = file.EndsWith(".url", StringComparison.OrdinalIgnoreCase);
+                        if (isUrl && !IsGameUrlShortcut(file)) continue;
 
                         if (!seenNames.Add(name)) continue;
 
                         var (target, args) = IconHelper.ResolveShortcut(file);
-                        string category = InferCategory(name, file, dir);
+                        string category = isUrl ? "Games" : InferCategory(name, file, dir);
                         string resolvedTarget = string.IsNullOrWhiteSpace(target) ? file : target;
                         bool isNew = false;
                         try
@@ -465,8 +515,8 @@ namespace GrouvyaDesktop.Services
         private static string InferCategory(string name, string lnkPath, string rootDir)
         {
             string n = name.ToLowerInvariant();
-            if (n.Contains("code") || n.Contains("studio") && !n.Contains("fl studio") && !n.Contains("tiktok") ||
-                n.Contains("git") || n.Contains("python") || n.Contains("node") || n.Contains("docker") ||
+            if (n.Contains("code") || n.Contains("studio") && !n.Contains("fl studio") && !n.Contains("tiktok") && !n.Contains("obs") ||
+                n.Contains("git") && !n.Contains("digit") || n.Contains("python") || n.Contains("node") || n.Contains("docker") ||
                 n.Contains("antigravity") || n.Contains("jetbrains") || n.Contains("rider") || n.Contains("sdk"))
                 return "Development";
 

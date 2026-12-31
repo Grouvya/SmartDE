@@ -219,7 +219,7 @@ namespace GrouvyaDesktop.Views
                 }
             }
             okBtn.Click += (_, _) => SubmitCrypto();
-            pb.KeyDown += (_, ke) => { if (ke.Key == Key.Enter) SubmitCrypto(); else if (ke.Key == Key.Escape) dlg.Close(); };
+            pb.KeyDown += (_, ke) => { if (ke.Key == Key.Enter) { if (okBtn.IsEnabled) SubmitCrypto(); } else if (ke.Key == Key.Escape) dlg.Close(); };
             dlg.KeyDown += (_, ke) => { if (ke.Key == Key.Escape) dlg.Close(); };
             btns.Children.Add(cancelBtn);
             btns.Children.Add(okBtn);

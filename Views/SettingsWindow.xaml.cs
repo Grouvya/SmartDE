@@ -1870,8 +1870,9 @@ namespace GrouvyaDesktop.Views
                     ThemeEngine.SetTheme(dto.ThemeName, dto.AccentColor, dto.TransparencyPercent);
                     ThemeEngine.SetCustomColors(dto.UseCustomColors, dto.CustomBgHex, dto.CustomSurfaceHex, dto.CustomTextHex, dto.CustomBorderHex);
                     ThemeEngine.SetBackgroundPicture(dto.BackgroundImagePath, dto.BackgroundImageBlendPercent);
+                    SyncControlsFromConfig();
                 }
-                catch { }
+                catch (Exception ex) { NotificationService.AddToast("Theme", "Theme import failed", ex.Message); }
             }
         }
 
@@ -2293,14 +2294,29 @@ namespace GrouvyaDesktop.Views
             if (mods.HasFlag(System.Windows.Input.ModifierKeys.Windows)) parts.Add("Win");
             if (parts.Count == 0) return;
 
-            string keyName = key == System.Windows.Input.Key.Oem3 ? "`" : key.ToString();
+            string keyName = key == System.Windows.Input.Key.Oem3 ? "`"
+                : key is >= System.Windows.Input.Key.D0 and <= System.Windows.Input.Key.D9 ? ((int)(key - System.Windows.Input.Key.D0)).ToString()
+                : key.ToString();
             parts.Add(keyName);
+            e.Handled = true;
             tb.Text = string.Join("+", parts);
         }
 
         private void BtnApplyHotkeys_Click(object sender, RoutedEventArgs e)
         {
             var hk = ConfigService.Current.Hotkeys;
+            var seen = new HashSet<(uint, uint)>();
+            foreach (var box in new[] { TxtHkSearch, TxtHkTerm, TxtHkQuick, TxtHkSwitch, TxtHkClip, TxtHkColor, TxtHkTop, TxtHkRun })
+            {
+                string combo = box.Text.Trim();
+                if (combo.Length == 0) continue; // Blank keeps the default binding.
+                string? problem = !HotkeyService.ParseHotkey(combo, out uint mods, out uint vk) ? $"\"{combo}\" isn't a valid shortcut."
+                    : !seen.Add((mods, vk)) ? $"\"{combo}\" is assigned to more than one action." : null;
+                if (problem == null) continue;
+                NotificationService.AddToast("Hotkeys", "Hotkeys not applied", problem);
+                box.Focus();
+                return;
+            }
             hk.StartSearch = TxtHkSearch.Text.Trim();
             hk.Terminal = TxtHkTerm.Text.Trim();
             hk.QuickSettings = TxtHkQuick.Text.Trim();
@@ -2754,6 +2770,13 @@ namespace GrouvyaDesktop.Views
             ThemeEngine.SetClassicRetroMode(ChkClassicRetroMode.IsChecked == true, dark);
             DesktopIconsToggled?.Invoke();
             NotificationService.AddToast("Theme", dark ? "Classic Retro Dark ON" : "Classic Retro Light ON", "Classic retro polarity updated.");
+        }
+
+        private void SyncLayoutStyleCombo()
+        {
+            _initializing = true;
+            try { CmbWindowLayoutStyle.SelectedItem = ConfigService.Current.WindowLayoutStyle; }
+            finally { _initializing = false; }
         }
 
         private void ChkSyncWindowsBgWithTheme_Changed(object sender, RoutedEventArgs e)
@@ -3303,6 +3326,7 @@ namespace GrouvyaDesktop.Views
         {
             ConfigService.Current.DesktopWallpaperType = "None";
             ConfigService.Current.DesktopWallpaperSource = "";
+            ConfigService.Current.DesktopWallpaperClearedByUser = true;
             ConfigService.Save();
             UpdateDesktopWallpaperStatus();
             DesktopWallpaperChanged?.Invoke();
@@ -3373,13 +3397,14 @@ namespace GrouvyaDesktop.Views
                 Title = "Import Smart DE Profile",
                 Filter = "JSON Profile (*.json)|*.json"
             };
-            if (RunWithModalDialog(() => dlg.ShowDialog(this)) == true && ConfigService.ImportFromFile(dlg.FileName))
+            if (RunWithModalDialog(() => dlg.ShowDialog(this)) != true) return;
+            if (!ConfigService.ImportFromFile(dlg.FileName))
             {
-                SyncControlsFromConfig();
-                ThemeEngine.SetTheme(ConfigService.Current.ThemeName, ConfigService.Current.AccentColor, ConfigService.Current.TransparencyPercent);
-                TraySettingsChanged?.Invoke();
-                DesktopIconsToggled?.Invoke();
-                DesktopWallpaperChanged?.Invoke();
+                NotificationService.AddToast("Smart DE", "Profile import failed", $"{Path.GetFileName(dlg.FileName)} couldn't be imported. Your current settings were kept.");
+                return;
+            }
+            {
+                ApplyReplacedConfig();
                 int pausedCommands = ConfigService.Current.CustomWidgets.Count(widget => widget.RequiresApproval) +
                                      ConfigService.Current.ScheduledTasks.Count(task => task.RequiresApproval);
                 NotificationService.AddToast("Smart DE", "Settings Imported", (pausedCommands > 0
@@ -3402,13 +3427,37 @@ namespace GrouvyaDesktop.Views
                 return;
 
             ConfigService.ResetToDefaults();
+            SmartDeDefaultWallpaperService.ApplyForFirstRun();
+            ApplyReplacedConfig();
+            NotificationService.AddToast("Smart DE", "Settings Reset", "All settings restored to defaults.");
+        }
+
+        private void ApplyReplacedConfig()
+        {
+            var cfg = ConfigService.Current;
+            AiBackgroundGeneratorService.InvalidateCache();
+            ThemeEngine.SetTheme(cfg.ThemeName, cfg.AccentColor, cfg.TransparencyPercent);
+            ThemeEngine.SetCustomColors(cfg.UseCustomColors, cfg.CustomBgHex, cfg.CustomSurfaceHex, cfg.CustomTextHex, cfg.CustomBorderHex);
+            ThemeEngine.SetBackgroundPicture(cfg.BackgroundImagePath, cfg.BackgroundImageBlendPercent);
             SyncControlsFromConfig();
-            ThemeEngine.SetCustomColors(false);
-            ThemeEngine.SetTheme(ConfigService.Current.ThemeName, ConfigService.Current.AccentColor, ConfigService.Current.TransparencyPercent);
+            _initializing = true;
+            try { LoadAiBgControls(); }
+            finally { _initializing = false; }
+            HotkeyService.RebindAll();
+            try { WinKeyBlockService.ApplyFromConfig(); }
+            catch (Exception ex) { AppLog.Write($"Settings: Win key reapply failed: {ex.Message}"); }
+            AutoTilingService.IsEnabled = cfg.EnableAutoTiling;
+            SyncLayoutStyleCombo();
+            foreach (Window w in Application.Current.Windows.OfType<Window>().ToList())
+            {
+                if (w is TopBarWindow tb) tb.ApplyCompactMode();
+                else if (w is DockWindow dw) dw.ApplyDockPreferences();
+                else if (w is SecondaryDockWindow sd) sd.ApplyDockPreferences();
+            }
             TraySettingsChanged?.Invoke();
+            DesktopWidgetsToggled?.Invoke();
             DesktopIconsToggled?.Invoke();
             DesktopWallpaperChanged?.Invoke();
-            NotificationService.AddToast("Smart DE", "Settings Reset", "All settings restored to defaults.");
         }
 
         // 19.9.1: BtnEmojiFolderIcon_Click removed with its Tools-grid
@@ -3484,6 +3533,20 @@ namespace GrouvyaDesktop.Views
                 TxtHkColor.Text = hk.ColorPicker;
                 TxtHkTop.Text = hk.AlwaysOnTop;
                 TxtHkRun.Text = hk.RunDialog;
+                var cfg = ConfigService.Current;
+                CmbCornerTL.SelectedItem = cfg.HotCornerTopLeft;
+                CmbCornerTR.SelectedItem = cfg.HotCornerTopRight;
+                CmbCornerBL.SelectedItem = cfg.HotCornerBottomLeft;
+                CmbCornerBR.SelectedItem = cfg.HotCornerBottomRight;
+                ChkDesktopConnectedDrives.IsChecked = cfg.ShowConnectedDrivesOnDesktop;
+                ChkDesktopNetworkDrives.IsChecked = cfg.ShowNetworkDrivesOnDesktop;
+                ChkDesktopNetworkShares.IsChecked = cfg.ShowNetworkSharesOnDesktop;
+                ChkWallpaperMute.IsChecked = cfg.DesktopWallpaperMuted;
+                if (CmbWallpaperMonitor.Items.Count > 0)
+                    CmbWallpaperMonitor.SelectedIndex = Math.Clamp(cfg.WallpaperMonitorIndex, 0, CmbWallpaperMonitor.Items.Count - 1);
+                TxtAiBgPrompt.Text = cfg.AiAbstractBgPrompt;
+                RenderSnapRules();
+                RenderTextSnippets();
                 RenderScheduledTasks();
                 RenderWindowRules();
                 RenderQuickScripts();

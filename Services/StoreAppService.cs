@@ -24,10 +24,12 @@ namespace GrouvyaDesktop.Services
         private static readonly object _cacheLock = new();
         private static List<AppEntry>? _cachedApps;
         private static Task<List<AppEntry>>? _enumerationTask;
+        private static bool _stale;
 
+        /// <summary>Marks the list for a rescan. The previous list stays available meanwhile.</summary>
         public static void InvalidateCache()
         {
-            lock (_cacheLock) _cachedApps = null;
+            lock (_cacheLock) _stale = true;
         }
 
         [ComImport]
@@ -69,10 +71,11 @@ namespace GrouvyaDesktop.Services
         {
             lock (_cacheLock)
             {
-                if (_cachedApps != null && !forceRefresh)
+                if (_cachedApps != null && !forceRefresh && !_stale)
                     return Task.FromResult(new List<AppEntry>(_cachedApps));
                 if (_enumerationTask != null && !_enumerationTask.IsCompleted)
                     return _enumerationTask;
+                _stale = false;
 
                 var completion = new TaskCompletionSource<List<AppEntry>>(TaskCreationOptions.RunContinuationsAsynchronously);
                 _enumerationTask = completion.Task;
@@ -306,7 +309,7 @@ namespace GrouvyaDesktop.Services
             return family.Contains('_');
         }
 
-        private static ImageSource? GetAppsFolderIcon(string aumid)
+        internal static ImageSource? GetAppsFolderIcon(string aumid)
         {
             IntPtr hbm = IntPtr.Zero;
             IShellItemImageFactory? factory = null;

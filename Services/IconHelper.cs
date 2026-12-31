@@ -563,12 +563,15 @@ namespace GrouvyaDesktop.Services
             return sb.ToString();
         }
 
-        private static string WslShortcutArguments(string distro, string command, bool terminal)
+        private static string WslShortcutArguments(string distro, string command, bool terminal, bool legacy = false)
         {
             string script = terminal
                 ? $"{command}; exec bash"
                 : $"if command -v smartde-wsl-connector >/dev/null 2>&1; then exec smartde-wsl-connector launch {command}; else exec {command}; fi";
-            return $"-d {QuoteWindowsCmdArg(distro)} --cd ~ -- bash -lc {QuoteWindowsCmdArg(script)}";
+            // wsl.exe rejects a quoted distro name, and "--" would expand the command twice.
+            return legacy
+                ? $"-d {QuoteWindowsCmdArg(distro)} --cd ~ -- bash -lc {QuoteWindowsCmdArg(script)}"
+                : $"{WslService.DistroArg(distro)}--cd ~ --exec bash -lc {QuoteWindowsCmdArg(script)}";
         }
 
         public static (int Updated, int Failed) RepairWslShortcuts(string distro)
@@ -586,10 +589,11 @@ namespace GrouvyaDesktop.Services
             {
                 string raw = app.Exec.Trim();
                 if (!WslService.TryPrepareWslExec(raw, out var quoted, out _, preserveWrapper: true)) continue;
-                var oldArgs = WslShortcutArguments(distro, raw, app.IsTerminal);
                 var newArgs = WslShortcutArguments(distro, quoted, app.IsTerminal);
-                if (oldArgs != newArgs) replacements[oldArgs] = newArgs;
+                replacements[WslShortcutArguments(distro, raw, app.IsTerminal, legacy: true)] = newArgs;
+                replacements[WslShortcutArguments(distro, quoted, app.IsTerminal, legacy: true)] = newArgs;
             }
+            replacements[WslShortcutArguments(distro, "bash", true, legacy: true)] = WslShortcutArguments(distro, "bash", true);
 
             int updated = 0, failed = 0;
             dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell", true)!)!;
@@ -640,11 +644,21 @@ namespace GrouvyaDesktop.Services
                 string safeName = string.Join("_", name.Split(Path.GetInvalidFileNameChars())).Trim();
                 if (string.IsNullOrWhiteSpace(safeName)) safeName = "Shortcut";
 
-                string lnkFile = Path.Combine(desktop, safeName + ".lnk");
+                bool isUrlFile = targetPath.EndsWith(".url", StringComparison.OrdinalIgnoreCase) && File.Exists(targetPath);
+                string linkExt = isUrlFile ? ".url" : ".lnk";
+                string lnkFile = Path.Combine(desktop, safeName + linkExt);
                 int idx = 1;
                 while (File.Exists(lnkFile))
                 {
-                    lnkFile = Path.Combine(desktop, $"{safeName} ({idx++}).lnk");
+                    lnkFile = Path.Combine(desktop, $"{safeName} ({idx++}){linkExt}");
+                }
+                // Copying an existing shortcut keeps its icon, arguments and working folder.
+                if (isUrlFile || (targetPath.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) && File.Exists(targetPath) &&
+                                  (string.IsNullOrEmpty(arguments) || ResolveShortcut(targetPath).Arguments == arguments)))
+                {
+                    File.Copy(targetPath, lnkFile);
+                    File.SetAttributes(lnkFile, FileAttributes.Normal);
+                    return true;
                 }
 
                 Type? shellType = Type.GetTypeFromProgID("WScript.Shell");
@@ -669,6 +683,21 @@ namespace GrouvyaDesktop.Services
                         return false;
                     dynShortcut.TargetPath = WslService.GetWslExePath();
                     dynShortcut.Arguments = WslShortcutArguments(distro, safeCommand, isTerm);
+                }
+                else if (targetPath.StartsWith("shell:", StringComparison.OrdinalIgnoreCase) ||
+                         targetPath.StartsWith("ms-settings:", StringComparison.OrdinalIgnoreCase))
+                {
+                    // A .lnk cannot point straight at a Store app or a settings page.
+                    dynShortcut.TargetPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+                    dynShortcut.Arguments = targetPath;
+                }
+                else if (targetPath.StartsWith("wsl-files://", StringComparison.OrdinalIgnoreCase))
+                {
+                    dynShortcut.TargetPath = WslService.GetWslUncRoot(targetPath["wsl-files://".Length..].Trim('/'));
+                }
+                else if (targetPath.Contains("://"))
+                {
+                    return false;
                 }
                 else
                 {

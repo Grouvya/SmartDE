@@ -313,7 +313,7 @@ namespace GrouvyaDesktop.Services
         {
             try
             {
-                if (network.SecurityEnabled && (IsEnterpriseAuth(network.AuthAlgorithm) ||
+                if (network.SecurityEnabled && !network.HasProfile && (IsEnterpriseAuth(network.AuthAlgorithm) ||
                     network.AuthLabel.Contains("Enterprise", StringComparison.OrdinalIgnoreCase)))
                     return (false, $"'{network.Ssid}' uses enterprise security (802.1X) — it needs a username/certificate, " +
                                    "not just a password. Connect to it once from Windows Wi-Fi Settings; Smart DE can use the saved profile afterwards.");

@@ -1,7 +1,7 @@
 $buildId = [guid]::NewGuid().ToString("N")
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
-$ver = "19.9.234"
+$ver = "19.9.245"
 $assetsDir = Join-Path $root "Assets\WslConnector"
 $distDir = Join-Path $root "dist"
 New-Item -ItemType Directory -Force -Path $assetsDir | Out-Null
@@ -54,7 +54,9 @@ Description: Smart DE WSL Desktop Environment Connector
  Integrates WSL Linux GUI apps and desktop environment settings with Smart DE on Windows.
 EOF
 
+python3 -c "import ast,sys; ast.parse(open(sys.argv[1]).read())" /tmp/smartde-deb-$buildId/usr/bin/smartde-wsl-connector
 dpkg-deb --root-owner-group --build /tmp/smartde-deb-$buildId '$wslDist/smartde-wsl-connector_${ver}_all.deb'
+rm -rf /tmp/smartde-deb-$buildId
 "@
 
 $debSh = Join-Path $env:TEMP "build_smartde_deb.sh"
@@ -107,6 +109,7 @@ EOF
 
 rpmbuild --define "_topdir /tmp/smartde-rpmbuild-$buildId" -bb /tmp/smartde-rpmbuild-$buildId/SPECS/smartde-wsl-connector.spec
 cp /tmp/smartde-rpmbuild-$buildId/RPMS/noarch/smartde-wsl-connector-${ver}-1.noarch.rpm '$wslDist/'
+rm -rf /tmp/smartde-rpmbuild-$buildId
 "@
 
 $rpmSh = Join-Path $env:TEMP "build_smartde_rpm.sh"

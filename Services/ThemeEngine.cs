@@ -1034,9 +1034,9 @@ namespace GrouvyaDesktop.Services
 
         public static void SetClassicRetroMode(bool enabled, bool? dark = null)
         {
+            // The window layout is owned by AutoTilingService and is left as the user set it.
             ConfigService.Current.ClassicRetroMode = enabled;
             if (dark.HasValue) ConfigService.Current.ClassicRetroDark = dark.Value;
-            ConfigService.Current.WindowLayoutStyle = enabled ? "Centered Cascade" : "Floating (Themed)";
             ConfigService.Save();
             UpdateAppResources();
             ThemeChanged?.Invoke();
@@ -1270,15 +1270,21 @@ namespace GrouvyaDesktop.Services
             return baseCol;
         }
 
-        public static double RelativeLuminance(Color c)
+        private static readonly double[] LinearChannel = BuildLinearChannelTable();
+
+        private static double[] BuildLinearChannelTable()
         {
-            static double Lin(byte ch)
+            var table = new double[256];
+            for (int i = 0; i < 256; i++)
             {
-                double s = ch / 255.0;
-                return s <= 0.03928 ? s / 12.92 : Math.Pow((s + 0.055) / 1.055, 2.4);
+                double s = i / 255.0;
+                table[i] = s <= 0.03928 ? s / 12.92 : Math.Pow((s + 0.055) / 1.055, 2.4);
             }
-            return 0.2126 * Lin(c.R) + 0.7152 * Lin(c.G) + 0.0722 * Lin(c.B);
+            return table;
         }
+
+        public static double RelativeLuminance(Color c) =>
+            0.2126 * LinearChannel[c.R] + 0.7152 * LinearChannel[c.G] + 0.0722 * LinearChannel[c.B];
 
         public static double ContrastRatio(Color a, Color b)
         {

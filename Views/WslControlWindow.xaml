@@ -298,7 +298,7 @@
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
                             <TextBox x:Name="TxtStartupCmd" Grid.Column="0" Padding="6,4" BorderThickness="1" FontSize="14.375"
-                                     ToolTip="Command to run in selected distro on startup, e.g. service docker start"/>
+                                     ToolTip="Command to run in selected distro on startup, e.g. sudo service docker start"/>
                             <Button x:Name="BtnAddStartup" Grid.Column="1" Click="BtnAddStartup_Click" Padding="10,4" Margin="6,0,0,0" BorderThickness="1" Cursor="Hand">
                                 <StackPanel Orientation="Horizontal">
                                     <Image x:Name="IconWslAddStartup" Width="12" Height="12" Margin="0,0,4,0" RenderOptions.BitmapScalingMode="HighQuality"/>

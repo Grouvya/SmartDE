@@ -74,14 +74,7 @@ namespace GrouvyaDesktop.Services
 
         private static void Log(string message)
         {
-            try
-            {
-                string dir = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GrouvyaDesktop");
-                Directory.CreateDirectory(dir);
-                File.AppendAllText(Path.Combine(dir, "app.log"),
-                    $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] WinKeyBlock: {message}{Environment.NewLine}");
-            }
+            try { AppLog.Write($"WinKeyBlock: {message}"); }
             catch { }
         }
 
@@ -211,6 +204,7 @@ namespace GrouvyaDesktop.Services
         private static bool _rWinHeld;
         private static bool _comboMode;
         private static bool _ctrlEscHeld;
+        private static uint _lastWinDownTime;
 
         /// <summary>Applies the saved setting at startup (called once
         /// from App.OnStartup).</summary>
@@ -362,20 +356,37 @@ namespace GrouvyaDesktop.Services
                             else return CallNextHookEx(_hookHandle, nCode, wParam, lParam);
                         }
                         if (vk == VK_LWIN) _lWinHeld = true; else _rWinHeld = true;
+                        _lastWinDownTime = data.time;
                         return (IntPtr)1;
                     }
 
                     // Reconcile stale Win-held flags if Win+L or UAC switched to Secure Desktop
-                    // and swallowed the Win WM_KEYUP before we saw it.
-                    if (_lWinHeld && (GetAsyncKeyState(VK_LWIN) & 0x8000) == 0) _lWinHeld = false;
-                    if (_rWinHeld && (GetAsyncKeyState(VK_RWIN) & 0x8000) == 0) _rWinHeld = false;
-                    if (!_lWinHeld && !_rWinHeld) _comboMode = false;
+                    // and swallowed the Win WM_KEYUP before we saw it. Windows only knows
+                    // about the Win key once it has been re-injected; before that the
+                    // keydown was swallowed and GetAsyncKeyState always reports it as up.
+                    if (_comboMode)
+                    {
+                        if (_lWinHeld && (GetAsyncKeyState(VK_LWIN) & 0x8000) == 0) _lWinHeld = false;
+                        if (_rWinHeld && (GetAsyncKeyState(VK_RWIN) & 0x8000) == 0) _rWinHeld = false;
+                        if (!_lWinHeld && !_rWinHeld) _comboMode = false;
+                    }
+                    else if ((_lWinHeld || _rWinHeld) && unchecked(data.time - _lastWinDownTime) > 3000)
+                    {
+                        // A held key auto-repeats at least once a second, so this press is stale.
+                        _lWinHeld = _rWinHeld = false;
+                    }
 
                     if ((_lWinHeld || _rWinHeld) && !_comboMode)
                     {
                         _comboMode = true;
-                        if (_lWinHeld) InjectKey(VK_LWIN, keyUp: false);
-                        if (_rWinHeld) InjectKey(VK_RWIN, keyUp: false);
+                        // Send Win and the combo key together so Win always arrives first.
+                        var batch = new System.Collections.Generic.List<INPUT>(3);
+                        if (_lWinHeld) batch.Add(KeyInput(VK_LWIN, 0, 1));
+                        if (_rWinHeld) batch.Add(KeyInput(VK_RWIN, 0, 1));
+                        batch.Add(KeyInput(vk, (ushort)data.scanCode, data.flags & 1));
+                        if (SendInput((uint)batch.Count, batch.ToArray(), Marshal.SizeOf<INPUT>()) == batch.Count)
+                            return (IntPtr)1;
+                        _lWinHeld = _rWinHeld = _comboMode = false;
                         return CallNextHookEx(_hookHandle, nCode, wParam, lParam);
                     }
 
@@ -426,28 +437,11 @@ namespace GrouvyaDesktop.Services
             return CallNextHookEx(_hookHandle, nCode, wParam, lParam);
         }
 
-        private static void InjectKey(int vk, bool keyUp)
+        // LLKHF_EXTENDED and KEYEVENTF_EXTENDEDKEY are both 1; arrow keys need it for Win+Arrow snapping.
+        private static INPUT KeyInput(int vk, ushort scan, uint flags) => new()
         {
-            try
-            {
-                var input = new INPUT
-                {
-                    type = INPUT_KEYBOARD,
-                    U = new InputUnion
-                    {
-                        ki = new KEYBDINPUT
-                        {
-                            wVk = (ushort)vk,
-                            wScan = 0,
-                            dwFlags = keyUp ? KEYEVENTF_KEYUP : 0,
-                            time = 0,
-                            dwExtraInfo = IntPtr.Zero
-                        }
-                    }
-                };
-                SendInput(1, new[] { input }, Marshal.SizeOf<INPUT>());
-            }
-            catch { }
-        }
+            type = INPUT_KEYBOARD,
+            U = new InputUnion { ki = new KEYBDINPUT { wVk = (ushort)vk, wScan = scan, dwFlags = flags } }
+        };
     }
 }

@@ -1,10 +1,10 @@
-; Inno Setup Script for Smart DE v19.9.240 (Ember Edition)
+; Inno Setup Script for Smart DE v19.9.246 (Ember Edition)
 [Setup]
 ; Matches the implicit AppId used by earlier releases (AppName) so setup
 ; upgrades or reinstalls cleanly in place.
 AppId=Smart DE
 AppName=Smart DE
-AppVersion=19.9.240
+AppVersion=19.9.246
 AppCopyright=Copyright: Grouvya! 2026
 AppPublisher=Grouvya
 PrivilegesRequired=admin
@@ -12,7 +12,7 @@ DefaultDirName={autopf}\Smart DE
 UsePreviousAppDir=yes
 DefaultGroupName=Smart DE
 OutputDir=dist
-OutputBaseFilename=SmartDE-v19.9.240-Setup-Ember
+OutputBaseFilename=SmartDE-v19.9.246-Setup-Ember
 SetupIconFile=Assets\app.ico
 UninstallDisplayIcon={app}\GrouvyaDesktop.exe
 WizardImageFile=Assets\installer-wizard.bmp
@@ -31,7 +31,7 @@ RestartApplications=no
 ChangesEnvironment=yes
 
 [Files]
-Source: "publish\win-x64-v19.9.240\GrouvyaDesktop.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "publish\win-x64-v19.9.246\GrouvyaDesktop.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "Assets\Wallpapers\*.png"; DestDir: "{app}\Assets\Wallpapers"; Flags: ignoreversion
 Source: "Assets\WslConnector\*"; DestDir: "{app}\Assets\WslConnector"; Flags: ignoreversion
 Source: "Assets\FlipperLogin\FlipperCredentialProvider.dll"; DestDir: "{app}\Assets\FlipperLogin"; Flags: ignoreversion

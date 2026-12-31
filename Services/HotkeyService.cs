@@ -128,11 +128,20 @@ namespace GrouvyaDesktop.Services
                 "ESC" or "ESCAPE" => 0x1B,
                 _ when key.Length == 1 && key[0] is >= 'A' and <= 'Z' => (uint)key[0],
                 _ when key.Length == 1 && key[0] is >= '0' and <= '9' => (uint)key[0],
-                _ when key.StartsWith("F") && int.TryParse(key.Substring(1), out int fn) && fn is >= 1 and <= 12 => (uint)(0x70 + fn - 1),
-                _ => 0
+                _ when key.StartsWith("F") && int.TryParse(key.Substring(1), out int fn) && fn is >= 1 and <= 24 => (uint)(0x70 + fn - 1),
+                _ => ParseNamedKey(key)
             };
 
             return vk != 0 && mods != 0;
+        }
+
+        // The recorder stores WPF key names such as D1, NumPad5, Left or OemPlus.
+        private static uint ParseNamedKey(string key)
+        {
+            if (key.Length < 2 || !char.IsLetter(key[0]) || key.Contains(',')) return 0;
+            if (!Enum.TryParse<System.Windows.Input.Key>(key, true, out var parsed) || !Enum.IsDefined(parsed)) return 0;
+            uint vk = (uint)System.Windows.Input.KeyInterop.VirtualKeyFromKey(parsed);
+            return vk is 0 or 0x10 or 0x11 or 0x12 or 0x5B or 0x5C or (>= 0xA0 and <= 0xA5) ? 0 : vk;
         }
 
         public static void UnregisterAll()

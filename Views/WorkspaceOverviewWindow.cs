@@ -25,7 +25,7 @@ namespace GrouvyaDesktop.Views
         internal System.Threading.Tasks.Task WindowRefresh { get; private set; } = System.Threading.Tasks.Task.CompletedTask;
 
         public event Action<int>? WorkspaceSelected;
-        public event Action<IntPtr, int>? WindowWorkspaceDropped;
+        public event Action? NewWorkspaceRequested;
 
         public WorkspaceOverviewWindow(int currentWorkspace)
         {
@@ -112,18 +112,15 @@ namespace GrouvyaDesktop.Views
             };
             newWsBtn.Click += (_, _) =>
             {
-                int nextWs = Math.Max(3, ConfigService.Current.WorkspaceNames.Keys.DefaultIfEmpty(3).Max()) + 1;
-                ConfigService.Current.WorkspaceNames[nextWs] = $"Workspace {nextWs}";
-                ConfigService.Save();
-                WorkspaceSelected?.Invoke(nextWs);
                 CloseSafe();
+                NewWorkspaceRequested?.Invoke();
             };
             header.Children.Add(newWsBtn);
             header.Children.Add(closeBtn);
             grid.Children.Add(header);
 
-            var wsGrid = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2, Margin = new Thickness(-6, 0, -6, 14) };
-            int maxWs = Math.Max(4, ConfigService.Current.WorkspaceNames.Keys.DefaultIfEmpty(4).Max());
+            var wsGrid = new System.Windows.Controls.Primitives.UniformGrid { Columns = 4, Margin = new Thickness(0, 0, 0, 10) };
+            int maxWs = Math.Max(Math.Max(4, currentWorkspace), ConfigService.Current.WorkspaceNames.Keys.DefaultIfEmpty(4).Max());
             for (int i = 1; i <= maxWs; i++)
             {
                 int wsNum = i;
@@ -132,15 +129,14 @@ namespace GrouvyaDesktop.Views
 
                 var previewCard = new Border
                 {
-                    Height = 196,
+                    Height = 120,
                     Margin = new Thickness(6),
                     CornerRadius = new CornerRadius(ThemeEngine.IsClassicRetroMode ? 0 : 12),
                     Background = ThemeEngine.BlendedBgBrush,
                     BorderBrush = active ? ThemeEngine.AccentBrush : ThemeEngine.BorderBrush,
                     BorderThickness = new Thickness(active ? 2 : 1),
-                    Padding = new Thickness(16),
+                    Padding = new Thickness(14, 8, 14, 10),
                     Cursor = Cursors.Hand,
-                    AllowDrop = true,
                     Child = new Grid
                     {
                         Children =
@@ -148,7 +144,8 @@ namespace GrouvyaDesktop.Views
                             new TextBlock
                             {
                                 Text = active ? $"{lbl}  /  Active" : lbl,
-                                FontSize = 18.75,
+                                FontSize = 16,
+                                TextTrimming = TextTrimming.CharacterEllipsis,
                                 FontWeight = FontWeights.SemiBold,
                                 Foreground = active ? ThemeEngine.AccentBrush : ThemeEngine.TextBrush,
                                 VerticalAlignment = VerticalAlignment.Bottom
@@ -156,7 +153,7 @@ namespace GrouvyaDesktop.Views
                             new TextBlock
                             {
                                 Text = wsNum.ToString(),
-                                FontSize = 55,
+                                FontSize = 44,
                                 FontWeight = FontWeights.Bold,
                                 Foreground = active ? ThemeEngine.AccentBrush : ThemeEngine.TextSecondaryBrush,
                                 Opacity = active ? 0.35 : 0.18,
@@ -166,34 +163,7 @@ namespace GrouvyaDesktop.Views
                         }
                     }
                 };
-                previewCard.DragOver += (_, de) =>
-                {
-                    if (de.Data.GetDataPresent("GrouvyaOverviewHwnd"))
-                    {
-                        previewCard.BorderBrush = ThemeEngine.SuccessBrush;
-                        de.Effects = DragDropEffects.Move;
-                        de.Handled = true;
-                    }
-                };
-                previewCard.DragLeave += (_, _) =>
-                {
-                    previewCard.BorderBrush = active ? ThemeEngine.AccentBrush : ThemeEngine.BorderBrush;
-                };
-                previewCard.Drop += (_, de) =>
-                {
-                    previewCard.BorderBrush = active ? ThemeEngine.AccentBrush : ThemeEngine.BorderBrush;
-                    if (de.Data.GetDataPresent("GrouvyaOverviewHwnd"))
-                    {
-                        IntPtr dragged = de.Data.GetData("GrouvyaOverviewHwnd") is IntPtr h ? h : IntPtr.Zero;
-                        WorkspaceSelected?.Invoke(wsNum);
-                        if (dragged != IntPtr.Zero)
-                        {
-                            WindowWorkspaceDropped?.Invoke(dragged, wsNum);
-                            Win32ShellService.FocusWindow(dragged);
-                        }
-                        CloseSafe();
-                    }
-                };
+                if (active) previewCard.Loaded += (_, _) => previewCard.BringIntoView();
                 previewCard.MouseLeftButtonUp += (_, _) =>
                 {
                     WorkspaceSelected?.Invoke(wsNum);
@@ -203,11 +173,17 @@ namespace GrouvyaDesktop.Views
             }
             _wsBar = new StackPanel();
             _wsBar.Children.Add(wsGrid);
-            Grid.SetRow(_wsBar, 1);
-            grid.Children.Add(_wsBar);
+            var wsScroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = 280, Content = _wsBar };
+            Grid.SetRow(wsScroll, 1);
+            grid.Children.Add(wsScroll);
 
             _thumbsPanel = new WrapPanel { Orientation = Orientation.Horizontal };
             var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = _thumbsPanel };
+            scroll.ScrollChanged += (_, _) =>
+            {
+                foreach (var (t, _, s) in _dwmThumbs)
+                    DwmThumbnailHelper.UpdateThumbnailBounds(this, t, s);
+            };
             Grid.SetRow(scroll, 2);
             grid.Children.Add(scroll);
 
@@ -268,7 +244,7 @@ namespace GrouvyaDesktop.Views
             {
                 _thumbsPanel.Children.Add(EmptyStateCard.Create(
                     "No open windows",
-                    "Open an app to see and move it across workspaces.",
+                    "Open an app to see it here.",
                     "🪟",
                     new Thickness(8)));
                 return;
@@ -386,17 +362,6 @@ namespace GrouvyaDesktop.Views
                 }
 
                 card.Child = sp;
-                Point dragPt = default;
-                card.PreviewMouseLeftButtonDown += (_, ev) => dragPt = ev.GetPosition(card);
-                card.MouseMove += (_, ev) =>
-                {
-                    if (ev.LeftButton == MouseButtonState.Pressed)
-                    {
-                        var cur = ev.GetPosition(card);
-                        if (Math.Abs(cur.X - dragPt.X) > 10 || Math.Abs(cur.Y - dragPt.Y) > 10)
-                            DragDrop.DoDragDrop(card, new DataObject("GrouvyaOverviewHwnd", captured.Hwnd), DragDropEffects.Move);
-                    }
-                };
                 card.MouseLeftButtonUp += (_, _) =>
                 {
                     Win32ShellService.FocusWindow(captured.Hwnd);

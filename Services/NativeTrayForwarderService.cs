@@ -22,6 +22,8 @@ namespace GrouvyaDesktop.Services
     /// </summary>
     public static class NativeTrayForwarderService
     {
+        // Left and right gestures share Explorer's overflow, pointer and keyboard focus.
+        private static readonly object GestureLock = new();
         private const ushort VK_APPS = 0x5D;
         private const uint INPUT_MOUSE = 0;
         private const uint INPUT_KEYBOARD = 1;
@@ -225,6 +227,7 @@ namespace GrouvyaDesktop.Services
 
             return Task.Run(() =>
             {
+                lock (GestureLock)
                 try
                 {
                     if (item == null) return false;
@@ -255,6 +258,7 @@ namespace GrouvyaDesktop.Services
         /// </summary>
         public static bool TryInvokeNativeLeftClick(TrayAppItem item)
         {
+            lock (GestureLock)
             try
             {
                 if (item == null) return false;

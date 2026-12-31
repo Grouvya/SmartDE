@@ -101,8 +101,11 @@ namespace GrouvyaDesktop.Views
                 BtnFocusMode.Background = dnd ? ThemeEngine.AccentBrush : Brushes.Transparent;
                 BtnFocusMode.Foreground = dnd ? ThemeEngine.ContrastOnAccentBrush : ThemeEngine.TextBrush;
             });
+            Action weatherHandler = () => Dispatcher.BeginInvoke(() => ShowWeather(WeatherService.Current));
+            WeatherService.Changed += weatherHandler;
             Closed += (_, _) =>
             {
+                WeatherService.Changed -= weatherHandler;
                 ThemeEngine.ThemeChanged -= themeHandler;
                 NotificationService.NotificationsChanged -= notifHandler;
                 FocusTimerService.Updated -= focusUpdatedHandler;
@@ -272,15 +275,15 @@ namespace GrouvyaDesktop.Views
                         FocusTimerService.Configure(capMins, 5);
                         FocusTimerService.StartOrResume();
                         if (!NotificationService.IsFocusMode)
-                            BtnFocusMode_Click(this, new RoutedEventArgs());
+                            ToggleDndFocusMode();
                         NotificationService.AddToast("Focus timer", $"{capMins} minute session started", "Notifications silenced.");
                     }));
                 }
                 cm.Items.Add(Mk("Stop focus session", () =>
                 {
-                    FocusTimerService.Stop();
+                    FocusTimerService.Reset();
                     if (NotificationService.IsFocusMode)
-                        BtnFocusMode_Click(this, new RoutedEventArgs());
+                        ToggleDndFocusMode();
                     _focusDimmer?.Hide();
                 }));
                 cm.Items.Add(new Separator());
@@ -666,14 +669,16 @@ namespace GrouvyaDesktop.Views
             Win32ShellService.UpdateAppBarPosition(this, Win32ShellService.ABE_TOP, heightDip, sizeWindow: false);
         }
 
+        private bool _hotCornerLatched;
+
         private void CheckHotCorners()
         {
-            if (!ConfigService.Current.EnableHotCorners) return;
-            if ((DateTime.UtcNow - _lastHotCornerUtc).TotalSeconds < 1.8) return;
+            if (!ConfigService.Current.EnableHotCorners) { _hotCornerLatched = false; return; }
 
             var pt = System.Windows.Forms.Cursor.Position;
             var bounds = System.Windows.Forms.Screen.PrimaryScreen?.Bounds
                 ?? new System.Drawing.Rectangle(0, 0, 1920, 1080);
+            if (!bounds.Contains(pt)) { _hotCornerLatched = false; return; }
 
             string action = "None";
             if (pt.X <= bounds.Left + 2 && pt.Y <= bounds.Top + 2) action = ConfigService.Current.HotCornerTopLeft;
@@ -681,7 +686,11 @@ namespace GrouvyaDesktop.Views
             else if (pt.X <= bounds.Left + 2 && pt.Y >= bounds.Bottom - 3) action = ConfigService.Current.HotCornerBottomLeft;
             else if (pt.X >= bounds.Right - 3 && pt.Y >= bounds.Bottom - 3) action = ConfigService.Current.HotCornerBottomRight;
 
-            if (string.IsNullOrEmpty(action) || action == "None") return;
+            if (string.IsNullOrEmpty(action) || action == "None") { _hotCornerLatched = false; return; }
+            // Fire once per visit to the corner, and never in the middle of a drag.
+            if (_hotCornerLatched || (DateTime.UtcNow - _lastHotCornerUtc).TotalSeconds < 1.8) return;
+            if (System.Windows.Forms.Control.MouseButtons != System.Windows.Forms.MouseButtons.None) return;
+            _hotCornerLatched = true;
             _lastHotCornerUtc = DateTime.UtcNow;
 
             switch (action)
@@ -695,8 +704,10 @@ namespace GrouvyaDesktop.Views
         }
 
         private async System.Threading.Tasks.Task RefreshWeatherAsync()
+            => ShowWeather(await WeatherService.RefreshAsync());
+
+        private void ShowWeather(WeatherSnapshot snap)
         {
-            var snap = await WeatherService.RefreshAsync();
             if (snap.IsLoaded)
             {
                 ImgWeather.Source = GetFmIcon(EmptyStateCard.GetWeatherIconFile(snap.Condition, snap.IconGlyph));
@@ -1210,11 +1221,13 @@ namespace GrouvyaDesktop.Views
                     var openWins = Win32ShellService.GetOpenWindows();
                     var fgWin = openWins.FirstOrDefault(w => w.IsActive);
                     var media = MediaService.GetNowPlayingInfo();
-                    if (ConfigService.Current.EnableAutoAudioDucking && _statusTickCount % 3 == 0)
+                    if (_statusTickCount % 3 == 0)
                         AudioService.TickAutoDucking();
                     return (stats, volInfo, langs, net, fgWin, media);
                 });
 
+                if (ConfigService.Current.EnableAiAbstractBg)
+                    AiBackgroundGeneratorService.SetCpuActivity(snap.stats.CpuPercent / 100.0);
                 TxtMiniStats.Text = BuildTopBarStatsText(snap.stats.CpuPercent, snap.stats.RamPercent);
                 TxtMiniStats.Foreground = (snap.stats.CpuPercent >= 85 || snap.stats.RamPercent >= 90)
                     ? ThemeEngine.DangerBrush
@@ -1245,6 +1258,9 @@ namespace GrouvyaDesktop.Views
                 if (cur != null) TxtLang.Text = cur.ShortCode;
 
                 _statusTickCount++;
+                // About every 30 minutes, or every 5 while offline.
+                if (_statusTickCount % (WeatherService.Current.IsLoaded ? 720 : 120) == 0)
+                    _ = RefreshWeatherAsync();
                 if (_statusTickCount == 1 || _statusTickCount % 4 == 0)
                     UpdateDeviceCountBadgeAsync();
 
@@ -1392,16 +1408,18 @@ namespace GrouvyaDesktop.Views
                     }
 
                     bool didDrag = false;
+                    bool pressed = false;
                     tile.MouseEnter += (_, _) => tile.Background = ThemeEngine.SurfaceHoverBrush;
-                    tile.MouseLeave += (_, _) => tile.Background = ThemeEngine.ChipBrush;
+                    tile.MouseLeave += (_, _) => { tile.Background = ThemeEngine.ChipBrush; pressed = false; };
                     tile.MouseLeftButtonDown += (_, e) =>
                     {
                         didDrag = false;
+                        pressed = true;
                         _trayDragStart = e.GetPosition(this);
                     };
                     tile.MouseMove += (_, e) =>
                     {
-                        if (e.LeftButton == System.Windows.Input.MouseButtonState.Pressed && !didDrag)
+                        if (pressed && e.LeftButton == System.Windows.Input.MouseButtonState.Pressed && !didDrag)
                         {
                             var pos = e.GetPosition(this);
                             if (Math.Abs(pos.X - _trayDragStart.X) > 5 || Math.Abs(pos.Y - _trayDragStart.Y) > 5)
@@ -1435,6 +1453,11 @@ namespace GrouvyaDesktop.Views
                     tile.Drop += (_, e) =>
                     {
                         tile.Background = ThemeEngine.ChipBrush;
+                        if (e.Data.GetDataPresent("GrouvyaTrayIcon"))
+                        {
+                            e.Handled = true;
+                            TrayIconsPanel.Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0));
+                        }
                         if (e.Data.GetDataPresent("GrouvyaTrayIcon") &&
                             e.Data.GetData("GrouvyaTrayIcon") is TrayAppItem dragged &&
                             !dragged.ExecutablePath.Equals(item.ExecutablePath, StringComparison.OrdinalIgnoreCase))
@@ -1446,6 +1469,7 @@ namespace GrouvyaDesktop.Views
                     tile.MouseLeftButtonUp += (_, e) =>
                     {
                         e.Handled = true;
+                        pressed = false;
                         if (!didDrag) ActivateTrayItem(item);
                         didDrag = false;
                     };
@@ -1493,9 +1517,13 @@ namespace GrouvyaDesktop.Views
             }).ThenByDescending(i => i.IsPromoted).ToList();
         }
 
+        private List<TrayAppItem> VisibleTrayItems() =>
+            TrayIconsPanel.Children.OfType<FrameworkElement>().Select(c => c.Tag).OfType<TrayAppItem>().ToList();
+
+        // Membership in TrayIconOrder pins an icon to the bar, so only add the ones already shown.
         private void EnsureTrayOrderInitialized()
         {
-            foreach (var t in _trayItems)
+            foreach (var t in VisibleTrayItems())
             {
                 if (!ConfigService.Current.TrayIconOrder.Any(p => p.Equals(t.ExecutablePath, StringComparison.OrdinalIgnoreCase)))
                     ConfigService.Current.TrayIconOrder.Add(t.ExecutablePath);
@@ -1504,13 +1532,16 @@ namespace GrouvyaDesktop.Views
 
         private void ReorderTrayIcon(string sourceExe, string targetExe)
         {
+            var previousOrder = ConfigService.Current.TrayIconOrder.ToList();
             EnsureTrayOrderInitialized();
             var order = ConfigService.Current.TrayIconOrder;
+            // Dropping an overflow icon onto a bar icon pins it there.
+            ConfigService.Current.HiddenTrayIcons.RemoveAll(p => p.Equals(sourceExe, StringComparison.OrdinalIgnoreCase));
+            if (!order.Contains(sourceExe, StringComparer.OrdinalIgnoreCase)) order.Add(sourceExe);
             int srcIdx = order.FindIndex(p => p.Equals(sourceExe, StringComparison.OrdinalIgnoreCase));
             int dstIdx = order.FindIndex(p => p.Equals(targetExe, StringComparison.OrdinalIgnoreCase));
             if (srcIdx < 0 || dstIdx < 0 || srcIdx == dstIdx) return;
 
-            var previousOrder = order.ToList();
             string item = order[srcIdx];
             order.RemoveAt(srcIdx);
             order.Insert(dstIdx, item);
@@ -1523,22 +1554,12 @@ namespace GrouvyaDesktop.Views
 
         private void MoveTrayIconByOffset(string exe, int delta)
         {
-            EnsureTrayOrderInitialized();
-            var order = ConfigService.Current.TrayIconOrder;
-            int idx = order.FindIndex(p => p.Equals(exe, StringComparison.OrdinalIgnoreCase));
-            if (idx < 0) return;
-            int newIdx = Math.Clamp(idx + delta, 0, order.Count - 1);
-            if (newIdx == idx) return;
-
-            var previousOrder = order.ToList();
-            string item = order[idx];
-            order.RemoveAt(idx);
-            order.Insert(newIdx, item);
-            ConfigService.Save();
-            _lastTraySignature = "";
-            RefreshTrayIconsAsync();
-            NotificationService.AddToast("Tray", "Tray icon order changed", "The new order is saved.", "Undo",
-                () => RestoreTrayOrder(previousOrder));
+            // Step past hidden or stale entries to the neighbouring visible icon.
+            var visible = VisibleTrayItems().Select(t => t.ExecutablePath).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            int idx = visible.FindIndex(p => p.Equals(exe, StringComparison.OrdinalIgnoreCase));
+            int newIdx = idx + delta;
+            if (idx < 0 || newIdx < 0 || newIdx >= visible.Count) return;
+            ReorderTrayIcon(exe, visible[newIdx]);
         }
 
         private void RestoreTrayOrder(List<string> previousOrder)
@@ -1558,6 +1579,7 @@ namespace GrouvyaDesktop.Views
         private void ToggleTrayIconHidden(string exe, bool hide)
         {
             bool wasHidden = ConfigService.Current.HiddenTrayIcons.Any(p => p.Equals(exe, StringComparison.OrdinalIgnoreCase));
+            var previousOrder = ConfigService.Current.TrayIconOrder.ToList();
             ConfigService.Current.HiddenTrayIcons.RemoveAll(p => p.Equals(exe, StringComparison.OrdinalIgnoreCase));
             if (hide)
             {
@@ -1565,7 +1587,10 @@ namespace GrouvyaDesktop.Views
             }
             else if (!ConfigService.Current.TrayIconOrder.Any(p => p.Equals(exe, StringComparison.OrdinalIgnoreCase)))
             {
-                ConfigService.Current.TrayIconOrder.Add(exe);
+                // Keep icons that were only shown by the fallback selection.
+                EnsureTrayOrderInitialized();
+                if (!ConfigService.Current.TrayIconOrder.Any(p => p.Equals(exe, StringComparison.OrdinalIgnoreCase)))
+                    ConfigService.Current.TrayIconOrder.Add(exe);
             }
             ConfigService.Save();
             _lastTraySignature = "";
@@ -1573,18 +1598,12 @@ namespace GrouvyaDesktop.Views
             string name = _trayItems.FirstOrDefault(t => t.ExecutablePath.Equals(exe, StringComparison.OrdinalIgnoreCase))?.Tooltip
                           ?? Path.GetFileNameWithoutExtension(exe);
             NotificationService.AddToast("Tray", hide ? "Tray icon hidden" : "Tray icon restored", name, "Undo",
-                () => SetTrayIconHiddenState(exe, wasHidden));
-        }
-
-        private void SetTrayIconHiddenState(string exe, bool hide)
-        {
-            ConfigService.Current.HiddenTrayIcons.RemoveAll(p => p.Equals(exe, StringComparison.OrdinalIgnoreCase));
-            if (hide) ConfigService.Current.HiddenTrayIcons.Add(exe);
-            else if (!ConfigService.Current.TrayIconOrder.Any(p => p.Equals(exe, StringComparison.OrdinalIgnoreCase)))
-                ConfigService.Current.TrayIconOrder.Add(exe);
-            ConfigService.Save();
-            _lastTraySignature = "";
-            RefreshTrayIconsAsync();
+                () =>
+                {
+                    ConfigService.Current.HiddenTrayIcons.RemoveAll(p => p.Equals(exe, StringComparison.OrdinalIgnoreCase));
+                    if (wasHidden) ConfigService.Current.HiddenTrayIcons.Add(exe);
+                    RestoreTrayOrder(previousOrder);
+                });
         }
 
         private void TrayScroll_PreviewMouseWheel(object sender, System.Windows.Input.MouseWheelEventArgs e)
@@ -1607,7 +1626,8 @@ namespace GrouvyaDesktop.Views
         {
             TrayIconsPanel.Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0));
             if (e.Data.GetDataPresent("GrouvyaTrayIcon") &&
-                e.Data.GetData("GrouvyaTrayIcon") is TrayAppItem dragged)
+                e.Data.GetData("GrouvyaTrayIcon") is TrayAppItem dragged &&
+                !VisibleTrayItems().Any(t => t.ExecutablePath.Equals(dragged.ExecutablePath, StringComparison.OrdinalIgnoreCase)))
             {
                 ToggleTrayIconHidden(dragged.ExecutablePath, hide: false);
             }
@@ -1671,7 +1691,8 @@ namespace GrouvyaDesktop.Views
                 if (item.Hwnd != IntPtr.Zero)
                     AppLog.Write($"Tray activation skipped non-user-facing HWND {item.Hwnd} for {item.Name} (PID {item.ProcessId}).");
 
-                IntPtr found = Win32ShellService.FindBestWindowForProcess(item.ProcessName, item.ProcessId);
+                IntPtr found = await Task.Run(() => Win32ShellService.FindBestWindowForProcess(item.ProcessName, item.ProcessId));
+                if (App.IsShuttingDown || !TrayAppControlService.IsItemIdentityCurrent(item)) return;
                 if (Win32ShellService.IsUserFacingWindow(found, (uint)item.ProcessId))
                 {
                     item.Hwnd = found;
@@ -2126,9 +2147,12 @@ namespace GrouvyaDesktop.Views
             {
                 _activeFlyout?.CloseSafe();
                 var ov = new WorkspaceOverviewWindow(_workspaceIndex);
+                ov.NewWorkspaceRequested += () => Dispatcher.BeginInvoke(() => BtnWsNew_Click(this, new RoutedEventArgs()));
                 ov.WorkspaceSelected += ws =>
                 {
                     int delta = ws - _workspaceIndex;
+                    if (delta == 0) return;
+                    ApplyWorkspaceThemeProfile(ws);
                     _workspaceIndex = ws;
                     TxtWorkspace.Text = GetWorkspaceLabel(_workspaceIndex);
                     RefreshWorkspaceIndicator(animate: true);
@@ -2177,7 +2201,7 @@ namespace GrouvyaDesktop.Views
             // Workspace Snapshots (Save & Restore open window layouts)
             stack.Children.Add(new TextBlock
             {
-                Text = "Workspace Snapshots:",
+                Text = "Workspace snapshots (non-minimized windows)",
                 FontSize = 14.375,
                 Foreground = ThemeEngine.TextSecondaryBrush,
                 Margin = new Thickness(0, 10, 0, 4)
@@ -2186,23 +2210,27 @@ namespace GrouvyaDesktop.Views
             {
                 string snapName = string.IsNullOrWhiteSpace(nameBox.Text) ? $"Layout {ConfigService.Current.WorkspaceSnapshots.Count + 1}" : nameBox.Text.Trim();
                 var entries = new List<SnapshotWindowEntry>();
-                foreach (var w in Win32ShellService.GetOpenWindows())
+                foreach (var w in Win32ShellService.GetOpenWindows(includeIcons: false))
                 {
-                    if (w.ProcessName.Equals("GrouvyaDesktop", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (w.IsMinimized || string.IsNullOrWhiteSpace(w.ExecutablePath)) continue;
                     var bounds = Win32ShellService.GetWindowBounds(w.Hwnd);
                     if (bounds == null) continue;
-                    string exe = "";
-                    try { using var pr = System.Diagnostics.Process.GetProcessById((int)w.ProcessId); exe = pr.MainModule?.FileName ?? ""; } catch { }
-                    if (string.IsNullOrEmpty(exe)) continue;
                     entries.Add(new SnapshotWindowEntry
                     {
                         ProcessName = w.ProcessName,
-                        ExecutablePath = exe,
+                        ExecutablePath = w.ExecutablePath,
                         X = bounds.Value.X,
                         Y = bounds.Value.Y,
                         Width = bounds.Value.Width,
-                        Height = bounds.Value.Height
+                        Height = bounds.Value.Height,
+                        IsMaximized = w.IsMaximized,
+                        Title = w.Title
                     });
+                }
+                if (entries.Count == 0)
+                {
+                    NotificationService.AddToast("Workspace", "Layout unchanged", "Open or restore a window before saving.");
+                    return;
                 }
                 ConfigService.Current.WorkspaceSnapshots.RemoveAll(s => s.Name.Equals(snapName, StringComparison.OrdinalIgnoreCase));
                 ConfigService.Current.WorkspaceSnapshots.Add(new WorkspaceSnapshot { Name = snapName, Windows = entries });
@@ -2219,27 +2247,7 @@ namespace GrouvyaDesktop.Views
                 var restoreBtn = MakeIconActionButton($"{snap.Name} ({snap.Windows.Count})", "fm-play.png", () =>
                 {
                     _activeFlyout?.CloseSafe();
-                    _ = System.Threading.Tasks.Task.Run(async () =>
-                    {
-                        var open = Win32ShellService.GetOpenWindows();
-                        foreach (var entry in snap.Windows)
-                        {
-                            var match = open.FirstOrDefault(o => o.ProcessName.Equals(entry.ProcessName, StringComparison.OrdinalIgnoreCase));
-                            if (match != null)
-                            {
-                                Win32ShellService.MoveResizeWindow(match.Hwnd, entry.X, entry.Y, entry.Width, entry.Height);
-                            }
-                            else if (!string.IsNullOrEmpty(entry.ExecutablePath) && File.Exists(entry.ExecutablePath))
-                            {
-                                Win32ShellService.Launch(entry.ExecutablePath);
-                                await System.Threading.Tasks.Task.Delay(900);
-                                var refreshed = Win32ShellService.GetOpenWindows()
-                                    .FirstOrDefault(o => o.ProcessName.Equals(entry.ProcessName, StringComparison.OrdinalIgnoreCase));
-                                if (refreshed != null)
-                                    Win32ShellService.MoveResizeWindow(refreshed.Hwnd, entry.X, entry.Y, entry.Width, entry.Height);
-                            }
-                        }
-                    });
+                    _ = WorkspaceLayoutService.RestoreAsync(snap);
                 });
                 Grid.SetColumn(restoreBtn, 0);
 
@@ -2395,7 +2403,7 @@ namespace GrouvyaDesktop.Views
                 var appOps = new UniformGrid { Columns = 3, Margin = new Thickness(0, 8, 0, 0) };
                 var targetWin = _activeWindow;
                 appOps.Children.Add(MakeIconActionButton("Minimize", "fm-dock-left.png", () => { Win32ShellService.MinimizeWindow(targetWin.Hwnd); _activeFlyout?.CloseSafe(); }));
-                appOps.Children.Add(MakeIconActionButton("Maximize", "fm-windows.png", () => { Win32ShellService.MaximizeOrRestoreWindow(targetWin.Hwnd); _activeFlyout?.CloseSafe(); }));
+                appOps.Children.Add(MakeIconActionButton("Maximize", "fm-windows.png", () => { Win32ShellService.MaximizeWindow(targetWin.Hwnd); _activeFlyout?.CloseSafe(); }));
                 appOps.Children.Add(MakeIconActionButton("Close App", "fm-delete-perm.png", () => { Win32ShellService.CloseWindow(targetWin.Hwnd); _activeFlyout?.CloseSafe(); }));
                 infoStack.Children.Add(appOps);
 
@@ -2447,7 +2455,7 @@ namespace GrouvyaDesktop.Views
                 infoStack.Children.Add(snapOps);
                 infoStack.Children.Add(MakeIconActionButton("Center Active Window (75%)", "fm-float.png", () =>
                 {
-                    Win32ShellService.SaveWindowBoundsSnapshot(Win32ShellService.GetOpenWindows());
+                    Win32ShellService.SaveWindowBoundsSnapshot(Win32ShellService.GetOpenWindows(includeIcons: false));
                     Win32ShellService.SnapWindowZone(targetWin.Hwnd, 0.125, 0.10, 0.75, 0.80);
                     _activeFlyout?.CloseSafe();
                 }));
@@ -2483,7 +2491,7 @@ namespace GrouvyaDesktop.Views
                 }));
                 infoStack.Children.Add(MakeIconActionButton("Focus Only This (Minimize Others)", "fm-target.png", () =>
                 {
-                    var all = Win32ShellService.GetOpenWindows();
+                    var all = Win32ShellService.GetOpenWindows(includeIcons: false);
                     Win32ShellService.SaveWindowBoundsSnapshot(all);
                     foreach (var other in all)
                     {
@@ -2503,21 +2511,21 @@ namespace GrouvyaDesktop.Views
             var btnRow = new UniformGrid { Columns = 2, Margin = new Thickness(0, 6, 0, 6) };
             btnRow.Children.Add(MakeIconActionButton("Cascade Stack", "fm-windows.png", () =>
             {
-                var wins = Win32ShellService.GetOpenWindows();
+                var wins = Win32ShellService.GetOpenWindows(includeIcons: false);
                 Win32ShellService.SaveWindowBoundsSnapshot(wins);
                 Win32ShellService.CascadeStackWindows(wins);
                 _activeFlyout?.CloseSafe();
             }));
             btnRow.Children.Add(MakeIconActionButton("Tile Vertical", "fm-tile.png", () =>
             {
-                var wins = Win32ShellService.GetOpenWindows();
+                var wins = Win32ShellService.GetOpenWindows(includeIcons: false);
                 Win32ShellService.SaveWindowBoundsSnapshot(wins);
                 Win32ShellService.TileWindowsVertical(wins);
                 _activeFlyout?.CloseSafe();
             }));
             btnRow.Children.Add(MakeIconActionButton("50/50 Split Pair", "fm-split.png", () =>
             {
-                var allWins = Win32ShellService.GetOpenWindows();
+                var allWins = Win32ShellService.GetOpenWindows(includeIcons: false);
                 Win32ShellService.SaveWindowBoundsSnapshot(allWins);
                 var wins = allWins.Where(w => !w.ProcessName.Equals("GrouvyaDesktop", StringComparison.OrdinalIgnoreCase)).Take(2).ToList();
                 if (wins.Count >= 1) Win32ShellService.SnapWindowLeft(wins[0].Hwnd);
@@ -2526,7 +2534,7 @@ namespace GrouvyaDesktop.Views
             }));
             btnRow.Children.Add(MakeIconActionButton("70/30 Focus Pair", "fm-split.png", () =>
             {
-                var allWins = Win32ShellService.GetOpenWindows();
+                var allWins = Win32ShellService.GetOpenWindows(includeIcons: false);
                 Win32ShellService.SaveWindowBoundsSnapshot(allWins);
                 var wins = allWins.Where(w => !w.ProcessName.Equals("GrouvyaDesktop", StringComparison.OrdinalIgnoreCase)).Take(2).ToList();
                 if (wins.Count >= 1) Win32ShellService.SnapWindowZone(wins[0].Hwnd, 0, 0, 0.70, 1.0);
@@ -2566,7 +2574,7 @@ namespace GrouvyaDesktop.Views
             }
             btnRow.Children.Add(MakeIconActionButton("Grid Stack", "fm-tile.png", () =>
             {
-                var wins = Win32ShellService.GetOpenWindows();
+                var wins = Win32ShellService.GetOpenWindows(includeIcons: false);
                 Win32ShellService.SaveWindowBoundsSnapshot(wins);
                 Win32ShellService.TileWindowsGrid(wins);
                 _activeFlyout?.CloseSafe();
@@ -2590,7 +2598,7 @@ namespace GrouvyaDesktop.Views
                 stack.Children.Add(undoLayoutBtn);
             }
 
-            var windows = Win32ShellService.GetOpenWindows();
+            var windows = Win32ShellService.GetOpenWindows(includeIcons: false);
             var scroll = new ScrollViewer { MaxHeight = 280, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
             var winList = new StackPanel();
             foreach (var w in windows)
@@ -4394,6 +4402,7 @@ namespace GrouvyaDesktop.Views
                                     {
                                         target.IsPaired = true;
                                         NotificationService.AddToast("Bluetooth", "Paired", target.Name);
+                                        await BluetoothWinRtService.RefreshConnectionStateAsync(target);
                                     }
                                 }
                                 catch (Exception ex) { hint = $"Pairing failed: {ex.Message}"; }
@@ -4477,6 +4486,7 @@ namespace GrouvyaDesktop.Views
                                     if (res == "ok")
                                     {
                                         target.IsPaired = false;
+                                        target.IsConnected = false;
                                         NotificationService.AddToast("Bluetooth", "Unpaired", captured.Name);
                                     }
                                 }
@@ -4501,15 +4511,40 @@ namespace GrouvyaDesktop.Views
                 _activeFlyout?.CloseSafe();
             }));
 
+            // Watcher updates carry no connection state, so poll paired devices while the panel is open.
+            var statePoll = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+            bool polling = false;
+            statePoll.Tick += async (_, _) =>
+            {
+                if (polling || busy || !panelAlive || btRadio?.State != Windows.Devices.Radios.RadioState.On) return;
+                polling = true;
+                try
+                {
+                    int generation = discoveryGeneration;
+                    var paired = devices.Values.Where(d => d.IsPaired && d.Info != null).Select(d => (Dev: d, Was: d.IsConnected)).ToList();
+                    if (paired.Count == 0) return;
+                    await System.Threading.Tasks.Task.Run(() => System.Threading.Tasks.Task.WhenAll(
+                        paired.Select(p => BluetoothWinRtService.RefreshConnectionStateAsync(p.Dev))));
+                    if (panelAlive && !busy && generation == discoveryGeneration && paired.Any(p => p.Dev.IsConnected != p.Was))
+                        Render();
+                }
+                catch (Exception ex) { AppLog.Write($"Bluetooth state refresh failed: {ex.Message}"); }
+                finally { polling = false; }
+            };
+
             ShowFlyout(root, 330, 90);
             if (_activeFlyout != null)
+            {
+                statePoll.Start();
                 _activeFlyout.Closed += (_, _) =>
                 {
+                    statePoll.Stop();
                     panelAlive = false;
                     if (btRadio != null) btRadio.StateChanged -= RadioChanged;
                     try { session?.Dispose(); } catch { }
                     session = null;
                 };
+            }
 
             _ = System.Threading.Tasks.Task.Run(async () =>
             {
@@ -4963,6 +4998,9 @@ namespace GrouvyaDesktop.Views
             string? winRtRadioHint = null;
             var winRtNeedsPassword = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             bool winRtBusy = false;
+            bool scanRunning = false;
+            bool scanFailed = false;
+            PasswordBox? editingWifiPassword = null;
             Windows.Devices.WiFi.WiFiAdapter? winRtAdapter = null;
             Windows.Devices.Radios.Radio? winRtRadio = null;
             Windows.Foundation.TypedEventHandler<Windows.Devices.WiFi.WiFiAdapter, object>? winRtNetworksHandler = null;
@@ -4970,15 +5008,23 @@ namespace GrouvyaDesktop.Views
             void RenderWinRt()
             {
                 if (!panelAlive || winRtAdapter == null) return;
+                editingWifiPassword = null;
                 listPanel.Children.Clear();
 
                 bool radioOn = winRtRadio == null || winRtRadio.State == Windows.Devices.Radios.RadioState.On;
-                string connected = WifiWinRtService.ConnectedSsid(winRtAdapter);
+                string connected = radioOn ? WifiWinRtService.ConnectedSsid(winRtAdapter) : "";
                 var connectedNet = connected.Length > 0 ? winRtNetworks.FirstOrDefault(n => n.IsConnected) : null;
                 statusText.Text = connected.Length > 0 ? $"Connected to {connected}" : "Not connected";
                 subText.Text = connectedNet != null
                     ? $"Signal {connectedNet.SignalQuality}%  •  {connectedNet.AuthLabel}"
                     : connected.Length > 0 ? "Connected." : "Pick a network below to connect.";
+                if (!radioOn)
+                {
+                    statusText.Text = "Wi-Fi is off";
+                    subText.Text = "";
+                }
+                else if (scanFailed)
+                    subText.Text = "Scan interrupted. Results may be outdated. Press Rescan to retry.";
 
                 // Radio on/off row — WinRT Radio.SetStateAsync, the
                 // exact mechanism that works on her machine for
@@ -5003,6 +5049,10 @@ namespace GrouvyaDesktop.Views
                         {
                             winRtRadioHint = null;
                             winRtRadio = await WifiWinRtService.GetWifiRadioAsync();
+                            expandedSsid = null;
+                            editingWifiPassword = null;
+                            scanFailed = false;
+                            if (panelAlive && !radioOn) _ = ScanAndRenderWinRtAsync();
                         }
                         else
                         {
@@ -5018,6 +5068,7 @@ namespace GrouvyaDesktop.Views
                     finally
                     {
                         winRtBusy = false;
+                        if (panelAlive && editingWifiPassword == null) RenderWinRt();
                         RefreshWinRtSoon();
                     }
                 });
@@ -5065,7 +5116,8 @@ namespace GrouvyaDesktop.Views
                     Foreground = ThemeEngine.TextSecondaryBrush,
                     VerticalAlignment = VerticalAlignment.Center
                 });
-                var rescanBtn = MakeIconActionButton("Rescan", "fm-sync.png", () => { _ = ScanAndRenderWinRtAsync(); });
+                var rescanBtn = MakeIconActionButton(scanRunning ? "Scanning…" : "Rescan", "fm-sync.png", () => { _ = ScanAndRenderWinRtAsync(); });
+                rescanBtn.IsEnabled = !scanRunning;
                 Grid.SetColumn(rescanBtn, 1);
                 rescanRow.Children.Add(rescanBtn);
                 listPanel.Children.Add(rescanRow);
@@ -5126,10 +5178,6 @@ namespace GrouvyaDesktop.Views
                             expandedSsid = expandedSsid == captured.Ssid ? null : captured.Ssid;
                             RenderWinRt();
                         }
-                        else if (captured.IsEnterprise)
-                        {
-                            NotificationService.AddToast("Wi-Fi", "Work or school network", $"{captured.Ssid} uses sign-in security (802.1X) that apps can't join directly — connect once in Windows Wi-Fi Settings.");
-                        }
                         else
                         {
                             // Open network, or a secured one Windows
@@ -5166,7 +5214,7 @@ namespace GrouvyaDesktop.Views
                         }
                         else if (captured.SecurityEnabled)
                         {
-                            var pwd = new PasswordBox
+                            var pwd = editingWifiPassword = new PasswordBox
                             {
                                 Margin = new Thickness(2, 4, 2, 4),
                                 Padding = new Thickness(8, 5, 8, 5),
@@ -5174,6 +5222,7 @@ namespace GrouvyaDesktop.Views
                                 Foreground = ThemeEngine.TextBrush,
                                 BorderBrush = ThemeEngine.BorderBrush
                             };
+                            rescanBtn.IsEnabled = false;
                             pwd.KeyDown += (_, ke) =>
                             {
                                 if (ke.Key == System.Windows.Input.Key.Enter)
@@ -5211,6 +5260,16 @@ namespace GrouvyaDesktop.Views
                         winRtNeedsPassword.Remove(net.Ssid);
                         winRtNetworks = WifiWinRtService.BuildNetworkList(winRtAdapter);
                         RenderWinRt();
+                    }
+                    else if (net.IsEnterprise)
+                    {
+                        winRtNetworks = WifiWinRtService.BuildNetworkList(winRtAdapter);
+                        RenderWinRt();
+                        statusText.Text = $"Couldn't connect to {net.Ssid}";
+                        subText.Text = "Connect once in Windows Wi-Fi Settings to save a profile for this work or school network.";
+                        NotificationService.AddToast("Wi-Fi", "Work or school network",
+                            $"{net.Ssid} uses sign-in security (802.1X). Connect once in Windows Wi-Fi Settings.",
+                            "Open Settings", () => Win32ShellService.OpenWindowsSettings("ms-settings:network-wifi"));
                     }
                     else if (status == Windows.Devices.WiFi.WiFiConnectionStatus.InvalidCredential && password == null)
                     {
@@ -5254,7 +5313,7 @@ namespace GrouvyaDesktop.Views
                     await System.Threading.Tasks.Task.Delay(1800);
                     _ = Dispatcher.BeginInvoke(() =>
                     {
-                        if (!panelAlive || winRtAdapter == null) return;
+                        if (!panelAlive || winRtAdapter == null || winRtBusy || editingWifiPassword != null) return;
                         winRtNetworks = WifiWinRtService.BuildNetworkList(winRtAdapter);
                         RenderWinRt();
                     });
@@ -5263,9 +5322,16 @@ namespace GrouvyaDesktop.Views
 
             async System.Threading.Tasks.Task ScanAndRenderWinRtAsync()
             {
-                if (winRtAdapter == null) return;
-                await WifiWinRtService.ScanAsync(winRtAdapter);
-                if (!panelAlive) return;
+                if (!panelAlive || winRtAdapter == null || scanRunning || editingWifiPassword != null ||
+                    (winRtRadio != null && winRtRadio.State != Windows.Devices.Radios.RadioState.On)) return;
+                scanRunning = true;
+                try
+                {
+                    if (editingWifiPassword == null) RenderWinRt();
+                    scanFailed = !await WifiWinRtService.ScanAsync(winRtAdapter);
+                }
+                finally { scanRunning = false; }
+                if (!panelAlive || editingWifiPassword != null || winRtBusy) return;
                 winRtNetworks = WifiWinRtService.BuildNetworkList(winRtAdapter);
                 RenderWinRt();
             }
@@ -5278,7 +5344,7 @@ namespace GrouvyaDesktop.Views
                 {
                     _ = Dispatcher.BeginInvoke(() =>
                     {
-                        if (!panelAlive) return;
+                        if (!panelAlive || winRtBusy || editingWifiPassword != null || scanRunning) return;
                         winRtNetworks = WifiWinRtService.BuildNetworkList(sender);
                         RenderWinRt();
                     });
@@ -6316,20 +6382,9 @@ namespace GrouvyaDesktop.Views
                             $"DropShelf-{DateTime.Now:yyyyMMdd-HHmmss}.zip");
                         await Task.Run(() =>
                         {
-                            using var archive = System.IO.Compression.ZipFile.Open(dest, System.IO.Compression.ZipArchiveMode.Create);
-                            var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                            foreach (var file in filesSnapshot.Where(File.Exists))
-                            {
-                                string baseName = Path.GetFileName(file);
-                                string entryName = baseName;
-                                int suffix = 2;
-                                while (!usedNames.Add(entryName))
-                                    entryName = $"{Path.GetFileNameWithoutExtension(baseName)} ({suffix++}){Path.GetExtension(baseName)}";
-                                var entry = archive.CreateEntry(entryName);
-                                using var es = entry.Open();
-                                using var fs = File.OpenRead(file);
-                                fs.CopyTo(es);
-                            }
+                            var present = filesSnapshot.Where(f => File.Exists(f) || Directory.Exists(f)).ToList();
+                            if (present.Count == 0) throw new IOException("None of the items on the shelf exist anymore.");
+                            SafeArchiveHelper.CreateZip(dest, present);
                         });
                         NotificationService.AddToast("Drop Shelf", "Archive Created", Path.GetFileName(dest));
                     }
@@ -6563,7 +6618,7 @@ namespace GrouvyaDesktop.Views
                 AudioService.SetMute(true);
                 _volumeOsd ??= new VolumeOsdWindow();
                 _volumeOsd.ShowVolume(0, true);
-                foreach (var w in Win32ShellService.GetOpenWindows())
+                foreach (var w in Win32ShellService.GetOpenWindows(includeIcons: false))
                 {
                     if (!w.ProcessName.Equals("GrouvyaDesktop", StringComparison.OrdinalIgnoreCase))
                         Win32ShellService.MinimizeWindow(w.Hwnd);
@@ -6918,11 +6973,10 @@ namespace GrouvyaDesktop.Views
         {
             NotificationService.IsFocusMode = !NotificationService.IsFocusMode;
             bool on = NotificationService.IsFocusMode;
-            if (ConfigService.Current.EnableAutoAudioDucking)
-                AudioService.SetAudioDucking(on);
+            _ = System.Threading.Tasks.Task.Run(AudioService.TickAutoDucking);
             if (on && ConfigService.Current.MinimizeOthersOnFocus)
             {
-                foreach (var w in Win32ShellService.GetOpenWindows())
+                foreach (var w in Win32ShellService.GetOpenWindows(includeIcons: false))
                 {
                     if (!w.IsActive && !w.ProcessName.Equals("GrouvyaDesktop", StringComparison.OrdinalIgnoreCase))
                         Win32ShellService.MinimizeWindow(w.Hwnd);
@@ -6995,9 +7049,8 @@ namespace GrouvyaDesktop.Views
                     var grpList = grp.ToList();
                     var clearAppBtn = MakeIconActionButton("Clear group", "fm-trash.png", () =>
                     {
-                        foreach (var x in grpList) NotificationService.RemoveNotification(x);
-                        _activeFlyout?.CloseSafe();
-                        BtnNotifications_Click(this, new RoutedEventArgs());
+                        foreach (var x in grpList) { NotificationService.RemoveNotification(x); items.Remove(x); }
+                        RenderNotifs();
                     });
                     clearAppBtn.Padding = new Thickness(6, 2, 6, 2);
                     clearAppBtn.FontSize = 12.5;
@@ -7062,12 +7115,11 @@ namespace GrouvyaDesktop.Views
                             ToolTip = "Dismiss notification",
                             Cursor = System.Windows.Input.Cursors.Hand
                         };
-                        var capturedCard = card;
                         dismissBtn.Click += (_, _) =>
                         {
                             NotificationService.RemoveNotification(capturedNotif);
                             items.Remove(capturedNotif);
-                            list.Children.Remove(capturedCard);
+                            RenderNotifs();
                         };
                         hoverActions.Children.Add(copyBtn);
                         hoverActions.Children.Add(dismissBtn);
@@ -7271,11 +7323,32 @@ namespace GrouvyaDesktop.Views
         {
             if (!_fmIconCache.TryGetValue(fileName, out var bmp))
             {
-                bmp = new System.Windows.Media.Imaging.BitmapImage(new Uri($"pack://application:,,,/Assets/FileManager/{fileName}"));
-                bmp.Freeze();
+                bmp = LoadFmBitmap(fileName) ?? LoadFmBitmap("fm-folder.png")
+                    ?? new System.Windows.Media.Imaging.BitmapImage();
+                if (bmp.CanFreeze) bmp.Freeze();
                 _fmIconCache[fileName] = bmp;
             }
             return bmp;
+        }
+
+        private static System.Windows.Media.Imaging.BitmapImage? LoadFmBitmap(string fileName)
+        {
+            try
+            {
+                var uri = new Uri($"pack://application:,,,/Assets/FileManager/{fileName}", UriKind.Absolute);
+                if (Application.GetResourceStream(uri)?.Stream == null) return null;
+                var bmp = new System.Windows.Media.Imaging.BitmapImage();
+                bmp.BeginInit();
+                bmp.UriSource = uri;
+                bmp.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+                bmp.EndInit();
+                bmp.Freeze();
+                return bmp;
+            }
+            catch
+            {
+                return null;
+            }
         }
 
         private static FrameworkElement MakeIconLabel(string text, string fileName, double size = 14, double gap = 7)

@@ -250,7 +250,7 @@
                 <!-- Tray Apps Capsule (live Windows tray icons + overflow) -->
                 <Border x:Name="TrayCapsule" Grid.Column="2" HorizontalAlignment="Stretch" VerticalAlignment="Center" Style="{StaticResource CapsuleBorderStyle}" Margin="0,0,6,0">
                     <StackPanel Orientation="Horizontal">
-                        <ScrollViewer x:Name="TrayScroll" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled"
+                        <ScrollViewer x:Name="TrayScroll" MaxWidth="420" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled"
                                       VerticalAlignment="Center" PreviewMouseWheel="TrayScroll_PreviewMouseWheel">
                             <StackPanel x:Name="TrayIconsPanel" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,1,0"
                                         MinWidth="24" MinHeight="28" Background="#01000000"

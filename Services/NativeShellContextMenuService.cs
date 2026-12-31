@@ -27,6 +27,17 @@ namespace GrouvyaDesktop.Services
     }
 
     /// <summary>
+    /// Lets a file view handle the shell verbs that need host cooperation and
+    /// learn whether a shell command actually ran.
+    /// </summary>
+    public sealed class NativeMenuHost
+    {
+        public Action? OnRename { get; init; }
+        public Action? OnOpen { get; init; }
+        public bool ShellCommandInvoked { get; internal set; }
+    }
+
+    /// <summary>
     /// Native Windows Shell click &amp; right-click forwarding via COM IShellFolder / IContextMenu / IContextMenu2 / IContextMenu3.
     /// Displays the genuine Windows Explorer / Desktop context menu (7-Zip, WinRAR, Git, Visual Studio, Defender,
     /// Send To, Open With, Display settings, Personalise, New, Cut/Copy/Paste, Properties, etc.) with Smart DE's
@@ -295,7 +306,8 @@ namespace GrouvyaDesktop.Services
             Window owner,
             IReadOnlyList<string> paths,
             IReadOnlyList<NativeMenuExtraItem>? extraItems = null,
-            POINT? screenPt = null)
+            POINT? screenPt = null,
+            NativeMenuHost? host = null)
         {
             if (owner == null || paths == null || paths.Count == 0) return false;
             var validPaths = paths.Where(p => !string.IsNullOrWhiteSpace(p)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
@@ -313,7 +325,7 @@ namespace GrouvyaDesktop.Services
                 if (!TryBindContextMenu(ownerHwnd, validPaths, fullPidls, out parentFolder, out cm, out string? workDir) || cm == null)
                     return false;
 
-                return TrackAndInvokeContextMenu(ownerHwnd, cm, extraItems, screenPt, workDir);
+                return TrackAndInvokeContextMenu(ownerHwnd, cm, extraItems, screenPt, workDir, host);
             }
             catch (Exception ex)
             {
@@ -336,7 +348,8 @@ namespace GrouvyaDesktop.Services
             string folderPath,
             IReadOnlyList<NativeMenuExtraItem>? extraItems = null,
             bool isTrueDesktop = false,
-            POINT? screenPt = null)
+            POINT? screenPt = null,
+            NativeMenuHost? host = null)
         {
             if (owner == null || string.IsNullOrWhiteSpace(folderPath) || !Directory.Exists(folderPath)) return false;
 
@@ -385,7 +398,7 @@ namespace GrouvyaDesktop.Services
                     finally { Marshal.Release(pCm); }
                 }
 
-                return TrackAndInvokeContextMenu(ownerHwnd, cm, extraItems, screenPt, folderPath);
+                return TrackAndInvokeContextMenu(ownerHwnd, cm, extraItems, screenPt, folderPath, host);
             }
             catch (Exception ex)
             {
@@ -491,7 +504,8 @@ namespace GrouvyaDesktop.Services
             IContextMenu cm,
             IReadOnlyList<NativeMenuExtraItem>? extraItems,
             POINT? screenPt,
-            string? workDir)
+            string? workDir,
+            NativeMenuHost? host)
         {
             IntPtr hMenu = CreatePopupMenu();
             if (hMenu == IntPtr.Zero) return false;
@@ -549,7 +563,8 @@ namespace GrouvyaDesktop.Services
 
             try
             {
-                uint flags = CMF_NORMAL | CMF_EXPLORE | CMF_CANRENAME;
+                uint flags = CMF_NORMAL | CMF_EXPLORE;
+                if (host == null || host.OnRename != null) flags |= CMF_CANRENAME;
                 if ((GetKeyState(0x10 /* VK_SHIFT */) & 0x8000) != 0)
                     flags |= CMF_EXTENDEDVERBS;
 
@@ -590,6 +605,24 @@ namespace GrouvyaDesktop.Services
 
                 if (selected >= CmdFirst && selected <= CmdLast)
                 {
+                    if (host != null)
+                    {
+                        string verb = GetVerb(cm, selected - CmdFirst).ToLowerInvariant();
+                        Action? handled = verb switch
+                        {
+                            "rename" => host.OnRename,
+                            "open" or "explore" or "smartdefilemanager" => host.OnOpen,
+                            _ => null
+                        };
+                        if (handled != null)
+                        {
+                            SetForegroundWindow(realOwnerHwnd);
+                            try { handled(); }
+                            catch (Exception ex) { AppLog.Write($"NativeMenu {verb} error: {ex.Message}"); }
+                            return true;
+                        }
+                        host.ShellCommandInvoked = true;
+                    }
                     InvokeMenuCommand(cm, realOwnerHwnd, selected - CmdFirst, pt, workDir);
                     return true;
                 }
@@ -603,6 +636,21 @@ namespace GrouvyaDesktop.Services
                 try { menuHost?.Dispose(); } catch { }
                 DestroyMenu(hMenu);
             }
+        }
+
+        private static string GetVerb(IContextMenu cm, uint cmdOffset)
+        {
+            const int chars = 260;
+            IntPtr buffer = Marshal.AllocHGlobal(chars * 2);
+            try
+            {
+                Marshal.Copy(new byte[chars * 2], 0, buffer, chars * 2);
+                return cm.GetCommandString((UIntPtr)cmdOffset, 4 /* GCS_VERBW */, IntPtr.Zero, buffer, chars - 1) == 0
+                    ? Marshal.PtrToStringUni(buffer) ?? ""
+                    : "";
+            }
+            catch { return ""; }
+            finally { Marshal.FreeHGlobal(buffer); }
         }
 
         private static void AppendExtraItems(

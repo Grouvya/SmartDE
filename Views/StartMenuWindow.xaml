@@ -40,7 +40,7 @@
                     <Image x:Name="ImgMenuSearch" Width="18" Height="18" VerticalAlignment="Center" Margin="0,0,10,0"/>
                     <TextBox x:Name="TxtSearch" Grid.Column="1" Background="Transparent" BorderThickness="0"
                              FontSize="17.5" VerticalAlignment="Center"
-                             TextChanged="TxtSearch_TextChanged" KeyDown="TxtSearch_KeyDown"
+                             TextChanged="TxtSearch_TextChanged" PreviewKeyDown="TxtSearch_KeyDown"
                              GotFocus="TxtSearch_GotFocus" LostFocus="TxtSearch_LostFocus"/>
                     <TextBlock x:Name="TxtSearchPlaceholder" Grid.Column="1" Text="Search apps, files, =math, g web search, settings..."
                                FontSize="16.25" IsHitTestVisible="False" VerticalAlignment="Center" Opacity="0.78"/>

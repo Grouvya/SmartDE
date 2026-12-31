@@ -112,6 +112,7 @@ namespace GrouvyaDesktop.Services
                 state.LastLeft = window.Left;
                 state.LastTop = window.Top;
                 if (state.Shown && !state.Closing && MotionSettings.AnimationsEnabled &&
+                    window is not Views.QuickFlyoutWindow { IsBottomAnchored: true } &&
                     window.WindowState == WindowState.Normal &&
                     (Math.Abs(dx) + Math.Abs(dy)) > 1)
                     Jelly(window, state, dx, dy);

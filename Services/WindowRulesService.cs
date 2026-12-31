@@ -11,7 +11,9 @@ namespace GrouvyaDesktop.Services
     public static class WindowRulesService
     {
         private static readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(2) };
-        private static readonly HashSet<IntPtr> _processedWindows = new();
+        private static readonly HashSet<(IntPtr, uint)> _processedWindows = new();
+        private static bool _scanPending;
+        private static int _generation;
         private static EventHandler? _tickHandler;
         private static bool _started = false;
         private static bool _autoFullscreenGameActive = false;
@@ -30,6 +32,8 @@ namespace GrouvyaDesktop.Services
         public static void Stop()
         {
             _started = false;
+            _generation++;
+            _processedWindows.Clear();
             try { _timer.Stop(); } catch { }
             if (_tickHandler != null)
             {
@@ -48,14 +52,24 @@ namespace GrouvyaDesktop.Services
             }
         }
 
-        public static void EvaluateRules()
+        public static async void EvaluateRules()
         {
+            if (!ConfigService.Current.AutoGameModeOnFullscreen && _autoFullscreenGameActive)
+            {
+                _autoFullscreenGameActive = false;
+                if (PowerPlanService.IsGameModeActive)
+                    _ = System.Threading.Tasks.Task.Run(() => PowerPlanService.ToggleGameMode());
+            }
             if (ConfigService.Current.AutoGameModeOnFullscreen)
             {
                 try
                 {
                     IntPtr fg = Win32ShellService.GetForegroundWindowHandle();
                     bool isFs = fg != IntPtr.Zero && IsFullscreenAppWindow(fg);
+                    // Keep game mode through momentary focus loss and Smart DE's own flyouts.
+                    if (!isFs && _autoFullscreenGameActive &&
+                        (fg == IntPtr.Zero || (GetWindowThreadProcessId(fg, out uint fgPid) != 0 && fgPid == (uint)Environment.ProcessId)))
+                        isFs = true;
                     if (isFs && !_autoFullscreenGameActive && !PowerPlanService.IsGameModeActive)
                     {
                         _autoFullscreenGameActive = true;
@@ -71,25 +85,45 @@ namespace GrouvyaDesktop.Services
                 catch { }
             }
 
-            var rules = ConfigService.Current.WindowRules;
-            if (rules == null || rules.Count == 0) return;
+            if (_scanPending || !_started || ConfigService.Current.WindowRules.Count == 0) return;
+            int generation = _generation;
+            _scanPending = true;
+            try
+            {
+                var open = await System.Threading.Tasks.Task.Run(() => Win32ShellService.GetOpenWindows(includeIcons: false));
+                if (_started && generation == _generation && !App.IsShuttingDown) ApplyRules(open);
+            }
+            catch (Exception ex) { AppLog.Write($"Window rules failed: {ex.GetType().Name}"); }
+            finally { _scanPending = false; }
+        }
 
-            var open = Win32ShellService.GetOpenWindows(includeIcons: false);
-            var openSet = open.Select(w => w.Hwnd).ToHashSet();
-            _processedWindows.RemoveWhere(h => !openSet.Contains(h));
+        /// <summary>Accepts both "chrome" and "chrome.exe".</summary>
+        internal static string NormalizeProcess(string? name)
+        {
+            string n = (name ?? "").Trim();
+            return n.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? n[..^4] : n;
+        }
+
+        private static void ApplyRules(List<RunningWindowInfo> open)
+        {
+            var rules = ConfigService.Current.WindowRules;
+            // Windows on other virtual desktops drop out of the list but are still alive.
+            _processedWindows.RemoveWhere(h => !Win32ShellService.IsValidWindow(h.Item1));
 
             foreach (var win in open)
             {
-                if (_processedWindows.Contains(win.Hwnd)) continue;
-                _processedWindows.Add(win.Hwnd);
+                if (_processedWindows.Contains((win.Hwnd, win.ProcessId))) continue;
 
                 var rule = rules.FirstOrDefault(r =>
-                    !string.IsNullOrWhiteSpace(r.ProcessName) &&
-                    (win.ProcessName.Contains(r.ProcessName.Trim(), StringComparison.OrdinalIgnoreCase) ||
+                    NormalizeProcess(r.ProcessName) is { Length: > 0 } name &&
+                    (win.ProcessName.Contains(name, StringComparison.OrdinalIgnoreCase) ||
                      (Win32ShellService.IsWslgWindow(win.Hwnd) &&
-                      win.Title.Contains(r.ProcessName.Trim(), StringComparison.OrdinalIgnoreCase))));
+                      win.Title.Contains(name, StringComparison.OrdinalIgnoreCase))));
 
-                if (rule == null) continue;
+                // Wait until a minimized window is restored.
+                if (rule == null || win.IsMinimized || !Win32ShellService.IsUserFacingWindow(win.Hwnd, win.ProcessId) ||
+                    Win32ShellService.IsWindowHung(win.Hwnd)) continue;
+                _processedWindows.Add((win.Hwnd, win.ProcessId));
 
                 if (rule.AlwaysOnTop)
                     Win32ShellService.SetWindowTopMost(win.Hwnd, true);
@@ -102,7 +136,7 @@ namespace GrouvyaDesktop.Services
                 else if (rule.SnapZone.Equals("Right", StringComparison.OrdinalIgnoreCase))
                     Win32ShellService.SnapWindowRight(win.Hwnd);
                 else if (rule.SnapZone.Equals("Maximize", StringComparison.OrdinalIgnoreCase))
-                    Win32ShellService.MaximizeOrRestoreWindow(win.Hwnd);
+                    Win32ShellService.MaximizeWindow(win.Hwnd);
 
                 if (rule.TargetWorkspace > 0)
                     SwitchWorkspaceRequested?.Invoke(rule.TargetWorkspace);

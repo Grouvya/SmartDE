@@ -91,7 +91,7 @@ namespace GrouvyaDesktop.Services
                                  !string.IsNullOrWhiteSpace(current) && !File.Exists(current);
             bool isLegacyDefault = current.EndsWith("SmartDE-Concept-Default.png", StringComparison.OrdinalIgnoreCase);
 
-            if (!ConfigService.Current.DefaultSmartDEWallpaperInitialized || isMissingFile || (isBlank && !ConfigService.Current.SyncWindowsBackgroundWithTheme))
+            if (!ConfigService.Current.DefaultSmartDEWallpaperInitialized || isMissingFile || (isBlank && !ConfigService.Current.SyncWindowsBackgroundWithTheme && !ConfigService.Current.DesktopWallpaperClearedByUser))
             {
                 if (isBlank || isMissingFile || isLegacyDefault)
                 {

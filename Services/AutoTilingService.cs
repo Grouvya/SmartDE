@@ -11,7 +11,14 @@ namespace GrouvyaDesktop.Services
     public static class AutoTilingService
     {
         [DllImport("user32.dll")]
-        private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+        private static extern short GetAsyncKeyState(int vKey);
+
+        private static void SetWindowPos(IntPtr hwnd, IntPtr _, int x, int y, int w, int h, uint flags) =>
+            Win32ShellService.PlaceVisibleFrame(hwnd, x, y, w, h, animate: false, flags: flags);
+
+        private static readonly object _layoutLock = new();
+        // Windows keep the slot order they were first seen in, so focusing one doesn't reshuffle the rest.
+        private static readonly List<IntPtr> _order = new();
 
         private static readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(2) };
         private static EventHandler? _tickHandler;
@@ -73,18 +80,30 @@ namespace GrouvyaDesktop.Services
             TilingStateChanged?.Invoke(tileActive);
         }
 
+        private static string Signature(List<Models.RunningWindowInfo> wins) =>
+            string.Join("|", wins.Select(w =>
+            {
+                var wa = System.Windows.Forms.Screen.FromHandle(w.Hwnd).WorkingArea;
+                return $"{w.Hwnd.ToInt64()}@{wa.X},{wa.Y},{wa.Width},{wa.Height}";
+            }));
+
         private static void TileIfChangedAsync()
         {
+            // Don't fight a drag in progress.
+            if ((GetAsyncKeyState(0x01) & 0x8000) != 0) return;
             if (Interlocked.Exchange(ref _tileInFlight, 1) == 1) return;
             _ = Task.Run(() =>
             {
                 try
                 {
-                    var wins = GetTileableWindows();
-                    string sig = string.Join("|", wins.Select(w => w.Hwnd.ToInt64()));
-                    if (sig == _lastSignature) return;
-                    _lastSignature = sig;
-                    ApplyLayoutPerMonitor(wins);
+                    lock (_layoutLock)
+                    {
+                        var wins = GetTileableWindows();
+                        string sig = Signature(wins);
+                        if (sig == _lastSignature || !ConfigService.Current.EnableAutoTiling) return;
+                        _lastSignature = sig;
+                        ApplyLayoutPerMonitor(wins);
+                    }
                 }
                 catch { }
                 finally { Interlocked.Exchange(ref _tileInFlight, 0); }
@@ -97,9 +116,12 @@ namespace GrouvyaDesktop.Services
             {
                 try
                 {
-                    var wins = GetTileableWindows();
-                    _lastSignature = string.Join("|", wins.Select(w => w.Hwnd.ToInt64()));
-                    ApplyLayoutPerMonitor(wins);
+                    lock (_layoutLock)
+                    {
+                        var wins = GetTileableWindows();
+                        _lastSignature = Signature(wins);
+                        ApplyLayoutPerMonitor(wins);
+                    }
                 }
                 catch { }
             });
@@ -107,9 +129,14 @@ namespace GrouvyaDesktop.Services
 
         private static List<Models.RunningWindowInfo> GetTileableWindows()
         {
-            return Win32ShellService.GetOpenWindows(includeIcons: false)
-                .Where(w => !w.IsMinimized && !w.IsMaximized && !string.IsNullOrWhiteSpace(w.Title) && !Win32ShellService.IsWindowHung(w.Hwnd))
+            var wins = Win32ShellService.GetOpenWindows(includeIcons: false)
+                .Where(w => !w.IsMinimized && !w.IsMaximized && !string.IsNullOrWhiteSpace(w.Title) &&
+                            Win32ShellService.IsArrangeable(w) && Win32ShellService.IsUserFacingWindow(w.Hwnd, w.ProcessId))
                 .ToList();
+            _order.RemoveAll(h => !Win32ShellService.IsValidWindow(h));
+            foreach (var w in wins)
+                if (!_order.Contains(w.Hwnd)) _order.Add(w.Hwnd);
+            return wins.OrderBy(w => _order.IndexOf(w.Hwnd)).ToList();
         }
 
         private static void ApplyLayoutPerMonitor(List<Models.RunningWindowInfo> allWins)
@@ -143,7 +170,7 @@ namespace GrouvyaDesktop.Services
 
             const uint SWP_NOZORDER = 0x0004;
             const uint SWP_NOACTIVATE = 0x0010 | 0x4000; // include SWP_ASYNCWINDOWPOS
-            string style = ConfigService.Current.WindowLayoutStyle;
+            string style = ConfigService.Current.WindowLayoutStyle ?? "";
 
             if (style.Equals("2-Column Split", StringComparison.OrdinalIgnoreCase) && wins.Count >= 2)
             {

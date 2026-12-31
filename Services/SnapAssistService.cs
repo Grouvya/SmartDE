@@ -59,6 +59,13 @@ namespace GrouvyaDesktop.Services
         private static int _startWidth;
         private static int _startHeight;
         private static bool _isResizeSession;
+        private static bool _mayRestoreSize;
+        private static string _startDevice = "";
+        private static POINT _startCursor;
+        private static bool _moved;
+
+        [DllImport("user32.dll")]
+        private static extern int GetSystemMetrics(int index);
         private static int _buttonUpTicks;
         private static SnapOverlayWindow? _overlay;
         private static (double X, double Y, double W, double H)? _pendingZone;
@@ -125,11 +132,24 @@ namespace GrouvyaDesktop.Services
             if (eventType == EVENT_SYSTEM_MOVESIZESTART)
             {
                 ResetDragState();
+                _overlay?.HideZone();
                 _draggingHwnd = hwnd;
+                _moved = false;
+                GetCursorPos(out _startCursor);
+                var startScreen = System.Windows.Forms.Screen.FromHandle(hwnd);
+                _startDevice = startScreen.DeviceName;
+                _mayRestoreSize = Win32ShellService.IsMaximizedWindow(hwnd);
                 if (GetWindowRect(hwnd, out var r))
                 {
                     _startWidth = r.Width;
                     _startHeight = r.Height;
+                    // Dragging a maximized or snapped window restores its old size; that is still a move.
+                    var wa = startScreen.WorkingArea;
+                    bool fillsHeight = Math.Abs(r.Height - wa.Height) <= 24 || Math.Abs(r.Height - wa.Height / 2) <= 24;
+                    bool onEdge = Math.Abs(r.Left - wa.Left) <= 24 || Math.Abs(r.Right - wa.Right) <= 24;
+                    if (fillsHeight && onEdge && _startCursor.Y > r.Top + 8 && _startCursor.Y < r.Top + 80 &&
+                        _startCursor.X > r.Left + 16 && _startCursor.X < r.Right - 16)
+                        _mayRestoreSize = true;
                 }
                 _pollTimer?.Start();
             }
@@ -141,7 +161,7 @@ namespace GrouvyaDesktop.Services
                 if (!_isResizeSession)
                 {
                     if (_pendingMaximize)
-                        Win32ShellService.MaximizeOrRestoreWindow(_draggingHwnd);
+                        Win32ShellService.MaximizeWindow(_draggingHwnd);
                     else if (_pendingZone is { } z)
                         Win32ShellService.SnapWindowZone(_draggingHwnd, z.X, z.Y, z.W, z.H, _pendingWorkArea);
                 }
@@ -154,7 +174,7 @@ namespace GrouvyaDesktop.Services
         {
             if (_draggingHwnd == IntPtr.Zero) return;
 
-            if (!IsWindow(_draggingHwnd))
+            if (!IsWindow(_draggingHwnd) || !ConfigService.Current.EnableSnapAssist)
             {
                 _pollTimer?.Stop();
                 _overlay?.HideZone();
@@ -164,7 +184,9 @@ namespace GrouvyaDesktop.Services
 
             // Wait 3 consecutive button-up ticks (~165ms) before auto-cancelling so async
             // EVENT_SYSTEM_MOVESIZEEND delivery never races and drops a valid snap on release.
-            if ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) == 0)
+            // GetAsyncKeyState reads physical buttons, so honor swapped mouse buttons.
+            int primaryButton = GetSystemMetrics(23) != 0 ? 0x02 : VK_LBUTTON;
+            if ((GetAsyncKeyState(primaryButton) & 0x8000) == 0)
             {
                 if (++_buttonUpTicks >= 3)
                 {
@@ -181,6 +203,16 @@ namespace GrouvyaDesktop.Services
             {
                 if (Math.Abs(curRect.Width - _startWidth) > 2 || Math.Abs(curRect.Height - _startHeight) > 2)
                 {
+                    string device = System.Windows.Forms.Screen.FromHandle(_draggingHwnd).DeviceName;
+                    // Crossing to a monitor with another scale also resizes a moving window.
+                    if (device != _startDevice || _mayRestoreSize)
+                    {
+                        _mayRestoreSize = false;
+                        _startDevice = device;
+                        _startWidth = curRect.Width;
+                        _startHeight = curRect.Height;
+                        return;
+                    }
                     _isResizeSession = true;
                     _pendingZone = null;
                     _pendingWorkArea = null;
@@ -192,6 +224,9 @@ namespace GrouvyaDesktop.Services
             if (_isResizeSession) return;
 
             if (!GetCursorPos(out var pt)) return;
+            // A plain click on a title bar near an edge must not snap the window.
+            if (!_moved && Math.Abs(pt.X - _startCursor.X) < 8 && Math.Abs(pt.Y - _startCursor.Y) < 8) return;
+            _moved = true;
             var screen = System.Windows.Forms.Screen.FromPoint(new System.Drawing.Point(pt.X, pt.Y));
             var bounds = screen.Bounds;
             var workArea = screen.WorkingArea;

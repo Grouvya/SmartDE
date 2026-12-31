@@ -87,50 +87,77 @@ namespace GrouvyaDesktop.Views
             GpuAccelerationService.SettingsChanged += gpuHandler;
             Closed += (_, _) =>
             {
+                _wallpaperRequest++;
                 ThemeEngine.ThemeChanged -= themeHandler;
                 AppDiscoveryService.AppsUpdated -= appsHandler;
                 GpuAccelerationService.SettingsChanged -= gpuHandler;
             };
+            StartDesktopWatchers();
             ApplyDesktopWallpaper();
             RefreshIcons();
         }
 
-        public void ApplyDesktopWallpaper()
+        private int _wallpaperRequest;
+
+        internal static System.Windows.Media.Imaging.BitmapImage DecodeWallpaper(string src)
         {
+            using var file = new FileStream(src, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            var image = new System.Windows.Media.Imaging.BitmapImage();
+            image.BeginInit();
+            image.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+            image.StreamSource = file;
+            image.EndInit();
+            image.Freeze();
+            return image;
+        }
+
+        public async void ApplyDesktopWallpaper()
+        {
+            int request = ++_wallpaperRequest;
+            if (_placedScreen != null && GetTargetScreen()?.DeviceName != _placedScreen)
+            {
+                PositionToWorkArea();
+                RefreshIcons();
+            }
             string type = ConfigService.Current.DesktopWallpaperType;
             string src = ConfigService.Current.DesktopWallpaperSource;
-            bool isDefaultWallpaper = type.Equals("Picture", StringComparison.OrdinalIgnoreCase) &&
-                                      File.Exists(src) && SmartDeDefaultWallpaperService.IsBuiltInWallpaper(src);
+            bool picture = string.Equals(type, "Picture", StringComparison.OrdinalIgnoreCase);
+            bool video = string.Equals(type, "Video", StringComparison.OrdinalIgnoreCase);
+            System.Windows.Media.Imaging.BitmapImage? image = null;
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(src))
+                {
+                    if (picture) image = await System.Threading.Tasks.Task.Run(() => DecodeWallpaper(src));
+                    else if (video && !await System.Threading.Tasks.Task.Run(() => File.Exists(src)))
+                        throw new FileNotFoundException();
+                }
+            }
+            catch (Exception ex)
+            {
+                if (request == _wallpaperRequest) AppLog.Write($"Wallpaper load failed: {ex.GetType().Name}");
+                return;
+            }
+            if (request != _wallpaperRequest || App.IsShuttingDown) return;
+            bool isDefaultWallpaper = image != null && SmartDeDefaultWallpaperService.IsBuiltInWallpaper(src);
             _showDefaultWallpaperWatermark = isDefaultWallpaper;
             DefaultWallpaperWatermark.Visibility = isDefaultWallpaper ? Visibility.Visible : Visibility.Collapsed;
             WallpaperThemeTint.Visibility = isDefaultWallpaper ? Visibility.Visible : Visibility.Collapsed;
             ApplyWallpaperThemeTint();
 
-            WallpaperImage.Visibility = Visibility.Collapsed;
-            WallpaperImage.Source = null;
+            WallpaperImage.Source = image;
+            WallpaperImage.Visibility = image != null ? Visibility.Visible : Visibility.Collapsed;
             try { WallpaperVideo.Stop(); } catch { }
             WallpaperVideo.Source = null;
             WallpaperVideo.Visibility = Visibility.Collapsed;
 
             if (string.IsNullOrWhiteSpace(src)) return;
 
-            if (type.Equals("Picture", StringComparison.OrdinalIgnoreCase) && File.Exists(src))
+            if (image != null)
             {
-                try
-                {
-                    var bi = new System.Windows.Media.Imaging.BitmapImage();
-                    bi.BeginInit();
-                    bi.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
-                    bi.UriSource = new Uri(src, UriKind.Absolute);
-                    bi.EndInit();
-                    bi.Freeze();
-                    WallpaperImage.Source = bi;
-                    WallpaperImage.Visibility = Visibility.Visible;
-                    GpuAccelerationService.ApplyStaticSurfaceCache(WallpaperImage);
-                }
-                catch { }
+                GpuAccelerationService.ApplyStaticSurfaceCache(WallpaperImage);
             }
-            else if (type.Equals("Video", StringComparison.OrdinalIgnoreCase) && File.Exists(src))
+            else if (video)
             {
                 try
                 {
@@ -184,7 +211,9 @@ namespace GrouvyaDesktop.Views
             catch { }
         }
 
-        public void PositionToWorkArea()
+        private string? _placedScreen;
+
+        private static System.Windows.Forms.Screen? GetTargetScreen()
         {
             var screens = System.Windows.Forms.Screen.AllScreens;
             System.Windows.Forms.Screen? targetScreen = System.Windows.Forms.Screen.PrimaryScreen;
@@ -196,6 +225,13 @@ namespace GrouvyaDesktop.Views
             {
                 targetScreen = screens[monIdx];
             }
+            return targetScreen;
+        }
+
+        public void PositionToWorkArea()
+        {
+            var targetScreen = GetTargetScreen();
+            _placedScreen = targetScreen?.DeviceName;
 
             var bounds = targetScreen?.Bounds ?? new System.Drawing.Rectangle(0, 0, 1920, 1080);
             var source = PresentationSource.FromVisual(this);
@@ -389,24 +425,42 @@ namespace GrouvyaDesktop.Views
             }
             else
             {
+                var occupied = new List<Point>();
+                var placed = new HashSet<DesktopIconItem>();
+                bool Taken(double x, double y) => occupied.Any(p => Math.Abs(p.X - x) < gridW * 0.6 && Math.Abs(p.Y - y) < gridH * 0.6);
+                void Advance()
+                {
+                    rowY += gridH;
+                    if (rowY > maxHeight)
+                    {
+                        rowY = originY;
+                        colX += gridW;
+                    }
+                }
+                // Claim saved positions first so auto-placed icons flow around them.
                 foreach (var item in items)
                 {
-                    if (GetActivePositions().TryGetValue(item.FullPath, out var saved))
+                    if (!GetActivePositions().TryGetValue(item.FullPath, out var saved) || saved == null) continue;
+                    bool snap = ConfigService.Current.SnapDesktopToGrid;
+                    double x = Math.Clamp(snap ? SnapX(saved.X, originX, gridW) : saved.X, originX, maxIconX);
+                    double y = snap ? SnapY(saved.Y, originY, gridH) : saved.Y;
+                    if (Height > 200 && y > Height - 40) continue;
+                    if (snap && Taken(x, y)) continue;
+                    item.X = x;
+                    item.Y = y;
+                    if (Math.Abs(item.X - saved.X) > 0.1) saved.X = item.X;
+                    occupied.Add(new Point(x, y));
+                    placed.Add(item);
+                }
+                foreach (var item in items)
+                {
+                    if (!placed.Contains(item))
                     {
-                        item.X = Math.Clamp(ConfigService.Current.SnapDesktopToGrid ? SnapX(saved.X, originX, gridW) : saved.X, originX, maxIconX);
-                        item.Y = ConfigService.Current.SnapDesktopToGrid ? SnapY(saved.Y, originY, gridH) : saved.Y;
-                        if (Math.Abs(item.X - saved.X) > 0.1) saved.X = item.X;
-                    }
-                    else
-                    {
+                        while (Taken(colX, rowY)) Advance();
                         item.X = colX;
                         item.Y = rowY;
-                        rowY += gridH;
-                        if (rowY > maxHeight)
-                        {
-                            rowY = originY;
-                            colX += gridW;
-                        }
+                        occupied.Add(new Point(colX, rowY));
+                        Advance();
                     }
 
                     var tile = CreateDesktopTile(item);
@@ -722,7 +776,8 @@ namespace GrouvyaDesktop.Views
                         Dispatcher.BeginInvoke(() =>
                         {
                             var extras = BuildSmartDeItemNativeExtras(item, fromStackMenu: true);
-                            if (NativeShellContextMenuService.ShowForItems(this, new[] { item.FullPath }, extras, clickPt))
+                            if (NativeShellContextMenuService.ShowForItems(this, new[] { item.FullPath }, extras, clickPt,
+                                new NativeMenuHost { OnRename = !item.IsDriveOrShare && Path.IsPathRooted(item.FullPath) ? () => PromptRenameDesktopItem(item) : null }))
                             {
                                 RefreshIcons();
                                 return;
@@ -884,8 +939,11 @@ namespace GrouvyaDesktop.Views
             // dragging, which is what Nia reported).
             bool dragActive = false;
             bool lockNotified = false;
+            bool pressed = false;
+            card.MouseLeftButtonUp += (_, _) => pressed = false;
             card.MouseLeftButtonDown += (_, e) =>
             {
+                pressed = true;
                 card.BorderBrush = ThemeEngine.AccentBrush;
                 _dragStart = e.GetPosition(DesktopCanvas);
                 dragActive = false;
@@ -908,7 +966,8 @@ namespace GrouvyaDesktop.Views
 
             card.MouseMove += (_, e) =>
             {
-                if (e.LeftButton == MouseButtonState.Pressed && !dragActive)
+                if (e.LeftButton != MouseButtonState.Pressed) pressed = false;
+                if (pressed && !dragActive)
                 {
                     // 19.9.0 (item E): while fences are locked, a fenced
                     // icon cannot be dragged out (or anywhere).
@@ -929,6 +988,7 @@ namespace GrouvyaDesktop.Views
                     if (Math.Abs(pos.X - _dragStart.X) > 10 || Math.Abs(pos.Y - _dragStart.Y) > 10)
                     {
                         dragActive = true;
+                        pressed = false;
                         var data = new DataObject();
                         data.SetData("GrouvyaDesktopIcon", item);
                         var owner = GetFenceForPath(item.FullPath);
@@ -948,7 +1008,8 @@ namespace GrouvyaDesktop.Views
                     Dispatcher.BeginInvoke(() =>
                     {
                         var extras = BuildSmartDeItemNativeExtras(item, fromStackMenu: false);
-                        if (NativeShellContextMenuService.ShowForItems(this, new[] { item.FullPath }, extras, clickPt))
+                        if (NativeShellContextMenuService.ShowForItems(this, new[] { item.FullPath }, extras, clickPt,
+                                new NativeMenuHost { OnRename = !item.IsDriveOrShare && Path.IsPathRooted(item.FullPath) ? () => PromptRenameDesktopItem(item) : null }))
                         {
                             RefreshIcons();
                             return;
@@ -1183,21 +1244,21 @@ namespace GrouvyaDesktop.Views
                             if (isZip)
                             {
                                 string destDir = GetUniqueDesktopDestinationPath(parent, Path.GetFileNameWithoutExtension(src));
-                                SafeArchiveHelper.SafeExtractToDirectory(src, destDir);
+                                var (entries, bytes) = SafeArchiveHelper.Measure(src);
+                                if (SafeArchiveHelper.ExceedsDefaultLimits(entries, bytes) &&
+                                    Dispatcher.Invoke(() => EmberMessageDialog.Show(null,
+                                        $"This archive expands to {StorageCleanupService.FormatBytes(bytes)} in {entries:N0} items. Extract it only if you trust its source.",
+                                        "Large Archive", MessageBoxButton.YesNo, MessageBoxImage.Warning)) != MessageBoxResult.Yes)
+                                    return;
+                                SafeArchiveHelper.SafeExtractToDirectory(src, destDir, false,
+                                    Math.Max(bytes, SafeArchiveHelper.DefaultMaxTotalUncompressedBytes),
+                                    Math.Max(entries, SafeArchiveHelper.DefaultMaxEntryCount));
                                 Dispatcher.BeginInvoke(() => { RefreshIcons(); NotificationService.AddToast("ZIP", "Extracted", Path.GetFileName(destDir)); });
                             }
                             else
                             {
                                 string zipPath = GetUniqueDesktopDestinationPath(parent, Path.GetFileNameWithoutExtension(src) + ".zip");
-                                if (Directory.Exists(src)) System.IO.Compression.ZipFile.CreateFromDirectory(src, zipPath);
-                                else
-                                {
-                                    using var za = System.IO.Compression.ZipFile.Open(zipPath, System.IO.Compression.ZipArchiveMode.Create);
-                                    using var fs = File.OpenRead(src);
-                                    var entry = za.CreateEntry(Path.GetFileName(src));
-                                    using var es = entry.Open();
-                                    fs.CopyTo(es);
-                                }
+                                SafeArchiveHelper.CreateZip(zipPath, new[] { src }, includeRoot: false);
                                 Dispatcher.BeginInvoke(() => { RefreshIcons(); NotificationService.AddToast("ZIP", "Compressed", Path.GetFileName(zipPath)); });
                             }
                         }
@@ -1214,10 +1275,10 @@ namespace GrouvyaDesktop.Views
                     CloseStackIfNeeded();
                     try
                     {
-                        if (isDir) Microsoft.VisualBasic.FileIO.FileSystem.DeleteDirectory(item.FullPath, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
-                        else Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(item.FullPath, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
+                        RecycleBinHelper.Recycle(item.FullPath);
                         RefreshIcons();
                     }
+                    catch (OperationCanceledException) { }
                     catch (Exception ex) { NotificationService.AddToast("Delete Failed", item.Name, ex.Message); }
                 }, "fm-trash.png"));
             }
@@ -1260,6 +1321,9 @@ namespace GrouvyaDesktop.Views
         private void PromptRenameDesktopItem(DesktopIconItem item)
         {
             string oldName = Path.GetFileName(item.FullPath.TrimEnd('\\'));
+            string oldExt = item.IsDirectory ? "" : Path.GetExtension(oldName);
+            // Like Explorer, hide the extension of shortcuts so it can't be lost.
+            string hiddenExt = oldExt.ToLowerInvariant() is ".lnk" or ".url" ? oldExt : "";
             var win = new Window
             {
                 Title = "Rename",
@@ -1281,7 +1345,7 @@ namespace GrouvyaDesktop.Views
             };
             var sp = new StackPanel();
             sp.Children.Add(new TextBlock { Text = $"Rename \"{oldName}\"", FontWeight = FontWeights.SemiBold, Foreground = ThemeEngine.TextBrush, Margin = new Thickness(0, 0, 0, 8) });
-            var tb = new TextBox { Text = oldName, Background = ThemeEngine.SurfaceBrush, Foreground = ThemeEngine.TextBrush, CaretBrush = ThemeEngine.TextBrush, BorderBrush = ThemeEngine.BorderBrush, Padding = new Thickness(6, 4, 6, 4) };
+            var tb = new TextBox { Text = oldName[..^hiddenExt.Length], Background = ThemeEngine.SurfaceBrush, Foreground = ThemeEngine.TextBrush, CaretBrush = ThemeEngine.TextBrush, BorderBrush = ThemeEngine.BorderBrush, Padding = new Thickness(6, 4, 6, 4) };
             sp.Children.Add(tb);
             var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
             var btnCancel = new Button { Padding = new Thickness(12, 4, 12, 4), Margin = new Thickness(0, 0, 8, 0), Background = ThemeEngine.SurfaceBrush, Foreground = ThemeEngine.TextBrush, BorderBrush = ThemeEngine.BorderBrush };
@@ -1302,7 +1366,9 @@ namespace GrouvyaDesktop.Views
             void Commit()
             {
                 string next = tb.Text.Trim();
-                if (string.IsNullOrWhiteSpace(next) || next == oldName) { win.Close(); return; }
+                if (string.IsNullOrWhiteSpace(next)) { win.Close(); return; }
+                if (hiddenExt.Length > 0 && !next.EndsWith(hiddenExt, StringComparison.OrdinalIgnoreCase)) next += hiddenExt;
+                if (next == oldName) { win.Close(); return; }
                 if (next.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
                 {
                     NotificationService.AddToast("Rename Failed", oldName, "File name contains invalid characters.");
@@ -1314,6 +1380,8 @@ namespace GrouvyaDesktop.Views
                     string dest = Path.Combine(parent, next);
                     if (Directory.Exists(item.FullPath)) Directory.Move(item.FullPath, dest);
                     else if (File.Exists(item.FullPath)) File.Move(item.FullPath, dest);
+                    else throw new FileNotFoundException("This item no longer exists.");
+                    MoveDesktopItemState(item.FullPath, dest);
                     RefreshIcons();
                     win.Close();
                 }
@@ -1326,8 +1394,85 @@ namespace GrouvyaDesktop.Views
             sp.Children.Add(btns);
             root.Child = sp;
             win.Content = root;
-            win.Loaded += (_, _) => { tb.Focus(); tb.SelectAll(); };
+            win.Loaded += (_, _) =>
+            {
+                win.Activate();
+                tb.Focus();
+                tb.Select(0, hiddenExt.Length > 0 || oldExt.Length == tb.Text.Length ? tb.Text.Length : tb.Text.Length - oldExt.Length);
+            };
             win.ShowDialog();
+        }
+
+        /// <summary>Keeps a renamed item's position and fence membership.</summary>
+        private static void MoveDesktopItemState(string oldPath, string newPath)
+        {
+            var cfg = ConfigService.Current;
+            bool changed = false;
+            foreach (var map in cfg.WorkspaceIconPositions.Values.Append(cfg.DesktopIconPositions))
+            {
+                if (map == null) continue;
+                string? key = map.Keys.FirstOrDefault(k => k.Equals(oldPath, StringComparison.OrdinalIgnoreCase));
+                if (key == null) continue;
+                var pos = map[key];
+                map.Remove(key);
+                map[newPath] = pos;
+                changed = true;
+            }
+            foreach (var fence in cfg.DesktopFences)
+            {
+                int i = fence.IconPaths.FindIndex(p => p.Equals(oldPath, StringComparison.OrdinalIgnoreCase));
+                if (i < 0) continue;
+                fence.IconPaths[i] = newPath;
+                changed = true;
+            }
+            if (changed) ConfigService.Save();
+        }
+
+        private readonly List<FileSystemWatcher> _desktopWatchers = new();
+        private System.Windows.Threading.DispatcherTimer? _desktopWatchTimer;
+
+        private void StartDesktopWatchers()
+        {
+            _desktopWatchTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+            _desktopWatchTimer.Tick += (_, _) =>
+            {
+                // Don't rebuild tiles under an active drag or click.
+                if (Mouse.LeftButton == MouseButtonState.Pressed) return;
+                _desktopWatchTimer.Stop();
+                if (!App.IsShuttingDown && ConfigService.Current.ShowDesktopIcons) RefreshIcons();
+            };
+            void Schedule() => Dispatcher.BeginInvoke(() => { _desktopWatchTimer.Stop(); _desktopWatchTimer.Start(); });
+            foreach (var kind in new[] { Environment.SpecialFolder.DesktopDirectory, Environment.SpecialFolder.CommonDesktopDirectory })
+            {
+                try
+                {
+                    string dir = Environment.GetFolderPath(kind);
+                    if (!Directory.Exists(dir)) continue;
+                    var w = new FileSystemWatcher(dir)
+                    {
+                        NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.Attributes,
+                        InternalBufferSize = 32768
+                    };
+                    w.Created += (_, _) => Schedule();
+                    w.Deleted += (_, _) => Schedule();
+                    w.Changed += (_, _) => Schedule();
+                    w.Error += (_, _) => Schedule();
+                    w.Renamed += (_, e) =>
+                    {
+                        Dispatcher.BeginInvoke(() => { if (!App.IsShuttingDown) MoveDesktopItemState(e.OldFullPath, e.FullPath); });
+                        Schedule();
+                    };
+                    w.EnableRaisingEvents = true;
+                    _desktopWatchers.Add(w);
+                }
+                catch (Exception ex) { AppLog.Write($"Desktop watcher unavailable: {ex.Message}"); }
+            }
+            Closed += (_, _) =>
+            {
+                foreach (var w in _desktopWatchers) w.Dispose();
+                _desktopWatchers.Clear();
+                _desktopWatchTimer.Stop();
+            };
         }
 
         // ── 19.9.0 (item E): desktop fences ─────────────────────────────
@@ -1690,6 +1835,8 @@ namespace GrouvyaDesktop.Views
                 root.BorderThickness = new Thickness(1);
                 root.ToolTip = null;
                 dragOverLogged = false;
+                // Let external file drops bubble up to the desktop handler.
+                if (!e.Data.GetDataPresent("GrouvyaDesktopIcon") && e.Data.GetDataPresent(DataFormats.FileDrop)) return;
                 e.Handled = true;
                 if (locked)
                 {
@@ -2068,6 +2215,7 @@ namespace GrouvyaDesktop.Views
                 {
                     ConfigService.Current.DesktopWallpaperType = "None";
                     ConfigService.Current.DesktopWallpaperSource = "";
+                    ConfigService.Current.DesktopWallpaperClearedByUser = true;
                     ConfigService.Save();
                     DesktopWallpaperChanged?.Invoke();
                 })
@@ -2242,6 +2390,7 @@ namespace GrouvyaDesktop.Views
             {
                 ConfigService.Current.DesktopWallpaperType = "None";
                 ConfigService.Current.DesktopWallpaperSource = "";
+                ConfigService.Current.DesktopWallpaperClearedByUser = true;
                 ConfigService.Save();
                 DesktopWallpaperChanged?.Invoke();
             };
@@ -2303,12 +2452,41 @@ namespace GrouvyaDesktop.Views
             {
                 if (FileClipboard.TryRead(out var files, out var isMove))
                 {
+                    TransferToDesktop(files, desktopDir, isMove);
+                }
+                else if (Clipboard.ContainsImage())
+                {
+                    var img = Clipboard.GetImage();
+                    if (img != null)
+                    {
+                        var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                        enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(img));
+                        FileClipboard.SaveNew(desktopDir, $"Pasted_{DateTime.Now:yyyyMMdd_HHmmss}.png", enc.Save);
+                        RefreshIcons();
+                    }
+                }
+                else if (Clipboard.ContainsText())
+                {
+                    string txt = Clipboard.GetText();
+                    if (!string.IsNullOrWhiteSpace(txt))
+                    {
+                        CreateDesktopUrlOrNote(txt);
+                        RefreshIcons();
+                    }
+                }
+            }
+            catch (Exception ex) { NotificationService.AddToast("Desktop Paste", "Paste Failed", ex.Message); }
+        }
+
+        private void TransferToDesktop(IEnumerable<string> files, string desktopDir, bool isMove)
+        {
+                    var sources = files.ToList();
                     _ = System.Threading.Tasks.Task.Run(() =>
                     {
                         try
                         {
                             string destRootFull = Path.GetFullPath(desktopDir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-                            foreach (string src in files)
+                            foreach (string src in sources)
                             {
                                 string srcFull = Path.GetFullPath(src.TrimEnd('\\', '/'));
                                 string name = Path.GetFileName(srcFull);
@@ -2337,36 +2515,21 @@ namespace GrouvyaDesktop.Views
                                     else File.Copy(srcFull, dest);
                                 }
                             }
-                            Dispatcher.BeginInvoke(RefreshIcons);
                         }
                         catch (Exception ex)
                         {
                             Dispatcher.BeginInvoke(() => NotificationService.AddToast("Desktop Paste", "Paste Failed", ex.Message));
                         }
+                        finally { Dispatcher.BeginInvoke(RefreshIcons); }
                     });
-                }
-                else if (Clipboard.ContainsImage())
-                {
-                    var img = Clipboard.GetImage();
-                    if (img != null)
-                    {
-                        var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
-                        enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(img));
-                        FileClipboard.SaveNew(desktopDir, $"Pasted_{DateTime.Now:yyyyMMdd_HHmmss}.png", enc.Save);
-                        RefreshIcons();
-                    }
-                }
-                else if (Clipboard.ContainsText())
-                {
-                    string txt = Clipboard.GetText();
-                    if (!string.IsNullOrWhiteSpace(txt))
-                    {
-                        CreateDesktopUrlOrNote(txt);
-                        RefreshIcons();
-                    }
-                }
-            }
-            catch (Exception ex) { NotificationService.AddToast("Desktop Paste", "Paste Failed", ex.Message); }
+        }
+
+        private static DragDropEffects FileDropEffect(DragEventArgs e)
+        {
+            bool canCopy = e.AllowedEffects.HasFlag(DragDropEffects.Copy);
+            bool canMove = e.AllowedEffects.HasFlag(DragDropEffects.Move);
+            if (canMove && (!canCopy || (e.KeyStates & DragDropKeyStates.ShiftKey) != 0)) return DragDropEffects.Move;
+            return canCopy ? DragDropEffects.Copy : DragDropEffects.None;
         }
 
         private static string GetUniqueDesktopDestinationPath(string directory, string name)
@@ -2487,6 +2650,13 @@ namespace GrouvyaDesktop.Views
 
         private void DesktopCanvas_DragOver(object sender, DragEventArgs e)
         {
+            if (e.Data.GetDataPresent(DataFormats.FileDrop) && !e.Data.GetDataPresent("GrouvyaDesktopIcon") &&
+                !e.Data.GetDataPresent("GrouvyaMenuApp") && !e.Data.GetDataPresent("GrouvyaDockItem"))
+            {
+                e.Effects = FileDropEffect(e);
+                e.Handled = true;
+                return;
+            }
             if (e.Data.GetDataPresent("GrouvyaMenuApp") ||
                 e.Data.GetDataPresent("GrouvyaDockItem") ||
                 e.Data.GetDataPresent("GrouvyaDesktopIcon") ||
@@ -2505,7 +2675,7 @@ namespace GrouvyaDesktop.Views
             if (e.Data.GetDataPresent("GrouvyaMenuApp") &&
                 e.Data.GetData("GrouvyaMenuApp") is AppEntry app)
             {
-                if (IconHelper.CreateDesktopShortcut(app.Name, app.TargetPath, app.Arguments))
+                if (IconHelper.CreateDesktopShortcut(app.Name, app.SourceShortcut ?? app.TargetPath, app.Arguments))
                     RefreshIcons();
             }
             else if (e.Data.GetDataPresent("GrouvyaDockItem") &&
@@ -2541,6 +2711,16 @@ namespace GrouvyaDesktop.Views
                 GetActivePositions()[deskItem.FullPath] = new DesktopIconPos { X = x, Y = y };
                 ConfigService.Save();
                 RefreshIcons();
+            }
+            else if (!e.Data.GetDataPresent("GrouvyaDesktopIcon") &&
+                     e.Data.GetDataPresent(DataFormats.FileDrop) && e.Data.GetData(DataFormats.FileDrop) is string[] dropped)
+            {
+                e.Handled = true;
+                var effect = FileDropEffect(e);
+                // Never report a move: this transfer runs in the background, so the source must not delete anything.
+                e.Effects = effect == DragDropEffects.None ? effect : e.AllowedEffects & DragDropEffects.Copy;
+                if (effect != DragDropEffects.None && dropped.Length > 0)
+                    TransferToDesktop(dropped, Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), effect == DragDropEffects.Move);
             }
             else if ((e.Data.GetDataPresent(DataFormats.UnicodeText) || e.Data.GetDataPresent(DataFormats.Text)) &&
                      (e.Data.GetData(DataFormats.UnicodeText) ?? e.Data.GetData(DataFormats.Text)) is string rawText &&

@@ -15,6 +15,62 @@ namespace GrouvyaDesktop.Services
         public const long DefaultMaxTotalUncompressedBytes = 2L * 1024 * 1024 * 1024; // 2 GiB
         public const int DefaultMaxEntryCount = 25_000;
 
+        public static void CreateZip(string destination, IEnumerable<string> sources, bool includeRoot = true)
+        {
+            string temp = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(destination))!, $".{Guid.NewGuid():N}.tmp");
+            bool owned = false;
+            try
+            {
+                using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    owned = true;
+                    using var zip = new ZipArchive(output, ZipArchiveMode.Create);
+                    var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    void Add(string path, string name)
+                    {
+                        var attrs = File.GetAttributes(path);
+                        if ((attrs & FileAttributes.ReparsePoint) != 0)
+                            throw new IOException($"Cannot archive linked item: {path}");
+                        if (!names.Add(name))
+                            throw new IOException($"Duplicate archive path: {name}");
+                        if ((attrs & FileAttributes.Directory) == 0)
+                        {
+                            zip.CreateEntryFromFile(path, name);
+                            return;
+                        }
+                        bool empty = true;
+                        foreach (string child in Directory.EnumerateFileSystemEntries(path))
+                        {
+                            empty = false;
+                            Add(child, (name.Length == 0 ? "" : name + "/") + Path.GetFileName(child));
+                        }
+                        if (empty && name.Length > 0) zip.CreateEntry(name + "/");
+                    }
+                    foreach (string raw in sources)
+                    {
+                        string source = NormalizeRoot(raw);
+                        if (Directory.Exists(source) && temp.StartsWith(source.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase))
+                            throw new IOException($"Cannot create an archive inside the folder being archived: {source}");
+                        string top = Path.GetFileName(source);
+                        if (top.Length == 0) throw new IOException($"Cannot archive a drive root: {source}");
+                        if (!includeRoot && Directory.Exists(source)) { Add(source, ""); continue; }
+                        // Items with the same name from different folders both go in.
+                        string unique = top;
+                        for (int n = 2; names.Contains(unique); n++)
+                            unique = Directory.Exists(source) ? $"{top} ({n})"
+                                : $"{Path.GetFileNameWithoutExtension(top)} ({n}){Path.GetExtension(top)}";
+                        Add(source, unique);
+                    }
+                }
+                File.Move(temp, destination);
+                owned = false;
+            }
+            finally
+            {
+                if (owned) try { File.Delete(temp); } catch (IOException) { }
+            }
+        }
+
         public static string ValidateDestinationInsideRoot(string rootDir, string relativeOrFileName)
         {
             if (string.IsNullOrWhiteSpace(relativeOrFileName))
@@ -116,9 +172,10 @@ namespace GrouvyaDesktop.Services
             return full;
         }
 
-        public static void ExtractNewFile(ZipArchiveEntry entry, string destination, bool overwrite = false)
+        public static void ExtractNewFile(ZipArchiveEntry entry, string destination, bool overwrite = false,
+            long maxBytes = DefaultMaxTotalUncompressedBytes)
         {
-            if (entry.Length < 0 || entry.Length > DefaultMaxTotalUncompressedBytes)
+            if (entry.Length < 0 || entry.Length > maxBytes)
                 throw new InvalidDataException("Archive entry exceeds the extraction limit.");
             using var source = entry.Open();
             string staging = Path.Combine(Path.GetDirectoryName(destination)!, Path.GetRandomFileName());
@@ -170,7 +227,14 @@ namespace GrouvyaDesktop.Services
             foreach (var entry in archive.Entries)
             {
                 string norm = entry.FullName.Replace('\\', '/');
-                if (norm.EndsWith("/")) continue; // directory marker
+                bool directory = norm.EndsWith("/");
+                if (directory)
+                {
+                    if (entry.Length != 0) throw new InvalidDataException("Directory entry contains data.");
+                    norm = norm[..^1];
+                    // "./" names the extraction root itself, which is created below.
+                    if (norm == ".") continue;
+                }
 
                 string destFile = ValidateDestinationInsideRoot(destinationDirectory, norm);
                 if (!seen.Add(destFile))
@@ -184,15 +248,58 @@ namespace GrouvyaDesktop.Services
                 planned.Add((entry, destFile));
             }
 
+            bool created = !Directory.Exists(destinationDirectory);
             EnsureSafeDirectoryTree(destinationDirectory, destinationDirectory);
 
-            foreach (var (entry, destFile) in planned)
+            try
             {
-                string? parent = Path.GetDirectoryName(destFile);
-                if (!string.IsNullOrEmpty(parent))
-                    EnsureSafeDirectoryTree(destinationDirectory, parent);
-                ExtractNewFile(entry, destFile, overwriteFiles);
+                foreach (var (entry, destFile) in planned)
+                {
+                    string? parent = Path.GetDirectoryName(destFile);
+                    if (!string.IsNullOrEmpty(parent))
+                        EnsureSafeDirectoryTree(destinationDirectory, parent);
+                    if (entry.FullName.EndsWith("/") || entry.FullName.EndsWith("\\"))
+                        EnsureSafeDirectoryTree(destinationDirectory, destFile);
+                    else
+                        ExtractNewFile(entry, destFile, overwriteFiles, maxTotalBytes);
+                }
+            }
+            catch when (created)
+            {
+                DiscardNewFolder(destinationDirectory);
+                throw;
             }
         }
+
+        /// <summary>Best-effort removal of a folder this operation just created and failed to fill.</summary>
+        internal static void DiscardNewFolder(string folder)
+        {
+            try
+            {
+                if (!Directory.Exists(folder)) return;
+                var opts = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint };
+                foreach (var f in new DirectoryInfo(folder).EnumerateFiles("*", opts))
+                    if (f.IsReadOnly) f.IsReadOnly = false;
+                Directory.Delete(folder, true);
+            }
+            catch (Exception ex) { AppLog.Write($"Could not remove incomplete folder '{folder}': {ex.Message}"); }
+        }
+
+        /// <summary>Declared entry count and uncompressed size, for asking before extracting large archives.</summary>
+        public static (int Entries, long Bytes) Measure(string zipPath)
+        {
+            using var archive = ZipFile.OpenRead(zipPath);
+            long bytes = 0;
+            foreach (var e in archive.Entries)
+            {
+                long len = Math.Max(0, e.Length);
+                if (len > long.MaxValue - bytes) throw new InvalidDataException("Archive declares an invalid size.");
+                bytes += len;
+            }
+            return (archive.Entries.Count, bytes);
+        }
+
+        public static bool ExceedsDefaultLimits(int entries, long bytes) =>
+            entries > DefaultMaxEntryCount || bytes > DefaultMaxTotalUncompressedBytes;
     }
 }

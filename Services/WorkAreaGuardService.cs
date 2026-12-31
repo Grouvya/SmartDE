@@ -211,7 +211,8 @@ namespace GrouvyaDesktop.Services
                 _sweepTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
                 _sweepTimer.Tick += (_, _) =>
                 {
-                    if (++_sweepTick % 28 == 0) SweepAllWindows();
+                    if (++_sweepTick % 2 == 0) UpdateBarsForFullscreen();
+                    if (_sweepTick % 28 == 0) SweepAllWindows();
                 };
                 _sweepTimer.Start();
             }
@@ -223,6 +224,7 @@ namespace GrouvyaDesktop.Services
             _started = false;
             try
             {
+                SetBarsBehind(IntPtr.Zero);
                 foreach (var hook in _hooks) UnhookWinEvent(hook);
                 _hooks.Clear();
                 _sweepTimer?.Stop();
@@ -240,6 +242,70 @@ namespace GrouvyaDesktop.Services
                 _maximizedReassertBanned.Clear();
             }
             catch { }
+        }
+
+        /// <summary>Supplies the always-on-top bars that should yield to fullscreen apps.</summary>
+        internal static Func<System.Windows.Window?[]>? BarsProvider;
+        private static IntPtr _fullscreenWindow;
+        private static readonly List<IntPtr> _loweredBars = new();
+        private const uint ZOrderOnly = 0x0001 | 0x0002 | SWP_NOACTIVATE | 0x0200; // NOSIZE, NOMOVE, NOOWNERZORDER
+
+        [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        private static extern int GetClassName(IntPtr hwnd, System.Text.StringBuilder name, int max);
+
+        private static void UpdateBarsForFullscreen()
+        {
+            if (BarsProvider == null) return;
+            try
+            {
+                IntPtr fg = GetForegroundWindow();
+                if (fg == IntPtr.Zero) return;
+                SetBarsBehind(IsForegroundFullscreenApp(fg) ? fg : IntPtr.Zero);
+            }
+            catch { SetBarsBehind(IntPtr.Zero); }
+        }
+
+        private static bool IsForegroundFullscreenApp(IntPtr hwnd)
+        {
+            GetWindowThreadProcessId(hwnd, out uint pid);
+            if (pid == (uint)Environment.ProcessId || !IsWindowVisible(hwnd) || IsIconic(hwnd)) return false;
+            long exStyle = GetWindowLongPtr(hwnd, GWL_EXSTYLE).ToInt64();
+            // Skip tool windows and click-through overlays.
+            if ((exStyle & WS_EX_TOOLWINDOW) != 0 || (exStyle & 0x20L) != 0) return false;
+            if (!Win32ShellService.IsGameOrFixedFullscreen(hwnd)) return false;
+            var mi = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+            if (!GetMonitorInfo(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), ref mi) ||
+                !mi.rcMonitor.Equals(PrimaryMonitorRect())) return false;
+            var cls = new System.Text.StringBuilder(128);
+            GetClassName(hwnd, cls, cls.Capacity);
+            return cls.ToString() is not ("Progman" or "WorkerW" or "Shell_TrayWnd" or "XamlExplorerHostIslandWindow"
+                or "MultitaskingViewFrame" or "ForegroundStaging" or "Windows.UI.Core.CoreWindow");
+        }
+
+        private static void SetBarsBehind(IntPtr fullscreen)
+        {
+            if (fullscreen == IntPtr.Zero)
+            {
+                foreach (var bar in _loweredBars)
+                    if (IsWindow(bar)) SetWindowPos(bar, new IntPtr(-1) /* HWND_TOPMOST */, 0, 0, 0, 0, ZOrderOnly);
+                _loweredBars.Clear();
+                _fullscreenWindow = IntPtr.Zero;
+                return;
+            }
+            bool changed = fullscreen != _fullscreenWindow;
+            bool gameTopmost = (GetWindowLongPtr(fullscreen, GWL_EXSTYLE).ToInt64() & 0x8L) != 0;
+            _fullscreenWindow = fullscreen;
+            foreach (var window in BarsProvider!())
+            {
+                if (window == null) continue;
+                IntPtr bar = new System.Windows.Interop.WindowInteropHelper(window).Handle;
+                if (bar == IntPtr.Zero) continue;
+                bool barTopmost = (GetWindowLongPtr(bar, GWL_EXSTYLE).ToInt64() & 0x8L) != 0;
+                if (!changed && !barTopmost) continue;
+                if (!_loweredBars.Contains(bar)) _loweredBars.Add(bar);
+                SetWindowPos(bar, new IntPtr(-2) /* HWND_NOTOPMOST */, 0, 0, 0, 0, ZOrderOnly);
+                if (!gameTopmost) SetWindowPos(bar, fullscreen, 0, 0, 0, 0, ZOrderOnly);
+            }
         }
 
         private static void AddHook(uint eventType)
@@ -484,7 +550,7 @@ namespace GrouvyaDesktop.Services
                 // D3D-fullscreen / presentation session. Borderless-
                 // windowed apps that merely cover the monitor fail one of
                 // those checks and get clamped below.
-                if (coversMonitor && borderless && IsTrueFullscreen(hwnd)) return;
+                if (coversMonitor && borderless && (IsTrueFullscreen(hwnd) || Win32ShellService.IsGameOrFixedFullscreen(hwnd))) return;
 
                 // 19.9.0 CLEARANCE LANDING: the target rect is clamped
                 // into the usable rect INSET by ClearancePx on every
@@ -556,9 +622,15 @@ namespace GrouvyaDesktop.Services
                     // recorded above, so repeated failures reach the
                     // strike rule and the window is left alone instead of
                     // being retried every sweep forever.
-                    LogClamp(hwnd, pid, placed
-                        ? "move/clamp into work area (19.9.0 clearance landing)"
-                        : "SetWindowPos FAILED (window may be elevated) — counted as a strike");
+                    if (!placed)
+                    {
+                        // Retrying an elevated window never succeeds, and the 7 s sweep
+                        // is too slow to reach the 3-in-10-s strike limit.
+                        _sessionBanned.Add(hwnd);
+                        LogClamp(hwnd, pid, "SetWindowPos FAILED (window may be elevated) — leaving this window alone for the rest of the session");
+                        return;
+                    }
+                    LogClamp(hwnd, pid, "move/clamp into work area (19.9.0 clearance landing)");
                 }
             }
             catch { }
@@ -720,11 +792,7 @@ namespace GrouvyaDesktop.Services
                 catch { }
                 string process = "";
                 try { using var pr = Process.GetProcessById((int)pid); process = pr.ProcessName; } catch { }
-                string dir = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GrouvyaDesktop");
-                Directory.CreateDirectory(dir);
-                File.AppendAllText(Path.Combine(dir, "app.log"),
-                    $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] WorkAreaGuard: {action} — '{title}' ({process}, pid {pid}){Environment.NewLine}");
+                AppLog.Write($"WorkAreaGuard: {action} — '{title}' ({process}, pid {pid})");
             }
             catch { }
         }

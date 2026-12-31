@@ -12,6 +12,7 @@ namespace GrouvyaDesktop.Views
         private readonly Border _topHairline;
         private readonly Action _themeChangedHandler;
         private readonly double _maxHeightLimit;
+        private readonly double _requestedWidth;
         public bool SuppressCloseOnDeactivate { get; set; }
 
         public QuickFlyoutWindow(UIElement content, double width = 320, double maxHeight = 520)
@@ -25,6 +26,7 @@ namespace GrouvyaDesktop.Views
             ResizeMode = ResizeMode.NoResize;
             FontFamily = new FontFamily("Inter, Segoe UI Variable Text, Segoe UI");
             SizeToContent = SizeToContent.Height;
+            _requestedWidth = width;
             var wa = ContentAwareWindowHelper.GetWorkAreaDip();
             Width = Math.Min(width, Math.Max(260, wa.Width - 24));
             MaxHeight = Math.Min(_maxHeightLimit, Math.Max(220, wa.Height - 64));
@@ -114,12 +116,32 @@ namespace GrouvyaDesktop.Views
 
         public void ShowAt(double left, double top)
         {
-            var wa = ContentAwareWindowHelper.GetWorkAreaDip();
-            double safeTop = Math.Max(wa.Top + 4, top);
+            var wa = ContentAwareWindowHelper.GetUsableAreaAt(left, top);
+            Width = Math.Min(_requestedWidth, Math.Max(260, wa.Width - 24));
+            double safeTop = Math.Max(wa.Top + 4, Math.Min(top, wa.Bottom - 232));
             MaxHeight = Math.Max(220, Math.Min(_maxHeightLimit, wa.Bottom - safeTop - 12));
             double maxRight = wa.Right - Width - 8;
             Left = Math.Clamp(left, wa.Left + 8, Math.Max(wa.Left + 8, maxRight));
             Top = safeTop;
+            Show();
+            Activate();
+        }
+
+        internal bool IsBottomAnchored { get; private set; }
+
+        /// <summary>Shows the flyout with its bottom edge resting at <paramref name="bottom"/>,
+        /// growing upward when its content changes.</summary>
+        internal void ShowAbove(double centerX, double bottom, double minTop)
+        {
+            IsBottomAnchored = true;
+            var wa = ContentAwareWindowHelper.GetUsableAreaAt(centerX, bottom);
+            Width = Math.Min(_requestedWidth, Math.Max(260, wa.Width - 24));
+            double safeTop = Math.Max(wa.Top + 4, minTop);
+            MaxHeight = Math.Max(160, Math.Min(_maxHeightLimit, bottom - safeTop));
+            Left = Math.Clamp(centerX - Width / 2, wa.Left + 8, Math.Max(wa.Left + 8, wa.Right - Width - 8));
+            _rootBorder.Measure(new Size(Width, MaxHeight));
+            Top = Math.Max(safeTop, bottom - Math.Min(MaxHeight, _rootBorder.DesiredSize.Height));
+            SizeChanged += (_, e) => Top = Math.Max(safeTop, bottom - e.NewSize.Height);
             Show();
             Activate();
         }

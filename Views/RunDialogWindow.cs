@@ -197,6 +197,7 @@ namespace GrouvyaDesktop.Views
                     _combo.Items.Add(preset);
             }
             _combo.Text = "";
+            _chkAdmin.IsChecked = false;
             Show();
             UiAnimationHelper.AnimatePopIn(this, 140);
             Activate();
@@ -238,10 +239,12 @@ namespace GrouvyaDesktop.Views
         {
             if (e.Key == Key.Enter)
             {
+                _combo.IsDropDownOpen = false;
+                if (Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift)) _chkAdmin.IsChecked = true;
                 Execute();
                 e.Handled = true;
             }
-            else if (e.Key == Key.Escape)
+            else if (e.Key == Key.Escape && !_combo.IsDropDownOpen)
             {
                 Hide();
                 e.Handled = true;
@@ -272,6 +275,21 @@ namespace GrouvyaDesktop.Views
             string input = (_combo.Text ?? "").Trim();
             if (string.IsNullOrEmpty(input)) return;
 
+            var (file, args) = ParseCommand(input);
+
+            var hist = ConfigService.Current.RunHistory;
+            hist.RemoveAll(h => h.Equals(input, StringComparison.OrdinalIgnoreCase));
+            hist.Insert(0, input);
+            while (hist.Count > 15) hist.RemoveAt(hist.Count - 1);
+            ConfigService.Save();
+
+            bool asAdmin = _chkAdmin.IsChecked == true;
+            Hide();
+            Win32ShellService.Launch(file, args, asAdmin: asAdmin, displayName: file);
+        }
+
+        internal static (string File, string Args) ParseCommand(string input)
+        {
             string file;
             string args;
             string expandedInput = Environment.ExpandEnvironmentVariables(input);
@@ -298,6 +316,17 @@ namespace GrouvyaDesktop.Views
             else
             {
                 int sp = input.IndexOf(' ');
+                // Unquoted "C:\Program Files\App\app.exe --flag": split after the executable.
+                if (sp > 0 && System.IO.Path.IsPathFullyQualified(expandedInput))
+                {
+                    input = expandedInput;
+                    for (int i = input.IndexOf(' '); i > 0; i = input.IndexOf(' ', i + 1))
+                    {
+                        sp = input.IndexOf(' ');
+                        string head = input[..i];
+                        if (System.IO.File.Exists(head) || System.IO.File.Exists(head + ".exe")) { sp = i; break; }
+                    }
+                }
                 if (sp > 0)
                 {
                     file = input.Substring(0, sp);
@@ -310,17 +339,7 @@ namespace GrouvyaDesktop.Views
                 }
             }
 
-            file = Environment.ExpandEnvironmentVariables(file);
-
-            var hist = ConfigService.Current.RunHistory;
-            hist.RemoveAll(h => h.Equals(input, StringComparison.OrdinalIgnoreCase));
-            hist.Insert(0, input);
-            while (hist.Count > 15) hist.RemoveAt(hist.Count - 1);
-            ConfigService.Save();
-
-            bool asAdmin = _chkAdmin.IsChecked == true;
-            Hide();
-            Win32ShellService.Launch(file, args, asAdmin: asAdmin, displayName: file);
+            return (Environment.ExpandEnvironmentVariables(file), args);
         }
     }
 }

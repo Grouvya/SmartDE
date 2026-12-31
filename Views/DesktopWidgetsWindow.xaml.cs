@@ -50,7 +50,8 @@ namespace GrouvyaDesktop.Views
         public DesktopWidgetsWindow()
         {
             InitializeComponent();
-            ContentAwareWindowHelper.Attach(this, preferredWidth: 365, preferredHeight: 680);
+            ContentAwareWindowHelper.Attach(this, managesOwnBounds: () => ConfigService.Current.WidgetsPanelDockSide != "None",
+                onDisplayChanged: ApplyDockPlacement);
             Closing += (_, e) =>
             {
                 FlushStickyNoteSave();
@@ -89,7 +90,7 @@ namespace GrouvyaDesktop.Views
                     _positionSaveTimer.Start();
                     return;
                 }
-                if (!_compactMode)
+                if (!_compactMode && !_applyingFloatingSize)
                 {
                     _floatingWidth = Width;
                     _floatingHeight = Height;
@@ -157,7 +158,7 @@ namespace GrouvyaDesktop.Views
                 if (_countdownMode)
                 {
                     if (_elapsedSeconds > 0) _elapsedSeconds--;
-                    TxtTimer.Text = TimeSpan.FromSeconds(_elapsedSeconds).ToString(@"mm\:ss");
+                    TxtTimer.Text = $"{_elapsedSeconds / 60:00}:{_elapsedSeconds % 60:00}";
                     if (_elapsedSeconds == 0)
                     {
                         try { System.Media.SystemSounds.Exclamation.Play(); } catch { }
@@ -179,7 +180,7 @@ namespace GrouvyaDesktop.Views
                                 TxtFocusStatus.Text = $"Focus {_pomodoroSessionsCompleted + 1} · 25 min";
                                 NotificationService.AddToast("Focus Session", "Break Finished", "Your next 25 minute session is ready.");
                             }
-                            TxtTimer.Text = TimeSpan.FromSeconds(_elapsedSeconds).ToString(@"mm\:ss");
+                            TxtTimer.Text = $"{_elapsedSeconds / 60:00}:{_elapsedSeconds % 60:00}";
                         }
                         else
                         {
@@ -195,13 +196,26 @@ namespace GrouvyaDesktop.Views
                 else
                 {
                     _elapsedSeconds++;
-                    TxtTimer.Text = TimeSpan.FromSeconds(_elapsedSeconds).ToString(@"mm\:ss");
+                    TxtTimer.Text = $"{_elapsedSeconds / 60:00}:{_elapsedSeconds % 60:00}";
                     TxtFocusStatus.Text = "Stopwatch running";
                 }
             };
 
             _widgetInfoTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
-            _widgetInfoTimer.Tick += (_, _) => { UpdateWidgetInfo(); RefreshCustomWidgetsAsync(); };
+            _widgetInfoTimer.Tick += (_, _) =>
+            {
+                UpdateWidgetInfo();
+                RefreshCustomWidgetsAsync();
+                _ = RefreshWeatherWidgetAsync(force: false);
+                RefreshStorageWidgetAsync(force: false);
+            };
+            Action weatherChanged = () => Dispatcher.BeginInvoke(() =>
+            {
+                _lastWeatherRefreshUtc = DateTime.UtcNow;
+                if (IsVisible) ApplyWeatherSnapshot(WeatherService.Current);
+            });
+            WeatherService.Changed += weatherChanged;
+            Closed += (_, _) => WeatherService.Changed -= weatherChanged;
             IsVisibleChanged += (_, _) =>
             {
                 if (IsVisible)
@@ -228,14 +242,28 @@ namespace GrouvyaDesktop.Views
             return source == WidgetHeader;
         }
 
+        private bool _applyingFloatingSize;
+
+        private void ApplyFloatingSize()
+        {
+            // SizeChanged fires on the first assignment and would otherwise overwrite the other dimension.
+            _applyingFloatingSize = true;
+            try
+            {
+                Width = _compactMode ? 330 : Math.Clamp(_floatingWidth, MinWidth, Math.Max(MinWidth, 520));
+                Height = _compactMode ? 390 : Math.Clamp(_floatingHeight, MinHeight, Math.Max(MinHeight, 1400));
+                if (_positionReady) ContentAwareWindowHelper.KeepInsideWorkArea(this);
+            }
+            finally { _applyingFloatingSize = false; }
+        }
+
         private void BtnWidgetCompact_Click(object sender, RoutedEventArgs e)
         {
             if (ConfigService.Current.WidgetsPanelDockSide != "None") return;
             _compactMode = !_compactMode;
             ConfigService.Current.WidgetsCompactMode = _compactMode;
             ConfigService.Save();
-            Width = _compactMode ? 330 : _floatingWidth;
-            Height = _compactMode ? 390 : _floatingHeight;
+            ApplyFloatingSize();
             WidgetCardsScroll.ScrollToTop();
             BtnWidgetCompact.Background = _compactMode ? ThemeEngine.AccentBrush : ThemeEngine.SurfaceBrush;
             BtnWidgetCompact.Foreground = _compactMode ? ThemeEngine.ContrastOnAccentBrush : ThemeEngine.TextBrush;
@@ -365,6 +393,11 @@ namespace GrouvyaDesktop.Views
             ConfigService.Current.WidgetVisibility[key] = visible;
             if (_widgetCards.TryGetValue(key, out var card)) card.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
             ConfigService.Save();
+            if (visible)
+            {
+                _ = RefreshWeatherWidgetAsync(force: false);
+                RefreshStorageWidgetAsync(force: false);
+            }
         }
 
         private void MoveWidget(string key, int direction)
@@ -419,8 +452,7 @@ namespace GrouvyaDesktop.Views
             _compactMode = preset.Compact;
             if (ConfigService.Current.WidgetsPanelDockSide == "None")
             {
-                Width = _compactMode ? 330 : _floatingWidth;
-                Height = _compactMode ? 390 : _floatingHeight;
+                ApplyFloatingSize();
             }
             UpdatePinUi();
             ApplyWidgetLayout();
@@ -450,8 +482,7 @@ namespace GrouvyaDesktop.Views
             ConfigService.Current.WidgetsCompactMode = false;
             if (ConfigService.Current.WidgetsPanelDockSide == "None")
             {
-                Width = _floatingWidth;
-                Height = _floatingHeight;
+                ApplyFloatingSize();
             }
             foreach (var pair in defaults) ConfigService.Current.WidgetVisibility[pair.Key] = pair.Value;
             ApplyWidgetLayout();
@@ -476,7 +507,7 @@ namespace GrouvyaDesktop.Views
         private void SetDockSide(string side)
         {
             string normalized = side is "Left" or "Right" ? side : "None";
-            if (ConfigService.Current.WidgetsPanelDockSide == "None" && normalized != "None")
+            if (ConfigService.Current.WidgetsPanelDockSide == "None" && normalized != "None" && !_compactMode)
             {
                 _floatingWidth = Width;
                 _floatingHeight = Height;
@@ -485,10 +516,15 @@ namespace GrouvyaDesktop.Views
             ConfigService.Current.WidgetsPanelPinned = normalized != "None";
             if (normalized == "None")
             {
-                Width = _compactMode ? 330 : Math.Clamp(_floatingWidth, MinWidth, MaxWidth > 0 ? MaxWidth : _floatingWidth);
-                Height = _compactMode ? 390 : Math.Clamp(_floatingHeight, MinHeight, MaxHeight > 0 ? MaxHeight : _floatingHeight);
-                if (!double.IsNaN(ConfigService.Current.WidgetsPanelLeft)) Left = ConfigService.Current.WidgetsPanelLeft;
-                if (!double.IsNaN(ConfigService.Current.WidgetsPanelTop)) Top = ConfigService.Current.WidgetsPanelTop;
+                MaxHeight = double.PositiveInfinity;
+                MinHeight = 360;
+                ApplyFloatingSize();
+                if (double.IsFinite(ConfigService.Current.WidgetsPanelLeft) && double.IsFinite(ConfigService.Current.WidgetsPanelTop))
+                {
+                    Left = ConfigService.Current.WidgetsPanelLeft;
+                    Top = ConfigService.Current.WidgetsPanelTop;
+                }
+                else PositionDefault();
                 ContentAwareWindowHelper.KeepInsideWorkArea(this);
             }
             else ApplyDockPlacement();
@@ -502,7 +538,7 @@ namespace GrouvyaDesktop.Views
         private void ApplyDockPlacement()
         {
             if (ConfigService.Current.WidgetsPanelDockSide == "None") return;
-            var workArea = ContentAwareWindowHelper.GetWorkAreaDip(this);
+            var workArea = ContentAwareWindowHelper.GetUsableArea(this);
             if (workArea.Width < 320 || workArea.Height < 320) return;
             double maxWidth = Math.Max(280, Math.Min(520, workArea.Width - 292));
             Width = Math.Clamp(ConfigService.Current.WidgetsPanelWidth, Math.Min(280, maxWidth), maxWidth);
@@ -524,8 +560,7 @@ namespace GrouvyaDesktop.Views
                 return;
             }
             MinHeight = 360;
-            Width = _compactMode ? 330 : Math.Clamp(_floatingWidth, MinWidth, 520);
-            Height = _compactMode ? 390 : Math.Clamp(_floatingHeight, MinHeight, 900);
+            ApplyFloatingSize();
             PositionDefault();
             if (double.IsFinite(ConfigService.Current.WidgetsPanelLeft) && double.IsFinite(ConfigService.Current.WidgetsPanelTop))
             {
@@ -643,15 +678,21 @@ namespace GrouvyaDesktop.Views
             finally { _systemSampleInFlight = false; }
         }
 
+        private bool _weatherInFlight;
+        private (WeatherSnapshot? Snapshot, bool Fahrenheit) _shownWeather;
+
         private async System.Threading.Tasks.Task RefreshWeatherWidgetAsync(bool force)
         {
-            if (!ConfigService.Current.WidgetVisibility.GetValueOrDefault("Weather", true)) return;
+            if (_weatherInFlight || !ConfigService.Current.WidgetVisibility.GetValueOrDefault("Weather", true)) return;
             var now = DateTime.UtcNow;
-            if (!force && WeatherService.Current.IsLoaded && (now - _lastWeatherRefreshUtc) < TimeSpan.FromMinutes(15))
+            var interval = TimeSpan.FromMinutes(WeatherService.Current.IsLoaded ? 15 : 2);
+            if (!force && (now - _lastWeatherRefreshUtc) < interval)
             {
-                ApplyWeatherSnapshot(WeatherService.Current);
+                if (_shownWeather != (WeatherService.Current, ConfigService.Current.WeatherUseFahrenheit))
+                    ApplyWeatherSnapshot(WeatherService.Current);
                 return;
             }
+            _weatherInFlight = true;
             try
             {
                 var snapshot = await WeatherService.RefreshAsync();
@@ -660,13 +701,16 @@ namespace GrouvyaDesktop.Views
             }
             catch (Exception ex)
             {
+                _lastWeatherRefreshUtc = DateTime.UtcNow;
                 AppLog.Write($"Widgets: weather refresh failed: {ex.GetType().Name}: {ex.Message}");
                 if (IsVisible) { TxtWeatherSummary.Text = "Weather unavailable"; TxtWeatherDetail.Text = "Check network or weather settings"; }
             }
+            finally { _weatherInFlight = false; }
         }
 
         private void ApplyWeatherSnapshot(WeatherSnapshot snapshot)
         {
+            _shownWeather = (snapshot, ConfigService.Current.WeatherUseFahrenheit);
             ImgWeatherIcon.Source = EmptyStateCard.GetIcon(EmptyStateCard.GetWeatherIconFile(snapshot.Condition, snapshot.IconGlyph));
             TxtWeatherSummary.Text = snapshot.IsLoaded
                 ? $"{snapshot.Location} · {WeatherService.ConvertTemp(snapshot.TempC):F0}{WeatherService.UnitSuffix} · {snapshot.Condition}"
@@ -780,13 +824,9 @@ namespace GrouvyaDesktop.Views
 
         private void PositionDefault()
         {
-            var bounds = System.Windows.Forms.Screen.PrimaryScreen?.Bounds
-                ?? new System.Drawing.Rectangle(0, 0, 1920, 1080);
-            var src = PresentationSource.FromVisual(this);
-            double sx = src?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
-            double sy = src?.CompositionTarget?.TransformToDevice.M22 ?? 1.0;
-            Left = (bounds.Right / sx) - Width - 120;
-            Top = (bounds.Top / sy) + Win32ShellService.EffectiveTopBarHeightDip + 16;
+            var workArea = ContentAwareWindowHelper.GetWorkAreaDip();
+            Left = workArea.Right - Width - 120;
+            Top = Win32ShellService.EffectiveTopBarHeightDip + 16;
             ContentAwareWindowHelper.KeepInsideWorkArea(this);
         }
 
@@ -1106,7 +1146,7 @@ namespace GrouvyaDesktop.Views
                 _elapsedSeconds = 0;
             }
             _elapsedSeconds += 300;
-            TxtTimer.Text = TimeSpan.FromSeconds(_elapsedSeconds).ToString(@"mm\:ss");
+            TxtTimer.Text = $"{_elapsedSeconds / 60:00}:{_elapsedSeconds % 60:00}";
             TxtFocusStatus.Text = "Countdown · 5 minute blocks";
             if (!_swRunning)
             {
@@ -1371,10 +1411,8 @@ namespace GrouvyaDesktop.Views
                 };
                 if (string.Equals(widget.Shell, "Command Prompt", StringComparison.OrdinalIgnoreCase))
                 {
-                    psi.ArgumentList.Add("/d");
-                    psi.ArgumentList.Add("/s");
-                    psi.ArgumentList.Add("/c");
-                    psi.ArgumentList.Add(widget.Command);
+                    // cmd.exe doesn't understand the backslash escaping ArgumentList applies.
+                    psi.Arguments = $"/d /s /c \"{widget.Command}\"";
                 }
                 else
                 {

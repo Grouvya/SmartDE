@@ -21,6 +21,7 @@ namespace GrouvyaDesktop.Models
         public string DesktopWallpaperType { get; set; } = "None"; // None, Picture, Video, Webpage
         public string DesktopWallpaperSource { get; set; } = "";
         public bool DefaultSmartDEWallpaperInitialized { get; set; } = false;
+        public bool DesktopWallpaperClearedByUser { get; set; } = false;
         public bool DesktopWallpaperMuted { get; set; } = true;
         public bool AutoAccentFromPicture { get; set; } = false;
         public bool EnableWallpaperSlideshow { get; set; } = false;
@@ -258,6 +259,8 @@ namespace GrouvyaDesktop.Models
         public int Y { get; set; }
         public int Width { get; set; }
         public int Height { get; set; }
+        public bool IsMaximized { get; set; }
+        public string Title { get; set; } = "";
     }
 
     public class AppSnapRule

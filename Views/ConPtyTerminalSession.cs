@@ -15,7 +15,8 @@ internal sealed class ConPtyTerminalSession : IDisposable
     private readonly SafeFileHandle _input;
     private readonly SafeFileHandle _output;
     private readonly SafeFileHandle _process;
-    private readonly IntPtr _pseudoConsole;
+    private readonly object _consoleLock = new();
+    private IntPtr _pseudoConsole;
     private readonly FileStream _inputStream;
     private readonly FileStream _outputStream;
     private int _disposed;
@@ -38,7 +39,7 @@ internal sealed class ConPtyTerminalSession : IDisposable
         SafeFileHandle inputRead = null!, inputWrite = null!, outputRead = null!, outputWrite = null!;
         IntPtr pseudoConsole = IntPtr.Zero;
         IntPtr attributeList = IntPtr.Zero;
-        IntPtr pseudoConsoleValue = IntPtr.Zero;
+        bool attributesInitialized = false;
         SafeFileHandle? processHandle = null;
         try
         {
@@ -56,13 +57,15 @@ internal sealed class ConPtyTerminalSession : IDisposable
             attributeList = Marshal.AllocHGlobal(attributeBytes);
             if (!InitializeProcThreadAttributeList(attributeList, 1, 0, ref attributeBytes)) throw new Win32Exception(Marshal.GetLastWin32Error());
 
-            pseudoConsoleValue = Marshal.AllocHGlobal(IntPtr.Size);
-            Marshal.WriteIntPtr(pseudoConsoleValue, pseudoConsole);
-            if (!UpdateProcThreadAttribute(attributeList, 0, (IntPtr)ProcThreadAttributePseudoConsole, pseudoConsoleValue,
+            attributesInitialized = true;
+            // PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE takes the HPCON itself.
+            if (!UpdateProcThreadAttribute(attributeList, 0, (IntPtr)ProcThreadAttributePseudoConsole, pseudoConsole,
                     (IntPtr)IntPtr.Size, IntPtr.Zero, IntPtr.Zero))
                 throw new Win32Exception(Marshal.GetLastWin32Error());
 
-            var startup = new StartupInfoEx { StartupInfo = new StartupInfo { Cb = Marshal.SizeOf<StartupInfoEx>() }, AttributeList = attributeList };
+            // STARTF_USESTDHANDLES with empty handles keeps the child from inheriting
+            // this process's own redirected input and output.
+            var startup = new StartupInfoEx { StartupInfo = new StartupInfo { Cb = Marshal.SizeOf<StartupInfoEx>(), Flags = 0x100 }, AttributeList = attributeList };
             var commandLine = new StringBuilder(QuoteArg(executable) + (string.IsNullOrWhiteSpace(arguments) ? "" : " " + arguments));
             if (!CreateProcess(executable, commandLine, IntPtr.Zero, IntPtr.Zero, false, ExtendedStartupInfoPresent,
                     IntPtr.Zero, string.IsNullOrWhiteSpace(workingDirectory) ? null : workingDirectory,
@@ -76,6 +79,7 @@ internal sealed class ConPtyTerminalSession : IDisposable
             outputRead = null!;
             processHandle = null;
             pseudoConsole = IntPtr.Zero;
+            _ = result.CloseAfterProcessExitAsync();
             return result;
         }
         catch
@@ -88,11 +92,38 @@ internal sealed class ConPtyTerminalSession : IDisposable
         {
             if (attributeList != IntPtr.Zero)
             {
-                DeleteProcThreadAttributeList(attributeList);
+                if (attributesInitialized) DeleteProcThreadAttributeList(attributeList);
                 Marshal.FreeHGlobal(attributeList);
             }
-            if (pseudoConsoleValue != IntPtr.Zero) Marshal.FreeHGlobal(pseudoConsoleValue);
         }
+    }
+
+    // ConPTY holds the output pipe open even after its client exits.
+    // Close it off the dispatcher while the reader drains the final frame.
+    private async Task CloseAfterProcessExitAsync()
+    {
+        try
+        {
+            while (Volatile.Read(ref _disposed) == 0)
+            {
+                await Task.Delay(100).ConfigureAwait(false);
+                if (!HasExited) continue;
+                CloseConsoleOnce();
+                return;
+            }
+        }
+        catch (ObjectDisposedException) { }
+    }
+
+    private void CloseConsoleOnce()
+    {
+        IntPtr handle;
+        lock (_consoleLock)
+        {
+            handle = _pseudoConsole;
+            _pseudoConsole = IntPtr.Zero;
+        }
+        if (handle != IntPtr.Zero) ClosePseudoConsole(handle);
     }
 
     public void Write(string text)
@@ -105,8 +136,9 @@ internal sealed class ConPtyTerminalSession : IDisposable
 
     public void Resize(short columns, short rows)
     {
-        if (Volatile.Read(ref _disposed) == 0 && _pseudoConsole != IntPtr.Zero)
+        lock (_consoleLock)
         {
+            if (Volatile.Read(ref _disposed) != 0 || _pseudoConsole == IntPtr.Zero) return;
             int hr = ResizePseudoConsole(_pseudoConsole, new Coord((short)Math.Clamp((int)columns, 20, 240), (short)Math.Clamp((int)rows, 8, 80)));
             if (hr < 0) Marshal.ThrowExceptionForHR(hr);
         }
@@ -118,7 +150,7 @@ internal sealed class ConPtyTerminalSession : IDisposable
         try { _inputStream.Dispose(); } catch { }
         try { if (!HasExited) TerminateProcess(_process, 1); } catch { }
         try { _outputStream.Dispose(); } catch { }
-        try { ClosePseudoConsole(_pseudoConsole); } catch { }
+        try { CloseConsoleOnce(); } catch { }
         try { _process.Dispose(); } catch { }
     }
 
@@ -176,10 +208,14 @@ internal sealed class VirtualTerminalScreen
     private int _columns;
     private int _rows;
     private int _x, _y, _savedX, _savedY;
+    private bool _pendingWrap, _autoWrap = true;
     private int _primaryX, _primaryY, _primarySavedX, _primarySavedY;
     private int _scrollTop, _scrollBottom;
     private bool _escape, _csi, _osc, _oscEscape, _dcs, _dcsEscape, _charsetSelect, _privateMode, _bracketedPaste;
     private bool _decGraphics, _mouseTracking, _sgrMouse, _applicationCursorKeys;
+    private bool _g0Graphics, _g1Graphics, _shiftOut;
+    private char _charsetTarget, _csiPrefix, _lastPrinted;
+    private readonly Queue<string> _scrollback = new();
     private readonly StringBuilder _control = new();
     private readonly object _sync = new();
 
@@ -188,6 +224,8 @@ internal sealed class VirtualTerminalScreen
     public bool BracketedPaste { get { lock (_sync) return _bracketedPaste; } }
     public bool ApplicationCursorKeys { get { lock (_sync) return _applicationCursorKeys; } }
     public bool InAlternateScreen { get { lock (_sync) return _primary != null; } }
+    public int Columns { get { lock (_sync) return _columns; } }
+    public int Rows { get { lock (_sync) return _rows; } }
     public int CursorColumn { get { lock (_sync) return _x; } }
     public int CursorRow { get { lock (_sync) return _y; } }
 
@@ -237,18 +275,26 @@ internal sealed class VirtualTerminalScreen
                 if (_charsetSelect)
                 {
                     _charsetSelect = false;
-                    _decGraphics = c == '0';
+                    if (_charsetTarget == '(') _g0Graphics = c == '0';
+                    else if (_charsetTarget == ')') _g1Graphics = c == '0';
+                    else if (_charsetTarget == '#' && c == '8')
+                    {
+                        for (int y = 0; y < _rows; y++) for (int x = 0; x < _columns; x++) _cells[y, x] = 'E';
+                        _scrollTop = 0; _scrollBottom = _rows - 1; _x = _y = 0; _pendingWrap = false;
+                    }
+                    _decGraphics = _shiftOut ? _g1Graphics : _g0Graphics;
                     continue;
                 }
                 if (_escape)
                 {
-                    if (!_csi && c == '[') { _csi = true; _privateMode = false; _control.Clear(); continue; }
+                    if (!_csi && c == '[') { _csi = true; _privateMode = false; _csiPrefix = '\0'; _control.Clear(); continue; }
                     if (!_csi && c == ']') { _escape = false; _osc = true; _oscEscape = false; continue; }
                     if (!_csi && c is 'P' or 'X' or '^' or '_') { _escape = false; _dcs = true; _dcsEscape = false; continue; }
-                    if (!_csi && c is '(' or ')' or '*' or '+') { _escape = false; _charsetSelect = true; continue; }
+                    if (!_csi && c is >= ' ' and <= '/') { _escape = false; _charsetSelect = true; _charsetTarget = c; continue; }
                     if (!_csi)
                     {
                         _escape = false;
+                        if (c is '8' or 'D' or 'M' or 'E') _pendingWrap = false;
                         if (c == '7') { _savedX = _x; _savedY = _y; }
                         else if (c == '8') { _x = _savedX; _y = _savedY; }
                         else if (c == 'D') Index();
@@ -258,24 +304,54 @@ internal sealed class VirtualTerminalScreen
                         // '=', '>' (keypad modes) and unknown single-char ESC sequences are consumed.
                         continue;
                     }
-                    if (_control.Length == 0 && c is '?' or '>' or '=' or '<') { _privateMode = c == '?'; continue; }
+                    if (_control.Length == 0 && _csiPrefix == '\0' && c is '?' or '>' or '=' or '<') { _privateMode = c == '?'; _csiPrefix = c; continue; }
                     if (c is >= '@' and <= '~') { ApplyCsi(c); _escape = false; _csi = false; _control.Clear(); }
                     else if (_control.Length < 80) _control.Append(c);
                     continue;
                 }
                 if (c == '\x1b') { _escape = true; continue; }
-                if (c == '\x0e') { _decGraphics = true; continue; }
-                if (c == '\x0f') { _decGraphics = false; continue; }
+                if (c is '\x0e' or '\x0f') { _shiftOut = c == '\x0e'; _decGraphics = _shiftOut ? _g1Graphics : _g0Graphics; continue; }
+                if (c is '\r' or '\n' or '\b' or '\t') _pendingWrap = false;
                 if (c == '\r') { _x = 0; continue; }
                 if (c == '\n') { Index(); continue; }
                 if (c == '\b') { _x = Math.Max(0, _x - 1); continue; }
                 if (c == '\t') { _x = Math.Min(_columns - 1, (_x / 8 + 1) * 8); continue; }
-                if (c < ' ') continue;
-                _cells[_y, _x] = _decGraphics ? MapDecGraphics(c) : c;
-                _x++;
-                if (_x >= _columns) { _x = 0; Index(); }
+                if (c < ' ' || c == '\x7f') continue;
+                Print(_decGraphics ? MapDecGraphics(c) : c);
             }
         }
+    }
+
+    private void Print(char c)
+    {
+        // The last cell belongs to this row until another printable
+        // character arrives. Drawing a bottom border must not scroll.
+        if (_pendingWrap) { _pendingWrap = false; _x = 0; Index(); }
+        _cells[_y, _x] = _lastPrinted = c;
+        if (_x < _columns - 1) _x++;
+        else _pendingWrap = _autoWrap;
+    }
+
+    /// <summary>Text that scrolled off the primary screen followed by what is still visible.</summary>
+    public string RenderWithScrollback()
+    {
+        lock (_sync)
+        {
+            var output = new StringBuilder();
+            foreach (string line in _scrollback) output.Append(line).Append('\n');
+            var cells = _primary ?? _cells;
+            for (int y = 0; y < _rows; y++) output.Append(RowText(cells, y)).Append('\n');
+            return output.ToString().Trim('\n');
+        }
+    }
+
+    private string RowText(char[,] cells, int y)
+    {
+        int last = _columns - 1;
+        while (last >= 0 && cells[y, last] == ' ') last--;
+        var row = new char[last + 1];
+        for (int x = 0; x <= last; x++) row[x] = cells[y, x];
+        return new string(row);
     }
 
     public void Resize(int columns, int rows)
@@ -285,6 +361,7 @@ internal sealed class VirtualTerminalScreen
             columns = Math.Clamp(columns, 20, 240);
             rows = Math.Clamp(rows, 8, 80);
             if (columns == _columns && rows == _rows) return;
+            _pendingWrap = false;
             char[,] ResizeBuffer(char[,] source)
             {
                 var resized = new char[rows, columns];
@@ -354,14 +431,26 @@ internal sealed class VirtualTerminalScreen
     private void ApplyCsi(char final)
     {
         string raw = _control.ToString();
+        // Keyboard-protocol and device queries (CSI > u, CSI ? u, CSI $ p ...) reuse
+        // ordinary final bytes and must not move the cursor.
+        if (_csiPrefix is '>' or '<' or '=') return;
+        if (raw.Any(ch => ch is >= ' ' and <= '/')) return;
+        if (_privateMode && final is not ('h' or 'l' or 'J' or 'K')) return;
+        if (final is not ('m' or 'h' or 'l' or 's' or 'b' or 'c' or 'n' or 't')) _pendingWrap = false;
         int[] p = raw.Split(';').Select(s => int.TryParse(s, out int value) ? value : 0).ToArray();
         // Movement and edit counts beyond the screen cannot change the result.
         int n = Math.Clamp(p[0], 1, final is 'L' or 'M' or 'S' or 'T' ? _rows : Math.Max(_columns, _rows));
         switch (final)
         {
             case 'A': _y = Math.Max(0, _y - n); break;
-            case 'B': _y = Math.Min(_rows - 1, _y + n); break;
-            case 'C': _x = Math.Min(_columns - 1, _x + n); break;
+            case 'B': case 'e': _y = Math.Min(_rows - 1, _y + n); break;
+            case 'C': case 'a': _x = Math.Min(_columns - 1, _x + n); break;
+            case 'b':
+                if (_lastPrinted != '\0')
+                    for (int i = 0; i < Math.Min(Math.Max(1, p[0]), _columns * _rows); i++) Print(_lastPrinted);
+                break;
+            case 'I': for (int i = 0; i < n; i++) _x = Math.Min(_columns - 1, (_x / 8 + 1) * 8); break;
+            case 'Z': for (int i = 0; i < n; i++) _x = Math.Max(0, (_x - 1) / 8 * 8); break;
             case 'D': _x = Math.Max(0, _x - n); break;
             case 'E': _y = Math.Min(_rows - 1, _y + n); _x = 0; break;
             case 'F': _y = Math.Max(0, _y - n); _x = 0; break;
@@ -395,9 +484,11 @@ internal sealed class VirtualTerminalScreen
         foreach (int mode in modes)
         {
             if (mode == 1) _applicationCursorKeys = enabled;
+            else if (mode == 7) { _autoWrap = enabled; _pendingWrap = false; }
             else if (mode is 47 or 1047 or 1049)
             {
                 if (enabled == (_primary != null)) continue;
+                _pendingWrap = false;
                 if (enabled)
                 {
                     _primary = _cells;
@@ -488,6 +579,11 @@ internal sealed class VirtualTerminalScreen
     }
     private void ScrollUp()
     {
+        if (_primary == null && _scrollTop == 0)
+        {
+            _scrollback.Enqueue(RowText(_cells, 0));
+            if (_scrollback.Count > 1000) _scrollback.Dequeue();
+        }
         for (int y = _scrollTop; y < _scrollBottom; y++) for (int x = 0; x < _columns; x++) _cells[y, x] = _cells[y + 1, x];
         for (int x = 0; x < _columns; x++) _cells[_scrollBottom, x] = ' ';
     }
@@ -498,8 +594,12 @@ internal sealed class VirtualTerminalScreen
     }
     private void Reset()
     {
+        _autoWrap = true;
+        _pendingWrap = false;
         _cells = NewBuffer(); _primary = null; _x = _y = _savedX = _savedY = 0;
         _scrollTop = 0; _scrollBottom = _rows - 1;
         _decGraphics = _mouseTracking = _sgrMouse = _bracketedPaste = _applicationCursorKeys = false;
+        _g0Graphics = _g1Graphics = _shiftOut = false;
+        _lastPrinted = '\0';
     }
 }
