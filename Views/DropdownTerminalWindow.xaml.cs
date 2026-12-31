@@ -2543,12 +2543,46 @@ namespace GrouvyaDesktop.Views
         private static string WorkspaceFilePath => Path.Combine(ConfigService.SettingsDirectory, "terminal_workspace.json");
         private static string ProfileFilePath => Path.Combine(ConfigService.SettingsDirectory, "terminal_profiles.json");
 
+        private void CheckToolbarLayout()
+        {
+            string status = TxtSessionStatus.Text;
+            try
+            {
+                TxtSessionStatus.Text = "Error output · 9s (exit code unavailable)";
+                foreach (double width in new[] { 720, 1100, 1329, 1920 })
+                {
+                    double available = width - 46; // window margins, padding and border
+                    TerminalHeader.Measure(new Size(available, double.PositiveInfinity));
+                    TerminalHeader.Arrange(new Rect(0, 0, available, TerminalHeader.DesiredSize.Height));
+                    foreach (var button in TerminalActions.Children.OfType<Button>()
+                                 .Concat(new[] { BtnNewTab, BtnNewTabMenu, BtnClose }))
+                    {
+                        if (button.Visibility == Visibility.Collapsed) continue;
+                        var bounds = button.TransformToAncestor(TerminalHeader).TransformBounds(new Rect(button.RenderSize));
+                        if (bounds.Left < -1 || bounds.Right > available + 1 || bounds.Width <= 0 ||
+                            bounds.Bottom > TerminalHeader.ActualHeight + 1 || bounds.Height <= 0)
+                            throw new InvalidOperationException($"Terminal {button.Name} clipped at {width}: {bounds}");
+                    }
+                    if (TabScroller.ActualWidth < 90)
+                        throw new InvalidOperationException($"Terminal tabs squeezed at {width}.");
+                }
+                AppLog.Write("StressTest: terminal toolbar bounds passed at 720, 1100, 1329 and 1920.");
+            }
+            finally
+            {
+                TxtSessionStatus.Text = status;
+                TerminalHeader.InvalidateMeasure();
+                UpdateLayout();
+            }
+        }
+
         internal async Task ExerciseShellsAsync()
         {
             if (!ConfigService.IsTemporaryTest) throw new InvalidOperationException("Temporary settings required.");
             Show();
             try
             {
+                CheckToolbarLayout();
                 foreach (var shell in new[] { ShellKind.PowerShell, ShellKind.Cmd })
                 {
                     _tabShells[_activeTabId] = _currentShell = shell;
@@ -4844,6 +4878,13 @@ namespace GrouvyaDesktop.Views
             RenderTabsBar();
         }
 
+        private void TabScroller_MouseWheel(object sender, MouseWheelEventArgs e)
+        {
+            if (TabScroller.ScrollableWidth <= 0) return;
+            TabScroller.ScrollToHorizontalOffset(TabScroller.HorizontalOffset - e.Delta);
+            e.Handled = true;
+        }
+
         private void RenderTabsBar()
         {
             TabsBar.Children.Clear();
@@ -4877,6 +4918,9 @@ namespace GrouvyaDesktop.Views
                 var lbl = new TextBlock
                 {
                     Text = tabTitle,
+                    MaxWidth = 190,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    ToolTip = tabTitle,
                     FontSize = 13.75,
                     FontWeight = active ? FontWeights.Bold : FontWeights.SemiBold,
                     Foreground = active ? ThemeEngine.ContrastOnAccentBrush : ThemeEngine.TextBrush,
@@ -4941,6 +4985,12 @@ namespace GrouvyaDesktop.Views
                     PromptRenameTab(tabCopy);
                 };
                 TabsBar.Children.Add(chip);
+                if (active)
+                    Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, new Action(() =>
+                    {
+                        if (chip.IsLoaded && chip.Parent == TabsBar && TabScroller.ScrollableWidth > 0)
+                            chip.BringIntoView();
+                    }));
             }
         }
 

@@ -42,6 +42,11 @@ internal readonly record struct FileStamp(uint Volume, ulong Id, long Created, l
         // Read metadata without following a link or taking a write lock.
         using var handle = CreateFile(path, 0, FileShare.ReadWrite | FileShare.Delete,
             IntPtr.Zero, FileMode.Open, 0x02000000 | 0x00200000, IntPtr.Zero);
+        return ReadHandle(handle);
+    }
+
+    internal static FileStamp? ReadHandle(SafeFileHandle handle)
+    {
         if (handle.IsInvalid || !GetFileInformationByHandle(handle, out var info)) return null;
         static long Time(System.Runtime.InteropServices.ComTypes.FILETIME t) =>
             ((long)t.dwHighDateTime << 32) | (uint)t.dwLowDateTime;

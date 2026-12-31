@@ -41,11 +41,16 @@
             </Grid.RowDefinitions>
             <Border Grid.Row="0" Height="1" VerticalAlignment="Top" Margin="14,-13,14,0" Background="{DynamicResource ThemeBorderBrush}" Opacity="0.65" IsHitTestVisible="False"/>
 
-            <!-- Row 0 (#5): Tabs + New Tab on left, Actions on right -->
-            <Grid Grid.Row="0" Margin="0,0,0,8">
+            <Grid x:Name="TerminalHeader" Grid.Row="0" Margin="0,0,0,6">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
 
@@ -54,8 +59,12 @@
                     <TextBlock x:Name="TxtHeader" Text="Terminal" FontSize="16.875" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,10,0"/>
                 </StackPanel>
 
-                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0">
+                <ScrollViewer x:Name="TabScroller" Grid.Column="1" VerticalAlignment="Center"
+                              HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"
+                              Focusable="False" PreviewMouseWheel="TabScroller_MouseWheel">
                     <StackPanel x:Name="TabsBar" Orientation="Horizontal" VerticalAlignment="Center"/>
+                </ScrollViewer>
+                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button x:Name="BtnNewTab" Click="BtnNewTab_Click" FontSize="14.375" FontWeight="SemiBold"
                             Padding="8,4" Margin="6,0,0,0" BorderThickness="1" Cursor="Hand" ToolTip="Open a new terminal tab in the current shell"
                             FocusVisualStyle="{StaticResource TerminalKeyboardFocusVisual}">
@@ -71,7 +80,13 @@
                     </Button>
                 </StackPanel>
 
-                <WrapPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                <TextBlock x:Name="TxtSessionStatus" Grid.Column="3" Text="Ready" FontSize="13.125"
+                           MaxWidth="240" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
+                           VerticalAlignment="Center" Margin="10,0,6,0" Foreground="{DynamicResource ThemeTextSecondaryBrush}"/>
+                <Button x:Name="BtnClose" Grid.Column="4" Click="BtnClose_Click" Padding="8,4" Margin="4,2,0,2" BorderThickness="1" Cursor="Hand" ToolTip="Close">
+                    <Image Source="pack://application:,,,/Assets/FileManager/fm-close.png" Width="12" Height="12" RenderOptions.BitmapScalingMode="HighQuality"/>
+                </Button>
+                <WrapPanel x:Name="TerminalActions" Grid.Row="1" Grid.ColumnSpan="5" Margin="0,3,0,0">
                     <Button x:Name="BtnSplitPane" Click="BtnSplitPane_Click" Padding="8,4" Margin="2,2" BorderThickness="1" Cursor="Hand"
                             ToolTip="Toggle side-by-side split PowerShell / CMD pane">
                         <StackPanel Orientation="Horizontal">
@@ -93,8 +108,6 @@
                             <TextBlock Text="Stop" VerticalAlignment="Center"/>
                         </StackPanel>
                     </Button>
-                    <TextBlock x:Name="TxtSessionStatus" Text="Ready" FontSize="13.125" VerticalAlignment="Center" Margin="6,0,8,0"
-                               Foreground="{DynamicResource ThemeTextSecondaryBrush}"/>
                     <Button x:Name="BtnOpenExternal" Click="BtnOpenExternal_Click" Padding="9,4" Margin="2,2" BorderThickness="1" Cursor="Hand"
                             ToolTip="Open selected shell or WSL instance in a standalone window">
                         <StackPanel Orientation="Horizontal">
@@ -143,9 +156,6 @@
                             <Image x:Name="IconTermClear" Width="12" Height="12" Margin="0,0,5,0" RenderOptions.BitmapScalingMode="HighQuality"/>
                             <TextBlock Text="Clear" VerticalAlignment="Center"/>
                         </StackPanel>
-                    </Button>
-                    <Button x:Name="BtnClose" Click="BtnClose_Click" Padding="8,4" Margin="4,2,0,2" BorderThickness="1" Cursor="Hand" ToolTip="Close">
-                        <Image Source="pack://application:,,,/Assets/FileManager/fm-close.png" Width="12" Height="12" RenderOptions.BitmapScalingMode="HighQuality"/>
                     </Button>
                 </WrapPanel>
             </Grid>

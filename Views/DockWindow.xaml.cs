@@ -75,6 +75,7 @@ namespace GrouvyaDesktop.Views
                 hwndSrc?.AddHook(DockWndProc);
             };
             Loaded += (_, _) => PositionDockToBottom();
+            SizeChanged += (_, _) => UpdateDockViewport();
 
             // 19.9.0: cursor-driven continuous dock magnification.
             AppIconsPanel.MouseMove += AppIconsPanel_MouseMove;
@@ -82,7 +83,9 @@ namespace GrouvyaDesktop.Views
             AppIconsScroll.PreviewMouseWheel += (_, e) =>
             {
                 if (AppIconsScroll.ScrollableWidth <= 0) return;
-                AppIconsScroll.ScrollToHorizontalOffset(AppIconsScroll.HorizontalOffset - e.Delta * 0.6);
+                double pitch = DockPitch;
+                double step = Math.Sign(e.Delta) * Math.Max(1, Math.Round(Math.Abs(e.Delta) / 120.0));
+                AppIconsScroll.ScrollToHorizontalOffset((Math.Round(AppIconsScroll.HorizontalOffset / pitch) - step) * pitch);
                 e.Handled = true;
             };
 
@@ -178,8 +181,23 @@ namespace GrouvyaDesktop.Views
             int dockPx = Math.Max(1, (int)Math.Round(Height * scale));
             MonitorPlacement.Place(this, new System.Drawing.Rectangle(_screenBounds.Left, _screenBounds.Bottom - dockPx, _screenBounds.Width, dockPx));
             Width = _screenBounds.Width / scale;
-            // Leave room for the fixed buttons on narrow or heavily scaled screens.
-            AppIconsScroll.MaxWidth = Math.Clamp(Width - 200, 120, 760);
+            UpdateDockViewport();
+        }
+
+        private static double DockPitch => Math.Clamp(ConfigService.Current.DockIconSize, 38, 64) + 6;
+
+        private static double DockViewport(double width, double pitch)
+        {
+            // 168 DIP for buttons, separators and pill edges, plus 16 per screen edge.
+            return Math.Max(1, Math.Floor((width - 200) / pitch)) * pitch;
+        }
+
+        private void UpdateDockViewport()
+        {
+            double pitch = DockPitch;
+            AppIconsScroll.MaxWidth = DockViewport(ActualWidth > 0 ? ActualWidth : Width, pitch);
+            if (AppIconsScroll.HorizontalOffset > 0)
+                AppIconsScroll.ScrollToHorizontalOffset(Math.Round(AppIconsScroll.HorizontalOffset / pitch) * pitch);
         }
 
         /// <summary>
@@ -509,6 +527,7 @@ namespace GrouvyaDesktop.Views
         private long _completedScans;
         internal async Task TestScanBurstAsync()
         {
+            TestDockLayout();
             long baseline = _completedScans;
             for (int i = 0; i < 25; i++) RefreshDock(force: true);
             var timer = System.Diagnostics.Stopwatch.StartNew();
@@ -519,6 +538,49 @@ namespace GrouvyaDesktop.Views
                 await Task.Delay(30);
             }
             AppLog.Write($"StressTest: dock handled 25 refresh requests in {timer.ElapsedMilliseconds} ms.");
+        }
+
+        private void TestDockLayout()
+        {
+            int savedSize = ConfigService.Current.DockIconSize;
+            try
+            {
+                foreach (int size in new[] { 40, 50, 60, 64 })
+                {
+                    ConfigService.Current.DockIconSize = size;
+                    RenderIcons();
+                    AppIconsPanel.Children.Clear();
+                    double pitch = DockPitch;
+                    if (DockViewport(1920, pitch) < 1600 || DockViewport(800, pitch) > 600)
+                        throw new InvalidOperationException("Dock viewport does not follow monitor width.");
+                    int capacity = (int)(AppIconsScroll.MaxWidth / pitch);
+                    var sample = new DrawingImage(new GeometryDrawing(Brushes.White, null,
+                        new RectangleGeometry(new Rect(0, 0, 32, 32))));
+                    for (int i = 0; i < capacity + 3; i++)
+                        AppIconsPanel.Children.Add(CreateDockButton(new DockItemViewModel { Name = "Test", Icon = sample, IsActive = true }, i));
+                    AppIconsScroll.ScrollToLeftEnd();
+                    UpdateLayout();
+                    if (Math.Abs(AppIconsScroll.ViewportWidth - capacity * pitch) > 1 ||
+                        Math.Abs(AppIconsScroll.ScrollableWidth - 3 * pitch) > 1)
+                        throw new InvalidOperationException($"Unexpected dock viewport at {size}: {AppIconsScroll.ViewportWidth}, overflow {AppIconsScroll.ScrollableWidth}.");
+                    foreach (int index in new[] { 0, capacity - 1 })
+                    {
+                        var tile = (Border)AppIconsPanel.Children[index];
+                        SetDockIconScale(tile, 1.45, false);
+                        var icon = GetDockIconImages(tile).Icon!;
+                        var bounds = icon.TransformToAncestor(AppIconsScroll).TransformBounds(new Rect(icon.RenderSize));
+                        if (bounds.Top < -0.5 || bounds.Left < -0.5 || bounds.Right > AppIconsScroll.ViewportWidth + 0.5 ||
+                            bounds.Width <= icon.ActualWidth || icon.TranslatePoint(new Point(), this).Y < -0.5)
+                            throw new InvalidOperationException($"Dock magnification clipped at {size}: {bounds}.");
+                    }
+                }
+                AppLog.Write("StressTest: dock width, overflow and magnification passed at 40, 50, 60 and 64.");
+            }
+            finally
+            {
+                ConfigService.Current.DockIconSize = savedSize;
+                RenderIcons();
+            }
         }
 
         private async Task ScanDockWindowsAsync(bool force)
@@ -712,6 +774,7 @@ namespace GrouvyaDesktop.Views
 
         private void RenderIcons()
         {
+            UpdateDockViewport();
             // The window and its AppBar reservation stay 82 DIP tall, so
             // large icons borrow space from the pill's padding.
             int sz = Math.Clamp(ConfigService.Current.DockIconSize, 38, 64);
@@ -1295,13 +1358,21 @@ namespace GrouvyaDesktop.Views
             catch { }
         }
 
-        private static void SetDockIconScale(Border container, double scale, bool animate)
+        private void SetDockIconScale(Border container, double scale, bool animate)
         {
             var (icon, reflection) = GetDockIconImages(container);
             if (icon?.RenderTransform is TransformGroup tg && tg.Children.Count >= 2 &&
                 tg.Children[0] is ScaleTransform st && tg.Children[1] is TranslateTransform tt)
             {
-                double lift = -(scale - 1.0) * 14;
+                double lift = 0;
+                if (scale > 1 && icon.ActualHeight > 0 && icon.Parent is FrameworkElement parent)
+                {
+                    // Measure the unscaled top, independent of the previous animation frame.
+                    var origin = parent.TranslatePoint(new Point(0, VisualTreeHelper.GetOffset(icon).Y), this);
+                    double room = Math.Max(0, origin.Y - 1);
+                    scale = Math.Min(scale, 1 + room / icon.ActualHeight);
+                    lift = -Math.Min((scale - 1) * 14, Math.Max(0, room - (scale - 1) * icon.ActualHeight));
+                }
                 if (animate)
                 {
                     var dur = TimeSpan.FromMilliseconds(UiAnimationHelper.FastMs);

@@ -2321,12 +2321,8 @@ namespace GrouvyaDesktop.Views
                                     if (isMove) FileSystem.MoveDirectory(src, finalDest, UIOption.OnlyErrorDialogs, UICancelOption.ThrowException);
                                     else
                                     {
-                                        try { FileSystem.CopyDirectory(src, finalDest, false); }
-                                        catch when (!replaceExisting)
-                                        {
-                                            SafeArchiveHelper.DiscardNewFolder(finalDest);
-                                            throw;
-                                        }
+                                        SafeArchiveHelper.PublishNewFolder(finalDest,
+                                            stage => FileSystem.CopyDirectory(src, stage, false));
                                     }
                                 }
                                 else if (File.Exists(src))
@@ -2634,7 +2630,8 @@ namespace GrouvyaDesktop.Views
                             string stem = item.IsDirectory ? realName : Path.GetFileNameWithoutExtension(realName);
                             string ext = item.IsDirectory ? "" : Path.GetExtension(realName);
                             string dest = GetUniqueDestinationPath(parent, $"{stem} - Copy{ext}");
-                            if (item.IsDirectory) FileSystem.CopyDirectory(item.FullPath, dest, false);
+                            if (item.IsDirectory) SafeArchiveHelper.PublishNewFolder(dest,
+                                stage => FileSystem.CopyDirectory(item.FullPath, stage, false));
                             else File.Copy(item.FullPath, dest, overwrite: false);
                             PushUndo("Copy", item.FullPath, dest);
                             last = dest;
@@ -4738,7 +4735,7 @@ namespace GrouvyaDesktop.Views
                             NativeMenuExtraItem.Item("Rotate 90° CW", () => _ = BatchTransformImagesAsync(selectedImages.Select(x => x.FullPath).ToList(), "rotate90")),
                             NativeMenuExtraItem.Item("Resize 50%", () => _ = BatchTransformImagesAsync(selectedImages.Select(x => x.FullPath).ToList(), "resize50")),
                             NativeMenuExtraItem.Separator(),
-                            NativeMenuExtraItem.Item("Strip EXIF Metadata", () => _ = StripExifForSelectionAsync(sel))
+                            NativeMenuExtraItem.Item("Save Copies Without EXIF", () => _ = StripExifForSelectionAsync(sel))
                         };
                         tools.Add(NativeMenuExtraItem.Submenu(selectedImages.Count > 1 ? $"Image Tools ({selectedImages.Count} files)" : "Image Tools", imgSub));
                     }
@@ -5029,7 +5026,7 @@ namespace GrouvyaDesktop.Views
                         imgMenu.Items.Add(MakeMenuItem("Rotate 90° CW", (_, _) => _ = BatchTransformImagesAsync(selectedImages.Select(x => x.FullPath).ToList(), "rotate90"), "fm-rotate.png"));
                         imgMenu.Items.Add(MakeMenuItem("Resize 50%", (_, _) => _ = BatchTransformImagesAsync(selectedImages.Select(x => x.FullPath).ToList(), "resize50"), "fm-crop.png"));
                         imgMenu.Items.Add(new Separator());
-                        imgMenu.Items.Add(MakeMenuItem("Strip EXIF Metadata", (_, _) => _ = StripExifForSelectionAsync(sel), "fm-shred.png"));
+                        imgMenu.Items.Add(MakeMenuItem("Save Copies Without EXIF", (_, _) => _ = StripExifForSelectionAsync(sel), "fm-shred.png"));
                         menu.Items.Add(imgMenu);
                     }
                     menu.Items.Add(MakeMenuItem("Set Modified Date...", (_, _) => SetModifiedDateForSelection(sel), "fm-calendar.png"));
@@ -5450,10 +5447,55 @@ namespace GrouvyaDesktop.Views
                     throw new InvalidOperationException("Tab workspace save failed.");
                 ConfigService.Current.FileManagerTabWorkspaces.Remove("__stress__");
 
-                // Secure Shred test
+                string duplicate = Path.Combine(tempRoot, "duplicate.txt");
+                File.WriteAllText(duplicate, "copy");
+                var scanned = FileStamp.Read(duplicate) ?? throw new IOException("Missing duplicate ID.");
+                string digest = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(duplicate)));
+                using (var keeper = OpenVerifiedDuplicate(duplicate, scanned, digest, true))
+                {
+                    try { File.Delete(duplicate); throw new InvalidOperationException("Keeper was not protected."); }
+                    catch (IOException) { }
+                }
+                File.WriteAllText(duplicate, "edit");
+                File.SetLastWriteTimeUtc(duplicate, DateTime.FromFileTimeUtc(scanned.Written));
+                try
+                {
+                    using var stale = OpenVerifiedDuplicate(duplicate, scanned, digest, false);
+                    throw new InvalidOperationException("Edited duplicate passed verification.");
+                }
+                catch (IOException) { }
+                AppLog.Write("StressTest: duplicate keeper lock and changed contents passed.");
+
+                // Image export test
+                string existing = Path.Combine(tempRoot, "existing.png");
+                File.WriteAllText(existing, "keep");
+                using (var testImage = new System.Drawing.Bitmap(2, 2))
+                {
+                    try { SaveNewImage(testImage, existing, System.Drawing.Imaging.ImageFormat.Png); }
+                    catch (IOException) { }
+                    if (File.ReadAllText(existing) != "keep")
+                        throw new InvalidOperationException("Image export replaced an existing file.");
+                    string saved = Path.Combine(tempRoot, "saved.png");
+                    SaveNewImage(testImage, saved, System.Drawing.Imaging.ImageFormat.Png);
+                    using var decoded = new System.Drawing.Bitmap(saved);
+                    if (decoded.Width != 2) throw new InvalidOperationException("Image export failed.");
+                }
                 string shredTarget = Path.Combine(tempRoot, "shred_me.txt");
                 File.WriteAllText(shredTarget, "sensitive-secret-data");
-                ShredFileCore(shredTarget);
+                var confirmed = FileStamp.Read(shredTarget) ?? throw new IOException("Missing temporary file ID.");
+                File.Move(shredTarget, shredTarget + ".original");
+                File.WriteAllText(shredTarget, "replacement");
+                try { ShredFileCore(shredTarget, confirmed); }
+                catch (InvalidDataException) { }
+                if (File.ReadAllText(shredTarget) != "replacement")
+                    throw new InvalidOperationException("Shredder modified a replacement.");
+                var beforeEdit = FileStamp.Read(shredTarget) ?? throw new IOException("Missing replacement ID.");
+                File.AppendAllText(shredTarget, "-edited");
+                try { ShredFileCore(shredTarget, beforeEdit); }
+                catch (InvalidDataException) { }
+                if (File.ReadAllText(shredTarget) != "replacement-edited")
+                    throw new InvalidOperationException("Shredder modified an edited file.");
+                ShredFileCore(shredTarget, FileStamp.Read(shredTarget) ?? throw new IOException("Missing edited file ID."));
                 if (File.Exists(shredTarget))
                     throw new InvalidOperationException("SecureShredFile failed.");
 
@@ -6101,52 +6143,47 @@ namespace GrouvyaDesktop.Views
                     string outFolder = GetUniqueDestinationPath(hostDir, Path.GetFileName(requestedFolder));
                     string relativeOutput = Path.GetRelativePath(hostDir, outFolder);
                     outFolder = SafeArchiveHelper.ValidateDestinationInsideRoot(hostDir, relativeOutput);
-                    var filesToExtract = new List<(ZipArchiveEntry Entry, string Destination)>();
-                    long remainingBytes = SafeArchiveHelper.DefaultMaxTotalUncompressedBytes;
-                    var destinations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                    var dirsToCreate = new List<string>();
-                    foreach (var e in archive.Entries)
-                    {
-                        string norm = NormalizeZipPath(e.FullName);
-                        if (!norm.StartsWith(item.OriginalPath, StringComparison.OrdinalIgnoreCase)) continue;
-                        string rel = norm.Substring(item.OriginalPath.Length);
-                        if (norm.EndsWith("/"))
-                        {
-                            rel = rel.TrimEnd('/');
-                            if (rel.Length == 0) continue;
-                            if (dirsToCreate.Count >= SafeArchiveHelper.DefaultMaxEntryCount)
-                                throw new InvalidDataException("Archive selection exceeds the extraction limits.");
-                            dirsToCreate.Add(SafeArchiveHelper.ValidateDestinationInsideRoot(outFolder, rel));
-                            continue;
-                        }
-                        string destFile = SafeArchiveHelper.ValidateDestinationInsideRoot(outFolder, rel);
-                        if (!destinations.Add(destFile))
-                            throw new InvalidDataException($"Archive contains duplicate output paths: {e.FullName}");
-                        if (filesToExtract.Count >= SafeArchiveHelper.DefaultMaxEntryCount ||
-                            e.Length < 0 || e.Length > remainingBytes)
-                            throw new InvalidDataException("Archive selection exceeds the extraction limits.");
-                        remainingBytes -= e.Length;
-                        filesToExtract.Add((e, destFile));
-                    }
+                    SafeArchiveHelper.PublishNewFolder(outFolder, ExtractSelection);
+                    NotificationService.AddToast("Archive Browser", "Extracted Folder", Path.GetFileName(outFolder));
 
-                    bool createdFolder = !Directory.Exists(outFolder);
-                    SafeArchiveHelper.EnsureSafeDirectoryTree(outFolder, outFolder);
-                    try
+                    void ExtractSelection(string stage)
                     {
-                        foreach (var dir in dirsToCreate) SafeArchiveHelper.EnsureSafeDirectoryTree(outFolder, dir);
+                        var filesToExtract = new List<(ZipArchiveEntry Entry, string Destination)>();
+                        long remainingBytes = SafeArchiveHelper.DefaultMaxTotalUncompressedBytes;
+                        var destinations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        var dirsToCreate = new List<string>();
+                        foreach (var e in archive.Entries)
+                        {
+                            string norm = NormalizeZipPath(e.FullName);
+                            if (!norm.StartsWith(item.OriginalPath, StringComparison.OrdinalIgnoreCase)) continue;
+                            string rel = norm.Substring(item.OriginalPath.Length);
+                            if (norm.EndsWith("/"))
+                            {
+                                rel = rel.TrimEnd('/');
+                                if (rel.Length == 0) continue;
+                                if (dirsToCreate.Count >= SafeArchiveHelper.DefaultMaxEntryCount)
+                                    throw new InvalidDataException("Archive selection exceeds the extraction limits.");
+                                dirsToCreate.Add(SafeArchiveHelper.ValidateDestinationInsideRoot(stage, rel));
+                                continue;
+                            }
+                            string destFile = SafeArchiveHelper.ValidateDestinationInsideRoot(stage, rel);
+                            if (!destinations.Add(destFile))
+                                throw new InvalidDataException($"Archive contains duplicate output paths: {e.FullName}");
+                            if (filesToExtract.Count >= SafeArchiveHelper.DefaultMaxEntryCount ||
+                                e.Length < 0 || e.Length > remainingBytes)
+                                throw new InvalidDataException("Archive selection exceeds the extraction limits.");
+                            remainingBytes -= e.Length;
+                            filesToExtract.Add((e, destFile));
+                        }
+
+                        foreach (var dir in dirsToCreate) SafeArchiveHelper.EnsureSafeDirectoryTree(stage, dir);
                         foreach (var (entry, destFile) in filesToExtract)
                         {
-                            SafeArchiveHelper.EnsureSafeDirectoryTree(outFolder, Path.GetDirectoryName(destFile) ?? outFolder);
+                            SafeArchiveHelper.EnsureSafeDirectoryTree(stage, Path.GetDirectoryName(destFile) ?? stage);
                             SafeArchiveHelper.EnsureSafeFileDestination(destFile);
                             SafeArchiveHelper.ExtractNewFile(entry, destFile);
                         }
                     }
-                    catch when (createdFolder)
-                    {
-                        SafeArchiveHelper.DiscardNewFolder(outFolder);
-                        throw;
-                    }
-                    NotificationService.AddToast("Archive Browser", "Extracted Folder", Path.GetFileName(outFolder));
                 }
             }
             catch (Exception ex)
@@ -6260,6 +6297,26 @@ namespace GrouvyaDesktop.Views
 
         private void BtnFindDupes_Click(object sender, RoutedEventArgs e) => FindDuplicates(CurrentTab.CurrentPath);
 
+        // Keep an unchecked copy open without write/delete sharing until recycling finishes.
+        private static FileStream OpenVerifiedDuplicate(string path, FileStamp expected, string hash, bool keep)
+        {
+            var file = new FileStream(path, FileMode.Open, FileAccess.Read,
+                keep ? FileShare.Read : FileShare.Read | FileShare.Delete);
+            try
+            {
+                if (FileStamp.ReadHandle(file.SafeFileHandle) != expected ||
+                    Convert.ToHexString(SHA256.HashData(file)) != hash ||
+                    FileStamp.Read(path) != expected)
+                    throw new IOException("Duplicate scan is out of date.");
+                return file;
+            }
+            catch
+            {
+                file.Dispose();
+                throw;
+            }
+        }
+
         internal async void FindDuplicates(string dir)
         {
             if (dir is ThisPcPath or RecycleBinPath || dir.StartsWith(ZipPrefix) || dir.StartsWith(TagPrefix) || !Directory.Exists(dir))
@@ -6270,6 +6327,8 @@ namespace GrouvyaDesktop.Views
             try
             {
                 TxtStatusLeft.Text = "Scanning for duplicate files...";
+                var stamps = new Dictionary<string, FileStamp>(StringComparer.Ordinal);
+                var hashes = new Dictionary<string, string>(StringComparer.Ordinal);
                 var (groups, scanWasLimited) = await Task.Run(() =>
                 {
                     const int maxFilesToInspect = 25000;
@@ -6319,7 +6378,14 @@ namespace GrouvyaDesktop.Views
                                     continue;
                                 }
                                 using var fs = f.OpenRead();
+                                if (fs.Length != fileLength || FileStamp.ReadHandle(fs.SafeFileHandle) is not FileStamp stamp)
+                                {
+                                    limited = true;
+                                    continue;
+                                }
                                 string h = Convert.ToHexString(SHA256.HashData(fs));
+                                stamps[f.FullName] = stamp;
+                                hashes[f.FullName] = h;
                                 bytesHashed += fileLength;
                                 if (!byHash.TryGetValue(h, out var paths)) byHash[h] = paths = new();
                                 paths.Add(f.FullName);
@@ -6373,26 +6439,52 @@ namespace GrouvyaDesktop.Views
                 bodyPanel.Children.Add(scroll);
 
                 var btnDel = new Button { Content = EmptyStateCard.MakeIconText("Move Checked to Recycle Bin", "fm-trash.png", 12, 6), Style = (Style)FindResource("FmAccentBtn"), Padding = new Thickness(12, 6, 12, 6), HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 10, 0, 0) };
-                btnDel.Click += (_, _) =>
+                btnDel.Click += async (_, _) =>
                 {
-                    var doomed = checks.Where(c => c.Cb.IsChecked == true).Select(c => c.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    var doomed = checks.Where(c => c.Cb.IsChecked == true).Select(c => c.Path).ToHashSet(StringComparer.Ordinal);
                     if (groups.Any(g => g.All(doomed.Contains)))
                     {
                         EmberMessageDialog.Show(dlg, "Leave at least one copy unchecked in every group.", "Duplicate Finder",
                             MessageBoxButton.OK, MessageBoxImage.Warning, origin: "Smart DE Files");
                         return;
                     }
+                    if (doomed.Count == 0) return;
+                    btnDel.IsEnabled = stack.IsEnabled = false;
+                    btnDel.Content = "Verifying copies…";
                     int count = 0;
-                    foreach (var (cb, p) in checks.Where(c => c.Cb.IsChecked == true))
+                    try
                     {
-                        try { RecycleBinHelper.Recycle(p); count++; }
-                        catch (OperationCanceledException) { break; }
-                        catch { }
+                        foreach (var group in groups.Where(g => g.Any(doomed.Contains)))
+                        {
+                            if (!dlg.IsVisible) break;
+                            string keeper = group.First(p => !doomed.Contains(p));
+                            try
+                            {
+                                using var retained = await Task.Run(() =>
+                                    OpenVerifiedDuplicate(keeper, stamps[keeper], hashes[keeper], true));
+                                foreach (string path in group.Where(doomed.Contains))
+                                {
+                                    if (!dlg.IsVisible) break;
+                                    if (!RecycleBinHelper.HasRecycleBin(path)) continue;
+                                    using var candidate = await Task.Run(() =>
+                                        OpenVerifiedDuplicate(path, stamps[path], hashes[keeper], false));
+                                    if (!dlg.IsVisible) break;
+                                    if (FileStamp.Read(keeper) != stamps[keeper] || FileStamp.Read(path) != stamps[path])
+                                        break;
+                                    RecycleBinHelper.Recycle(path);
+                                    count++;
+                                }
+                            }
+                            catch (OperationCanceledException) { break; }
+                            catch (Exception ex) { AppLog.Write($"Duplicate group skipped: {ex.Message}"); }
+                        }
+                        if (dlg.IsVisible) dlg.Close();
+                        RefreshCurrentFolder(false);
+                        NotificationService.AddToast("Duplicate Finder", count == doomed.Count ? "Cleaned" : "Cleanup incomplete",
+                            $"Removed {count} of {doomed.Count} duplicate(s)." +
+                            (count == doomed.Count ? "" : " Rescan before retrying. Changed or unavailable files are skipped."));
                     }
-                    dlg.Close();
-                    RefreshCurrentFolder(false);
-                    NotificationService.AddToast("Duplicate Finder", "Cleaned", count == doomed.Count
-                        ? $"Removed {count} duplicate(s)." : $"Removed {count} of {doomed.Count} duplicate(s).");
+                    catch (Exception ex) { NotificationService.AddToast("Duplicate Finder", "Cleanup stopped", ex.Message); }
                 };
                 bodyPanel.Children.Add(btnDel);
                 dlg.ShowDialog();
@@ -6492,13 +6584,13 @@ namespace GrouvyaDesktop.Views
                     {
                         string outPath = GetUniqueDestinationPath(dir, $"{stem}.{op}");
                         var fmt = op == "png" ? System.Drawing.Imaging.ImageFormat.Png : System.Drawing.Imaging.ImageFormat.Jpeg;
-                        bmp.Save(outPath, fmt);
+                        SaveNewImage(bmp, outPath, fmt);
                     }
                     else if (op == "rotate90")
                     {
                         bmp.RotateFlip(System.Drawing.RotateFlipType.Rotate90FlipNone);
                         string outPath = GetUniqueDestinationPath(dir, $"{stem}_rot90{safeExt}");
-                        bmp.Save(outPath, safeFmt);
+                        SaveNewImage(bmp, outPath, safeFmt);
                     }
                     else if (op == "resize50")
                     {
@@ -6510,7 +6602,7 @@ namespace GrouvyaDesktop.Views
                             g.DrawImage(bmp, 0, 0, nw, nh);
                         }
                         string outPath = GetUniqueDestinationPath(dir, $"{stem}_50pct{safeExt}");
-                        resized.Save(outPath, safeFmt);
+                        SaveNewImage(resized, outPath, safeFmt);
                     }
                     ok = true;
                 }
@@ -6802,6 +6894,24 @@ namespace GrouvyaDesktop.Views
                 FormatStamp(dt));
         }
 
+        private static void SaveNewImage(System.Drawing.Bitmap image, string destination, System.Drawing.Imaging.ImageFormat format)
+        {
+            string temp = Path.Combine(Path.GetDirectoryName(destination) ?? "", $".{Guid.NewGuid():N}.tmp");
+            using var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
+            try
+            {
+                image.Save(stream, format);
+                stream.Dispose();
+                File.Move(temp, destination);
+            }
+            catch
+            {
+                stream.Dispose();
+                try { File.Delete(temp); } catch (IOException) { }
+                throw;
+            }
+        }
+
         private async Task StripExifForSelectionAsync(List<FileItemEntry> sel)
         {
             var imgs = sel.Where(s => !s.IsDirectory && !s.IsDrive &&
@@ -6815,8 +6925,7 @@ namespace GrouvyaDesktop.Views
                 {
                     try
                     {
-                        byte[] bytes = File.ReadAllBytes(img.FullPath);
-                        using var ms = new MemoryStream(bytes);
+                        using var ms = File.OpenRead(img.FullPath);
                         using var src = new System.Drawing.Bitmap(ms);
                         ApplyExifOrientation(src);
                         using var clean = new System.Drawing.Bitmap(src.Width, src.Height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
@@ -6824,21 +6933,18 @@ namespace GrouvyaDesktop.Views
                             g.DrawImage(src, 0, 0, src.Width, src.Height);
                         string ext = Path.GetExtension(img.FullPath).ToLowerInvariant();
                         var fmt = ext is ".jpg" or ".jpeg" ? System.Drawing.Imaging.ImageFormat.Jpeg : System.Drawing.Imaging.ImageFormat.Png;
-                        string staging = Path.Combine(Path.GetDirectoryName(img.FullPath) ?? "", $".{Guid.NewGuid():N}.tmp");
-                        try
-                        {
-                            clean.Save(staging, fmt);
-                            File.Move(staging, img.FullPath, overwrite: true);
-                        }
-                        finally { try { File.Delete(staging); } catch { } }
+                        string output = GetUniqueDestinationPath(Path.GetDirectoryName(img.FullPath)!,
+                            $"{Path.GetFileNameWithoutExtension(img.FullPath)} - No EXIF{ext}");
+                        SaveNewImage(clean, output, fmt);
                         done++;
                     }
-                    catch { }
+                    catch (Exception ex) { AppLog.Write($"EXIF copy failed: {ex.Message}"); }
                 }
                 return done;
             });
             RefreshCurrentFolder(true);
-            NotificationService.AddToast("EXIF Stripped", $"{count} image(s)", "Camera & GPS metadata removed.");
+            NotificationService.AddToast("Copies Without EXIF", $"Saved {count} of {imgs.Count}",
+                "Originals unchanged. Share only the new copies marked ‘No EXIF’.");
         }
 
         private void CreateSymlinkOrJunction()
@@ -6930,13 +7036,15 @@ namespace GrouvyaDesktop.Views
         private static extern bool SetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle handle,
             int infoClass, ref int delete, uint size);
 
-        private static void ShredFileCore(string path)
+        private static void ShredFileCore(string path, FileStamp confirmed)
         {
             // Open the entry itself and keep exclusive access through deletion.
             const uint writeAndDelete = 0x40000000 | 0x10000 | 0x80;
             const uint openExisting = 3, openReparsePoint = 0x00200000;
             using var handle = CreateFileW(path, writeAndDelete, 0, IntPtr.Zero, openExisting, openReparsePoint, IntPtr.Zero);
             if (handle.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error());
+            if (FileStamp.ReadHandle(handle) != confirmed)
+                throw new InvalidDataException("The file changed after selection. Shredding skipped.");
             if ((File.GetAttributes(handle) & (FileAttributes.ReparsePoint | FileAttributes.ReadOnly | FileAttributes.Directory)) != 0 ||
                 !GetFileInformationByHandleEx(handle, 1, out var info, (uint)Marshal.SizeOf<FileStandardInfo>()) ||
                 info.NumberOfLinks != 1 || info.DeletePending != 0)
@@ -6967,12 +7075,15 @@ namespace GrouvyaDesktop.Views
 
         private async Task SecureShredSelectedAsync(List<FileItemEntry> sel)
         {
-            var files = sel.Where(s => !s.IsDirectory && !s.IsDrive && !s.IsRecycleItem && !s.IsZipEntry).ToList();
+            var paths = sel.Where(s => !s.IsDirectory && !s.IsDrive && !s.IsRecycleItem && !s.IsZipEntry)
+                .Select(s => s.FullPath).ToArray();
+            var files = await Task.Run(() => paths.Select(path => (Path: path, Stamp: FileStamp.Read(path))).ToList());
             if (files.Count == 0) return;
 
             var res = EmberMessageDialog.Show(
                 this,
-                $"Overwrite {files.Count} file(s) three times and delete them? This cannot be undone. Linked and read-only files will be skipped.",
+                $"Overwrite {files.Count} file(s) three times and delete them? This cannot be undone. Linked, read-only, changed or unverifiable files will be skipped.\n\n" +
+                string.Join("\n", paths.Take(4)) + (paths.Length > 4 ? $"\n… and {paths.Length - 4} more" : ""),
                 "Secure File Shredder",
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Warning,
@@ -6987,7 +7098,9 @@ namespace GrouvyaDesktop.Views
                 int done = 0;
                 foreach (var f in files)
                 {
-                    try { ShredFileCore(f.FullPath); done++; } catch { }
+                    if (f.Stamp is not FileStamp stamp) continue;
+                    try { ShredFileCore(f.Path, stamp); done++; }
+                    catch (Exception ex) { AppLog.Write($"Shredder skipped or failed: {ex.Message}"); }
                 }
                 return done;
             });

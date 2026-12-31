@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-19.9.249-6366F1?style=flat-square" alt="Version 19.9.249" />
+  <img src="https://img.shields.io/badge/Version-19.9.254-6366F1?style=flat-square" alt="Version 19.9.254" />
   <img src="https://img.shields.io/badge/Status-Alpha-EF4444?style=flat-square" alt="Alpha Release" />
   <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0EA5E9?style=flat-square" alt="Windows x64" />
   <img src="https://img.shields.io/badge/.NET-11.0%20WPF-6366F1?style=flat-square" alt=".NET 11 WPF" />
@@ -18,7 +18,7 @@
 </p>
 
 > [!WARNING]
-> **Alpha Software (`v19.9.249`)**: Smart DE is currently in **Alpha**. Features are actively evolving and may change between builds. The installer requests administrator approval for installation. Smart DE itself runs with your normal account privileges and requests elevation for actions that need it, such as installing the watchdog service or launching an app as administrator. Setup also offers an optional clean-start task that removes Smart DE settings and saved customizations for the current user.
+> **Alpha Software (`v19.9.254`)**: Smart DE is currently in **Alpha**. Features are actively evolving and may change between builds. The installer requests administrator approval for installation. Smart DE itself runs with your normal account privileges and requests elevation for actions that need it, such as installing the watchdog service or launching an app as administrator. Setup also offers an optional clean-start task that removes Smart DE settings and saved customizations for the current user.
 
 ---
 

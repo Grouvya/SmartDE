@@ -222,6 +222,15 @@ namespace GrouvyaDesktop.Services
             long maxTotalBytes = DefaultMaxTotalUncompressedBytes,
             int maxEntries = DefaultMaxEntryCount)
         {
+            if (overwriteFiles) Extract(destinationDirectory);
+            else PublishNewFolder(destinationDirectory, Extract);
+
+            void Extract(string root) => ExtractArchive(zipPath, root, overwriteFiles, maxTotalBytes, maxEntries);
+        }
+
+        private static void ExtractArchive(string zipPath, string destinationDirectory,
+            bool overwriteFiles, long maxTotalBytes, int maxEntries)
+        {
             using var archive = ZipFile.OpenRead(zipPath);
             if (archive.Entries.Count > maxEntries)
                 throw new InvalidDataException($"Archive contains too many entries ({archive.Entries.Count}).");
@@ -254,35 +263,58 @@ namespace GrouvyaDesktop.Services
                 planned.Add((entry, destFile));
             }
 
-            bool created = !Directory.Exists(destinationDirectory);
             EnsureSafeDirectoryTree(destinationDirectory, destinationDirectory);
+            foreach (var (entry, destFile) in planned)
+            {
+                string? parent = Path.GetDirectoryName(destFile);
+                if (!string.IsNullOrEmpty(parent))
+                    EnsureSafeDirectoryTree(destinationDirectory, parent);
+                if (entry.FullName.EndsWith("/") || entry.FullName.EndsWith("\\"))
+                    EnsureSafeDirectoryTree(destinationDirectory, destFile);
+                else
+                    ExtractNewFile(entry, destFile, overwriteFiles, maxTotalBytes);
+            }
+        }
 
+        // Only publish a completed sibling. Never clean up a user-chosen path.
+        internal static void PublishNewFolder(string destination, Action<string> fill)
+        {
+            destination = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destination));
+            if (Path.Exists(destination)) throw new IOException($"Destination already exists: {destination}");
+            var parent = Path.GetDirectoryName(destination) ?? throw new IOException("Invalid destination.");
+            Directory.CreateDirectory(parent);
+            string stage = Path.Combine(parent, $".smartde-stage-{Guid.NewGuid():N}");
+            if (!CreateDirectoryW(stage, IntPtr.Zero))
+                throw new IOException("Could not reserve a temporary folder.",
+                    new System.ComponentModel.Win32Exception(System.Runtime.InteropServices.Marshal.GetLastWin32Error()));
+            var stamp = FileStamp.Read(stage);
             try
             {
-                foreach (var (entry, destFile) in planned)
-                {
-                    string? parent = Path.GetDirectoryName(destFile);
-                    if (!string.IsNullOrEmpty(parent))
-                        EnsureSafeDirectoryTree(destinationDirectory, parent);
-                    if (entry.FullName.EndsWith("/") || entry.FullName.EndsWith("\\"))
-                        EnsureSafeDirectoryTree(destinationDirectory, destFile);
-                    else
-                        ExtractNewFile(entry, destFile, overwriteFiles, maxTotalBytes);
-                }
+                fill(stage);
+                RejectReparseDirectory(stage);
+                if (stamp.HasValue && !stamp.Value.MatchesRename(stage))
+                    throw new IOException("Temporary folder changed during transfer.");
+                Directory.Move(stage, destination);
             }
-            catch when (created)
+            catch
             {
-                DiscardNewFolder(destinationDirectory);
+                if (stamp.HasValue && stamp.Value.MatchesRename(stage))
+                    DiscardNewFolder(stage);
                 throw;
             }
         }
 
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode,
+            ExactSpelling = true, SetLastError = true)]
+        private static extern bool CreateDirectoryW(string path, IntPtr securityAttributes);
+
         /// <summary>Best-effort removal of a folder this operation just created and failed to fill.</summary>
-        internal static void DiscardNewFolder(string folder)
+        private static void DiscardNewFolder(string folder)
         {
             try
             {
                 if (!Directory.Exists(folder)) return;
+                RejectReparseDirectory(folder);
                 var opts = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint };
                 foreach (var f in new DirectoryInfo(folder).EnumerateFiles("*", opts))
                     if (f.IsReadOnly) f.IsReadOnly = false;

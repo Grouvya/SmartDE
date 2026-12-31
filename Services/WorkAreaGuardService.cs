@@ -152,6 +152,9 @@ namespace GrouvyaDesktop.Services
         private static readonly Dictionary<IntPtr, List<DateTime>> _clampTimes = new();
         private static readonly Dictionary<IntPtr, DateTime> _lastClampUtc = new();
         private static readonly HashSet<IntPtr> _sessionBanned = new();
+        private static readonly Dictionary<IntPtr, (uint Pid, int Count, DateTime RetryAt)> _failedMoves = new();
+        internal static bool RetryPlacement(int error, int failures) =>
+            error != 5 /* access denied */ && error != 1400 /* invalid HWND */ && failures < 3;
         private static DateTime _lastAppBarReassertUtc = DateTime.MinValue;
         private static readonly TimeSpan ClampCooldown = TimeSpan.FromSeconds(2);
         private static readonly TimeSpan AppBarReassertThrottle = TimeSpan.FromSeconds(3);
@@ -237,6 +240,7 @@ namespace GrouvyaDesktop.Services
                 _clampTimes.Clear();
                 _lastClampUtc.Clear();
                 _sessionBanned.Clear();
+                _failedMoves.Clear();
                 _cooldownIntrusions.Clear();
                 _maximizedReassertTimes.Clear();
                 _maximizedReassertBanned.Clear();
@@ -423,6 +427,7 @@ namespace GrouvyaDesktop.Services
         {
             _loggedMaximizedOverlap.RemoveWhere(h => !IsWindow(h));
             _sessionBanned.RemoveWhere(h => !IsWindow(h));
+            foreach (var h in new List<IntPtr>(_failedMoves.Keys)) if (!IsWindow(h)) _failedMoves.Remove(h);
             _maximizedReassertBanned.RemoveWhere(h => !IsWindow(h));
             foreach (var h in new List<IntPtr>(_clampTimes.Keys)) if (!IsWindow(h)) _clampTimes.Remove(h);
             foreach (var h in new List<IntPtr>(_lastClampUtc.Keys)) if (!IsWindow(h)) _lastClampUtc.Remove(h);
@@ -577,6 +582,12 @@ namespace GrouvyaDesktop.Services
                 {
                     if (_sessionBanned.Contains(hwnd)) return;
                     DateTime now = DateTime.UtcNow;
+                    int failures = 0;
+                    if (_failedMoves.TryGetValue(hwnd, out var prior) && prior.Pid == pid)
+                    {
+                        if (now < prior.RetryAt) return;
+                        failures = prior.Count;
+                    }
 
                     if (_lastClampUtc.TryGetValue(hwnd, out var last) && now - last < ClampCooldown)
                     {
@@ -617,20 +628,19 @@ namespace GrouvyaDesktop.Services
 
                     bool placed = SetWindowPos(hwnd, IntPtr.Zero, newX, newY, newW, newH,
                         SWP_NOZORDER | SWP_NOACTIVATE | 0x4000 /* SWP_ASYNCWINDOWPOS */);
-                    // A failed SetWindowPos (e.g. an elevated app's window
-                    // while Smart DE runs unelevated) counts exactly like
-                    // a clamp that didn't take: its timestamp is already
-                    // recorded above, so repeated failures reach the
-                    // strike rule and the window is left alone instead of
-                    // being retried every sweep forever.
                     if (!placed)
                     {
-                        // Retrying an elevated window never succeeds, and the 7 s sweep
-                        // is too slow to reach the 3-in-10-s strike limit.
-                        _sessionBanned.Add(hwnd);
-                        LogClamp(hwnd, pid, "SetWindowPos FAILED (window may be elevated) — leaving this window alone for the rest of the session");
+                        int error = Marshal.GetLastWin32Error();
+                        // A failed request isn't a successful move that the app reversed.
+                        times.RemoveAt(times.Count - 1);
+                        _lastClampUtc.Remove(hwnd);
+                        bool retry = RetryPlacement(error, ++failures);
+                        _failedMoves[hwnd] = (pid, failures, retry ? now.AddSeconds(5 * failures) : DateTime.MaxValue);
+                        LogClamp(hwnd, pid, $"SetWindowPos failed (Windows error {error}, attempt {failures}). " +
+                            (retry ? "Will retry on a later sweep." : "No further attempts for this window."));
                         return;
                     }
+                    _failedMoves.Remove(hwnd);
                     LogClamp(hwnd, pid, "move/clamp into work area (19.9.0 clearance landing)");
                 }
             }
@@ -854,7 +864,7 @@ namespace GrouvyaDesktop.Services
         [DllImport("user32.dll")]
         private static extern bool GetWindowRect(IntPtr hwnd, out RECT lpRect);
 
-        [DllImport("user32.dll")]
+        [DllImport("user32.dll", SetLastError = true)]
         private static extern bool SetWindowPos(IntPtr hwnd, IntPtr hWndInsertAfter, int X, int Y,
             int cx, int cy, uint uFlags);
 

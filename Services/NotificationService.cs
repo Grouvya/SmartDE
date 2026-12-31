@@ -501,6 +501,9 @@ namespace GrouvyaDesktop.Services
                    name.Contains("toast", StringComparison.OrdinalIgnoreCase);
         }
 
+        internal static string ToastSignature(int hwnd, string title, string body) =>
+            $"hwnd|{hwnd}|{title.Length}|{title}|{body}";
+
         private static void StartLiveToastListener()
         {
             lock (_listenerLock)
@@ -516,15 +519,20 @@ namespace GrouvyaDesktop.Services
                             if (!IsToastWindow(el.Current.ClassName ?? "", el.Current.Name ?? "")) return;
 
                             var lines = new List<string>();
+                            var snapshot = new CacheRequest();
+                            snapshot.Add(AutomationElement.NameProperty);
                             // Toast content is often filled in just after the window opens.
                             for (int attempt = 0; attempt < 3 && lines.Count == 0; attempt++)
                             {
                                 if (attempt > 0) System.Threading.Thread.Sleep(250);
-                                var textEls = el.FindAll(TreeScope.Descendants,
-                                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text));
+                                if (_stopped) return;
+                                AutomationElementCollection textEls;
+                                using (snapshot.Activate())
+                                    textEls = el.FindAll(TreeScope.Descendants,
+                                        new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text));
                                 foreach (AutomationElement te in textEls)
                                 {
-                                    string t = te.Current.Name?.Trim() ?? "";
+                                    string t = te.Cached.Name?.Trim() ?? "";
                                     if (t.Length > 0 && !lines.Contains(t)) lines.Add(t);
                                 }
                             }
@@ -539,7 +547,7 @@ namespace GrouvyaDesktop.Services
                                 // The same toast window can be reported again after its text finishes loading.
                                 if (toastHwnd != 0)
                                 {
-                                    if (!RememberRecent($"hwnd|{toastHwnd}", TimeSpan.FromSeconds(20))) return;
+                                    if (!RememberRecent(ToastSignature(toastHwnd, title, body), TimeSpan.FromSeconds(20))) return;
                                 }
                                 else if (!Remember($"{title}|{body}|{DateTime.Now:yyyyMMddHHmmss}")) return;
                                 Remember($"{title}|{body}"); // so the database import does not repeat it
@@ -553,6 +561,8 @@ namespace GrouvyaDesktop.Services
                             }
                             RaiseChanged();
                         }
+                        catch (ElementNotAvailableException) { /* Window dismissed before capture. */ }
+                        catch (COMException ex) when (ex.HResult == unchecked((int)0x80040201)) { /* UIA_E_ELEMENTNOTAVAILABLE */ }
                         catch (Exception ex) { AppLog.Write($"NotificationService: toast read failed: {ex.Message}"); }
                     };
                     Automation.AddAutomationEventHandler(

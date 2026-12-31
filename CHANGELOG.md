@@ -1,3 +1,26 @@
+## What's new in 19.9.254
+
+- Notification capture reads text in one snapshot and distinguishes consecutive messages that use the same Windows notification window.
+- Window positioning retries temporary failures up to twice. Access-denied and invalid windows are skipped. Logs include the Windows error code.
+
+## What's new in 19.9.253
+
+- Terminal actions wrap within the window. Tabs scroll independently, long labels show their full text on hover, and Close stays visible beside the session status.
+
+## What's new in 19.9.252
+
+- The dock grows with pinned and running apps up to the available monitor width. Overflow scrolls by whole icons, and hover magnification stays inside the dock window.
+- Duplicate Finder rechecks file identity and contents before cleanup and keeps an unchecked copy open during recycling. It skips drives without a local Recycle Bin.
+
+## What's new in 19.9.251
+
+- Secure Shred checks file identity, size and timestamps against the confirmed selection using the exclusive file handle before writing.
+- Files saves separate copies without EXIF and reports how many succeeded. Originals retain their metadata. Image conversion, resize and rotation also refuse to overwrite existing output files.
+
+## What's new in 19.9.250
+
+- Files now completes folder copies and duplicates in a temporary folder before publishing them. Desktop, Files and Archive Browser use the same protection for folder extraction. A competing destination stays untouched if it appears during the operation.
+
 ## What's new in 19.9.249
 
 - Fixed a desktop crash when clicking formatted text in the top bar. Added repeated checks for button labels, icons and text outside buttons.

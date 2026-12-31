@@ -1291,7 +1291,7 @@ for d in dirs:
             }
         }
 
-        public const string ConnectorVersion = "19.9.249";
+        public const string ConnectorVersion = "19.9.254";
 
         private static (bool Exited, string? Version) ProbeInstalledConnectorVersion(string distro)
         {

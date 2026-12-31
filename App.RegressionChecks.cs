@@ -79,6 +79,29 @@ public partial class App
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException) { }
         if (Directory.Exists(clashOut)) throw new IOException("Partial extraction folder remained.");
 
+        string competing = Path.Combine(dir, "competing");
+        string marker = Path.Combine(competing, "other.txt");
+        try
+        {
+            SafeArchiveHelper.PublishNewFolder(competing, stage =>
+            {
+                Microsoft.VisualBasic.FileIO.FileSystem.CopyDirectory(source, stage, false);
+                Directory.CreateDirectory(competing);
+                File.WriteAllText(marker, "keep");
+            });
+            throw new InvalidOperationException("Folder collision was ignored.");
+        }
+        catch (IOException) { }
+        if (File.ReadAllText(marker) != "keep" || Directory.EnumerateFileSystemEntries(competing).Count() != 1 ||
+            Directory.EnumerateDirectories(dir, ".smartde-stage-*").Any())
+            throw new IOException("Folder collision damaged unrelated data or left temporary files.");
+        string copy = Path.Combine(dir, "copy");
+        SafeArchiveHelper.PublishNewFolder(copy, stage =>
+            Microsoft.VisualBasic.FileIO.FileSystem.CopyDirectory(source, stage, false));
+        if (File.ReadAllText(Path.Combine(copy, "note.txt")) != "hello")
+            throw new IOException("Completed folder copy was not published.");
+        Log("StressTest: folder transfer collision, cleanup and successful copy passed.");
+
         if (!HotkeyService.ParseHotkey("Ctrl+Alt+D1", out _, out uint vk) || vk != 0x31 ||
             !HotkeyService.ParseHotkey("Ctrl+Alt+Left", out _, out vk) || vk != 0x25 ||
             !HotkeyService.ParseHotkey("Ctrl+NumPad5", out _, out vk) || vk != 0x65 ||
@@ -455,6 +478,11 @@ public partial class App
         Check(NotificationService.ParseToastXml("<toast><visual><binding><text>Hi</text><text>There</text><text placement=\"attribution\">via</text></binding></visual></toast>") == ("Hi", "There"), "toast XML parsing");
         Check(NotificationService.IsToastWindow("Windows.UI.Core.CoreWindow", "New notification") &&
             !NotificationService.IsToastWindow("Windows.UI.Core.CoreWindow", "Notification Center"), "toast window detection");
+        Check(NotificationService.ToastSignature(42, "Chat", "First") != NotificationService.ToastSignature(42, "Chat", "Second"),
+            "different notifications sharing a window");
+        Check(WorkAreaGuardService.RetryPlacement(1460, 1) && WorkAreaGuardService.RetryPlacement(1460, 2) &&
+            !WorkAreaGuardService.RetryPlacement(1460, 3) && !WorkAreaGuardService.RetryPlacement(5, 1) &&
+            !WorkAreaGuardService.RetryPlacement(1400, 1), "window placement retry limits");
         Check(MediaService.LooksLikeMediaWindow("Spotify", "Artist - Song") && !MediaService.LooksLikeMediaWindow("Spotify", "Spotify Premium") &&
             MediaService.LooksLikeMediaWindow("chrome", "Clip - YouTube - Google Chrome") && !MediaService.LooksLikeMediaWindow("notepad", "YouTube notes"), "media window detection");
         Log("StressTest: notification and media checks passed.");
